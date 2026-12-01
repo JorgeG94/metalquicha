@@ -6,7 +6,8 @@ module mqc_result_types
    use mqc_error, only: error_t
    use mqc_quao_rows, only: quao_rows_t
    use mqc_calculation_defaults, only: STATE_SPIN_UNKNOWN, STATE_SPIN_SINGLET, &
-                                       STATE_SPIN_TRIPLET, STATE_SPIN_UNRESTRICTED
+                                       STATE_SPIN_TRIPLET, STATE_SPIN_UNRESTRICTED, &
+                                       STATE_SPIN_SPIN_FLIP
    implicit none
    private
 
@@ -16,7 +17,7 @@ module mqc_result_types
    public :: calculation_result_t  !! Main result container type
    public :: SCF_UNKNOWN, SCF_CONVERGED, SCF_NOT_CONVERGED
    public :: STATE_SPIN_UNKNOWN, STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET
-   public :: STATE_SPIN_UNRESTRICTED
+   public :: STATE_SPIN_UNRESTRICTED, STATE_SPIN_SPIN_FLIP
    public :: frontier_orbitals
    public :: scf_not_converged_message
    public :: scf_status_label
@@ -277,6 +278,9 @@ module mqc_result_types
       real(dp), allocatable :: nto_leading_weight(:)
          !! (n_states) the largest natural transition orbital weight, between
          !! zero and one. One says the root is exactly one orbital pair.
+      real(dp), allocatable :: excited_spin_square(:)
+         !! (n_states) `<S^2>` of each root, for the routes that compute it:
+         !! spin-flip states, whose multiplicity is otherwise unknown.
       integer, allocatable :: state_spin(:)
          !! (n_states) which spin each root carries, as `STATE_SPIN_*`. Carried
          !! per state rather than once for the run because a `spin: "both"`
@@ -605,6 +609,7 @@ contains
          deallocate (this%transition_dipole_origin)
       end if
       if (allocated(this%nto_leading_weight)) deallocate (this%nto_leading_weight)
+      if (allocated(this%excited_spin_square)) deallocate (this%excited_spin_square)
       if (allocated(this%state_spin)) deallocate (this%state_spin)
       if (allocated(this%mcscf_state_energies)) deallocate (this%mcscf_state_energies)
       if (allocated(this%mcscf_state_spins)) deallocate (this%mcscf_state_spins)
@@ -990,6 +995,10 @@ contains
          if (allocated(result%nto_leading_weight)) then
             call send(comm, result%nto_leading_weight, dest, tag)
          end if
+         call send(comm, allocated(result%excited_spin_square), dest, tag)
+         if (allocated(result%excited_spin_square)) then
+            call send(comm, result%excited_spin_square, dest, tag)
+         end if
          call send(comm, allocated(result%state_spin), dest, tag)
          if (allocated(result%state_spin)) then
             call send(comm, result%state_spin, dest, tag)
@@ -1099,6 +1108,10 @@ contains
          if (allocated(result%nto_leading_weight)) then
             call send(comm, result%nto_leading_weight, dest, tag)
          end if
+         call send(comm, allocated(result%excited_spin_square), dest, tag)
+         if (allocated(result%excited_spin_square)) then
+            call send(comm, result%excited_spin_square, dest, tag)
+         end if
          call send(comm, allocated(result%state_spin), dest, tag)
          if (allocated(result%state_spin)) then
             call send(comm, result%state_spin, dest, tag)
@@ -1122,7 +1135,7 @@ contains
       logical :: present_oscillator_strengths, present_oscillator_strengths_velocity
       logical :: present_transition_dipoles, present_transition_velocities
       logical :: present_transition_dipole_origin, present_nto_leading_weight
-      logical :: present_state_spin
+      logical :: present_state_spin, present_spin_square
          !! Presence bytes for the excited-state arrays, read off the
          !! wire ahead of each one. A spectrum can arrive without its
          !! transition properties; see the note at the send.
@@ -1218,6 +1231,10 @@ contains
          if (present_nto_leading_weight) then
             call recv(comm, result%nto_leading_weight, source, tag, status)
          end if
+         call recv(comm, present_spin_square, source, tag, status)
+         if (present_spin_square) then
+            call recv(comm, result%excited_spin_square, source, tag, status)
+         end if
          call recv(comm, present_state_spin, source, tag, status)
          if (present_state_spin) then
             call recv(comm, result%state_spin, source, tag, status)
@@ -1241,7 +1258,7 @@ contains
       logical :: present_oscillator_strengths, present_oscillator_strengths_velocity
       logical :: present_transition_dipoles, present_transition_velocities
       logical :: present_transition_dipole_origin, present_nto_leading_weight
-      logical :: present_state_spin
+      logical :: present_state_spin, present_spin_square
          !! Presence bytes for the excited-state arrays, read off the
          !! wire ahead of each one. A spectrum can arrive without its
          !! transition properties; see the note at the send.
@@ -1342,6 +1359,10 @@ contains
          call recv(comm, present_nto_leading_weight, source, tag, status)
          if (present_nto_leading_weight) then
             call recv(comm, result%nto_leading_weight, source, tag, status)
+         end if
+         call recv(comm, present_spin_square, source, tag, status)
+         if (present_spin_square) then
+            call recv(comm, result%excited_spin_square, source, tag, status)
          end if
          call recv(comm, present_state_spin, source, tag, status)
          if (present_state_spin) then

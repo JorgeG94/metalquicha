@@ -217,6 +217,14 @@ contains
          spec%n_components = 1
          spec%component(1) = xc_component_t("hyb_gga_xc_pbeh", 1.0_dp)
 
+         ! Becke's half-and-half with LYP: half exact exchange, half B88. The
+         ! usual functional for spin-flip excitations, whose only coupling in
+         ! the collinear approximation is exact exchange.
+      case ("bhhlyp", "bhandhlyp", "bh&hlyp")
+         spec%from_libxc = .true.
+         spec%n_components = 1
+         spec%component(1) = xc_component_t("hyb_gga_xc_bhandhlyp", 1.0_dp)
+
          ! Meta-GGAs, same pattern: libxc carries the halves, not the pair.
       case ("tpss")
          spec%from_libxc = .false.

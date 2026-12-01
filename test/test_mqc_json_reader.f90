@@ -2188,6 +2188,23 @@ contains
                  "an unknown excited_states.method was accepted")
       if (allocated(error)) return
 
+      ! Spin-flip is a third method. Its roots are not chosen by spin, so
+      ! the unset `spin` must not keep the word that means a closed shell's
+      ! singlets: it is what the log and the output section print.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
+                      '"excited_states": {"n_states": 3, "method": "SF-TDA"}', "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, trim(config%excited_method) == "sf-tda", &
+                 "excited_states.method 'sf-tda' was not read, or not lowercased")
+      if (allocated(error)) return
+      call check(error, trim(config%excited_spin) == "spin-flip" &
+                 .and. .not. config%excited_spin_set, &
+                 "a spin-flip request kept 'singlet' as its spin")
+      if (allocated(error)) return
+
       call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
                       '"excited_states": {"n_states": 3, "spin": "quintet"}', "", &
                       two_atoms())

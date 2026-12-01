@@ -659,6 +659,11 @@ is not a derivative order, so the driver does not change.
   reference, continuum solvation, a hydrogen-capped fragment, a correlated
   reference, and the GPU backend. A response operator missing a term still
   converges and its spectrum still looks like a spectrum
+- **Spin-flip TDA** (``"method": "sf-tda"``): the states one flip below a
+  high-spin unrestricted reference, for diradicals, bond breaking and
+  singlet-triplet gaps. Collinear, so exact exchange is the only coupling;
+  each state comes with its :math:`\langle S^2\rangle`. No transition
+  moments
 - See :doc:`excited_states`
 
 Properties

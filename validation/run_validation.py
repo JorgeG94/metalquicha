@@ -1200,10 +1200,14 @@ def run_validation_tests(manifest_file: str = "validation_tests.json",
                 omega_tol = test.get("excitation_tolerance")
                 f_tol = test.get("oscillator_tolerance")
 
-                if omega_tol is None or f_tol is None:
-                    missing = [k for k in ("excitation_tolerance",
-                                           "oscillator_tolerance")
-                               if test.get(k) is None]
+                # The strength bound is owed only by an entry that pins
+                # strengths: a spin-flip spectrum has none to pin, its states
+                # lying one unit of M_S below the reference.
+                needed = ["excitation_tolerance"]
+                if "expected_oscillator_strengths" in test:
+                    needed.append("oscillator_tolerance")
+                if any(test.get(k) is None for k in needed):
+                    missing = [k for k in needed if test.get(k) is None]
                     print(f"  {Colors.RED}✗ FAILED{Colors.RESET} - manifest entry "
                           f"carries excitation energies but no {', '.join(missing)}")
                     test_passed = False
