@@ -567,6 +567,12 @@ if(MQC_ENABLE_CZT)
   addtest(mqc_czt_tddft)
   target_link_libraries(test_mqc_czt_tddft PRIVATE ${MQC_INTEGRALS_LIBS})
 
+  # Spin-flip Tamm-Dancoff excitations out of a triplet: the operator against
+  # the matrix written out from four-index integrals, and the roots and their
+  # <S^2> against a dense diagonalisation made with PySCF's integrals.
+  addtest(mqc_czt_sf_tda)
+  target_link_libraries(test_mqc_czt_sf_tda PRIVATE ${MQC_INTEGRALS_LIBS})
+
   # Quantum protons: NEO-HF against the energies PySCF-NEO pins for HCN.
   addtest(mqc_czt_neo)
   target_link_libraries(test_mqc_czt_neo PRIVATE ${MQC_INTEGRALS_LIBS})
