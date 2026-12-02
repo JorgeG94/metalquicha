@@ -193,6 +193,11 @@ is GAMESS. The work is threaded with OpenMP throughout.
   an NMR line, Fermi-contact term, in hertz for the observed isotopes and as
   reduced couplings. Closed-shell Hartree-Fock and Kohn-Sham.
   ``properties.spin_spin_coupling``; see :doc:`spin_spin_coupling`.
+- **Static polarizability**: the dipole polarizability tensor, its isotropic
+  value and its anisotropy, from the coupled-perturbed response.
+  Closed-shell Hartree-Fock and Kohn-Sham with any functional, exact
+  integrals, gas phase. ``properties.polarizability``; see
+  :doc:`polarizability`.
 - **Empirical dispersion**: ``keywords.dft.dispersion`` adds D3(BJ)
   (``"d3bj"``) or D4 with its three-body term (``"d4"``) to a Kohn-Sham energy
   and gradient. The values come from simple-dftd3 and dftd4. Both are LGPL, so
@@ -1044,8 +1049,10 @@ does not apply.
 12. **AIMD**: the ``keywords.aimd`` keys are accepted and reach the driver
     configuration, but there is no propagator behind them. This is the one
     item here that is **silently ignored** rather than refused
-13. **Polarizabilities**: static and dynamic polarizabilities are computed
-    internally, but no deck can ask for one
+13. **Polarizabilities**: the static one is a deck property for closed-shell
+    Hartree-Fock and Kohn-Sham (:doc:`polarizability`). The dynamic one, at
+    imaginary frequencies, is computed internally and no deck can ask for it;
+    at real frequencies it is not implemented
 
 Planned Features
 ----------------
@@ -1086,8 +1093,7 @@ Planned Features
 
 5. **Property calculations**:
 
-   - Polarizabilities as a deck property -- the coupled-perturbed solve exists
-     already
+   - Frequency-dependent polarizabilities as a deck property
    - NMR chemical shifts
 
 Performance Notes

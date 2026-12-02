@@ -103,6 +103,8 @@ contains
       call check_grandchild_object(core, root, "properties", "nmr", nmr_keys(), error)
       call check_grandchild_object(core, root, "properties", "spin_spin_coupling", &
                                    spin_spin_coupling_keys(), error)
+      call check_grandchild_object(core, root, "properties", "polarizability", &
+                                   polarizability_keys(), error)
       call check_grandchild_object(core, root, "properties", "bonding_analysis", &
                                    bonding_analysis_keys(), error)
       call check_bonding_analysis(core, root, error)
@@ -271,6 +273,7 @@ contains
       call allow(keys, "density")
       call allow(keys, "raman")
       call allow(keys, "spin_spin_coupling")
+      call allow(keys, "polarizability")
    end function properties_keys
 
    function nmr_keys() result(keys)
@@ -285,6 +288,12 @@ contains
       type(key_set_t) :: keys
       keys%n_allowed = 0
    end function spin_spin_coupling_keys
+
+   function polarizability_keys() result(keys)
+      !! Settings for the static polarizability: none, the object is the request
+      type(key_set_t) :: keys
+      keys%n_allowed = 0
+   end function polarizability_keys
 
    function raman_keys() result(keys)
       !! Settings for the Raman activities
