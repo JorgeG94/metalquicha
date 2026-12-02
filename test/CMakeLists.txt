@@ -878,6 +878,8 @@ addtest(mqc_dft_grid)
 addtest(mqc_dft_prune)
 addtest(mqc_vibrational_analysis)
 addtest(mqc_thermochemistry)
+addtest(mqc_sym_group)
+addtest(mqc_sym_geom)
 addtest(mqc_method_types)
 addtest(mqc_method_placeholders)
 # Which backend a run credits. Resolved from the method, the request and what
