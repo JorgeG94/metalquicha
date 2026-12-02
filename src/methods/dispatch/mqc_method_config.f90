@@ -595,9 +595,11 @@ module mqc_method_config
 
       ! Perturbative corrections
       logical :: use_pt2 = .false.
-         !! Apply CASPT2/NEVPT2 after CASSCF
+         !! `keywords.mcscf.pt2`: apply a perturbative correction after the
+         !! CASSCF or CASCI
       character(len=16) :: pt2_type = "nevpt2"
-         !! PT2 flavor: "caspt2", "nevpt2"
+         !! "nevpt2", strongly contracted; the reader refuses every other
+         !! flavour
       real(dp) :: ipea_shift = 0.25_dp
          !! IPEA shift for CASPT2
       real(dp) :: imaginary_shift = 0.0_dp

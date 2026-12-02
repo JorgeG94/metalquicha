@@ -82,6 +82,7 @@ module mqc_czt_bridge
    use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, &
                             natural_orbitals
    use mqc_czt_mcscf_gradient, only: czt_mcscf_gradient
+   use mqc_czt_nevpt2, only: run_czt_nevpt2, nevpt2_result_t
    use mqc_czt_sa_gradient, only: UNEQUAL_WEIGHT_TOL
    use mqc_czt_sa_nac, only: czt_sa_casscf_gradients_nacs
    implicit none
@@ -4583,6 +4584,7 @@ contains
       type(rhf_result_t) :: scf
       type(casscf_result_t) :: casscf
       type(casci_result_t) :: casci
+      type(nevpt2_result_t) :: nevpt2
       type(valence_wavefunction_t) :: converged
          !! Offered to the bonding analysis, which takes it up only if it is
          !! over the full valence space. Filled unconditionally.
@@ -4712,6 +4714,33 @@ contains
                                   "coupling, and this is not a Gradient driver: it would "// &
                                   "be parsed and then silently ignored. Drop nac_pairs, "// &
                                   "or set driver to 'Gradient'.")
+            result%has_error = .true.
+            return
+         end if
+      end if
+
+      ! NEVPT2 is refused where its pieces do not exist, before the reference
+      ! is spent on: a state average needs the quasi-degenerate variant, an
+      ! occupation-restricted space has no three-particle density here, and
+      ! there is no NEVPT2 gradient.
+      if (settings%mcscf%use_pt2) then
+         is_gradient_request = .false.
+         if (present(want_gradient)) is_gradient_request = want_gradient
+         if (settings%mcscf%n_states > 1) then
+            call result%error%set(ERROR_VALIDATION, "keywords.mcscf.pt2 'nevpt2' is "// &
+                                  "single-state: NEVPT2 on a state-averaged CASSCF "// &
+                                  "(keywords.mcscf.n_states > 1) needs the "// &
+                                  "quasi-degenerate variant, which is not implemented.")
+         else if (allocated(settings%mcscf%ormas_subspaces)) then
+            call result%error%set(ERROR_VALIDATION, "keywords.mcscf.pt2 'nevpt2' needs a "// &
+                                  "complete active space; it is not implemented over an "// &
+                                  "occupation-restricted one (keywords.mcscf.ormas).")
+         else if (is_gradient_request) then
+            call result%error%set(ERROR_VALIDATION, "keywords.mcscf.pt2 'nevpt2' has an "// &
+                                  "energy and no gradient. Use driver 'Energy', or drop "// &
+                                  "pt2 for a CASSCF gradient.")
+         end if
+         if (result%error%has_error()) then
             result%has_error = .true.
             return
          end if
@@ -5036,6 +5065,37 @@ contains
             else
                write (line, "(a,f20.12)") "  E(CASCI)       ", casci%energy
             end if
+            call logger%info(trim(line))
+         end if
+      end if
+
+      ! ---- the perturbative correction ---------------------------------------
+      !
+      ! On the CASSCF's orbitals, or the reference orbitals a CASCI used. The
+      ! correction goes in its own slot beside the CAS energy, which stays in
+      ! `scf`, so the output's split reports the CAS energy as the reference.
+      if (settings%mcscf%use_pt2) then
+         if (settings%mcscf%optimize_orbitals) then
+            call run_czt_nevpt2(mol, casscf%orbitals, space(1), space(2), space(3), &
+                                space(4), nevpt2, error, ci_tolerance=CI_TOLERANCE, &
+                                verbose=settings%verbose)
+         else
+            call run_czt_nevpt2(mol, reference, space(1), space(2), space(3), space(4), &
+                                nevpt2, error, ci_tolerance=CI_TOLERANCE, &
+                                verbose=settings%verbose)
+         end if
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+         result%energy%mrpt2 = nevpt2%correlation
+         if (settings%verbose) then
+            write (line, "(a,f20.12)") "  E(NEVPT2) corr ", nevpt2%correlation
+            call logger%info(trim(line))
+            write (line, "(a,f20.12)") "  E(NEVPT2)      ", &
+               result%energy%scf + nevpt2%correlation
             call logger%info(trim(line))
          end if
       end if

@@ -23,7 +23,8 @@ module test_mqc_json_writer
    use json_module, only: json_file
    use mqc_program_limits, only: N_EFMO_TERMS
    use mqc_result_types, only: STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET, &
-                               STATE_SPIN_UNRESTRICTED, STATE_SPIN_UNKNOWN, energy_t
+                               STATE_SPIN_UNRESTRICTED, STATE_SPIN_UNKNOWN, energy_t, &
+                               N_CORRELATION_PARTS
    implicit none
    private
 
@@ -429,11 +430,11 @@ contains
       data%correlation_deltas = [-0.2_dp, -0.21_dp, -0.004_dp]
       allocate (data%correlation_by_level(2))
       data%correlation_by_level = [-0.41_dp, -0.004_dp]
-      allocate (data%correlation_parts_by_level(2, 5))
+      allocate (data%correlation_parts_by_level(2, N_CORRELATION_PARTS))
       data%correlation_parts_by_level = 0.0_dp
       data%correlation_parts_by_level(:, 4) = [-0.40_dp, -0.003_dp]
       data%correlation_parts_by_level(:, 5) = [-0.01_dp, -0.001_dp]
-      data%correlation_part_present = [.false., .false., .false., .true., .true.]
+      data%correlation_part_present = [.false., .false., .false., .true., .true., .false.]
 
       call written_document(data, json, "jw_corr.json")
 

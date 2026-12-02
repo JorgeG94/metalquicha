@@ -1087,6 +1087,32 @@
             "type": "unfragmented"
         },
         {
+            "name": "SC-NEVPT2 on CASCI CAS(4,4) H2O 6-31g (CPU)",
+            "input": "inputs/cpu/mqc/mcscf/cpu_water_6-31g_casci_4e4o_nevpt2.json",
+            "expected_energy": -76.111457154372,
+            "expected_output": {"scf_energy": -75.9858572819, "correlation_parts.nevpt2": -0.1255998724},
+            "output_tolerance": 1e-08,
+            "type": "unfragmented"
+        },
+        {
+            "name": "SC-NEVPT2 on CASSCF CAS(6,5) H2O sto-3g (CPU)",
+            "input": "inputs/cpu/mqc/mcscf/cpu_water_sto-3g_6e5o_nevpt2.json",
+            "expected_energy": -75.010720577053,
+            "expected_output": {"scf_energy": -75.010187221, "correlation_parts.nevpt2": -0.0005333561},
+            "output_tolerance": 1e-08,
+            "type": "unfragmented",
+            "reference_note": "reference is the lowest of 10 deterministic CASSCF starts (4 converged). The Hartree-Fock guess converges 1.67e-03 Hartree higher; a rotated start reaches this minimum."
+        },
+        {
+            "name": "SC-NEVPT2 on CASSCF CAS(2,2) C2H4-twisted cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/mcscf/cpu_c2h4_twisted_cc-pvdz_2e2o_nevpt2.json",
+            "expected_energy": -78.200920507437,
+            "expected_output": {"scf_energy": -77.9520577365, "correlation_parts.nevpt2": -0.2488627709},
+            "output_tolerance": 1e-08,
+            "type": "unfragmented",
+            "reference_note": "reference is the lowest of 10 deterministic CASSCF starts (2 converged). The Hartree-Fock guess converges 4.97e-13 Hartree higher; a rotated start reaches this minimum."
+        },
+        {
             "name": "CASSCF gradient CAS(6,5) H2O sto-3g (CPU)",
             "input": "inputs/cpu/mqc/mcscf/cpu_water_sto-3g_6e5o_grad.json",
             "expected_energy": -75.010187220994,

@@ -1632,11 +1632,48 @@ State Averaging
 several CI roots at once (state-averaged CASSCF) instead of the lowest one
 alone, with an analytic gradient of every requested root -- see
 :doc:`sa_casscf` for the keys, the singlet rule, what is refused, and what
-the output contains. CASPT2/NEVPT2 corrections are not implemented, and no
-keyword accepts them -- a deck asking for one is refused rather than quietly
-given the uncorrected energy. A single-state CASSCF has an analytic nuclear
+the output contains. ``pt2`` (below) is refused with ``n_states > 1``. A
+single-state CASSCF has an analytic nuclear
 gradient; CASCI does not, since its orbitals were never optimised for the
 active space, and neither has a Hessian.
+
+Perturbative Correction (NEVPT2)
+""""""""""""""""""""""""""""""""
+
+``keywords.mcscf.pt2`` adds second-order perturbation theory on the CAS wave
+function, for the dynamic correlation the active space leaves out:
+
+.. code-block:: json
+
+   "mcscf": {"n_active_electrons": 6, "n_active_orbitals": 6, "pt2": "nevpt2"}
+
+- ``"nevpt2"`` (also ``"sc-nevpt2"``): strongly contracted *n*-electron
+  valence state perturbation theory (Angeli, Cimiraglia, Evangelisti, Leininger
+  and Malrieu, *J. Chem. Phys.* **114**, 10252 (2001)). Its zeroth-order
+  Hamiltonian is Dyall's, which keeps the two-electron interaction inside the
+  active space, so it has no intruder states and needs no level shift.
+- ``"none"``, or leaving the key out: no correction.
+
+It runs after a ``casscf`` on the optimised orbitals, or after a ``casci`` on
+the SCF's. The inactive and virtual orbitals are made semicanonical, the active
+ones natural, and the CI solved again in them; the reported reference energy is
+that CASCI's, which is the CAS energy unchanged. The correction is the sum of
+eight classes of perturber, printed one by one, and appears in the output as
+``correlation_parts.nevpt2`` and in ``total_energy``. The numbers are checked
+against PySCF's ``mrpt.NEVPT`` class by class, to :math:`10^{-9}` hartree.
+
+**Degenerate orbitals make the last digits arbitrary.** Strong contraction
+builds one perturber per orbital pair, so the correction is not invariant to a
+rotation inside a set of degenerate inactive or virtual orbitals, and without
+point-group symmetry nothing picks one basis for such a set over another. For a
+linear molecule (the :math:`\pi` pairs of N\ :sub:`2`) this shows up around
+:math:`10^{-8}` hartree, varying with the thread count; PySCF's own result moves
+by as much between CI tolerances. Molecules without degenerate orbitals agree
+with PySCF to :math:`10^{-10}`.
+
+Refused by name rather than approximated: ``caspt2`` (and its ``rs2``,
+``ms-``, ``xms-`` variants), ``pc-nevpt2`` and ``qd-nevpt2``; ``pt2`` together
+with ``n_states > 1``, an ``ormas`` space, or a ``Gradient`` driver.
 
 Hessian Options
 ^^^^^^^^^^^^^^^

@@ -107,6 +107,7 @@ contains
                                test_excited_states_run_gate), &
                   new_unittest("cc_spin_adapted_keyword", test_cc_spin_adapted), &
                   new_unittest("mcscf_keywords", test_mcscf_keywords), &
+                  new_unittest("mcscf_pt2", test_mcscf_pt2), &
                   new_unittest("mcscf_state_averaging", test_mcscf_state_averaging), &
                   new_unittest("mcscf_gradient_roots", test_mcscf_gradient_roots), &
                   new_unittest("mcscf_nac_pairs", test_mcscf_nac_pairs), &
@@ -2394,6 +2395,79 @@ contains
       call check(error, config%mcscf_optimize_orbitals, .true., &
                  "casscf without the keyword optimises orbitals")
    end subroutine test_mcscf_keywords
+
+   subroutine test_mcscf_pt2(error)
+      !! keywords.mcscf.pt2: NEVPT2 read, every other correction refused by name
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+      character(len=10), parameter :: REFUSED(6) = &
+                                      ["caspt2    ", "rs2       ", "ms-caspt2 ", &
+                                       "xms-caspt2", "pc-nevpt2 ", "qd-nevpt2 "]
+      integer :: k
+
+      ! Absent: no correction.
+      call write_deck('"method": "casscf", "basis": "sto-3g"', "Energy", &
+                      '"mcscf": {"n_active_electrons": 2, "n_active_orbitals": 2}', &
+                      "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error,.not. config%mcscf_nevpt2, "pt2 should default to none")
+      if (allocated(error)) return
+
+      ! "nevpt2" and its long name, in any case, turn it on.
+      call write_deck('"method": "casscf", "basis": "sto-3g"', "Energy", &
+                      '"mcscf": {"n_active_electrons": 2, "n_active_orbitals": 2, '// &
+                      '"pt2": "NEVPT2"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%mcscf_nevpt2, "pt2 'NEVPT2' should be read")
+      if (allocated(error)) return
+
+      call write_deck('"method": "casci", "basis": "sto-3g"', "Energy", &
+                      '"mcscf": {"n_active_electrons": 2, "n_active_orbitals": 2, '// &
+                      '"pt2": "sc-nevpt2"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%mcscf_nevpt2, "pt2 'sc-nevpt2' should be read")
+      if (allocated(error)) return
+
+      ! "none" is explicit off.
+      call write_deck('"method": "casscf", "basis": "sto-3g"', "Energy", &
+                      '"mcscf": {"n_active_electrons": 2, "n_active_orbitals": 2, '// &
+                      '"pt2": "none"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error,.not. config%mcscf_nevpt2, "pt2 'none' should leave it off")
+      if (allocated(error)) return
+
+      ! The corrections that exist elsewhere but not here are refused by name,
+      ! never read as SC-NEVPT2: each gives a different number.
+      do k = 1, size(REFUSED)
+         call write_deck('"method": "casscf", "basis": "sto-3g"', "Energy", &
+                         '"mcscf": {"n_active_electrons": 2, "n_active_orbitals": 2, '// &
+                         '"pt2": "'//trim(REFUSED(k))//'"}', "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error, parse_error%has_error(), &
+                    "pt2 '"//trim(REFUSED(k))//"' must be refused")
+         if (allocated(error)) return
+         call check(error, index(parse_error%get_message(), "not implemented") > 0, &
+                    "the refusal should say it is not implemented: "// &
+                    parse_error%get_message())
+         if (allocated(error)) return
+      end do
+
+      ! A value nobody knows is refused too.
+      call write_deck('"method": "casscf", "basis": "sto-3g"', "Energy", &
+                      '"mcscf": {"n_active_electrons": 2, "n_active_orbitals": 2, '// &
+                      '"pt2": "mp2"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "pt2 'mp2' must be refused")
+   end subroutine test_mcscf_pt2
 
    subroutine test_mcscf_state_averaging(error)
       !! keywords.mcscf.n_states and .weights

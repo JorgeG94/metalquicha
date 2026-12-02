@@ -443,6 +443,8 @@ contains
                             config%mcscf_optimize_orbitals)
       call read_mcscf_state_averaging(json, config, error)
       if (error%has_error()) return
+      call read_mcscf_pt2(json, config, error)
+      if (error%has_error()) return
       call optional_int(json, "keywords.dft.grid_level", config%dft_grid_level)
       call optional_int(json, "keywords.dft.nlc_grid_level", &
                         config%dft_nlc_grid_level)
@@ -2113,6 +2115,38 @@ contains
          if (error%has_error()) return
       end do
    end subroutine read_ormas_partition
+
+   subroutine read_mcscf_pt2(json, config, error)
+      !! `keywords.mcscf.pt2`: the perturbative correction on the CAS wave function
+      !!
+      !! "nevpt2" (or "sc-nevpt2") is strongly contracted NEVPT2, the only one
+      !! implemented. CASPT2 and the partially contracted and quasi-degenerate
+      !! NEVPT2 variants are refused by name rather than read as the one that
+      !! exists, since each gives a different number.
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=:), allocatable :: text
+
+      if (error%has_error()) return
+      call optional_string(json, "keywords.mcscf.pt2", text)
+      if (.not. allocated(text)) return
+      select case (to_lower(trim(adjustl(text))))
+      case ("none", "")
+         config%mcscf_nevpt2 = .false.
+      case ("nevpt2", "sc-nevpt2")
+         config%mcscf_nevpt2 = .true.
+      case ("caspt2", "rs2", "ms-caspt2", "xms-caspt2", "pc-nevpt2", "qd-nevpt2")
+         call error%set(ERROR_VALIDATION, "keywords.mcscf.pt2 '"//trim(text)// &
+                        "' is not implemented. Strongly contracted NEVPT2 ('nevpt2') "// &
+                        "is the only perturbative correction on a CAS wave function.")
+      case default
+         call error%set(ERROR_VALIDATION, "keywords.mcscf.pt2 '"//trim(text)// &
+                        "' is not a correction this program knows. Use 'nevpt2' or "// &
+                        "leave the key out.")
+      end select
+   end subroutine read_mcscf_pt2
 
    subroutine read_mcscf_state_averaging(json, config, error)
       !! `keywords.mcscf.n_states` and `.weights`: how many roots the

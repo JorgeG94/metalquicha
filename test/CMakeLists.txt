@@ -245,6 +245,10 @@ if(MQC_ENABLE_CZT)
   addtest(mqc_mcscf_iterative)
   addtest(mqc_scf_level_shift)
 
+  # SC-NEVPT2: density identities and the energy against PySCF.
+  addtest(mqc_czt_nevpt2)
+  target_link_libraries(test_mqc_czt_nevpt2 PRIVATE ${MQC_INTEGRALS_LIBS})
+
   # State-averaged CASSCF: energy, singlet selection, n_states = 1 unchanged.
   addtest(mqc_sa_casscf)
   target_link_libraries(test_mqc_sa_casscf PRIVATE ${MQC_INTEGRALS_LIBS})
