@@ -55,9 +55,9 @@ contains
 
       real(dp), allocatable :: t1(:, :, :), gathered(:, :), m2(:, :), ci_flat(:)
       real(dp), allocatable :: t2(:, :, :), r(:, :), g(:, :, :), w(:, :, :, :)
-      real(dp), allocatable :: tt(:, :), v(:, :, :), phi(:, :), phi2(:, :)
+      real(dp), allocatable :: tt(:, :), v(:, :, :), phi(:, :), phi2(:, :), h(:, :)
       integer :: n, npair, na, nb, ndet, per_block, first, last, width, col, ia, ib
-      integer :: p, q, rr, s, i, j, k, l, a, c, e, d, f, x, rs, kl, ji
+      integer :: p, q, rr, s, i, j, k, l, a, c, e, d, f, x, rs, kl, ji, pq
       integer(int64) :: per_string
 
       if (error%has_error()) return
@@ -140,17 +140,23 @@ contains
                    *int(na, int64)*8_int64
       per_block = int(min(int(nb, int64), max(1_int64, BLOCK_BYTES/per_string)))
       allocate (t2(npair, na*per_block, npair), r(3*npair, na*per_block))
-      allocate (g(npair, 3*npair, npair))
+      allocate (g(npair, 3*npair, npair), h(npair, 3*npair))
       g = 0.0_dp
+      h = 0.0_dp
 
       do first = 1, nb, per_block
          last = min(first + per_block - 1, nb)
          width = na*(last - first + 1)
 
+         ! Threaded over the pairs: a block can hold as few beta strings as
+         ! there are threads, which is the axis `excitations_block` splits on
+         ! itself, and its own regions run on one thread inside this one.
+         !$omp parallel do default(shared) schedule(dynamic)
          do rs = 1, npair
             call excitations_block(t1(:, :, rs), alpha, beta, first, last, &
                                    t2(:, 1:width, rs))
          end do
+         !$omp end parallel do
 
          !$omp parallel default(shared) private(col, tt, v, phi, phi2, e, c, x, ia, ib)
          allocate (tt(npair, npair), v(n, n, npair), phi(n, n), phi2(n, n))
@@ -180,17 +186,48 @@ contains
          deallocate (tt, v, phi, phi2)
          !$omp end parallel
 
-         ! g(pq, x, rs) += sum_I (E_pq E_rs Psi)_I r(x, I). Each rs owns its
+         ! g(pq, x, rs) += sum_I (E_pq E_rs Psi)_I r(x, I), for pq <= rs only:
+         ! the other half follows from the commutator below. Each rs owns its
          ! slice of the output, so the pairs split across threads without a
-         ! reduction.
+         ! reduction; the longest slices go first.
          !$omp parallel do default(shared) schedule(dynamic)
-         do rs = 1, npair
-            call pic_dgemm_x("N", "T", npair, 3*npair, width, 1.0_dp, t2(1, 1, rs), &
+         do rs = npair, 1, -1
+            call pic_dgemm_x("N", "T", rs, 3*npair, width, 1.0_dp, t2(1, 1, rs), &
                              npair, r, 3*npair, 1.0_dp, g(1, 1, rs), npair)
          end do
          !$omp end parallel do
+         ! h(pq, x) += sum_I (E_pq Psi)_I r(x, I), with `t1` read as the
+         ! (n_det, n_pair) matrix it is, from this block's first determinant.
+         call pic_dgemm_x("T", "T", npair, 3*npair, width, 1.0_dp, t1(1, first, 1), &
+                          ndet, r, 3*npair, 1.0_dp, h, npair)
       end do
       deallocate (t1, t2, r, w)
+
+      ! The half not contracted: E_pq E_rs = E_rs E_pq + delta_qr E_ps
+      ! - delta_ps E_rq, so for pq > rs
+      !     g(pq, x, rs) = g(rs, x, pq) + delta_qr h(ps, x) - delta_ps h(rq, x).
+      !$omp parallel do default(shared) private(p, q, rr, s, pq, x) schedule(static)
+      do rs = 1, npair
+         rr = mod(rs - 1, n) + 1
+         s = (rs - 1)/n + 1
+         do x = 1, 3*npair
+            do pq = rs + 1, npair
+               g(pq, x, rs) = g(rs, x, pq)
+            end do
+            ! delta_qr: q = rr, any p
+            do p = 1, n
+               pq = p + (rr - 1)*n
+               if (pq > rs) g(pq, x, rs) = g(pq, x, rs) + h(p + (s - 1)*n, x)
+            end do
+            ! delta_ps: p = s, any q
+            do q = 1, n
+               pq = s + (q - 1)*n
+               if (pq > rs) g(pq, x, rs) = g(pq, x, rs) - h(rr + (q - 1)*n, x)
+            end do
+         end do
+      end do
+      !$omp end parallel do
+      deallocate (h)
 
       ! <Psi| E_ij E_kl |v> = sum_I (E_lk E_ji Psi)_I v_I = g((l,k), v, (j,i))
       allocate (dm3(n, n, n, n, n, n), f3ca(n, n, n, n, n, n), f3ac(n, n, n, n, n, n))

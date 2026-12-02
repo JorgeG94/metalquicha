@@ -37,6 +37,8 @@ module mqc_czt_nevpt2
    use mqc_czt_mp2, only: transform_block
    use mqc_czt_casci, only: run_czt_casci, casci_result_t, fock_from_packed
    use mqc_determinants, only: link_table_t, build_link_table
+   use mqc_rdm, only: active_space_rdms
+   use mqc_ci_transform, only: string_rotation_matrix, transform_ci_vector
    use mqc_nevpt_densities, only: nevpt_density_matrices
    implicit none
    private
@@ -68,12 +70,14 @@ module mqc_czt_nevpt2
 contains
 
    subroutine run_czt_nevpt2(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
-                             result, error, ci_tolerance, verbose)
+                             result, error, ci_tolerance, verbose, reference_ci, &
+                             reference_energy)
       !! SC-NEVPT2 on the CAS wave function the orbitals define
       !!
       !! `orbitals` are a converged CASSCF's, or the reference SCF's for a
-      !! CASCI. The CI is solved again here, in the canonical orbitals, so
-      !! nothing of the caller's CI is needed.
+      !! CASCI. The ground state in them is `reference_ci` when the caller
+      !! has it, and is solved for here otherwise; either way it is carried
+      !! into the canonical orbitals by rotation, not solved for again.
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: orbitals(:, :)        !! (n_ao, n_mo)
       integer, intent(in) :: n_inactive, n_active
@@ -82,8 +86,16 @@ contains
       type(error_t), intent(inout) :: error
       real(dp), intent(in), optional :: ci_tolerance
       logical, intent(in), optional :: verbose
+      real(dp), intent(in), optional :: reference_ci(:, :)
+         !! (n_alpha_strings, n_beta_strings), the ground state in `orbitals`,
+         !! converged as tightly as `ci_tolerance` asks
+      real(dp), intent(in), optional :: reference_energy
+         !! Its total energy; required with `reference_ci`
 
       real(dp), allocatable :: eri(:, :), canonical(:, :), energies(:)
+      real(dp), allocatable :: active_rotation(:, :), m_alpha(:, :), m_beta(:, :)
+      real(dp), allocatable :: ci(:, :), rotated(:, :)
+      real(dp), allocatable :: rdm2(:, :, :, :)
       real(dp), allocatable :: h1eff(:, :), aapp(:, :, :, :), apap(:, :, :, :)
       real(dp), allocatable :: cvpa(:, :, :, :), cvcv(:, :, :, :)
       real(dp), allocatable :: h1(:, :), h2(:, :, :, :), aaaa(:, :, :, :)
@@ -113,22 +125,48 @@ contains
 
       call mol%eris_packed(eri)
 
-      ! The reference's own density, for the Fock matrix the orbitals are
-      ! canonicalised against.
-      call run_czt_casci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, casci, &
-                         error, tolerance=tolerance, eri_packed=eri)
+      call build_link_table(n_active, n_alpha, alpha, error)
+      call build_link_table(n_active, n_beta, beta, error)
       if (error%has_error()) return
-      call canonicalize(mol, eri, orbitals, n_inactive, n_active, casci%dm1, canonical, &
-                        energies, error)
+
+      ! The reference's own CI and density, for the Fock matrix the orbitals
+      ! are canonicalised against.
+      if (present(reference_ci) .neqv. present(reference_energy)) then
+         call error%set(ERROR_VALIDATION, "NEVPT2 takes the reference CI vector and "// &
+                        "its energy together, or neither.")
+         return
+      end if
+      if (present(reference_ci)) then
+         ci = reference_ci
+         result%reference_energy = reference_energy
+         call active_space_rdms(ci, alpha, beta, dm1, rdm2, error)
+         if (error%has_error()) return
+         deallocate (rdm2)
+      else
+         call run_czt_casci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, casci, &
+                            error, tolerance=tolerance, eri_packed=eri)
+         if (error%has_error()) return
+         ci = casci%ci_vector
+         dm1 = casci%dm1
+         result%reference_energy = casci%energy
+      end if
+      call canonicalize(mol, eri, orbitals, n_inactive, n_active, dm1, canonical, &
+                        energies, active_rotation, error)
       if (error%has_error()) return
+      deallocate (dm1)
 
       ! The same wave function in the canonical orbitals. Rotating within the
       ! inactive and virtual blocks changes nothing, and rotating the active
-      ! orbitals changes the CI vector but not the state.
-      call run_czt_casci(mol, canonical, n_inactive, n_active, n_alpha, n_beta, casci, &
-                         error, tolerance=tolerance, eri_packed=eri)
+      ! orbitals changes the CI vector but neither the state nor its energy.
+      ! Solving again is not merely redundant: started from the rotated
+      ! vector, which is already converged, the CAS(12,12) Davidson of N2
+      ! took 364 s where a solve from nothing takes 37.
+      call string_rotation_matrix(active_rotation, n_alpha, m_alpha, error)
+      call string_rotation_matrix(active_rotation, n_beta, m_beta, error)
       if (error%has_error()) return
-      result%reference_energy = casci%energy
+      call transform_ci_vector(m_alpha, m_beta, ci, rotated, error)
+      if (error%has_error()) return
+      deallocate (m_alpha, m_beta, ci)
 
       call integral_blocks(mol, eri, canonical, n_inactive, n_active, h1eff, aapp, apap, &
                            cvpa, cvcv)
@@ -158,10 +196,7 @@ contains
          end do
       end do
 
-      call build_link_table(n_active, n_alpha, alpha, error)
-      call build_link_table(n_active, n_beta, beta, error)
-      if (error%has_error()) return
-      call nevpt_density_matrices(casci%ci_vector, alpha, beta, aaaa, dm1, dm2, dm3, &
+      call nevpt_density_matrices(rotated, alpha, beta, aaaa, dm1, dm2, dm3, &
                                   f3ca, f3ac, error)
       if (error%has_error()) return
 
@@ -196,7 +231,7 @@ contains
    end subroutine run_czt_nevpt2
 
    subroutine canonicalize(mol, eri, orbitals, n_inactive, n_active, dm1, canonical, &
-                           energies, error)
+                           energies, active_rotation, error)
       !! Semicanonical inactive and virtual orbitals, natural active ones
       !!
       !! The Fock matrix is the generalised one, `h + J(D) - K(D)/2` with `D`
@@ -209,6 +244,9 @@ contains
       real(dp), intent(in) :: dm1(:, :)
       real(dp), allocatable, intent(out) :: canonical(:, :)
       real(dp), allocatable, intent(out) :: energies(:)
+      real(dp), allocatable, intent(out) :: active_rotation(:, :)
+         !! (n_active, n_active): new active orbital `q` is
+         !! `sum_p orbitals(:, n_inactive + p) active_rotation(p, q)`
       type(error_t), intent(inout) :: error
 
       real(dp), allocatable :: h_ao(:, :), density(:, :), fock(:, :), work(:, :)
@@ -272,6 +310,7 @@ contains
       do i = 1, n_active
          rotation(n_inactive + 1:n_occ, n_inactive + i) = block(:, n_active - i + 1)
       end do
+      active_rotation = rotation(n_inactive + 1:n_occ, n_inactive + 1:n_occ)
 
       allocate (canonical(n_ao, n_mo), energies(n_mo))
       call pic_gemm(orbitals, rotation, canonical)

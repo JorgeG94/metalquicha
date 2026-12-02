@@ -5078,11 +5078,13 @@ contains
          if (settings%mcscf%optimize_orbitals) then
             call run_czt_nevpt2(mol, casscf%orbitals, space(1), space(2), space(3), &
                                 space(4), nevpt2, error, ci_tolerance=CI_TOLERANCE, &
-                                verbose=settings%verbose)
+                                verbose=settings%verbose, reference_ci=casscf%ci_vector, &
+                                reference_energy=casscf%energy)
          else
             call run_czt_nevpt2(mol, reference, space(1), space(2), space(3), space(4), &
                                 nevpt2, error, ci_tolerance=CI_TOLERANCE, &
-                                verbose=settings%verbose)
+                                verbose=settings%verbose, reference_ci=casci%ci_vector, &
+                                reference_energy=casci%energy)
          end if
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())
