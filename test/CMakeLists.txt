@@ -479,6 +479,8 @@ if(MQC_ENABLE_CZT)
   # evaluate basis functions -- so the quadrature is the check.
   addtest(mqc_czt_ao)
   target_link_libraries(test_mqc_czt_ao PRIVATE ${MQC_INTEGRALS_LIBS})
+  addtest(mqc_czt_sym_ao)
+  target_link_libraries(test_mqc_czt_sym_ao PRIVATE ${MQC_INTEGRALS_LIBS})
 
   # The potential integral against its own centre-gradient. This is what fixes
   # the sign of libcint's `nabla-rinv` for every caller, charge transfer's

@@ -24,7 +24,8 @@
 # gradients, Hessians and the coupled-perturbed solver analysis/     charges,
 # multipoles, localisation, QUAO, IEDA, Fukui fragments/    FMO and the adjusted
 # frozen orbitals that cut a bond efp/          the effective fragment potential
-# sapt/         symmetry-adapted perturbation theory
+# sapt/         symmetry-adapted perturbation theory symmetry/     how the
+# point-group operations act on the AO basis
 #
 # `mqc_czt_bridge` stays here, alone, because it is the only way in: every
 # caller outside this directory reaches the backend through it and nothing
@@ -41,6 +42,7 @@ add_subdirectory(efp)
 add_subdirectory(sapt)
 add_subdirectory(neo)
 add_subdirectory(stability)
+add_subdirectory(symmetry)
 
 target_sources(${main_lib} PRIVATE mqc_czt_bridge.f90)
 
