@@ -138,6 +138,8 @@ contains
       type(json_file) :: json
       real(dp) :: energy, gap
       logical :: found
+      character(len=:), allocatable :: group
+      integer, allocatable :: occupied(:)
 
       data%output_mode = OUTPUT_MODE_UNFRAGMENTED
       data%total_energy = -76.026760737428_dp
@@ -163,6 +165,35 @@ contains
       if (allocated(error)) return
       call check(error, abs(gap - (data%lumo - data%homo)*27.211386245988_dp) < 1.0e-6_dp, &
                  "the gap is not the orbital difference in eV")
+      if (allocated(error)) return
+
+      ! No point group was set, so the document must not invent one.
+      call json%get("jw_unfragmented.symmetry.point_group", group, found)
+      call check(error,.not. found, "a run without symmetry wrote a symmetry block")
+      if (allocated(error)) return
+      call json%destroy()
+
+      data%point_group = "C2v"
+      data%irrep_names = [character(len=3) :: "A1", "A2", "B1", "B2"]
+      data%occupied_irreps = [3, 0, 1, 1]
+      call written_document(data, json, "jw_unfragmented.json")
+      call json%get("jw_unfragmented.symmetry.point_group", group, found)
+      call check(error, found, "symmetry.point_group is missing")
+      if (allocated(error)) return
+      call check(error, group == "C2v", "the point group came back as '"//group//"'")
+      if (allocated(error)) return
+      call json%get("jw_unfragmented.symmetry.irreps(3)", group, found)
+      call check(error, found, "symmetry.irreps is missing")
+      if (allocated(error)) return
+      call check(error, group == "B1", "irrep names are written trimmed and in order")
+      if (allocated(error)) return
+      call json%get("jw_unfragmented.symmetry.occupied", occupied, found)
+      call check(error, found, "symmetry.occupied is missing")
+      if (allocated(error)) return
+      call check(error, all(occupied == [3, 0, 1, 1]), "the occupations came back changed")
+      if (allocated(error)) return
+      call json%get("jw_unfragmented.symmetry.occupied_beta", occupied, found)
+      call check(error,.not. found, "a closed shell has no beta occupations to write")
       if (allocated(error)) return
 
       call json%destroy()

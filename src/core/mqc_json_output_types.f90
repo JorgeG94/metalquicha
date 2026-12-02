@@ -180,6 +180,14 @@ module mqc_json_output_types
       logical :: has_orbitals = .false.
          !! Set only where a gap means something -- one SCF over one system. A
          !! fragmented run leaves it false: gaps do not add.
+      character(len=3) :: point_group = ""
+         !! Point group the SCF used; blank when it used none
+      character(len=3), allocatable :: irrep_names(:)
+         !! Its irreps; allocated exactly when `point_group` is set
+      integer, allocatable :: occupied_irreps(:)
+         !! Occupied (alpha) orbitals in each of `irrep_names`
+      integer, allocatable :: occupied_irreps_beta(:)
+         !! The same for beta; an open-shell SCF only
       logical, allocatable :: fragment_has_orbitals(:)
          !! Whether that fragment reported a frontier pair. Not inferred from
          !! the values: homo == lumo == 0 is what a method that said nothing
@@ -512,6 +520,10 @@ contains
       class(json_output_data_t), intent(inout) :: this
 
       ! Common data
+      this%point_group = ""
+      if (allocated(this%irrep_names)) deallocate (this%irrep_names)
+      if (allocated(this%occupied_irreps)) deallocate (this%occupied_irreps)
+      if (allocated(this%occupied_irreps_beta)) deallocate (this%occupied_irreps_beta)
       if (allocated(this%gradient)) deallocate (this%gradient)
       if (allocated(this%hessian)) deallocate (this%hessian)
       if (allocated(this%dipole)) deallocate (this%dipole)

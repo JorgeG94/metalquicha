@@ -46,6 +46,7 @@ module mqc_json_config_reader
                                method_is_casci, METHOD_TYPE_UNKNOWN, &
                                METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_F12, &
                                METHOD_TYPE_HF, METHOD_TYPE_DFT, &
+                               METHOD_TYPE_MP2, METHOD_TYPE_CCSD, METHOD_TYPE_CCSD_T, &
                                METHOD_TYPE_CCSD_T_F12
    use mqc_cuest_iface, only: parse_backend_name, method_runs_on_cuest, BACKEND_CUEST, &
                               BACKEND_TERCO
@@ -877,12 +878,16 @@ contains
       if (.not. allocated(config%scf_symmetry)) return
       if (config%scf_symmetry == "off") return
 
-      if (config%method /= METHOD_TYPE_HF .and. config%method /= METHOD_TYPE_DFT) then
-         call error%set(ERROR_VALIDATION, KEY//" is implemented for Hartree-Fock and "// &
-                        "DFT only, and the method is '"// &
+      select case (config%method)
+      case (METHOD_TYPE_HF, METHOD_TYPE_DFT, METHOD_TYPE_MP2, METHOD_TYPE_CCSD, &
+            METHOD_TYPE_CCSD_T)
+         continue
+      case default
+         call error%set(ERROR_VALIDATION, KEY//" is implemented for Hartree-Fock, "// &
+                        "DFT, MP2 and coupled cluster, and the method is '"// &
                         trim(method_type_to_string(config%method))//"'.")
          return
-      end if
+      end select
       select case (config%calc_type)
       case (CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE)
          continue

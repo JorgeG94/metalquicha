@@ -359,6 +359,14 @@ module mqc_result_types
       real(dp) :: homo = 0.0_dp          !! Highest occupied orbital energy (Hartree)
       real(dp) :: lumo = 0.0_dp          !! Lowest unoccupied orbital energy (Hartree)
       logical :: has_orbitals = .false.  !! Whether homo/lumo were reported
+      character(len=3) :: point_group = ""
+         !! Point group the SCF used; blank when it used none
+      character(len=3), allocatable :: irrep_names(:)
+         !! Its irreps; allocated exactly when `point_group` is set
+      integer, allocatable :: occupied_irreps(:)
+         !! Occupied (alpha) orbitals in each of `irrep_names`
+      integer, allocatable :: occupied_irreps_beta(:)
+         !! The same for beta; an open-shell SCF only
 
       ! SCF convergence. Tri-state rather than a logical: a method that does
       ! not report leaves this at SCF_UNKNOWN and the output prints "?",
@@ -643,6 +651,10 @@ contains
       this%homo = 0.0_dp
       this%lumo = 0.0_dp
       this%has_orbitals = .false.
+      this%point_group = ""
+      if (allocated(this%irrep_names)) deallocate (this%irrep_names)
+      if (allocated(this%occupied_irreps)) deallocate (this%occupied_irreps)
+      if (allocated(this%occupied_irreps_beta)) deallocate (this%occupied_irreps_beta)
       this%has_ieda = .false.
       this%has_quao_rows = .false.
       this%has_fukui = .false.

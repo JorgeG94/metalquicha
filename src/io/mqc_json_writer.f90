@@ -235,7 +235,7 @@ contains
       type(json_value), pointer, intent(in) :: main_obj
       type(json_output_data_t), intent(in) :: data
 
-      type(json_value), pointer :: dipole_obj
+      type(json_value), pointer :: dipole_obj, symmetry_obj
 
       ! Named where it applies, so a reader of the table knows which rows are
       ! summed. Absent without counterpoise, and a deck without it is unchanged.
@@ -283,6 +283,18 @@ contains
          call json%add(main_obj, "homo", data%homo)
          call json%add(main_obj, "lumo", data%lumo)
          call json%add(main_obj, "homo_lumo_gap_ev", (data%lumo - data%homo)*HARTREE_TO_EV)
+      end if
+      if (len_trim(data%point_group) > 0 .and. allocated(data%irrep_names)) then
+         call json%create_object(symmetry_obj, "symmetry")
+         call json%add(main_obj, symmetry_obj)
+         call json%add(symmetry_obj, "point_group", trim(data%point_group))
+         call json%add(symmetry_obj, "irreps", data%irrep_names, trim_str=.true.)
+         if (allocated(data%occupied_irreps)) then
+            call json%add(symmetry_obj, "occupied", data%occupied_irreps)
+         end if
+         if (allocated(data%occupied_irreps_beta)) then
+            call json%add(symmetry_obj, "occupied_beta", data%occupied_irreps_beta)
+         end if
       end if
 
       if (data%has_dipole .and. allocated(data%dipole)) then

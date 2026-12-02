@@ -1259,6 +1259,26 @@ contains
       end if
    end subroutine irrep_summary
 
+   subroutine irreps_into_result(scf, group, result)
+      !! Record the point group and how many occupied orbitals each irrep holds
+      type(rhf_result_t), intent(in) :: scf
+      type(sym_group_t), intent(in) :: group
+      type(calculation_result_t), intent(inout) :: result
+
+      integer :: ir
+
+      if (.not. allocated(scf%orbital_irreps)) return
+      result%point_group = group%name
+      result%irrep_names = group%irrep_names
+      result%occupied_irreps = [(count(scf%orbital_irreps(1:scf%n_occupied) == ir), &
+                                 ir=1, size(group%irrep_names))]
+      if (allocated(scf%orbital_irreps_beta)) then
+         result%occupied_irreps_beta = &
+            [(count(scf%orbital_irreps_beta(1:scf%n_occupied_beta) == ir), &
+              ir=1, size(group%irrep_names))]
+      end if
+   end subroutine irreps_into_result
+
    subroutine irrep_row(label, irreps, n_occ, names)
       !! One `occupied: 3 A1, 1 B1, 1 B2` line; empty irreps are left out
       character(len=*), intent(in) :: label
@@ -2333,7 +2353,10 @@ contains
       result%energy%scf = scf%energy
       result%has_energy = .true.
       call frontier_summary(scf)
-      if (associated(sym_arg)) call irrep_summary(scf, sym_ao%group%irrep_names)
+      if (associated(sym_arg)) then
+         call irrep_summary(scf, sym_ao%group%irrep_names)
+         call irreps_into_result(scf, sym_ao%group, result)
+      end if
       if (settings%pcm%enabled .and. .not. pcm_ptd) then
          write (line, "(a,f18.10,a,f9.4)") "    continuum: E_diel = ", scf%pcm_energy, &
             "   total surface charge ", scf%pcm_charge

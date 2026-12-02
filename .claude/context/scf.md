@@ -197,7 +197,14 @@ from its `symm/geom.py`, credited in `README.md`. Abelian groups only.
   (`test_mqc_czt_sym_scf.f90`); for the energy, the same driver without
   symmetry. Swapping two axes swaps B1 with B2, so the counts pin the frame.
 - Refused by name: second order and GDM (they rotate between irreps), PCM and
-  COSX (surface and grid are not built symmetric), a Fock projector, correlated
-  methods, fragmentation, NEO, and the GPU backends. Not implemented at all:
+  COSX (surface and grid are not built symmetric), a Fock projector, xTB,
+  MCSCF, SAPT, fragmentation, NEO, and the GPU backends. MP2 and coupled
+  cluster run on the symmetry-adapted orbitals unchanged -- they are canonical
+  orbitals like any others -- and were checked against the run without
+  symmetry (energy, MP2 gradient, HF Hessian), not given tests of their own.
+- The group and the occupied count per irrep reach the output JSON under
+  `symmetry`, through `calculation_result_t`. **Those fields are not in the
+  MPI send/receive of a result**, which is fine only while symmetry is refused
+  for fragmented runs. Not implemented at all:
   occupations fixed per irrep, and the petite-list Fock build that would make
   symmetry save time (terco's `trc_sym_pairs`).

@@ -1113,10 +1113,15 @@ SCF Options
   given in. Irreps are named as PySCF names them, which for C2v and D2h depends
   on which axis is which; the conventions are PySCF's.
 
+  The output file carries the same under ``symmetry``: ``point_group``,
+  ``irreps``, and ``occupied`` (with ``occupied_beta`` for an open shell), the
+  counts in the order of ``irreps``.
+
   Implemented for Hartree-Fock and DFT -- restricted, unrestricted and
-  restricted open shell, with or without density fitting -- on the CPU backend,
-  for the ``Energy``, ``Gradient``, ``Hessian`` and ``Optimize`` drivers.
-  Refused by name: a correlated method, ``keywords.fragmentation``,
+  restricted open shell, with or without density fitting -- and for MP2 and
+  coupled cluster on such a reference, on the CPU backend, for the ``Energy``,
+  ``Gradient``, ``Hessian`` and ``Optimize`` drivers. Refused by name: the
+  semiempirical and multireference methods, ``keywords.fragmentation``,
   ``keywords.neo``, ``second_order``, ``gdm``, a continuum solvent, and
   chain-of-spheres exchange. The symmetry is used to label and separate the
   orbitals; the integrals are still computed over the whole molecule, so it

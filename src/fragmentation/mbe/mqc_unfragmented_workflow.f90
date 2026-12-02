@@ -1,6 +1,23 @@
 submodule(mqc_mbe_fragment_distribution_scheme) mqc_unfragmented_workflow
    implicit none
 contains
+
+   subroutine symmetry_into_json(result, json_data)
+      !! Carry the point group and its occupations to the output, if there are any
+      use mqc_json_output_types, only: json_output_data_t
+      type(calculation_result_t), intent(in) :: result
+      type(json_output_data_t), intent(inout) :: json_data
+
+      json_data%point_group = result%point_group
+      if (allocated(result%irrep_names)) json_data%irrep_names = result%irrep_names
+      if (allocated(result%occupied_irreps)) then
+         json_data%occupied_irreps = result%occupied_irreps
+      end if
+      if (allocated(result%occupied_irreps_beta)) then
+         json_data%occupied_irreps_beta = result%occupied_irreps_beta
+      end if
+   end subroutine symmetry_into_json
+
    module subroutine unfragmented_calculation(sys_geom, config, result_out, json_data)
       !! Run unfragmented calculation on the entire system (nlevel=0)
       !! This is a simple single-process calculation without MPI distribution
@@ -246,6 +263,7 @@ contains
                         json_data%has_orbitals = result%has_orbitals
                         json_data%homo = result%homo
                         json_data%lumo = result%lumo
+                        call symmetry_into_json(result, json_data)
                         json_data%has_energy = result%has_energy
                         json_data%has_vibrational = .true.
 
@@ -429,6 +447,7 @@ contains
             json_data%has_orbitals = result%has_orbitals
             json_data%homo = result%homo
             json_data%lumo = result%lumo
+            call symmetry_into_json(result, json_data)
             json_data%has_energy = result%has_energy
 
             if (result%has_dipole) then

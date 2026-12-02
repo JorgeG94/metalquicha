@@ -3968,9 +3968,16 @@ contains
       call write_deck('"method": "mp2", "basis": "sto-3g"', "Energy", &
                       '"scf": {"symmetry": "auto"}', "", two_atoms())
       call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), &
+                 "MP2 on a symmetry-adapted reference: "//parse_error%get_message())
+      if (allocated(error)) return
+
+      call write_deck('"method": "gfn2"', "Energy", &
+                      '"scf": {"symmetry": "auto"}', "", two_atoms())
+      call read_deck(config, parse_error)
       call check(error, parse_error%has_error() .and. &
-                 index(parse_error%get_message(), "Hartree-Fock and DFT only") > 0, &
-                 "a correlated method on a symmetry-adapted reference must be refused")
+                 index(parse_error%get_message(), "keywords.scf.symmetry") > 0, &
+                 "a method with no symmetry-adapted SCF must be refused by key")
       if (allocated(error)) return
 
       call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
