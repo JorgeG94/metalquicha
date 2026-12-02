@@ -483,6 +483,8 @@ if(MQC_ENABLE_CZT)
   target_link_libraries(test_mqc_czt_sym_ao PRIVATE ${MQC_INTEGRALS_LIBS})
   addtest(mqc_czt_sym_frame)
   target_link_libraries(test_mqc_czt_sym_frame PRIVATE ${MQC_INTEGRALS_LIBS})
+  addtest(mqc_czt_sym_scf)
+  target_link_libraries(test_mqc_czt_sym_scf PRIVATE ${MQC_INTEGRALS_LIBS})
 
   # The potential integral against its own centre-gradient. This is what fixes
   # the sign of libcint's `nabla-rinv` for every caller, charge transfer's

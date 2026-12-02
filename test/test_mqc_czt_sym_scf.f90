@@ -1,0 +1,282 @@
+!! A symmetry-adapted SCF against the same SCF without symmetry
+module test_mqc_czt_sym_scf
+   !! `run_czt_rhf` and `run_czt_uhf` with a `symmetry` argument.
+   !!
+   !! Symmetry changes how the orbitals are found, not what they are, so the
+   !! reference for every energy here is the same driver run without it. What
+   !! symmetry adds is the label of each orbital, and that is pinned to
+   !! PySCF 2.15.1's occupations per irrep -- which also pins the frame and the
+   !! irrep order, because swapping two axes swaps B1 with B2.
+   !!
+   !! Every molecule is turned off its axes first: the SCF runs in the frame the
+   !! atoms were given in, and an aligned molecule would not test that.
+   use testdrive, only: new_unittest, unittest_type, error_type, check
+   use pic_types, only: dp
+   use mqc_error, only: error_t
+   use mqc_physical_constants, only: ANGSTROM_TO_BOHR
+   use mqc_sym_geom, only: sym_geom_t, sym_geom_detect
+   use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
+   use mqc_czt_sym_ao, only: sym_ao_t
+   use mqc_czt_sym_frame, only: sym_ao_in_input_frame
+   use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf, run_czt_uhf
+   use mqc_czt_xc, only: xc_context_t, xc_context_create, xc_available
+   implicit none
+   private
+   public :: collect_mqc_czt_sym_scf_tests
+
+   real(dp), parameter :: E_TOL = 1.0e-11_dp, D_TOL = 1.0e-9_dp
+   real(dp), parameter :: SAME = 1.0e-9_dp   !! two converged runs of one state
+
+contains
+
+   subroutine collect_mqc_czt_sym_scf_tests(testsuite)
+      type(unittest_type), allocatable, intent(out) :: testsuite(:)
+      testsuite = [ &
+                  new_unittest("water_rhf_c2v", test_water_rhf), &
+                  new_unittest("ethylene_rhf_d2h", test_ethylene_rhf), &
+                  new_unittest("water_cation_uhf", test_cation_uhf), &
+                  new_unittest("water_cation_rohf", test_cation_rohf), &
+                  new_unittest("water_b3lyp", test_water_dft), &
+                  new_unittest("direct_minimisation_is_refused", test_refused) &
+                  ]
+   end subroutine collect_mqc_czt_sym_scf_tests
+
+   pure function turn(axis, theta) result(m)
+      !! The rotation by `theta` about `axis` (Rodrigues)
+      real(dp), intent(in) :: axis(3), theta
+      real(dp) :: m(3, 3), a(3), kx(3, 3)
+      integer :: i
+
+      a = axis/norm2(axis)
+      kx = reshape([0.0_dp, a(3), -a(2), -a(3), 0.0_dp, a(1), a(2), -a(1), 0.0_dp], [3, 3])
+      m = sin(theta)*kx + (1.0_dp - cos(theta))*matmul(kx, kx)
+      do i = 1, 3
+         m(i, i) = m(i, i) + 1.0_dp
+      end do
+   end function turn
+
+   subroutine water(basis, mol, ao, group, error)
+      !! C2v water, turned and moved off the origin, with its SO basis
+      character(len=*), intent(in) :: basis
+      type(czt_molecule_t), intent(out) :: mol
+      type(sym_ao_t), intent(out) :: ao
+      character(len=3), intent(out) :: group
+      type(error_t), intent(inout) :: error
+
+      type(sym_geom_t) :: geom
+      real(dp) :: r(3, 3)
+      integer :: i
+
+      r = ANGSTROM_TO_BOHR*reshape([0.0_dp, 0.0_dp, 0.1173_dp, &
+                                    0.0_dp, 0.7572_dp, -0.4692_dp, &
+                                    0.0_dp, -0.7572_dp, -0.4692_dp], [3, 3])
+      r = matmul(turn([1.0_dp, -2.0_dp, 0.5_dp], 0.83_dp), r)
+      do i = 1, 3
+         r(:, i) = r(:, i) + [0.4_dp, -0.3_dp, 0.9_dp]
+      end do
+      geom = sym_geom_detect(r, [8, 1, 1], error)
+      if (error%has_error()) return
+      group = geom%group%name
+      call build_czt_molecule([8, 1, 1], ["O ", "H ", "H "], geom%r_sym, basis, mol, error, &
+                              force_cartesian=.true.)
+      if (error%has_error()) return
+      call sym_ao_in_input_frame(mol, geom, ao, error)
+   end subroutine water
+
+   pure function occupied(irreps, n_occ, n_irrep) result(counts)
+      !! How many of the first `n_occ` orbitals fall in each irrep
+      integer, intent(in) :: irreps(:), n_occ, n_irrep
+      integer :: counts(n_irrep)
+      integer :: i
+
+      counts = 0
+      do i = 1, n_occ
+         counts(irreps(i)) = counts(irreps(i)) + 1
+      end do
+   end function occupied
+
+   subroutine test_water_rhf(error)
+      !! Energy and orbital energies are those of the run without symmetry,
+      !! and the occupied orbitals are 3 A1, 1 B1 and 1 B2.
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+      type(sym_ao_t) :: ao
+      type(rhf_result_t) :: plain, sym
+      type(error_t) :: err
+      character(len=3) :: group
+
+      call water("6-31g*", mol, ao, group, err)
+      call check(error,.not. err%has_error() .and. group == "C2v", "water must be C2v: "//err%get_message())
+      if (allocated(error)) return
+      call run_czt_rhf(mol, 10, 100, E_TOL, D_TOL, .false., plain, err)
+      call run_czt_rhf(mol, 10, 100, E_TOL, D_TOL, .false., sym, err, symmetry=ao)
+      call check(error,.not. err%has_error() .and. plain%converged .and. sym%converged, &
+                 "both must converge: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, abs(sym%energy - plain%energy) < SAME, "symmetry changed the energy")
+      if (allocated(error)) return
+      call check(error, maxval(abs(sym%orbital_energies - plain%orbital_energies)) < 1.0e-7_dp, &
+                 "symmetry changed the orbital energies")
+      if (allocated(error)) return
+      call check(error, allocated(sym%orbital_irreps) .and. .not. allocated(plain%orbital_irreps), &
+                 "labels come with symmetry and only with it")
+      if (allocated(error)) return
+      call check(error, all(occupied(sym%orbital_irreps, 5, 4) == [3, 0, 1, 1]), &
+                 "occupied orbitals per irrep are not pyscf's")
+   end subroutine test_water_rhf
+
+   subroutine test_ethylene_rhf(error)
+      !! D2h, spherical d functions, and a molecule lying along no axis
+      type(error_type), allocatable, intent(out) :: error
+      integer, parameter :: Z(6) = [6, 6, 1, 1, 1, 1]
+      character(len=2), parameter :: SYMBOLS(6) = ["C ", "C ", "H ", "H ", "H ", "H "]
+      type(sym_geom_t) :: geom
+      type(czt_molecule_t) :: mol
+      type(sym_ao_t) :: ao
+      type(rhf_result_t) :: plain, sym
+      type(error_t) :: err
+      real(dp) :: r(3, 6)
+
+      r = ANGSTROM_TO_BOHR*reshape([ &
+                                   0.526520450515_dp, 0.324448380767_dp, 0.256397569036_dp, &
+                                   -0.526520450515_dp, -0.324448380767_dp, -0.256397569036_dp, &
+                                   0.451912789164_dp, 1.363287665810_dp, 0.564038003178_dp, &
+                                   1.485992847902_dp, -0.169126365123_dp, 0.379656194986_dp, &
+                                   -1.485992847902_dp, 0.169126365123_dp, -0.379656194986_dp, &
+                                   -0.451912789164_dp, -1.363287665810_dp, -0.564038003178_dp], [3, 6])
+      geom = sym_geom_detect(r, Z, err)
+      call build_czt_molecule(Z, SYMBOLS, geom%r_sym, "cc-pvdz", mol, err)
+      call sym_ao_in_input_frame(mol, geom, ao, err)
+      call check(error,.not. err%has_error() .and. geom%group%name == "D2h", &
+                 "ethylene must be D2h: "//err%get_message())
+      if (allocated(error)) return
+      call run_czt_rhf(mol, 16, 100, E_TOL, D_TOL, .false., plain, err)
+      call run_czt_rhf(mol, 16, 100, E_TOL, D_TOL, .false., sym, err, symmetry=ao)
+      call check(error,.not. err%has_error() .and. plain%converged .and. sym%converged, &
+                 "both must converge: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, abs(sym%energy - plain%energy) < SAME, "symmetry changed the energy")
+      if (allocated(error)) return
+      ! Ag B1g B2g B3g Au B1u B2u B3u
+      call check(error, all(occupied(sym%orbital_irreps, 8, 8) == [3, 0, 0, 1, 0, 2, 1, 1]), &
+                 "occupied orbitals per irrep are not pyscf's")
+   end subroutine test_ethylene_rhf
+
+   subroutine test_cation_uhf(error)
+      !! The 2B1 cation: the hole is in the beta B1 orbital
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+      type(sym_ao_t) :: ao
+      type(rhf_result_t) :: plain, sym
+      type(error_t) :: err
+      character(len=3) :: group
+
+      call water("6-31g*", mol, ao, group, err)
+      call run_czt_uhf(mol, 9, 2, 200, E_TOL, D_TOL, .false., plain, err)
+      call run_czt_uhf(mol, 9, 2, 200, E_TOL, D_TOL, .false., sym, err, symmetry=ao)
+      call check(error,.not. err%has_error() .and. plain%converged .and. sym%converged, &
+                 "both must converge: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, abs(sym%energy - plain%energy) < SAME, "symmetry changed the energy")
+      if (allocated(error)) return
+      call check(error, all(occupied(sym%orbital_irreps, 5, 4) == [3, 0, 1, 1]) .and. &
+                 all(occupied(sym%orbital_irreps_beta, 4, 4) == [3, 0, 0, 1]), &
+                 "occupied orbitals per irrep and spin are not pyscf's")
+   end subroutine test_cation_uhf
+
+   subroutine test_cation_rohf(error)
+      !! A restricted open shell has one set of orbitals, so one set of labels
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+      type(sym_ao_t) :: ao
+      type(rhf_result_t) :: plain, sym
+      type(error_t) :: err
+      character(len=3) :: group
+
+      call water("6-31g*", mol, ao, group, err)
+      call run_czt_uhf(mol, 9, 2, 200, E_TOL, D_TOL, .false., plain, err, restricted_open=.true.)
+      call run_czt_uhf(mol, 9, 2, 200, E_TOL, D_TOL, .false., sym, err, restricted_open=.true., &
+                       symmetry=ao)
+      call check(error,.not. err%has_error() .and. plain%converged .and. sym%converged, &
+                 "both must converge: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, abs(sym%energy - plain%energy) < SAME, "symmetry changed the energy")
+      if (allocated(error)) return
+      call check(error, all(sym%orbital_irreps == sym%orbital_irreps_beta) .and. &
+                 all(occupied(sym%orbital_irreps, 5, 4) == [3, 0, 1, 1]), &
+                 "the singly occupied orbital is not B1")
+   end subroutine test_cation_rohf
+
+   subroutine test_water_dft(error)
+      !! The quadrature grid is not symmetric in the frame the molecule is
+      !! given in, so this is the case where the Fock matrix really does carry
+      !! something between irreps for the SCF to take out.
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+      type(sym_ao_t) :: ao
+      type(rhf_result_t) :: plain, sym
+      type(xc_context_t) :: xc
+      type(error_t) :: err
+      character(len=3) :: group
+
+      if (.not. xc_available()) return
+      call water("6-31g*", mol, ao, group, err)
+      call xc_context_create(mol, "b3lyp", xc, err, level=3)
+      call check(error,.not. err%has_error(), "the context must build: "//err%get_message())
+      if (allocated(error)) return
+      call run_czt_rhf(mol, 10, 100, E_TOL, D_TOL, .false., plain, err, xc=xc)
+      call run_czt_rhf(mol, 10, 100, E_TOL, D_TOL, .false., sym, err, xc=xc, symmetry=ao)
+      call check(error,.not. err%has_error() .and. plain%converged .and. sym%converged, &
+                 "both must converge: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, abs(sym%energy - plain%energy) < 1.0e-8_dp, "symmetry changed the energy")
+      if (allocated(error)) return
+      call check(error, all(occupied(sym%orbital_irreps, 5, 4) == [3, 0, 1, 1]), &
+                 "occupied orbitals per irrep are not pyscf's")
+   end subroutine test_water_dft
+
+   subroutine test_refused(error)
+      !! What rotates orbitals between irreps is named, not run
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+      type(sym_ao_t) :: ao
+      type(rhf_result_t) :: r
+      type(error_t) :: err
+      character(len=3) :: group
+
+      call water("6-31g*", mol, ao, group, err)
+      call run_czt_rhf(mol, 10, 100, E_TOL, D_TOL, .false., r, err, gdm=.true., symmetry=ao)
+      call check(error, err%has_error(), "direct minimisation with symmetry must be refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "keywords.scf.gdm") > 0, &
+                 "the refusal must name the keyword: "//err%get_message())
+   end subroutine test_refused
+
+end module test_mqc_czt_sym_scf
+
+program tester
+   use, intrinsic :: iso_fortran_env, only: error_unit
+   use testdrive, only: run_testsuite, new_testsuite, testsuite_type
+   use test_mqc_czt_sym_scf, only: collect_mqc_czt_sym_scf_tests
+   implicit none
+   integer :: stat, is
+   type(testsuite_type), allocatable :: testsuites(:)
+   character(len=*), parameter :: fmt = '("#", *(1x, a))'
+
+   stat = 0
+
+   testsuites = [ &
+                new_testsuite("mqc_czt_sym_scf", collect_mqc_czt_sym_scf_tests) &
+                ]
+
+   do is = 1, size(testsuites)
+      write (*, fmt) "Testing:", testsuites(is)%name
+      call run_testsuite(testsuites(is)%collect, error_unit, stat)
+   end do
+
+   if (stat > 0) then
+      write (error_unit, "(i0, 1x, a)") stat, "test(s) failed!"
+      error stop
+   end if
+
+end program tester

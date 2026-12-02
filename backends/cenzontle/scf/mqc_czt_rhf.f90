@@ -18,6 +18,9 @@ module mqc_czt_rhf
                              build_density_spin, spin_contamination, GWH_K
    use mqc_diis, only: diis_state_t, ACCEL_DIIS, ACCEL_SWITCH
    use mqc_fock_projector, only: fock_projector_t
+   use mqc_scf_symmetry, only: symmetry_orthogonalizer, diagonalize_blocked, &
+                               symmetrize_blocked
+   use mqc_czt_sym_ao, only: sym_ao_t
    ! `build_fock` lives in `mqc_czt_direct` and is re-exported below: this
    ! module cannot own it any more, because the shared response product
    ! needs it and this module uses `mqc_czt_hessian`, which uses that.
@@ -219,6 +222,11 @@ module mqc_czt_rhf
       real(dp), allocatable :: density_beta(:, :)
       integer :: n_occupied_beta = 0
       real(dp) :: spin_squared = 0.0_dp        !! <S^2>, unrestricted only
+      integer, allocatable :: orbital_irreps(:)
+         !! Irrep of each orbital, an index into the irreps of the point group
+         !! the SCF was given. Unallocated when it was given none.
+      integer, allocatable :: orbital_irreps_beta(:)
+         !! The same for the beta orbitals; unrestricted only.
       ! Continuum solvation. Zero when the SCF ran in the gas phase; when a
       ! context was passed, `energy` and `electronic` above already include
       ! `pcm_energy` -- this is the breakdown, not an addend.
@@ -255,6 +263,8 @@ module mqc_czt_rhf
       real(dp), allocatable :: h(:, :)        !! Core Hamiltonian, plus `h_extra` if given
       real(dp), allocatable :: s(:, :)        !! Overlap
       real(dp), allocatable :: x(:, :)        !! Orthogonaliser, (n_ao, n_mo)
+      integer, allocatable :: sym_blocks(:)
+         !! Columns of `x` in each irrep; unallocated without symmetry
       real(dp), allocatable :: bmat(:, :)     !! Fitted B(mu nu, P); unallocated if not fitted
       real(dp), allocatable :: bmat_lr(:, :)  !! The same against erf(omega r)/r
       type(df_jfit_t) :: jfit         !! Coulomb-only fit; `jfit%raw` unallocated unless one was built
@@ -298,6 +308,7 @@ module mqc_czt_rhf
       !! The scratch lives here rather than being local to the iteration so that
       !! it is allocated once for the SCF instead of once per iteration.
       real(dp), allocatable :: density(:, :)
+      integer, allocatable :: irrep(:)   !! Irrep of each orbital; symmetry only
       real(dp), allocatable :: density_old(:, :)  !! Previous iteration's, for dD(rms)
       real(dp), allocatable :: coeff(:, :)
       real(dp), allocatable :: eigenvalues(:)
@@ -331,6 +342,7 @@ module mqc_czt_rhf
       real(dp), allocatable :: d_a(:, :), d_b(:, :)
       real(dp), allocatable :: d_a_old(:, :), d_b_old(:, :)  !! Previous iteration's, for dD(rms)
       real(dp), allocatable :: coeff_a(:, :), coeff_b(:, :)
+      integer, allocatable :: irrep_a(:), irrep_b(:)   !! Irrep of each orbital; symmetry only
       real(dp), allocatable :: eig_a(:), eig_b(:)
       real(dp), allocatable :: fock_a(:, :), fock_b(:, :)
       real(dp), allocatable :: err_a(:, :), err_b(:, :)  !! FDS - SDF per spin
@@ -616,9 +628,13 @@ contains
                           level_shift, linear_dependence, b_ao_out, accelerator, grad_tol, &
                           incremental_fock, convergence, scf, second_order, soscf_start, &
                           cosx, cosx_grid_level, cosx_final_grid, gdm, gdm_start, &
-                          gdm_max_rotation)
+                          gdm_max_rotation, symmetry)
       !! Drive a closed-shell SCF to convergence
       type(czt_molecule_t), intent(in) :: mol
+      type(sym_ao_t), intent(in), optional :: symmetry
+         !! The symmetry-adapted basis of `mol`, in the frame `mol` is in. With
+         !! it the orbitals are found one irrep at a time and
+         !! `result%orbital_irreps` says which each belongs to.
       integer, intent(in) :: nelec
       integer, intent(in) :: max_iter
       real(dp), intent(in) :: energy_tol, density_tol
@@ -957,8 +973,14 @@ contains
       lindep = 0.0_dp
       if (present(scf)) lindep = scf%linear_dependence
       if (present(linear_dependence)) lindep = linear_dependence
-      call build_orthogonalizer(ops%s, ops%x, ops%n_mo, error, smallest_overlap=s_min, &
-                                smallest_kept=s_kept, threshold=lindep)
+      if (present(symmetry)) then
+         call symmetry_orthogonalizer(ops%s, symmetry%u, symmetry%irrep_dim, ops%x, &
+                                      ops%sym_blocks, ops%n_mo, error, smallest_overlap=s_min, &
+                                      smallest_kept=s_kept, threshold=lindep)
+      else
+         call build_orthogonalizer(ops%s, ops%x, ops%n_mo, error, smallest_overlap=s_min, &
+                                   smallest_kept=s_kept, threshold=lindep)
+      end if
       if (error%has_error()) return
       call report_linear_dependence(ops%n_ao, ops%n_mo, s_min, s_kept, verbose, threshold=lindep)
       if (ops%n_occ > ops%n_mo) then
@@ -1024,7 +1046,8 @@ contains
          return
       end select
 
-      call diagonalize(st%fock, ops%x, ops%n_ao, ops%n_mo, st%coeff, st%eigenvalues, error)
+      call diagonalize(st%fock, ops%x, ops%n_ao, ops%n_mo, st%coeff, st%eigenvalues, error, &
+                       blocks=ops%sym_blocks, irrep=st%irrep)
       if (error%has_error()) return
       call build_density_closed_shell(st%coeff, ops%n_occ, st%density)
 
@@ -1213,6 +1236,12 @@ contains
       ! `result%converged` -- which is where it was recorded anyway -- and the
       ! error check is the caller's, exactly as it is after every other call
       ! in this routine.
+      if (present(symmetry)) then
+         call refuse_with_symmetry(ctrl%second_order, ctrl%gdm, ctrl%use_pcm, &
+                                   present(projector), ops%cosx%active(), error)
+         if (error%has_error()) return
+      end if
+
       soscf_switch = 0
       gdm_switch = 0
       do iter = 1, max_iter
@@ -1297,6 +1326,7 @@ contains
       result%n_occupied = ops%n_occ
       call move_alloc(st%eigenvalues, result%orbital_energies)
       call move_alloc(st%coeff, result%orbitals)
+      if (allocated(st%irrep)) call move_alloc(st%irrep, result%orbital_irreps)
       call move_alloc(st%density, result%density)
       call st%diis%destroy()
 
@@ -1430,6 +1460,12 @@ contains
          call projector%apply(st%fock, error)
          if (error%has_error()) return
       end if
+      ! What is left between irreps is the noise of the build, and the
+      ! diagonalisation below never sees it; taking it out here keeps it out
+      ! of the commutator too, which would otherwise not fall below it.
+      if (allocated(ops%sym_blocks)) then
+         call symmetrize_blocked(st%fock, ops%s, ops%x, ops%sym_blocks)
+      end if
 
       ! FDS - SDF, projected into the orthogonal basis. It vanishes exactly
       ! when F and D commute, which is what convergence means, so it is the
@@ -1467,7 +1503,8 @@ contains
          st%fock = st%fock + shift_now*(ops%s - 0.5_dp*st%sds)
       end if
 
-      call diagonalize(st%fock, ops%x, ops%n_ao, ops%n_mo, st%coeff, st%eigenvalues, error)
+      call diagonalize(st%fock, ops%x, ops%n_ao, ops%n_mo, st%coeff, st%eigenvalues, error, &
+                       blocks=ops%sym_blocks, irrep=st%irrep)
       if (error%has_error()) return
       call build_density_closed_shell(st%coeff, ops%n_occ, st%density)
       t_rest_iter = t_rest_iter - clk%seconds_of(STAGE_DIAG)
@@ -1514,7 +1551,8 @@ contains
 
    subroutine do_uhf_iteration(iter, mol, h, s, x, eri, bounds, n_ao, n_mo, n_alpha, n_beta, &
                                nsq, msq, want_incremental, use_pcm, shift, taper, start_cycle, &
-                               accel, conv, verbose, kohn_sham_run, st, clk, xc, pcm, result, error)
+                               accel, conv, verbose, kohn_sham_run, sym_blocks, st, clk, xc, pcm, &
+                               result, error)
       !! One unrestricted SCF iteration: build, extrapolate, shift, diagonalise, test
       !!
       !! `do_rhf_iteration`'s twin, lifted out of `run_czt_uhf` for the same two
@@ -1543,6 +1581,8 @@ contains
       integer, intent(in) :: start_cycle, accel
       type(scf_convergence_t), intent(in) :: conv
       logical, intent(in) :: verbose, kohn_sham_run
+      integer, intent(in), allocatable :: sym_blocks(:)
+         !! Columns of `x` in each irrep; unallocated without symmetry
       type(uhf_state_t), intent(inout) :: st
       type(timing_report_t), intent(inout) :: clk
       type(xc_context_t), intent(inout), optional :: xc
@@ -1592,6 +1632,10 @@ contains
       t_fock_iter = clk%seconds_of(STAGE_FOCK) - t_fock_iter
       t_xc_iter = clk%seconds_of(STAGE_XC) - t_xc_iter
 
+      if (allocated(sym_blocks)) then
+         call symmetrize_blocked(st%fock_a, s, x, sym_blocks)
+         call symmetrize_blocked(st%fock_b, s, x, sym_blocks)
+      end if
       if (st%rohf) then
          ! One matrix and one error for both spins. The error is against the
          ! total density: in the orbital basis that density is diagonal with
@@ -1644,15 +1688,18 @@ contains
          st%fock_b = st%fock_b + shift_now*(s - st%sds)
       end if
 
-      call diagonalize(st%fock_a, x, n_ao, n_mo, st%coeff_a, st%eig_a, error)
+      call diagonalize(st%fock_a, x, n_ao, n_mo, st%coeff_a, st%eig_a, error, &
+                       blocks=sym_blocks, irrep=st%irrep_a)
       if (error%has_error()) return
       if (st%rohf) then
          ! `fock_a` is the effective matrix, shifted against alpha's virtual
          ! projector if at all; beta takes the same orbitals.
          st%coeff_b = st%coeff_a
          st%eig_b = st%eig_a
+         if (allocated(st%irrep_a)) st%irrep_b = st%irrep_a
       else
-         call diagonalize(st%fock_b, x, n_ao, n_mo, st%coeff_b, st%eig_b, error)
+         call diagonalize(st%fock_b, x, n_ao, n_mo, st%coeff_b, st%eig_b, error, &
+                          blocks=sym_blocks, irrep=st%irrep_b)
          if (error%has_error()) return
       end if
       call build_density_spin(st%coeff_a, n_alpha, st%d_a)
@@ -2894,7 +2941,8 @@ contains
                           guess, guess_density_alpha, guess_density_beta, xc, pcm, &
                           level_shift, linear_dependence, accelerator, grad_tol, &
                           incremental_fock, convergence, scf, aux, gdm, gdm_start, &
-                          gdm_max_rotation, second_order, soscf_start, restricted_open)
+                          gdm_max_rotation, second_order, soscf_start, restricted_open, &
+                          symmetry)
       !! Drive an unrestricted SCF to convergence
       !!
       !! Two Fock matrices sharing one Coulomb field: F_sigma = H + J(D_a + D_b)
@@ -2925,6 +2973,10 @@ contains
       real(dp), intent(in), optional :: soscf_start
          !! The commutator at which that happens. Absent or not positive
          !! leaves the default.
+      type(sym_ao_t), intent(in), optional :: symmetry
+         !! The symmetry-adapted basis of `mol`, in the frame `mol` is in. With
+         !! it each spin's orbitals are found one irrep at a time and
+         !! `result%orbital_irreps` and `orbital_irreps_beta` label them.
       logical, intent(in), optional :: restricted_open
          !! Restricted open-shell Hartree-Fock or Kohn-Sham: the two spins
          !! share their orbital spaces, alpha filling `n_alpha` orbitals and
@@ -3051,6 +3103,7 @@ contains
       real(dp) :: lindep
       character(len=LINE_LEN) :: line
       logical :: use_gdm, accel_gdm, use_soscf, accel_soscf
+      integer, allocatable :: sym_blocks(:)
       real(dp) :: gdm_at, gdm_cap_rad, soscf_at
       integer :: gdm_switch, soscf_switch
 
@@ -3140,8 +3193,14 @@ contains
       lindep = 0.0_dp
       if (present(scf)) lindep = scf%linear_dependence
       if (present(linear_dependence)) lindep = linear_dependence
-      call build_orthogonalizer(s, x, n_mo, error, smallest_overlap=s_min, &
-                                smallest_kept=s_kept, threshold=lindep)
+      if (present(symmetry)) then
+         call symmetry_orthogonalizer(s, symmetry%u, symmetry%irrep_dim, x, sym_blocks, &
+                                      n_mo, error, smallest_overlap=s_min, &
+                                      smallest_kept=s_kept, threshold=lindep)
+      else
+         call build_orthogonalizer(s, x, n_mo, error, smallest_overlap=s_min, &
+                                   smallest_kept=s_kept, threshold=lindep)
+      end if
       if (error%has_error()) return
       call report_linear_dependence(n_ao, n_mo, s_min, s_kept, verbose, threshold=lindep)
       if (n_alpha > n_mo) then
@@ -3227,6 +3286,10 @@ contains
                         "DIIS started, and only one of them can. Choose one.")
          return
       end if
+      if (present(symmetry)) then
+         call refuse_with_symmetry(use_soscf, use_gdm, use_pcm, .false., .false., error)
+         if (error%has_error()) return
+      end if
       st%rohf = .false.
       if (present(restricted_open)) st%rohf = restricted_open
       if (st%rohf) then
@@ -3300,14 +3363,18 @@ contains
             ! Core, GWH and SAP set both spins to one matrix above.
             continue
          end select
-         call diagonalize(st%fock_a, x, n_ao, n_mo, st%coeff_a, st%eig_a, error)
+         call diagonalize(st%fock_a, x, n_ao, n_mo, st%coeff_a, st%eig_a, error, &
+                          blocks=sym_blocks, irrep=st%irrep_a)
          if (error%has_error()) return
          st%coeff_b = st%coeff_a
          st%eig_b = st%eig_a
+         if (allocated(st%irrep_a)) st%irrep_b = st%irrep_a
       else
-         call diagonalize(st%fock_a, x, n_ao, n_mo, st%coeff_a, st%eig_a, error)
+         call diagonalize(st%fock_a, x, n_ao, n_mo, st%coeff_a, st%eig_a, error, &
+                          blocks=sym_blocks, irrep=st%irrep_a)
          if (error%has_error()) return
-         call diagonalize(st%fock_b, x, n_ao, n_mo, st%coeff_b, st%eig_b, error)
+         call diagonalize(st%fock_b, x, n_ao, n_mo, st%coeff_b, st%eig_b, error, &
+                          blocks=sym_blocks, irrep=st%irrep_b)
          if (error%has_error()) return
       end if
       call build_density_spin(st%coeff_a, n_alpha, st%d_a)
@@ -3389,7 +3456,8 @@ contains
       do iter = 1, max_iter
          call do_uhf_iteration(iter, mol, h, s, x, eri, bounds, n_ao, n_mo, n_alpha, n_beta, &
                                nsq, msq, want_incremental, use_pcm, shift, taper, start_cycle, &
-                               accel, conv, verbose, kohn_sham_run, st, clk, xc, pcm, result, error)
+                               accel, conv, verbose, kohn_sham_run, sym_blocks, st, clk, xc, pcm, &
+                               result, error)
          if (error%has_error()) return
          if (result%converged) exit
          ! The handover, on the commutator the iteration just measured, so the
@@ -3482,6 +3550,8 @@ contains
       call move_alloc(st%d_a, result%density)
       call move_alloc(st%eig_b, result%orbital_energies_beta)
       call move_alloc(st%coeff_b, result%orbitals_beta)
+      if (allocated(st%irrep_a)) call move_alloc(st%irrep_a, result%orbital_irreps)
+      if (allocated(st%irrep_b)) call move_alloc(st%irrep_b, result%orbital_irreps_beta)
       call move_alloc(st%d_b, result%density_beta)
       call st%diis%destroy()
 
@@ -4321,15 +4391,52 @@ contains
       end do
    end subroutine density_pseudo_orbitals
 
-   subroutine diagonalize(fock, x, n_ao, n_mo, coeff, eigenvalues, error)
+   subroutine refuse_with_symmetry(second_order, gdm, solvent, projector, cosx, error)
+      !! Name what a symmetry-adapted SCF does not do, if any of it was asked for
+      logical, intent(in) :: second_order, gdm, solvent, projector, cosx
+      type(error_t), intent(inout) :: error
+
+      character(len=:), allocatable :: what
+
+      if (second_order) then
+         what = "keywords.scf.second_order: the Newton step rotates between irreps"
+      else if (gdm) then
+         what = "keywords.scf.gdm: the minimisation rotates between irreps"
+      else if (solvent) then
+         what = "a continuum solvent: the cavity surface is not built symmetric"
+      else if (projector) then
+         what = "a Fock projector: it need not commute with the point group"
+      else if (cosx) then
+         what = "chain-of-spheres exchange: its grid is not built symmetric"
+      else
+         return
+      end if
+      call error%set(ERROR_VALIDATION, "keywords.scf.symmetry with "//what// &
+                     ". Run this one with keywords.scf.symmetry: off.")
+   end subroutine refuse_with_symmetry
+
+   subroutine diagonalize(fock, x, n_ao, n_mo, coeff, eigenvalues, error, blocks, irrep)
       !! F' = X^T F X, diagonalise, and bring the orbitals back: C = X C'
       real(dp), intent(in) :: fock(:, :), x(:, :)
       integer, intent(in) :: n_ao, n_mo
       real(dp), allocatable, intent(inout) :: coeff(:, :), eigenvalues(:)
       type(error_t), intent(inout) :: error
+      integer, allocatable, intent(in), optional :: blocks(:)
+         !! Columns of `x` in each irrep. Present and allocated, each irrep is
+         !! diagonalised on its own; `irrep` has to come with it.
+      integer, allocatable, intent(inout), optional :: irrep(:)
+         !! Irrep of each orbital, filled only on the blocked path
 
       real(dp), allocatable :: work(:, :), f_ortho(:, :)
       integer :: info
+      logical :: blocked
+
+      blocked = .false.
+      if (present(blocks) .and. present(irrep)) blocked = allocated(blocks)
+      if (blocked) then
+         call diagonalize_blocked(fock, x, blocks, coeff, eigenvalues, irrep, error)
+         return
+      end if
 
       allocate (work(n_ao, n_mo), f_ortho(n_mo, n_mo))
       call pic_gemm(fock, x, work)                       ! F X
