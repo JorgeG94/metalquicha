@@ -369,6 +369,13 @@ read from libxc's own reference table.
     (2020), [doi:10.1039/C9CP06869D](https://doi.org/10.1039/C9CP06869D).
   - P. Pracht *et al.*, *J. Chem. Phys.* **160**, 114110 (2024),
     [doi:10.1063/5.0197592](https://doi.org/10.1063/5.0197592).
+- **PySCF** (point-group detection): `src/symmetry/mqc_sym_tops.f90` is a
+  Fortran translation, by way of [terco](https://github.com/JorgeG94/terco), of
+  the degenerate branch of `pyscf/symm/geom.py` in
+  [PySCF](https://github.com/pyscf/pyscf) 2.14.0, Copyright 2014- The PySCF
+  Developers, licensed under the Apache License, Version 2.0. The group tables
+  and frame conventions of `mqc_sym_group.f90` and `mqc_sym_geom.f90` follow
+  PySCF's as well.
 
 ### Data
 
