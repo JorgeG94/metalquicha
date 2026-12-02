@@ -450,6 +450,8 @@ contains
    function scf_keys() result(keys)
       type(key_set_t) :: keys
       call allow(keys, "maxiter")
+      call allow(keys, "symmetry")
+      call allow(keys, "symmetry_tolerance")
       call allow(keys, "tolerance")
       call allow(keys, "density_tolerance")
       call allow(keys, "gradient_tolerance")

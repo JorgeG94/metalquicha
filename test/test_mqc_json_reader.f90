@@ -138,6 +138,7 @@ contains
                   new_unittest("scf_stability_controls", test_stability_keywords), &
                   new_unittest("scf_gdm_controls", test_gdm_keywords), &
                   new_unittest("scf_second_order_controls", test_second_order_keywords), &
+                  new_unittest("scf_symmetry", test_scf_symmetry), &
                   new_unittest("scf_exchange_cosx", test_scf_exchange), &
                   new_unittest("incremental_fock keyword", test_incremental_fock_keyword), &
                   new_unittest("fukui_population_defaults_to_hirshfeld", &
@@ -3915,6 +3916,78 @@ contains
                  index(parse_error%get_message(), "cosx") > 0, &
                  "cosx_grid without cosx exchange was accepted")
    end subroutine test_scf_exchange
+
+   subroutine test_scf_symmetry(error)
+      !! `keywords.scf.symmetry` and `symmetry_tolerance`
+      !!
+      !! Absent leaves symmetry off, a group name is kept lower case whatever
+      !! the deck's capitals, and what is not an Abelian point group or has no
+      !! symmetry-adapted SCF behind it is refused at read time, by key.
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error,.not. allocated(config%scf_symmetry) .and. &
+                 close_enough(config%scf_symmetry_tolerance, 0.0_dp), &
+                 "a deck that never names symmetry must leave it off")
+      if (allocated(error)) return
+
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Gradient", &
+                      '"scf": {"symmetry": "D2h", "symmetry_tolerance": 1.0e-4}', "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, allocated(config%scf_symmetry), "the group should have been read")
+      if (allocated(error)) return
+      call check(error, config%scf_symmetry == "d2h" .and. &
+                 close_enough(config%scf_symmetry_tolerance, 1.0e-4_dp), &
+                 "the group arrives lower case, with its tolerance")
+      if (allocated(error)) return
+
+      ! C3v is a point group, but not one of the eight with real characters.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
+                      '"scf": {"symmetry": "c3v"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error() .and. &
+                 index(parse_error%get_message(), "keywords.scf.symmetry") > 0, &
+                 "a non-Abelian group must be refused by key")
+      if (allocated(error)) return
+
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
+                      '"scf": {"symmetry": "auto", "symmetry_tolerance": -1.0}', "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "a negative tolerance must be refused")
+      if (allocated(error)) return
+
+      call write_deck('"method": "mp2", "basis": "sto-3g"', "Energy", &
+                      '"scf": {"symmetry": "auto"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error() .and. &
+                 index(parse_error%get_message(), "Hartree-Fock and DFT only") > 0, &
+                 "a correlated method on a symmetry-adapted reference must be refused")
+      if (allocated(error)) return
+
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
+                      '"scf": {"symmetry": "auto"}, '// &
+                      '"fragmentation": {"method": "MBE", "level": 2}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error() .and. &
+                 index(parse_error%get_message(), "keywords.fragmentation") > 0, &
+                 "symmetry over fragments must be refused")
+      if (allocated(error)) return
+
+      ! 'off' is not a request, so nothing that would refuse one applies.
+      call write_deck('"method": "mp2", "basis": "sto-3g"', "Energy", &
+                      '"scf": {"symmetry": "off"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+   end subroutine test_scf_symmetry
 
    subroutine test_second_order_keywords(error)
       !! `keywords.scf.second_order` and `soscf_start`

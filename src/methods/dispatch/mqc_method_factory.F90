@@ -214,6 +214,8 @@ contains
       options%grad_tol = config%scf%gradient_convergence
       options%level_shift = config%scf%level_shift
       options%linear_dependence = config%scf%linear_dependence
+      options%symmetry = config%scf%symmetry
+      options%symmetry_tolerance = config%scf%symmetry_tolerance
       options%use_diis = config%scf%use_diis
       options%diis_size = config%scf%diis_size
       options%incremental_fock = config%scf%incremental_fock

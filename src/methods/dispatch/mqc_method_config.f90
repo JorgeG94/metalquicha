@@ -129,6 +129,10 @@ module mqc_method_config
          !! the unrestricted code reduces to the restricted result.
       logical :: restricted_open = .false.
          !! Restricted open-shell (ROHF/ROKS) treatment of an open shell.
+      character(len=8) :: symmetry = "off"
+         !! `keywords.scf.symmetry`: 'off', 'auto' or an Abelian point group
+      real(dp) :: symmetry_tolerance = 0.0_dp
+         !! Bohr; zero is the detection's own default
       character(len=32) :: aux_basis_set = "def2-universal-jkfit"
          !! Auxiliary (JKFIT) basis for the density-fitted J and K. Required,
          !! not optional, for the cuEST backend, which exposes no conventional
@@ -487,6 +491,10 @@ module mqc_method_config
          !! Force UHF/UKS even for a closed shell
       logical :: restricted_open = .false.
          !! ROHF/ROKS for an open shell
+      character(len=8) :: symmetry = "off"
+         !! `keywords.scf.symmetry`: 'off', 'auto' or an Abelian point group
+      real(dp) :: symmetry_tolerance = 0.0_dp
+         !! Bohr; zero is the detection's own default
       logical :: density_fitting = .false.
          !! Fit J and K rather than computing exact integrals
       logical :: cosx = .false.

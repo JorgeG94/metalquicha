@@ -221,6 +221,14 @@ module mqc_config_types
       logical :: scf_incremental_fock = .true.
          !! `keywords.scf.incremental_fock`. False forces a full Fock build every
          !! iteration; see `scf_config_t` for why anyone would want that.
+      character(len=:), allocatable :: scf_symmetry
+         !! `keywords.scf.symmetry`, lower case: 'off', 'auto' or the name of
+         !! an Abelian point group ('d2h', 'c2h', 'c2v', 'd2', 'cs', 'ci',
+         !! 'c2', 'c1'). Unallocated is 'off'.
+      real(dp) :: scf_symmetry_tolerance = 0.0_dp
+         !! `keywords.scf.symmetry_tolerance`, Bohr: how far an atom may sit
+         !! from its image and still count as symmetric. Zero is the
+         !! detection's own default.
       character(len=:), allocatable :: scf_accelerator
          !! `keywords.scf.accelerator`: 'diis' (the default), 'adiis',
          !! 'ediis' or 'soscf'. The energy-based pair runs only while the

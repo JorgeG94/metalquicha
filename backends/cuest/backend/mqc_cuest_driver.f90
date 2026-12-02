@@ -122,6 +122,14 @@ contains
          call record_failure(result, error)
          return
       end if
+      if (trim(settings%symmetry) /= "off") then
+         call error%set(ERROR_VALIDATION, "keywords.scf.symmetry asks for a "// &
+                        "symmetry-adapted SCF, which the cuEST backend does not "// &
+                        "have. Refused rather than run without it. Use the CPU "// &
+                        "backend, or drop the keyword.")
+         call record_failure(result, error)
+         return
+      end if
       if (settings%raman) then
          call error%set(ERROR_VALIDATION, "properties.raman asks for Raman "// &
                         "activities, which the cuEST backend does not have. "// &

@@ -16,6 +16,10 @@ module mqc_czt_bridge
    use pic_timer, only: timer_type
    use mqc_timing, only: timing_report_t
    use mqc_physical_fragment, only: physical_fragment_t
+   use mqc_sym_geom, only: sym_geom_t, sym_geom_detect, SYM_DEFAULT_TOL
+   use mqc_sym_group, only: sym_group_t, sym_group_from_name
+   use mqc_czt_sym_ao, only: sym_ao_t
+   use mqc_czt_sym_frame, only: sym_ao_in_input_frame
    use mqc_result_types, only: calculation_result_t, SCF_CONVERGED, SCF_NOT_CONVERGED, &
                                scf_not_converged_message
    use mqc_error, only: error_t, ERROR_VALIDATION
@@ -1164,6 +1168,116 @@ contains
    end subroutine run_czt_efmo
    subroutine run_czt_hf(settings, fragment, result, want_gradient, want_hessian)
       !! Closed-shell HF for one fragment, on the CPU
+      !!
+      !! With `keywords.scf.symmetry` the point group is found first and the
+      !! calculation runs on the symmetrised atoms, in the frame they were
+      !! given in: `geom%residual` is how far that moved any of them.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(calculation_result_t), intent(inout) :: result
+      logical, intent(in), optional :: want_gradient
+      logical, intent(in), optional :: want_hessian
+         !! Ask for the analytic Hessian. **Not a promise that one comes back.**
+         !! A request this routine cannot honour leaves `result%has_hessian`
+         !! false and sets no error; the caller is expected to fall back to
+         !! finite differences.
+
+      type(sym_geom_t) :: geom
+      type(physical_fragment_t) :: symmetric
+      type(error_t) :: error
+      character(len=MAX_LINE_LENGTH) :: line
+
+      if (trim(settings%symmetry) == "off" .or. trim(settings%symmetry) == "c1") then
+         call run_czt_hf_frame(settings, fragment, result, want_gradient, want_hessian)
+         return
+      end if
+      call detect_point_group(settings, fragment, geom, error)
+      if (error%has_error()) then
+         call result%error%set(ERROR_VALIDATION, error%get_message())
+         result%has_error = .true.
+         return
+      end if
+      if (geom%group%name == "C1") then
+         call logger%info("  point group: C1, no symmetry to use")
+         call run_czt_hf_frame(settings, fragment, result, want_gradient, want_hessian)
+         return
+      end if
+      write (line, "(a,es9.2,a)") "  point group: "//trim(geom%group%name)// &
+         ", atoms moved by at most ", geom%residual, " bohr to make it exact"
+      call logger%info(trim(line))
+
+      symmetric = fragment
+      symmetric%coordinates = geom%r_sym
+      call run_czt_hf_frame(settings, symmetric, result, want_gradient, want_hessian, geom)
+      call symmetric%destroy()
+   end subroutine run_czt_hf
+
+   subroutine detect_point_group(settings, fragment, geom, error)
+      !! The point group `keywords.scf.symmetry` asks for, or a refusal
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(sym_geom_t), intent(out) :: geom
+      type(error_t), intent(inout) :: error
+
+      type(sym_group_t) :: asked
+      real(dp) :: tol
+
+      tol = SYM_DEFAULT_TOL
+      if (settings%symmetry_tolerance > 0.0_dp) tol = settings%symmetry_tolerance
+      if (trim(settings%symmetry) == "auto") then
+         geom = sym_geom_detect(fragment%coordinates, fragment%element_numbers, error, &
+                                tol=tol, ghost=fragment%ghost_mask())
+         return
+      end if
+      ! The detection wants the name as the group spells it, and keeps what it
+      ! found when the request is not a subgroup it can reach.
+      asked = sym_group_from_name(settings%symmetry, error)
+      if (error%has_error()) return
+      geom = sym_geom_detect(fragment%coordinates, fragment%element_numbers, error, &
+                             tol=tol, ghost=fragment%ghost_mask(), requested=asked%name)
+      if (error%has_error()) return
+      if (geom%group%name /= asked%name) then
+         call error%set(ERROR_VALIDATION, "keywords.scf.symmetry asks for "// &
+                        trim(asked%name)//", and this molecule is "//trim(geom%detected)// &
+                        " to within keywords.scf.symmetry_tolerance, which does not "// &
+                        "reduce to it. Use 'auto', or widen the tolerance if the "// &
+                        "geometry is only nearly symmetric.")
+      end if
+   end subroutine detect_point_group
+
+   subroutine irrep_summary(scf, names)
+      !! Occupied orbitals per irrep, one row per spin the SCF carried
+      type(rhf_result_t), intent(in) :: scf
+      character(len=*), intent(in) :: names(:)   !! Irreps, in the group's order
+
+      if (.not. allocated(scf%orbital_irreps)) return
+      if (allocated(scf%orbital_irreps_beta)) then
+         call irrep_row("alpha ", scf%orbital_irreps, scf%n_occupied, names)
+         call irrep_row("beta  ", scf%orbital_irreps_beta, scf%n_occupied_beta, names)
+      else
+         call irrep_row("", scf%orbital_irreps, scf%n_occupied, names)
+      end if
+   end subroutine irrep_summary
+
+   subroutine irrep_row(label, irreps, n_occ, names)
+      !! One `occupied: 3 A1, 1 B1, 1 B2` line; empty irreps are left out
+      character(len=*), intent(in) :: label
+      integer, intent(in) :: irreps(:), n_occ
+      character(len=*), intent(in) :: names(:)
+
+      character(len=:), allocatable :: line
+      integer :: ir, n
+
+      line = "  "//label//"occupied:"
+      do ir = 1, size(names)
+         n = count(irreps(1:n_occ) == ir)
+         if (n > 0) line = line//" "//int_to_text(n)//" "//trim(names(ir))//","
+      end do
+      call logger%info(line(1:len(line) - 1))
+   end subroutine irrep_row
+
+   subroutine run_czt_hf_frame(settings, fragment, result, want_gradient, want_hessian, geom)
+      !! `run_czt_hf` on the atoms as they stand
       use mqc_czt_bond_orders, only: mayer_bond_orders, mayer_bond_orders_open_shell, &
                                      mayer_valences, print_mayer_report, &
                                      wiberg_bond_orders, wiberg_bond_orders_open_shell
@@ -1182,6 +1296,9 @@ contains
          !! A request this routine cannot honour leaves `result%has_hessian`
          !! false and sets no error; the caller is expected to fall back to
          !! finite differences.
+      type(sym_geom_t), intent(in), optional :: geom
+         !! The point group of `fragment`, whose atoms are then `geom%r_sym`.
+         !! Present makes the SCF symmetry adapted.
 
       ! `aux` and `xc` are targets because the gradient takes both as optional
       ! arguments, and a disassociated pointer is how "this SCF fitted nothing"
@@ -1189,6 +1306,9 @@ contains
       type(czt_molecule_t) :: mol, corr_aux
       type(czt_molecule_t), target :: aux
       type(czt_molecule_t), pointer :: aux_arg
+      type(sym_ao_t), target :: sym_ao
+      type(sym_ao_t), pointer :: sym_arg
+         !! Disassociated without symmetry, which the SCF reads as absent
       type(rhf_result_t) :: scf
       type(pcm_context_t) :: pcm_ctx
       type(error_t) :: error
@@ -1662,6 +1782,18 @@ contains
          result%has_error = .true.
          return
       end if
+      nullify (sym_arg)
+      if (present(geom)) then
+         call sym_ao_in_input_frame(mol, geom, sym_ao, error)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, "keywords.scf.symmetry: "// &
+                                  error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+         sym_arg => sym_ao
+      end if
 
       ! The electrons the SCF actually solves for: an ECP replaced the core, and
       ! `fragment` cannot know that, being built before any basis or potential
@@ -2097,7 +2229,8 @@ contains
                              gdm=use_gdm, gdm_start=settings%gdm_start, &
                              gdm_max_rotation=settings%gdm_max_rotation, &
                              second_order=use_second_order, &
-                             soscf_start=settings%soscf_start, restricted_open=rohf)
+                             soscf_start=settings%soscf_start, restricted_open=rohf, &
+                             symmetry=sym_arg)
          else if (keep_fit) then
             call run_czt_rhf(mol, nelec, settings%max_iter, settings%energy_tol, &
                              settings%density_tol, settings%verbose, scf, error, &
@@ -2113,7 +2246,8 @@ contains
                              cosx_final_grid=settings%cosx_final_grid, &
                              b_ao_out=scf_b_ao, gdm=use_gdm, &
                              gdm_start=settings%gdm_start, &
-                             gdm_max_rotation=settings%gdm_max_rotation)
+                             gdm_max_rotation=settings%gdm_max_rotation, &
+                             symmetry=sym_arg)
          else
             call run_czt_rhf(mol, nelec, settings%max_iter, settings%energy_tol, &
                              settings%density_tol, settings%verbose, scf, error, &
@@ -2128,7 +2262,8 @@ contains
                              cosx_grid_level=settings%cosx_grid, &
                              cosx_final_grid=settings%cosx_final_grid, gdm=use_gdm, &
                              gdm_start=settings%gdm_start, &
-                             gdm_max_rotation=settings%gdm_max_rotation)
+                             gdm_max_rotation=settings%gdm_max_rotation, &
+                             symmetry=sym_arg)
          end if
          ! Kept alive: the gradient below has to be told the same auxiliary
          ! basis this SCF fitted with. Released once past it.
@@ -2144,7 +2279,8 @@ contains
                           gdm=use_gdm, gdm_start=settings%gdm_start, &
                           gdm_max_rotation=settings%gdm_max_rotation, &
                           second_order=use_second_order, &
-                          soscf_start=settings%soscf_start, restricted_open=rohf)
+                          soscf_start=settings%soscf_start, restricted_open=rohf, &
+                          symmetry=sym_arg)
       else
          ! Store the integrals when they fit, rather than rebuilding every
          ! quartet at every iteration. The threshold is memory alone: the stored
@@ -2166,7 +2302,8 @@ contains
                           second_order=use_second_order, &
                           soscf_start=settings%soscf_start, gdm=use_gdm, &
                           gdm_start=settings%gdm_start, &
-                          gdm_max_rotation=settings%gdm_max_rotation)
+                          gdm_max_rotation=settings%gdm_max_rotation, &
+                          symmetry=sym_arg)
       end if
       if (error%has_error()) then
          call result%error%set(ERROR_VALIDATION, error%get_message())
@@ -2196,6 +2333,7 @@ contains
       result%energy%scf = scf%energy
       result%has_energy = .true.
       call frontier_summary(scf)
+      if (associated(sym_arg)) call irrep_summary(scf, sym_ao%group%irrep_names)
       if (settings%pcm%enabled .and. .not. pcm_ptd) then
          write (line, "(a,f18.10,a,f9.4)") "    continuum: E_diel = ", scf%pcm_energy, &
             "   total surface charge ", scf%pcm_charge
@@ -4234,7 +4372,7 @@ contains
          result%natural_fractional = summary%n_fractional
          result%has_natural_orbitals = .true.
       end subroutine report_natural_orbitals
-   end subroutine run_czt_hf
+   end subroutine run_czt_hf_frame
 
    function cc_gradient_decline_reason(settings, unrestricted) result(reason)
       !! What stops a coupled cluster gradient, or an empty string

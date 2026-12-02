@@ -961,7 +961,9 @@ SCF Options
        "cosx_final_grid": true,
        "level_shift": 0.0,
        "allow_crap_scf": false,
-       "linear_dependence_threshold": 1e-7
+       "linear_dependence_threshold": 1e-7,
+       "symmetry": "off",
+       "symmetry_tolerance": 1e-5
      }
    }
 
@@ -1088,6 +1090,40 @@ SCF Options
   is that the fragments which failed are named in the output, with the monomers
   each was built from, so the run can be followed up rather than trusted. See
   :ref:`unconverged-fragments`.
+- ``symmetry``: Use the point group of the molecule in the SCF (default:
+  ``"off"``). ``"auto"`` finds the largest Abelian point group the geometry has;
+  a name -- ``"d2h"``, ``"c2h"``, ``"c2v"``, ``"d2"``, ``"cs"``, ``"ci"``,
+  ``"c2"`` -- asks for that group, which has to be the molecule's own or a
+  subgroup of it. A molecule with a higher, non-Abelian group runs in its
+  largest Abelian subgroup, so benzene is treated as D2h.
+
+  The orbitals are then found one irreducible representation at a time, and
+  the output names the group and counts the occupied orbitals in each:
+
+  .. code-block:: text
+
+       point group: D2h, atoms moved by at most  9.10E-13 bohr to make it exact
+       occupied: 3 Ag, 1 B3g, 2 B1u, 1 B2u, 1 B3u
+
+  The energy is the one the same deck gives without the keyword. The atoms are
+  moved onto exactly symmetric positions first, and everything downstream --
+  the gradient included -- is for those positions; the line above
+  says how far that was. The molecule does not have to be oriented: the frame
+  of the group is found, and the calculation stays in the frame the atoms were
+  given in. Irreps are named as PySCF names them, which for C2v and D2h depends
+  on which axis is which; the conventions are PySCF's.
+
+  Implemented for Hartree-Fock and DFT -- restricted, unrestricted and
+  restricted open shell, with or without density fitting -- on the CPU backend,
+  for the ``Energy``, ``Gradient``, ``Hessian`` and ``Optimize`` drivers.
+  Refused by name: a correlated method, ``keywords.fragmentation``,
+  ``keywords.neo``, ``second_order``, ``gdm``, a continuum solvent, and
+  chain-of-spheres exchange. The symmetry is used to label and separate the
+  orbitals; the integrals are still computed over the whole molecule, so it
+  does not yet make a run faster.
+- ``symmetry_tolerance``: How far, in Bohr, an atom may sit from its
+  symmetry image and still count (default: 1e-5). Widen it for a geometry that
+  is only nearly symmetric, and expect the atoms to move by up to that much.
 - ``stability``: After the SCF converges, ask whether the solution it found is
   a *minimum* (default: false). See :ref:`scf-stability` below.
 - ``stability_tolerance``: Root-mean-square residual at which that analysis

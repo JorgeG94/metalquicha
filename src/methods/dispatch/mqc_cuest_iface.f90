@@ -211,6 +211,11 @@ module mqc_cuest_iface
          !! Force UHF/UKS even for a closed shell
       logical :: restricted_open = .false.
          !! ROHF/ROKS for an open shell; the CPU backend only
+      character(len=8) :: symmetry = "off"
+         !! `keywords.scf.symmetry`: 'off', 'auto' or an Abelian point group;
+         !! the CPU backend only
+      real(dp) :: symmetry_tolerance = 0.0_dp
+         !! Bohr; zero is the detection's own default
 
       logical :: allow_crap_scf = .false.
          !! Keep a non-converged SCF instead of failing the fragment. Same
@@ -311,6 +316,8 @@ contains
       settings%grad_tol = options%grad_tol
       settings%level_shift = options%level_shift
       settings%linear_dependence = options%linear_dependence
+      settings%symmetry = options%symmetry
+      settings%symmetry_tolerance = options%symmetry_tolerance
       settings%use_diis = options%use_diis
       settings%diis_size = options%diis_size
       settings%incremental_fock = options%incremental_fock

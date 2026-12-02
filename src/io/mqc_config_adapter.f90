@@ -365,6 +365,10 @@ contains
             mqc_config%scf_convergence_metric
       end if
       driver_config%method_config%scf%linear_dependence = mqc_config%scf_linear_dependence
+      if (allocated(mqc_config%scf_symmetry)) then
+         driver_config%method_config%scf%symmetry = mqc_config%scf_symmetry
+      end if
+      driver_config%method_config%scf%symmetry_tolerance = mqc_config%scf_symmetry_tolerance
       ! Carry across whether the deck actually named them, not just what they
       ! came out as: MAKEFP, whose own default is stricter, cannot otherwise
       ! tell "the user wants 1e-6" from "nobody said anything".

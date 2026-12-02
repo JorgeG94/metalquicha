@@ -1,4 +1,4 @@
-# The SCF: guess, RIJCOSX, stability, second-order and direct minimisation
+# The SCF: guess, RIJCOSX, stability, second-order, direct minimisation and point-group symmetry
 
 How a reference is started and finished, and what each route refuses. Read from `AGENTS.md`, which says when.
 
@@ -165,3 +165,39 @@ reports as a *saddle* -- curvature -1.29e-1 from core, -6.77e-2 from the other
 two. With `second_order: true` the same run reaches -108.5718 hartree, 0.020 to
 0.242 hartree lower, with a curvature of -1e-12: a minimum. It costs 225 Fock
 builds against DIIS's 12, and DIIS's answer is wrong.
+
+## Point-group symmetry
+
+`keywords.scf.symmetry` (`off`, `auto`, or one of D2h and its subgroups). The
+detection (`src/symmetry/`) follows PySCF 2.14 -- operation order, irrep names
+and the choice of axes are its conventions, and `mqc_sym_tops.f90` is adapted
+from its `symm/geom.py`, credited in `README.md`. Abelian groups only.
+
+- **The SCF stays in the frame the atoms were given in.** PySCF and terco turn
+  the molecule into the standard frame of the group; here the SO basis is built
+  in that frame and rotated back (`sym_ao_in_input_frame`), so nothing
+  downstream -- gradients, properties, the output geometry -- has to be turned
+  again. The price: the signed AO permutations (`ao_map`, `ao_sign`) exist only
+  in the standard frame and are released once the basis is rotated, so anything
+  that needs to *apply* an operation to an AO matrix has to work there.
+- **The SCF needs three things and nothing else**
+  (`src/methods/scf/mqc_scf_symmetry.f90`): an orthogonaliser whose columns are
+  grouped by irrep, a diagonalisation of each block on its own, and a projection
+  of the Fock matrix onto the blocks before the commutator. Diagonalising the
+  whole matrix and labelling afterwards does not work: orbitals of two irreps
+  that are degenerate come out mixed.
+- **The atoms are moved** onto `geom%r_sym` by `run_czt_hf` before anything is
+  built, and the whole calculation is for those positions. A displaced geometry
+  in a finite difference has less symmetry than the reference, which `auto`
+  handles and a named group refuses.
+- `sym_geom_detect(requested=...)` wants the group spelt as `sym_group_t`
+  spells it, ignores `C1`, and **keeps the detected group when the request is
+  not reachable**; `detect_point_group` in the bridge compares and refuses.
+- The reference for a labelled result is PySCF's occupied count per irrep
+  (`test_mqc_czt_sym_scf.f90`); for the energy, the same driver without
+  symmetry. Swapping two axes swaps B1 with B2, so the counts pin the frame.
+- Refused by name: second order and GDM (they rotate between irreps), PCM and
+  COSX (surface and grid are not built symmetric), a Fock projector, correlated
+  methods, fragmentation, NEO, and the GPU backends. Not implemented at all:
+  occupations fixed per irrep, and the petite-list Fock build that would make
+  symmetry save time (terco's `trc_sym_pairs`).

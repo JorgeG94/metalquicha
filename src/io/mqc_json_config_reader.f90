@@ -35,7 +35,7 @@ module mqc_json_config_reader
    use mqc_calc_types, only: calc_type_from_string, calc_type_to_string, &
                              CALC_TYPE_UNKNOWN, CALC_TYPE_ENERGY, &
                              CALC_TYPE_INTERACTION_ENERGY, CALC_TYPE_HESSIAN, &
-                             CALC_TYPE_GRADIENT
+                             CALC_TYPE_GRADIENT, CALC_TYPE_OPTIMIZE
    use mqc_calculation_defaults, only: EFP_RESPONSE_AUTO, EFP_RESPONSE_DENSE, &
                                        EFP_RESPONSE_MATRIX_FREE, MIN_EXCITED_TOL, &
                                        HESSIAN_METHOD_ANALYTIC, HESSIAN_METHOD_SEMI_NUMERICAL, &
@@ -374,6 +374,8 @@ contains
                             config%scf_density_fitting)
       call read_scf_exchange(json, config, error)
       if (error%has_error()) return
+      call read_scf_symmetry(json, config, error)
+      if (error%has_error()) return
       ! MAKEFP's own group: the response solve and the screening fit. Nothing
       ! here is an SCF setting -- that is `keywords.scf`, which it reads.
       call optional_real(json, "keywords.efp.dynamic_tolerance", &
@@ -652,6 +654,8 @@ contains
       if (error%has_error()) return
       call check_cosx_run(config, error)
       if (error%has_error()) return
+      call check_symmetry_run(config, error)
+      if (error%has_error()) return
       call check_state_averaged_run(config, error)
       if (error%has_error()) return
       call check_interaction_energy_run(config, error)
@@ -827,6 +831,85 @@ contains
          return
       end if
    end subroutine read_scf_exchange
+
+   subroutine read_scf_symmetry(json, config, error)
+      !! `keywords.scf.symmetry` and its tolerance, checked for spelling
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=:), allocatable :: text
+
+      call optional_string(json, "keywords.scf.symmetry", text)
+      if (allocated(text)) then
+         text = to_lower(trim(adjustl(text)))
+         select case (text)
+         case ("off", "auto", "d2h", "c2h", "c2v", "d2", "cs", "ci", "c2", "c1")
+            config%scf_symmetry = text
+         case default
+            call error%set(ERROR_VALIDATION, "keywords.scf.symmetry is '"//text// &
+                           "'. Accepted: 'off', 'auto', or an Abelian point group: "// &
+                           "'d2h', 'c2h', 'c2v', 'd2', 'cs', 'ci', 'c2', 'c1'.")
+            return
+         end select
+      end if
+      call optional_real(json, "keywords.scf.symmetry_tolerance", &
+                         config%scf_symmetry_tolerance)
+      if (config%scf_symmetry_tolerance < 0.0_dp) then
+         call error%set(ERROR_VALIDATION, "keywords.scf.symmetry_tolerance is a "// &
+                        "distance in Bohr and cannot be negative.")
+         return
+      end if
+   end subroutine read_scf_symmetry
+
+   subroutine check_symmetry_run(config, error)
+      !! Refuse `keywords.scf.symmetry` where nothing implements it
+      !!
+      !! Point-group symmetry exists for a Hartree-Fock or Kohn-Sham SCF of
+      !! one unfragmented molecule on the CPU backend. The backend refuses the
+      !! cases only it can see.
+      type(mqc_config_t), intent(in) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.scf.symmetry"
+      integer :: backend_kind
+
+      if (.not. allocated(config%scf_symmetry)) return
+      if (config%scf_symmetry == "off") return
+
+      if (config%method /= METHOD_TYPE_HF .and. config%method /= METHOD_TYPE_DFT) then
+         call error%set(ERROR_VALIDATION, KEY//" is implemented for Hartree-Fock and "// &
+                        "DFT only, and the method is '"// &
+                        trim(method_type_to_string(config%method))//"'.")
+         return
+      end if
+      select case (config%calc_type)
+      case (CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE)
+         continue
+      case default
+         call error%set(ERROR_VALIDATION, KEY//" is not implemented for driver '"// &
+                        calc_type_to_string(config%calc_type)//"'.")
+         return
+      end select
+      if (allocated(config%frag_method)) then
+         call error%set(ERROR_VALIDATION, KEY//" cannot be combined with "// &
+                        "keywords.fragmentation: a fragment does not have the point "// &
+                        "group of the molecule it was cut from.")
+         return
+      end if
+      if (allocated(config%neo_quantum_indices) .or. allocated(config%neo_quantum_symbols)) then
+         call error%set(ERROR_VALIDATION, KEY//" cannot be combined with keywords.neo: "// &
+                        "the nuclear-electronic SCF is not symmetry adapted.")
+         return
+      end if
+      call parse_backend_name(config%backend, backend_kind, error)
+      if (error%has_error()) return
+      if (backend_kind == BACKEND_CUEST .or. backend_kind == BACKEND_TERCO) then
+         call error%set(ERROR_VALIDATION, KEY//" is implemented on the CPU backend "// &
+                        "only, and backend '"//trim(config%backend)//"' was asked for.")
+         return
+      end if
+   end subroutine check_symmetry_run
 
    subroutine check_cosx_run(config, error)
       !! Refuse `keywords.scf.exchange: "cosx"` where nothing implements it

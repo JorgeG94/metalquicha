@@ -709,6 +709,9 @@ contains
                         "geometric direct minimisation ('gdm'), and nothing else, so "// &
                         "keywords.scf.accelerator '"//trim(settings%accelerator)// &
                         "' has no terco counterpart. Ask for backend 'libcint'.")
+      else if (trim(settings%symmetry) /= "off") then
+         call error%set(ERROR_VALIDATION, "keywords.scf.symmetry is not wired to "// &
+                        "the terco backend. Ask for backend 'libcint', or drop it.")
       else if (settings%linear_dependence > 0.0_dp) then
          call error%set(ERROR_VALIDATION, "keywords.scf.linear_dependence_threshold "// &
                         "has no terco counterpart. Drop it, or ask for backend 'libcint'.")
