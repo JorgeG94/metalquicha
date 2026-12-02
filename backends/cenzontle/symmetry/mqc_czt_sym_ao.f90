@@ -35,7 +35,7 @@ module mqc_czt_sym_ao
 
    public :: sym_shells_t, sym_ao_t
    public :: sym_shells_from_molecule, sym_ao_build, sym_ao_from_molecule
-   public :: sym_ao_symmetrize, sym_ao_component_signs
+   public :: sym_ao_symmetrize, sym_ao_component_signs, sym_ao_cartesian_powers
 
    real(dp), parameter :: PARITY_TOL = 1.0e-12_dp
       !! How close a signed harmonic must be to plus or minus itself.
@@ -63,6 +63,10 @@ module mqc_czt_sym_ao
       type(sym_group_t) :: group
       integer :: nao = 0
       integer :: nop = 0       !! Operations, which is also the number of irreps
+      logical :: standard_frame = .true.
+         !! Whether the basis sits on the standard frame of the group. When it
+         !! does not, `u` has been rotated to the frame the basis is in and the
+         !! maps, which exist only in the standard frame, are deallocated.
       integer, allocatable :: ao_map(:, :)
          !! (nao, nop): the AO that operation g sends AO a to.
       integer, allocatable :: ao_sign(:, :)
@@ -88,28 +92,38 @@ contains
       n = merge((l + 1)*(l + 2)/2, 2*l + 1, cartesian)
    end function n_components
 
-   pure function cartesian_sign(l, c, mask) result(sg)
-      !! Sign the operation `mask` gives Cartesian component `c` (1-based)
-      integer, intent(in) :: l, c, mask
-      integer :: sg
+   pure subroutine sym_ao_cartesian_powers(l, c, px, py, pz)
+      !! Powers of x, y and z in Cartesian component `c` (1-based) of a shell
+      integer, intent(in) :: l, c
+      integer, intent(out) :: px, py, pz
 
-      integer :: i, j, k, px, py, pz
+      integer :: i, j, k
 
       k = 0
       px = 0
       py = 0
       pz = 0
-      outer: do i = 0, l
+      do i = 0, l
          do j = 0, i
             k = k + 1
             if (k == c) then
                px = l - i
                py = i - j
                pz = j
-               exit outer
+               return
             end if
          end do
-      end do outer
+      end do
+   end subroutine sym_ao_cartesian_powers
+
+   pure function cartesian_sign(l, c, mask) result(sg)
+      !! Sign the operation `mask` gives Cartesian component `c` (1-based)
+      integer, intent(in) :: l, c, mask
+      integer :: sg
+
+      integer :: px, py, pz
+
+      call sym_ao_cartesian_powers(l, c, px, py, pz)
       sg = 1
       if (btest(mask, 0) .and. mod(px, 2) == 1) sg = -sg
       if (btest(mask, 1) .and. mod(py, 2) == 1) sg = -sg

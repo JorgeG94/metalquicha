@@ -481,6 +481,8 @@ if(MQC_ENABLE_CZT)
   target_link_libraries(test_mqc_czt_ao PRIVATE ${MQC_INTEGRALS_LIBS})
   addtest(mqc_czt_sym_ao)
   target_link_libraries(test_mqc_czt_sym_ao PRIVATE ${MQC_INTEGRALS_LIBS})
+  addtest(mqc_czt_sym_frame)
+  target_link_libraries(test_mqc_czt_sym_frame PRIVATE ${MQC_INTEGRALS_LIBS})
 
   # The potential integral against its own centre-gradient. This is what fixes
   # the sign of libcint's `nabla-rinv` for every caller, charge transfer's
@@ -882,6 +884,7 @@ addtest(mqc_vibrational_analysis)
 addtest(mqc_thermochemistry)
 addtest(mqc_sym_group)
 addtest(mqc_sym_geom)
+addtest(mqc_scf_symmetry)
 addtest(mqc_method_types)
 addtest(mqc_method_placeholders)
 # Which backend a run credits. Resolved from the method, the request and what

@@ -11,4 +11,5 @@ target_sources(
           mqc_diis.f90
           mqc_ediis.f90
           mqc_orbital_rotation.f90
-          mqc_scf_gdm.f90)
+          mqc_scf_gdm.f90
+          mqc_scf_symmetry.f90)
