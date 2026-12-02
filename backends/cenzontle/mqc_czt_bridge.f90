@@ -1282,7 +1282,8 @@ contains
    subroutine irrep_row(label, irreps, n_occ, names)
       !! One `occupied: 3 A1, 1 B1, 1 B2` line; empty irreps are left out
       character(len=*), intent(in) :: label
-      integer, intent(in) :: irreps(:), n_occ
+      integer, intent(in) :: irreps(:)
+      integer, intent(in) :: n_occ
       character(len=*), intent(in) :: names(:)
 
       character(len=:), allocatable :: line
