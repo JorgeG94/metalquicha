@@ -23,8 +23,8 @@ module test_mqc_json_writer
    use json_module, only: json_file
    use mqc_program_limits, only: N_EFMO_TERMS
    use mqc_result_types, only: STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET, &
-                               STATE_SPIN_UNRESTRICTED, STATE_SPIN_UNKNOWN, energy_t, &
-                               N_CORRELATION_PARTS
+                               STATE_SPIN_UNRESTRICTED, STATE_SPIN_UNKNOWN, &
+                               STATE_SPIN_SPIN_FLIP, energy_t, N_CORRELATION_PARTS
    implicit none
    private
 
@@ -54,7 +54,11 @@ contains
                   new_unittest("unrestricted_roots_carry_their_own_spin_word", &
                                test_unrestricted_spin), &
                   new_unittest("couplings_are_written_with_a_single_gradient_root", &
-                               test_nac_with_one_root) &
+                               test_nac_with_one_root), &
+                  new_unittest("spin_flip_states_carry_their_spin_square", &
+                               test_spin_flip_states), &
+                  new_unittest("polarizability_section_holds_the_tensor_and_its_invariants", &
+                               test_polarizability_section) &
                   ]
    end subroutine collect_mqc_json_writer_tests
 
@@ -119,6 +123,106 @@ contains
       call json%info("jw_nac_one_root.mcscf_states.states(2).gradient_norm", found=found)
       call check(error,.not. found, "a root gradient_roots did not name carries a gradient")
    end subroutine test_nac_with_one_root
+
+   subroutine test_spin_flip_states(error)
+      !! A spin-flip state is labelled by how it was made and carries `<S^2>`
+      !!
+      !! Its multiplicity is not known from its construction, so the label is
+      !! "spin-flip" and the number that says what the state is travels beside
+      !! it. A spectrum without the array -- every other route's -- must not
+      !! gain the key.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(json_output_data_t) :: data
+      type(json_file) :: json
+      character(len=:), allocatable :: label
+      real(dp) :: value
+      logical :: found
+
+      data%output_mode = OUTPUT_MODE_UNFRAGMENTED
+      data%total_energy = -38.4_dp
+      data%has_energy = .true.
+      data%excitation_energies = [0.006_dp, 0.084_dp]
+      data%state_spin = [STATE_SPIN_SPIN_FLIP, STATE_SPIN_SPIN_FLIP]
+      data%excited_method = "sf-tda"
+      data%excited_spin = "spin-flip"
+      data%has_excited_states = .true.
+
+      call written_document(data, json, "jw_sf_no_s2.json")
+      call json%info("jw_sf_no_s2.excited_states.states(1).spin_square", found=found)
+      call check(error,.not. found, "spin_square was written with no <S^2> computed")
+      if (allocated(error)) return
+      call json%destroy()
+
+      data%excited_spin_square = [2.048_dp, 0.0195_dp]
+      call written_document(data, json, "jw_sf.json")
+      call json%get("jw_sf.excited_states.states(2).spin_square", value, found)
+      call check(error, found, "<S^2> of a spin-flip state was not written")
+      if (allocated(error)) return
+      call check(error, abs(value - 0.0195_dp) < 1.0e-12_dp, &
+                 "<S^2> came back changed, or against the wrong state")
+      if (allocated(error)) return
+      call json%get("jw_sf.excited_states.states(1).spin", label, found)
+      call check(error, found, "a spin-flip state has no spin label")
+      if (allocated(error)) return
+      call check(error, label == "spin-flip", &
+                 "a spin-flip state is labelled '"//label//"'")
+   end subroutine test_spin_flip_states
+
+   subroutine test_polarizability_section(error)
+      !! The `polarizability` section is the tensor as stored, with the two
+      !! invariants computed from it, and is absent when nothing was computed
+      !!
+      !! The tensor is given a different number in every element so a
+      !! transposed row or a swapped index shows, and an off-diagonal pair
+      !! that is not symmetric so the anisotropy is seen to take their mean.
+      !! The expected invariants are worked by hand from those nine numbers:
+      !! trace 12, so isotropic 4; diagonal differences -2, -2, 4, so
+      !! (4 + 4 + 16)/2 = 12; mean off-diagonals 0.5, 0.2, 0.1, whose squares
+      !! sum to 0.30, times 3 is 0.90; anisotropy sqrt(12.90).
+      type(error_type), allocatable, intent(out) :: error
+
+      type(json_output_data_t) :: data
+      type(json_file) :: json
+      real(dp) :: value
+      logical :: found
+
+      data%output_mode = OUTPUT_MODE_UNFRAGMENTED
+      data%total_energy = -76.0_dp
+      data%has_energy = .true.
+
+      call written_document(data, json, "jw_no_polarizability.json")
+      call json%info("jw_no_polarizability.polarizability", found=found)
+      call check(error,.not. found, "a polarizability section was written with no tensor")
+      if (allocated(error)) return
+      call json%destroy()
+
+      data%polarizability = reshape([2.0_dp, 0.4_dp, 0.15_dp, &
+                                     0.6_dp, 4.0_dp, 0.25_dp, &
+                                     0.05_dp, 0.15_dp, 6.0_dp], [3, 3])
+      data%has_polarizability = .true.
+      call written_document(data, json, "jw_polarizability.json")
+
+      ! Row 1, column 2 of the tensor is element (1, 2) as stored: 0.6.
+      call json%get("jw_polarizability.polarizability.tensor_bohr3(1)(2)", value, found)
+      call check(error, found, "the tensor is missing from the polarizability section")
+      if (allocated(error)) return
+      call check(error, abs(value - 0.6_dp) < 1.0e-12_dp, &
+                 "the tensor was written transposed or re-indexed")
+      if (allocated(error)) return
+      call json%get("jw_polarizability.polarizability.tensor_bohr3(3)(2)", value, found)
+      call check(error, found .and. abs(value - 0.25_dp) < 1.0e-12_dp, &
+                 "element (3, 2) of the tensor came back changed")
+      if (allocated(error)) return
+
+      call json%get("jw_polarizability.polarizability.isotropic_bohr3", value, found)
+      call check(error, found .and. abs(value - 4.0_dp) < 1.0e-12_dp, &
+                 "the isotropic polarizability is not a third of the trace")
+      if (allocated(error)) return
+      call json%get("jw_polarizability.polarizability.anisotropy_bohr3", value, found)
+      call check(error, found .and. abs(value - sqrt(12.9_dp)) < 1.0e-12_dp, &
+                 "the anisotropy is not the one the tensor's elements give")
+   end subroutine test_polarizability_section
 
    subroutine written_document(data, json, path)
       !! Write `data` and open what came out, under a name of this test's own.

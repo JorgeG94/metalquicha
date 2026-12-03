@@ -17,6 +17,29 @@ separately. meta-GGA, VV10, density fitting, PCM, capped fragments, a
 correlated reference and cuEST are refused by name rather than approximated.
 See `mqc_docs/source/excited_states.rst`.
 
+**Spin-flip is `keywords.excited_states.method: "sf-tda"`**, in its own
+module, `mqc_czt_sf_tda`: collinear spin-flip TDA out of a high-spin
+unrestricted reference (`molecular_multiplicity` 3 or more), alpha-occupied to
+beta-virtual, `A = delta (e_a - e_i) - c_x (ij|ab)`. No Coulomb term and **no
+exchange-correlation kernel**, so every functional class runs, a pure one
+returns orbital-energy gaps (and warns), and `bhhlyp` is the usual choice.
+The exchange matrix of the transition density, which is neither symmetric nor
+antisymmetric, is two `response_mean_field` calls added: the symmetric half
+with `triplet=.true.` and the antisymmetric half with `minus=.true.`.
+**Reversing the sign of the antisymmetric half is 0.83 hartree off on
+methylene and still gives a symmetric matrix**; `test_mqc_czt_sf_tda` holds
+the operator to the matrix written out from four-index integrals, which is
+the only thing that sees it. Each root carries `<S^2>` (`sf_spin_square`,
+`result%excited_spin_square`, `spin_square` in the output): near 0 a singlet,
+near 2 the reference's own `M_S - 1` component, near 1 a mixture to discard.
+The label is `STATE_SPIN_SPIN_FLIP`, and an unset `spin` is stored as
+"spin-flip" by the reader; a deck that sets `spin` is refused. Roots are
+relative to the reference and are **not** dropped when negative. No transition
+moments. References: `tools/cpu_validation/sf_tda_reference.py` (dense, PySCF
+integrals; its `<S^2>` also by brute force over determinants) and pyscf-forge's
+`pyscf.sftda`, which agree to 1e-14 hartree. The new result array travels
+through both MPI sends and both receives after `nto_leading_weight`.
+
 ## NMR shieldings
 
 NMR shieldings are `properties.nmr` on an energy deck: the shielding tensor
@@ -126,6 +149,22 @@ not a bug. What is stored is the reduced coupling in atomic units;
 not 12C) and turns it into hertz in the writer. **No basis set made for
 couplings is in `basis_sets/`**, and the contact term is the property most
 sensitive to that. See `mqc_docs/source/spin_spin_coupling.rst`.
+
+## Static polarizability
+
+`properties.polarizability` on an energy deck: `static_polarizability` in
+`mqc_czt_cphf`, called from the bridge beside the spin-spin couplings, written
+as a top-level `polarizability` section (`write_polarizability_section`).
+Closed-shell HF and KS, exact integrals, gas phase; open shells, MP2/CC,
+density fitting, PCM and ECPs are refused in the bridge and any fragmented run
+in the adapter. **`static_polarizability` reads its `xc` on `present()`
+alone**, so the bridge calls it without the argument for Hartree-Fock; passing
+the inactive context would drop exchange from the response. The reference is
+PySCF's dipole in a finite field, differenced at 1e-3 and 2e-3 a.u. and
+extrapolated, which shares no formula with the solve: 1e-6 Bohr^3 or better
+on water in cc-pVDZ for HF, PBE, B3LYP, wB97X, TPSS and wB97X-V. Only HF and
+B3LYP are kept as decks. A Raman run fills the same `result%polarizability`,
+so its output carries the section too.
 
 ## Raman activities
 

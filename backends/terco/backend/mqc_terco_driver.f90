@@ -1132,6 +1132,10 @@ contains
          call logger%warning("  spin-spin couplings could not be computed: properties.spin_spin_coupling is "// &
                              "not forwarded to terco. Run it on the CPU backend.")
       end if
+      if (settings%polarizability) then
+         call logger%warning("  the polarizability could not be computed: properties.polarizability is "// &
+                             "not forwarded to terco. Run it on the CPU backend.")
+      end if
       if (.not. allocated(settings%charges_scheme) .and. &
           .not. allocated(settings%bond_order_scheme)) return
 

@@ -501,6 +501,14 @@ HAND_MAINTAINED = {
     # property goes end to end. The tensors are pinned against PySCF in
     # test/test_mqc_czt_nmr.f90.
     "cpu/mqc/nmr/cpu_water_6-31g_nmr.json",
+    # Static polarizabilities, from `properties.polarizability`. The pinned
+    # tensors are PySCF's, not this program's: the dipole of an SCF in a
+    # uniform field, differenced at 1e-3 and 2e-3 a.u. and extrapolated, on
+    # this repository's basis JSON. A finite field shares no formula with the
+    # coupled-perturbed solve the property runs. Hartree-Fock, and B3LYP for
+    # the kernel in the response.
+    "cpu/mqc/polarizability/cpu_water_cc-pvdz_polarizability.json",
+    "cpu/mqc/polarizability/cpu_water_cc-pvdz_b3lyp_polarizability.json",
     # Shieldings over overlapping, capped fragments: triglycine cut at three
     # backbone bonds into three overlapping pieces, at the level whose
     # inclusion-exclusion terms reach the whole molecule. The energy is then
@@ -510,6 +518,14 @@ HAND_MAINTAINED = {
     # Every smaller term is capped and cancels exactly, so the run exercises
     # the caps being dropped and the coefficients being applied per atom.
     "cpu/mqc/nmr/cpu_gly3_sto-3g_gmbe_nmr.json",
+    # Spin-flip TDA out of triplet methylene. The pinned roots and <S^2> are
+    # from tools/cpu_validation/sf_tda_reference.py: PySCF's UHF or UKS
+    # triplet, its four-index integrals, the spin-flip matrix written out and
+    # diagonalised with NumPy. pyscf-forge's own sftda module gives the same
+    # roots to 1e-14 hartree. Hartree-Fock, and BHHLYP for a hybrid's
+    # exchange fraction and Kohn-Sham orbital energies.
+    "cpu/mqc/sf-tda/cpu_ch2_sto-3g_sf-tda.json",
+    "cpu/mqc/sf-tda/cpu_ch2_sto-3g_bhhlyp_sf-tda.json",
     "cpu/mqc/charges/cpu_water_6-31g_mbis.json",
     # Raman activities beside a Hessian. The manifest checks the energy and
     # the Hessian of the plain case, which asking for them must leave alone,

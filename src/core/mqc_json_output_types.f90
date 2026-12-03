@@ -113,6 +113,7 @@ module mqc_json_output_types
       real(dp), allocatable :: transition_velocities(:, :)  !! (3, n_states) a.u.
       real(dp), allocatable :: transition_dipole_origin(:)  !! (3) Bohr
       real(dp), allocatable :: nto_leading_weight(:)    !! (n_states) 0 to 1
+      real(dp), allocatable :: excited_spin_square(:)   !! (n_states) `<S^2>`, where computed
       integer, allocatable :: state_spin(:)             !! (n_states) STATE_SPIN_*
       character(len=16) :: excited_method = ""
          !! Which response problem produced them: "tda" or "rpa". Written
@@ -596,6 +597,7 @@ contains
          deallocate (this%transition_dipole_origin)
       end if
       if (allocated(this%nto_leading_weight)) deallocate (this%nto_leading_weight)
+      if (allocated(this%excited_spin_square)) deallocate (this%excited_spin_square)
       if (allocated(this%state_spin)) deallocate (this%state_spin)
       if (allocated(this%mcscf_state_energies)) deallocate (this%mcscf_state_energies)
       if (allocated(this%mcscf_state_spins)) deallocate (this%mcscf_state_spins)
