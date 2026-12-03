@@ -65,6 +65,7 @@ module mqc_czt_bridge
    use mqc_czt_nmr, only: czt_nmr_shielding, print_shielding_report
    use mqc_czt_spin_coupling, only: czt_fermi_contact, print_coupling_report
    use mqc_czt_sf_tda, only: spin_flip_excitations
+   use mqc_czt_cphf, only: static_polarizability
    use mqc_czt_ri_mp2_gradient, only: czt_ri_mp2_gradient
    use mqc_czt_mp2, only: mp2_result_t, run_czt_mp2, run_czt_ri_mp2, &
                           run_czt_ump2, run_czt_uri_mp2
@@ -1349,6 +1350,39 @@ contains
                call result%error%set(ERROR_VALIDATION, "properties.spin_spin_coupling "// &
                                      "is implemented for closed-shell Hartree-Fock and "// &
                                      "Kohn-Sham with exact integrals: "//why//".")
+               result%has_error = .true.
+               return
+            end if
+         end block
+      end if
+
+      ! The polarizability is the closed-shell coupled-perturbed response to a
+      ! uniform field, over exact integrals and in the gas phase. Each of
+      ! these would run and return that response for a wave function, an
+      ! operator or an environment it does not describe.
+      if (settings%polarizability) then
+         block
+            character(len=:), allocatable :: why
+
+            why = ""
+            if (unrestricted) then
+               why = "an open shell needs the spin-resolved response"
+            else if (settings%run_mp2 .or. settings%run_cc) then
+               why = "a correlated polarizability needs that method's own response"
+            else if (settings%density_fitting) then
+               why = "the response operator is not built from the fitted tensor "// &
+                     "the reference was converged with"
+            else if (settings%pcm%enabled) then
+               why = "the surface charges respond to the field and that response "// &
+                     "is not in the operator"
+            else if (len_trim(settings%ecp_set) > 0) then
+               why = "it has not been validated with an effective core potential"
+            end if
+            if (len(why) > 0) then
+               call result%error%set(ERROR_VALIDATION, "properties.polarizability "// &
+                                     "is implemented for closed-shell Hartree-Fock and "// &
+                                     "Kohn-Sham with exact integrals in the gas phase: "// &
+                                     why//".")
                result%has_error = .true.
                return
             end if
@@ -2759,6 +2793,35 @@ contains
             else
                call print_coupling_report(reduced, fragment%element_numbers, symbols)
                call move_alloc(reduced, result%spin_spin_coupling)
+            end if
+         end block
+      end if
+
+      ! The static polarizability: the response of the reference to a uniform
+      ! field, three coupled-perturbed solves. A warning on failure. A Raman
+      ! run fills the same two fields later, from the same response.
+      if (settings%polarizability) then
+         block
+            type(error_t) :: alpha_error
+            real(dp) :: alpha(3, 3)
+
+            if (xc%active) then
+               call static_polarizability(mol, scf%orbitals, scf%orbital_energies, &
+                                          scf%n_occupied, alpha, alpha_error, xc=xc, &
+                                          density=scf%density)
+            else
+               ! Not `xc=xc`: the routine reads a context that is present,
+               ! and the one held here for Hartree-Fock is inactive.
+               call static_polarizability(mol, scf%orbitals, scf%orbital_energies, &
+                                          scf%n_occupied, alpha, alpha_error)
+            end if
+            if (alpha_error%has_error()) then
+               call logger%warning("  the polarizability could not be computed: "// &
+                                   alpha_error%get_message())
+            else
+               call print_polarizability_report(alpha)
+               result%polarizability = alpha
+               result%has_polarizability = .true.
             end if
          end block
       end if
@@ -4529,6 +4592,24 @@ contains
          call logger%info(trim(line))
       end do
    end subroutine print_spin_flip_report
+
+   subroutine print_polarizability_report(alpha)
+      !! The static polarizability tensor and its isotropic value, to the log
+      real(dp), intent(in) :: alpha(3, 3)
+         !! Bohr^3, rows the dipole component and columns the field's
+
+      character(len=1), parameter :: AXIS(3) = ["x", "y", "z"]
+      character(len=96) :: line
+      integer :: k
+
+      call logger%info("  Static polarizability (Bohr^3)")
+      do k = 1, 3
+         write (line, "(6x,a1,3f16.8)") AXIS(k), alpha(k, :)
+         call logger%info(trim(line))
+      end do
+      write (line, "(6x,a,f16.8)") "isotropic", (alpha(1, 1) + alpha(2, 2) + alpha(3, 3))/3.0_dp
+      call logger%info(trim(line))
+   end subroutine print_polarizability_report
 
    subroutine frontier_summary(scf)
       !! HOMO, LUMO and the gap in eV, one row per spin the SCF carried

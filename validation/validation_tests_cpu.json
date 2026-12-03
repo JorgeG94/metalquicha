@@ -4966,6 +4966,25 @@
             "reference_note": "The ordinary RHF energy, which asking for shieldings must not move. What the run exercises is the shielding end to end: the gauge-including integrals from libfint, the coupled-perturbed solve for the field, and the tensors written to the JSON. The tensors are held against PySCF, element by element, in test/test_mqc_czt_nmr.f90; expected_nmr_isotropic here is this program's own isotropic values from the deck, so that what reaches the JSON cannot drift or go missing unnoticed."
         },
         {
+            "name": "RHF static polarizability H2O cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/polarizability/cpu_water_cc-pvdz_polarizability.json",
+            "expected_energy": -76.026435906898,
+            "expected_output": {"polarizability.tensor_bohr3": [[3.0374867, 0.0, 0.0], [0.0, 7.01685312, 0.0], [0.0, 0.0, 4.97729993]]},
+            "output_tolerance": 5e-06,
+            "type": "unfragmented",
+            "reference_note": "The energy is RHF H2O cc-pvdz's, PySCF's, which asking for the polarizability must not move. The tensor is PySCF's too, by a route that shares no formula with the coupled-perturbed solve the property runs: the dipole of an SCF in a uniform field of 1e-3 and 2e-3 a.u., central differences, extrapolated to zero field, on this repository's own basis JSON. This program gives 3.03748730, 7.01685298, 4.97729992 on the diagonal, 6e-7 from it at most, which is the finite-field reference's own accuracy and what the tolerance is sized for."
+        },
+        {
+            "name": "KS B3LYP static polarizability H2O cc-pvdz grid 3 (CPU)",
+            "input": "inputs/cpu/mqc/polarizability/cpu_water_cc-pvdz_b3lyp_polarizability.json",
+            "expected_energy": -76.420035465696,
+            "expected_output": {"polarizability.tensor_bohr3": [[3.20026202, 0.0, 0.0], [0.0, 7.34388342, 0.0], [0.0, 0.0, 5.28039754]]},
+            "output_tolerance": 5e-06,
+            "type": "unfragmented",
+            "requires": "libxc",
+            "reference_note": "KS B3LYP H2O cc-pvdz grid 3's energy, PySCF's. The tensor is PySCF's finite-field one, as for the Hartree-Fock case, on a level-3 grid in both programs. What this case adds is the exchange-correlation kernel in the response: without it the solve is an uncoupled Kohn-Sham one and the tensor is several per cent off. This program lands 1.2e-7 from the reference. The same comparison, run once and not kept as decks, gave 5e-7 or better for PBE, wB97X and TPSS and 1.1e-6 for wB97X-V."
+        },
+        {
             "name": "GMBE(2) with NMR shieldings, capped triglycine STO-3G (CPU)",
             "input": "inputs/cpu/mqc/nmr/cpu_gly3_sto-3g_gmbe_nmr.json",
             "expected_energy": -687.343081551244,

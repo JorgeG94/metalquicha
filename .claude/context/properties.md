@@ -150,6 +150,22 @@ not 12C) and turns it into hertz in the writer. **No basis set made for
 couplings is in `basis_sets/`**, and the contact term is the property most
 sensitive to that. See `mqc_docs/source/spin_spin_coupling.rst`.
 
+## Static polarizability
+
+`properties.polarizability` on an energy deck: `static_polarizability` in
+`mqc_czt_cphf`, called from the bridge beside the spin-spin couplings, written
+as a top-level `polarizability` section (`write_polarizability_section`).
+Closed-shell HF and KS, exact integrals, gas phase; open shells, MP2/CC,
+density fitting, PCM and ECPs are refused in the bridge and any fragmented run
+in the adapter. **`static_polarizability` reads its `xc` on `present()`
+alone**, so the bridge calls it without the argument for Hartree-Fock; passing
+the inactive context would drop exchange from the response. The reference is
+PySCF's dipole in a finite field, differenced at 1e-3 and 2e-3 a.u. and
+extrapolated, which shares no formula with the solve: 1e-6 Bohr^3 or better
+on water in cc-pVDZ for HF, PBE, B3LYP, wB97X, TPSS and wB97X-V. Only HF and
+B3LYP are kept as decks. A Raman run fills the same `result%polarizability`,
+so its output carries the section too.
+
 ## Raman activities
 
 Raman activities are `properties.raman` on a Hessian deck, closed-shell HF or

@@ -4355,6 +4355,27 @@ contains
       call read_deck(config, parse_error)
       call check(error, parse_error%has_error(), &
                  "an unknown key under properties.spin_spin_coupling was accepted")
+      if (allocated(error)) return
+
+      ! The polarizability, likewise its own request: the object is the
+      ! whole of it, and a key under it is refused.
+      call check(error,.not. config%polarizability, &
+                 "the polarizability was switched on by another property's request")
+      if (allocated(error)) return
+      call write_deck('"method": "hf", "basis": "6-31g"', "Energy", "", "", two_atoms(), &
+                      root='"properties": {"polarizability": {}}')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%polarizability .and. .not. config%nmr_shielding &
+                 .and. .not. config%spin_spin_coupling, &
+                 "properties.polarizability was not read on its own")
+      if (allocated(error)) return
+      call write_deck('"method": "hf", "basis": "6-31g"', "Energy", "", "", two_atoms(), &
+                      root='"properties": {"polarizability": {"frequency": 0.1}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "an unknown key under properties.polarizability was accepted")
    end subroutine test_nmr_request
 
    subroutine test_raman_request(error)

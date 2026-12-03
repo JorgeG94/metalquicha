@@ -266,6 +266,7 @@ contains
       call write_fmo_section(json, main_obj, data)
       call write_nmr_section(json, main_obj, data)
       call write_coupling_section(json, main_obj, data)
+      call write_polarizability_section(json, main_obj, data)
       call write_ieda_section(json, main_obj, data)
       call write_charges_section(json, main_obj, data)
       call write_bond_orders_section(json, main_obj, data)
@@ -810,6 +811,43 @@ contains
          end do
       end subroutine add_tensor
    end subroutine write_nmr_section
+
+   subroutine write_polarizability_section(json, parent, data)
+      !! The `polarizability` section: the static dipole polarizability
+      !!
+      !! `tensor_bohr3` is the 3 x 3 tensor, rows the dipole component and
+      !! columns the field's. `isotropic_bohr3` is a third of its trace and
+      !! `anisotropy_bohr3` is
+      !! `sqrt(((xx-yy)^2 + (yy-zz)^2 + (zz-xx)^2)/2 + 3 (xy^2 + yz^2 + zx^2))`,
+      !! with each off-diagonal element the mean of the two that should be
+      !! equal. Written whenever the tensor was computed, by
+      !! `properties.polarizability` or as a by-product of Raman activities.
+      type(json_core), intent(inout) :: json
+      type(json_value), pointer, intent(in) :: parent
+      type(json_output_data_t), intent(in) :: data
+
+      type(json_value), pointer :: section, rows
+      real(dp) :: a(3, 3)
+      real(dp) :: xy, yz, zx
+      integer :: x
+
+      if (.not. data%has_polarizability) return
+      a = data%polarizability
+      xy = 0.5_dp*(a(1, 2) + a(2, 1))
+      yz = 0.5_dp*(a(2, 3) + a(3, 2))
+      zx = 0.5_dp*(a(3, 1) + a(1, 3))
+      call json%create_object(section, "polarizability")
+      call json%add(parent, section)
+      call json%create_array(rows, "tensor_bohr3")
+      call json%add(section, rows)
+      do x = 1, 3
+         call json%add(rows, "", a(x, :))
+      end do
+      call json%add(section, "isotropic_bohr3", (a(1, 1) + a(2, 2) + a(3, 3))/3.0_dp)
+      call json%add(section, "anisotropy_bohr3", &
+                    sqrt(0.5_dp*((a(1, 1) - a(2, 2))**2 + (a(2, 2) - a(3, 3))**2 &
+                                 + (a(3, 3) - a(1, 1))**2) + 3.0_dp*(xy**2 + yz**2 + zx**2)))
+   end subroutine write_polarizability_section
 
    subroutine write_coupling_section(json, parent, data)
       !! Indirect nuclear spin-spin couplings

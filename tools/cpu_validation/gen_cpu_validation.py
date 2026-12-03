@@ -501,6 +501,14 @@ HAND_MAINTAINED = {
     # property goes end to end. The tensors are pinned against PySCF in
     # test/test_mqc_czt_nmr.f90.
     "cpu/mqc/nmr/cpu_water_6-31g_nmr.json",
+    # Static polarizabilities, from `properties.polarizability`. The pinned
+    # tensors are PySCF's, not this program's: the dipole of an SCF in a
+    # uniform field, differenced at 1e-3 and 2e-3 a.u. and extrapolated, on
+    # this repository's basis JSON. A finite field shares no formula with the
+    # coupled-perturbed solve the property runs. Hartree-Fock, and B3LYP for
+    # the kernel in the response.
+    "cpu/mqc/polarizability/cpu_water_cc-pvdz_polarizability.json",
+    "cpu/mqc/polarizability/cpu_water_cc-pvdz_b3lyp_polarizability.json",
     # Shieldings over overlapping, capped fragments: triglycine cut at three
     # backbone bonds into three overlapping pieces, at the level whose
     # inclusion-exclusion terms reach the whole molecule. The energy is then

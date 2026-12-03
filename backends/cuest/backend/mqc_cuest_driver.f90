@@ -539,6 +539,10 @@ contains
                              "not implemented on the GPU backend. Run it on the CPU "// &
                              "backend.")
       end if
+      if (settings%polarizability) then
+         call logger%warning("  the polarizability could not be computed: properties.polarizability is "// &
+                             "not forwarded to cuEST. Run it on the CPU backend.")
+      end if
       if (allocated(settings%bond_order_scheme)) then
          call logger%warning("  bond orders could not be computed: "// &
                              "properties.bond_orders is not implemented on the GPU "// &

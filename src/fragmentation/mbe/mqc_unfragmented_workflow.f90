@@ -483,6 +483,10 @@ contains
             ! whole, plus the valence it sums to: the valence is what a reader
             ! looks at and the matrix is what a consumer filters, and neither
             ! can be recovered from the other after the fact.
+            if (result%has_polarizability) then
+               json_data%polarizability = result%polarizability
+               json_data%has_polarizability = .true.
+            end if
             if (allocated(result%spin_spin_coupling)) then
                json_data%spin_spin_coupling = result%spin_spin_coupling
                if (.not. allocated(json_data%atomic_numbers)) then

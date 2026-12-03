@@ -112,6 +112,9 @@ module mqc_cuest_iface
          !! backend only.
       logical :: spin_spin_coupling = .false.
          !! Fermi-contact couplings from `properties.spin_spin_coupling`
+      logical :: polarizability = .false.
+         !! Static dipole polarizability from `properties.polarizability`; the
+         !! CPU backend only.
       logical :: natural_orbitals = .false.
          !! Natural occupations from `properties.natural_orbitals`
       logical :: intrinsic_orbitals = .false.
@@ -265,6 +268,7 @@ contains
       end if
       settings%fukui_scf = properties%fukui_scf
       settings%spin_spin_coupling = properties%spin_spin_coupling
+      settings%polarizability = properties%polarizability
       if (allocated(properties%charges_scheme)) then
          settings%charges_scheme = properties%charges_scheme
       end if
