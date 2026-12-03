@@ -1128,8 +1128,10 @@ SCF Options
   It also makes the SCF faster where the two-electron integrals are computed
   directly: of every set of integrals the group maps onto each other only one
   is computed. Naphthalene in cc-pVDZ spends a quarter of the time in its Fock
-  builds in D2h. A molecule small enough for the integrals to be stored, a
-  density-fitted run, and the exchange-correlation quadrature do not gain.
+  builds in D2h. The exact two-electron term of an SCF gradient is reduced the
+  same way, whether or not the integrals of the SCF were stored. A molecule
+  small enough for the integrals to be stored, a density-fitted run, and the
+  exchange-correlation quadrature do not gain.
 - ``symmetry_occupied``: How many orbitals to occupy in each irrep, as a
   list in the order the output gives the irreps, instead of the lowest ones
   overall. This is how a state the aufbau filling does not reach is converged:

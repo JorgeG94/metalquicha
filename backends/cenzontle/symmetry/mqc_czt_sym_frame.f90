@@ -236,6 +236,9 @@ contains
       call sym_frame_blocks(geom%rot, shells%cartesian, maxval(shells%l), dl, error)
       if (error%has_error()) return
       call sym_frame_rotate_rows(shells, dl, ao%u)
+      do i = 1, ao%nop
+         ao%atom_ops(:, :, i) = matmul(transpose(geom%rot), matmul(ao%atom_ops(:, :, i), geom%rot))
+      end do
       ao%standard_frame = .false.
       deallocate (ao%ao_map, ao%ao_sign)
    end subroutine sym_ao_in_input_frame

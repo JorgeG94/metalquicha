@@ -232,3 +232,24 @@ from its `symm/geom.py`, credited in `README.md`. Abelian groups only.
   builds 19.1 s -> 4.9 s; ethylene computes 1520 of 5562 quartets. Less than
   the order of the group because quartets on symmetry elements are their own
   images. The in-core, fitted and XC paths are untouched.
+- **The exact two-electron gradient is a skeleton too**
+  (`two_electron_gradient`, arguments `atom_images` and `atom_ops`). Its loop
+  is the direct build's -- unique quartets, eightfold degeneracy -- so the same
+  `pair_leads`/`quartet_orbit` test applies unchanged. The sum over leaders is
+  not a gradient until `symmetrize_gradient` has averaged it over the group:
+  each operation turns an atom's force and gives it to the atom's image.
+  `sym_ao_t%atom_ops` are the operations as 3x3 matrices *in the frame the
+  basis is in* (`rot^T diag(+-1) rot`), since the forces are in the input
+  frame and the sign masks are only diagonal in the standard one. Only the
+  two-electron term is reduced: it accumulates apart from `gradient` and is
+  symmetrised before being added, so the one-electron, XC and fitted terms
+  are whatever they were. Measured: naphthalene/cc-pVDZ, D2h, 4 threads,
+  gradient step 11.2 s -> 4.2 s, equal to the plain gradient to 3e-11 (that
+  is the screening, which weighs a leader by its set). The MP2 gradients call
+  the same routine without images.
+- **A DFT gradient with symmetry differs from the plain one by 1e-7 to 1e-6**
+  (ethylene/cc-pVDZ: B3LYP 9e-8, wB97X 1e-6) while the energies agree to
+  1e-12 and 5e-10. It is not the skeleton gradient -- the number is the same
+  to 1e-12 with and without it -- and Hartree-Fock agrees to 1e-12. Not
+  explained yet; the size is what an SCF converged to a slightly different
+  density would give, since the gradient is first order in it.

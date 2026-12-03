@@ -11,7 +11,7 @@ module test_mqc_czt_sym_scf
    !! Every molecule is turned off its axes first: the SCF runs in the frame the
    !! atoms were given in, and an aligned molecule would not test that.
    use testdrive, only: new_unittest, unittest_type, error_type, check
-   use pic_types, only: dp
+   use pic_types, only: dp, int64
    use mqc_error, only: error_t
    use mqc_physical_constants, only: ANGSTROM_TO_BOHR
    use mqc_sym_geom, only: sym_geom_t, sym_geom_detect
@@ -22,6 +22,7 @@ module test_mqc_czt_sym_scf
    use mqc_czt_xc, only: xc_context_t, xc_context_create, xc_available
    use mqc_czt_direct, only: schwarz_bounds, build_fock_direct, direct_stats_t
    use mqc_scf_symmetry, only: symmetry_orthogonalizer, symmetrize_blocked
+   use mqc_czt_gradient, only: two_electron_gradient, symmetrize_gradient
    implicit none
    private
    public :: collect_mqc_czt_sym_scf_tests
@@ -40,6 +41,7 @@ contains
                   new_unittest("water_cation_rohf", test_cation_rohf), &
                   new_unittest("water_b3lyp", test_water_dft), &
                   new_unittest("skeleton_fock_build", test_skeleton), &
+                  new_unittest("skeleton_gradient", test_skeleton_gradient), &
                   new_unittest("occupations_per_irrep", test_occupations), &
                   new_unittest("direct_minimisation_is_refused", test_refused) &
                   ]
@@ -302,6 +304,88 @@ contains
       call check(error, 3*skel_stats%quartets_computed < full_stats%quartets_computed, &
                  "the skeleton build computed too many quartets to be one")
    end subroutine test_skeleton
+
+   subroutine test_skeleton_gradient(error)
+      !! The two-electron gradient from one quartet of every equivalent set
+      !! is the one from all of them, on a molecule lying along no axis so
+      !! that the operations are not diagonal in the frame the forces are in.
+      type(error_type), allocatable, intent(out) :: error
+      integer, parameter :: Z(6) = [6, 6, 1, 1, 1, 1]
+      character(len=2), parameter :: SYMBOLS(6) = ["C ", "C ", "H ", "H ", "H ", "H "]
+      type(sym_geom_t) :: geom
+      type(czt_molecule_t) :: mol
+      type(sym_ao_t) :: ao
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: full(:, :), skel(:, :), again(:, :), half(:, :)
+      integer, allocatable :: no_images(:, :)
+      integer(int64) :: n_full, n_skel
+      real(dp) :: r(3, 6)
+
+      call ethylene(r)
+      geom = sym_geom_detect(r, Z, err)
+      call build_czt_molecule(Z, SYMBOLS, geom%r_sym, "cc-pvdz", mol, err)
+      call sym_ao_in_input_frame(mol, geom, ao, err)
+      call run_czt_rhf(mol, 16, 100, E_TOL, D_TOL, .false., scf, err, symmetry=ao)
+      call check(error,.not. err%has_error() .and. scf%converged, "reference: "//err%get_message())
+      if (allocated(error)) return
+
+      allocate (full(3, 6), skel(3, 6))
+      full = 0.0_dp
+      skel = 0.0_dp
+      ! Unallocated images are the same as none: every quartet.
+      call two_electron_gradient(mol, scf%density, full, err, atom_images=no_images, &
+                                 n_quartets=n_full)
+      call two_electron_gradient(mol, scf%density, skel, err, atom_images=ao%atom_images, &
+                                 atom_ops=ao%atom_ops, n_quartets=n_skel)
+      call check(error,.not. err%has_error(), "gradients: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(full)) > 1.0e-2_dp, "the full gradient is empty")
+      if (allocated(error)) return
+      call check(error, maxval(abs(skel - full)) < 1.0e-9_dp, &
+                 "the skeleton gradient is not the gradient")
+      if (allocated(error)) return
+      ! The same bound as the Fock build's, and for the same reason.
+      call check(error, 3_int64*n_skel < n_full, &
+                 "the skeleton gradient differentiated too many quartets to be one")
+      if (allocated(error)) return
+
+      ! The operations themselves: a gradient that is already symmetric is
+      ! left alone, which it is not if they are in the wrong frame.
+      again = full
+      call symmetrize_gradient(again, ao%atom_images, ao%atom_ops)
+      call check(error, maxval(abs(again - full)) < 1.0e-9_dp, &
+                 "symmetrising moved a symmetric gradient")
+      if (allocated(error)) return
+
+      ! Spin densities take the other exchange branch; halves of a closed
+      ! shell must give the closed-shell answer.
+      half = 0.5_dp*scf%density
+      skel = 0.0_dp
+      call two_electron_gradient(mol, scf%density, skel, err, density_alpha=half, &
+                                 density_beta=half, atom_images=ao%atom_images, &
+                                 atom_ops=ao%atom_ops)
+      call check(error,.not. err%has_error() .and. maxval(abs(skel - full)) < 1.0e-9_dp, &
+                 "the skeleton gradient from spin densities is not the gradient")
+      if (allocated(error)) return
+
+      ! The long-range exchange pass of a range-separated functional.
+      full = 0.0_dp
+      skel = 0.0_dp
+      call two_electron_gradient(mol, scf%density, full, err, exx_fraction=0.5_dp, &
+                                 omega=0.3_dp, with_coulomb=.false.)
+      call two_electron_gradient(mol, scf%density, skel, err, exx_fraction=0.5_dp, &
+                                 omega=0.3_dp, with_coulomb=.false., &
+                                 atom_images=ao%atom_images, atom_ops=ao%atom_ops)
+      call check(error,.not. err%has_error() .and. maxval(abs(full)) > 1.0e-3_dp &
+                 .and. maxval(abs(skel - full)) < 1.0e-9_dp, &
+                 "the attenuated skeleton exchange gradient is not the gradient")
+      if (allocated(error)) return
+
+      ! Images without operations cannot be put back together.
+      call two_electron_gradient(mol, scf%density, skel, err, atom_images=ao%atom_images)
+      call check(error, err%has_error(), "images without operations were accepted")
+   end subroutine test_skeleton_gradient
 
    subroutine test_occupations(error)
       !! States the aufbau filling does not reach, against PySCF 2.15.1 with

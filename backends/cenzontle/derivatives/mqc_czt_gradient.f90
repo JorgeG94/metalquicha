@@ -22,7 +22,7 @@ module mqc_czt_gradient
    !! than integrated for. That is what the transposes and the factors of two
    !! below are doing, and it is why the returned gradient sums to zero over
    !! atoms only if they are right -- which the tests check.
-   use pic_types, only: dp
+   use pic_types, only: dp, int64
    use mqc_nuclear_repulsion, only: add_nuclear_repulsion_gradient
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_czt_ecp, only: ecp_deriv_matrix, ecp_on_atom
@@ -52,7 +52,7 @@ module mqc_czt_gradient
                               LIBCINT_PTR_RANGE_OMEGA, LIBCINT_PTR_EXP, &
                               LIBCINT_NPRIM_OF, LIBCINT_ATOM_OF
    use mqc_czt_direct, only: schwarz_bounds, block_density_max, pair_degeneracy, &
-                             pair_work_order
+                             pair_work_order, shell_images, pair_leads, quartet_orbit
    use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr
    implicit none
    private
@@ -73,6 +73,7 @@ module mqc_czt_gradient
       !! Exposed for the SA-CASSCF gradient, which contracts several densities.
    public :: gamma_fill_i   !! The Gamma callback `two_electron_deriv_many` takes
    public :: two_electron_gradient
+   public :: symmetrize_gradient
    public :: hellmann_feynman_gradient
       !! Steps of `czt_scf_gradient`, exposed for the unrestricted correlated
       !! gradients, which put a relaxed density through the two-electron
@@ -126,7 +127,8 @@ contains
 
    subroutine czt_scf_gradient(mol, density, density_beta, orbitals, orbitals_beta, &
                                orbital_energies, orbital_energies_beta, &
-                               n_occupied, n_occupied_beta, gradient, error, aux, xc)
+                               n_occupied, n_occupied_beta, gradient, error, aux, xc, &
+                               atom_images, atom_ops)
       !! dE/dR for a converged SCF, in Hartree/Bohr
       !!
       !! The beta arguments present mean unrestricted: the Coulomb field is
@@ -156,6 +158,14 @@ contains
          !! the exchange-correlation term and scales exact exchange by the
          !! fraction the functional asks for -- zero for a pure functional, so
          !! the Fock exchange derivative is not merely small but absent.
+      integer, allocatable, intent(in), optional :: atom_images(:, :)
+         !! (natm, nop): where each operation of the point group sends each
+         !! atom. Allocated means the densities are totally symmetric, and the
+         !! exact two-electron term visits one shell quartet of each set the
+         !! group maps onto itself.
+      real(dp), allocatable, intent(in), optional :: atom_ops(:, :, :)
+         !! (3, 3, nop): the same operations as Cartesian matrices. Needed
+         !! whenever `atom_images` is given.
 
       real(dp), allocatable :: total_density(:, :), weighted(:, :)
       real(dp), allocatable :: s1(:, :, :), h1(:, :, :), kin(:, :, :)
@@ -250,10 +260,12 @@ contains
          if (unrestricted) then
             call two_electron_gradient(mol, total_density, gradient, error, &
                                        density_alpha=density, density_beta=density_beta, &
-                                       exx_fraction=exx)
+                                       exx_fraction=exx, &
+                                       atom_images=atom_images, atom_ops=atom_ops)
          else
             call two_electron_gradient(mol, total_density, gradient, error, &
-                                       exx_fraction=exx)
+                                       exx_fraction=exx, &
+                                       atom_images=atom_images, atom_ops=atom_ops)
          end if
          if (error%has_error()) return
          ! The long-range half of a range-separated functional's exchange, at
@@ -263,7 +275,8 @@ contains
             if (xc%range_separated) then
                call two_electron_gradient(mol, total_density, gradient, error, &
                                           exx_fraction=xc%rs_k_lr, omega=xc%rs_omega, &
-                                          with_coulomb=.false.)
+                                          with_coulomb=.false., &
+                                          atom_images=atom_images, atom_ops=atom_ops)
                if (error%has_error()) return
             end if
          end if
@@ -2773,7 +2786,8 @@ contains
    end subroutine two_electron_deriv_many
 
    subroutine two_electron_gradient(mol, density, gradient, error, density_alpha, density_beta, &
-                                    exx_fraction, screen_tol, omega, with_coulomb)
+                                    exx_fraction, screen_tol, omega, with_coulomb, &
+                                    atom_images, atom_ops, n_quartets)
       !! The two-electron term of dE/dR, added into `gradient`
       !!
       !! `density` is the total density and drives the Coulomb term. Exchange
@@ -2809,8 +2823,23 @@ contains
          !! of a range-separated functional.
       logical, intent(in), optional :: with_coulomb
          !! Default true. False builds exchange alone, for the long-range pass.
+      integer, allocatable, intent(in), optional :: atom_images(:, :)
+         !! (natm, nop): where each operation of a point group sends each
+         !! atom. Allocated means every density given is totally symmetric,
+         !! and one quartet is differentiated for each set the group maps
+         !! onto itself; what is added to `gradient` is the same.
+      real(dp), allocatable, intent(in), optional :: atom_ops(:, :, :)
+         !! (3, 3, nop): the same operations as Cartesian matrices, in the
+         !! frame of `mol`. Needed whenever `atom_images` is given.
+      integer(int64), intent(out), optional :: n_quartets
+         !! Shell quartets that reached the integral code
 
       real(dp), allocatable :: da(:, :), db(:, :), env_use(:)
+      real(dp), allocatable :: skel(:, :)
+      integer, allocatable :: shell_image(:, :)
+      real(dp) :: orbit
+      integer(int64) :: n_done
+      logical :: skeleton
       real(dp), allocatable :: bounds(:, :), bq(:, :), dfac(:), dsh(:, :), dsa(:, :), dsb(:, :)
       real(dp), allocatable :: buf1(:), buf2(:), buf3(:), gam(:), gam2(:), gam3(:)
       real(dp), allocatable :: g_local(:, :)
@@ -2834,6 +2863,24 @@ contains
       end if
 
       call eri_shell_table(mol, tab)
+
+      skeleton = .false.
+      if (present(atom_images)) skeleton = allocated(atom_images)
+      if (skeleton) then
+         skeleton = .false.
+         if (present(atom_ops)) skeleton = allocated(atom_ops)
+         if (.not. skeleton) then
+            call error%set(ERROR_VALIDATION, "two_electron_gradient: the atom images of "// &
+                           "a point group came without its operations")
+            return
+         end if
+         call shell_images(tab, atom_images, shell_image, error)
+         if (error%has_error()) return
+      end if
+      allocate (skel(3, mol%natm))
+      skel = 0.0_dp
+      n_done = 0_int64
+
       ! Which gradient path each quartet may take, asked once here rather than
       ! per quartet inside the loops below.
       call build_eri_grad_dispatch(tab%bas, tab%nbas, disp)
@@ -2924,8 +2971,9 @@ contains
       !$omp parallel default(none) &
       !$omp    shared(mol, tab, density, da, db, opt, mx, nbas, disp, &
       !$omp           dims, offs, atom_of, bq, dfac, dsh, dsa, dsb, tol, env_use, jx, kx, &
-      !$omp           pair_i, pair_j, order, npair, gradient) &
-      !$omp    private(itask, ij, kl, s1, s2, s3, s4, d1, d2, d3, d4, o1, o2, o3, o4, &
+      !$omp           pair_i, pair_j, order, npair, skel, skeleton, shell_image) &
+      !$omp    reduction(+:n_done) &
+      !$omp    private(itask, ij, kl, s1, s2, s3, s4, d1, d2, d3, d4, o1, o2, o3, o4, orbit, &
       !$omp            a, b, c, d, ia, ib, ic, id, idx, comp, ret, n, shls, deg, schwarz, &
       !$omp            gmax, weight, coef, f, have1, have2, have3, same_bra, same_pair, &
       !$omp            buf1, buf2, buf3, gam, gam2, gam3, g_local)
@@ -2944,6 +2992,11 @@ contains
          d2 = dims(s2)
          o2 = offs(s2)
          same_bra = s1 == s2
+         ! A quartet that leads its set has a bra that leads its own, because
+         ! the bra is the later pair of the two.
+         if (skeleton) then
+            if (.not. pair_leads(shell_image, s1, s2)) cycle
+         end if
 
          do kl = 1, ij
             s3 = pair_i(kl)
@@ -2958,6 +3011,11 @@ contains
             ! the elements below are built from. `deg/2` is the weight the
             ! contribution carries, so it belongs in the bound.
             deg = pair_degeneracy(s1, s2, s3, s4)
+            if (skeleton) then
+               orbit = quartet_orbit(shell_image, s1, s2, s3, s4)
+               if (orbit <= 0.0_dp) cycle
+               deg = deg*orbit
+            end if
             schwarz = bq(s1, s2)*bq(s3, s4)
             gmax = jx*dsh(s1, s2)*dsh(s3, s4) &
                    + kx*(dsa(s1, s3)*dsa(s2, s4) + dsa(s1, s4)*dsa(s2, s3) &
@@ -2976,6 +3034,7 @@ contains
             if (.not. (have1 .or. have2 .or. have3)) cycle
 
             n = d1*d2*d3*d4
+            n_done = n_done + 1_int64
 
             if (have1) then
                shls = [s1 - 1, s2 - 1, s3 - 1, s4 - 1]
@@ -3050,13 +3109,44 @@ contains
       !$omp end do
 
       !$omp critical
-      gradient = gradient + g_local
+      skel = skel + g_local
       !$omp end critical
       deallocate (buf1, buf2, buf3, gam, gam2, gam3, g_local)
       !$omp end parallel
 
       call libcint_del_optimizer(opt)
+
+      ! One quartet stood for its whole set, so what was accumulated is not
+      ! yet a gradient: the other members put the same forces on the images
+      ! of these atoms, turned by the operation that takes one to the other.
+      if (skeleton) call symmetrize_gradient(skel, atom_images, atom_ops)
+      gradient = gradient + skel
+      if (present(n_quartets)) n_quartets = n_done
    end subroutine two_electron_gradient
+
+   pure subroutine symmetrize_gradient(gradient, atom_images, atom_ops)
+      !! Project a (3, natm) gradient onto its totally symmetric part
+      !!
+      !! The mean over the group of each operation applied to it: the
+      !! contribution of an atom is turned and given to the atom's image.
+      real(dp), intent(inout) :: gradient(:, :)
+      integer, intent(in) :: atom_images(:, :)   !! (natm, nop), atoms 1-based
+      real(dp), intent(in) :: atom_ops(:, :, :)  !! (3, 3, nop)
+
+      real(dp), allocatable :: mean(:, :)
+      integer :: a, g, nop
+
+      nop = size(atom_images, 2)
+      allocate (mean(3, size(gradient, 2)))
+      mean = 0.0_dp
+      do g = 1, nop
+         do a = 1, size(gradient, 2)
+            mean(:, atom_images(a, g)) = mean(:, atom_images(a, g)) &
+                                         + matmul(atom_ops(:, :, g), gradient(:, a))
+         end do
+      end do
+      gradient = mean/real(nop, dp)
+   end subroutine symmetrize_gradient
 
    function ip1_block(cartesian, buf, shls, atm, natm, bas, nbas, env, opt, disp) result(have)
       !! One `int2e_ip1` shell quartet; false when libcint found it zero

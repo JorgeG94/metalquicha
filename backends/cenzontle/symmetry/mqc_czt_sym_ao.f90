@@ -82,6 +82,9 @@ module mqc_czt_sym_ao
       integer, allocatable :: atom_images(:, :)
          !! (natm, nop): the atom operation g sends atom a to, 1-based. It
          !! does not depend on the frame.
+      real(dp), allocatable :: atom_ops(:, :, :)
+         !! (3, 3, nop): each operation as a Cartesian matrix, in the frame
+         !! the basis is in. Every one is symmetric and its own inverse.
    end type sym_ao_t
 
 contains
@@ -290,6 +293,7 @@ contains
       type(sym_ao_t), intent(out) :: ao
       type(error_t), intent(inout) :: error
 
+      integer :: g, d
       integer, allocatable :: shmap(:, :)
 
       if (group%order < 1 .or. size(perm, 2) /= group%order) then
@@ -302,6 +306,13 @@ contains
       end if
       ao%group = group
       ao%atom_images = perm
+      allocate (ao%atom_ops(3, 3, group%order))
+      ao%atom_ops = 0.0_dp
+      do g = 1, group%order
+         do d = 1, 3
+            ao%atom_ops(d, d, g) = merge(-1.0_dp, 1.0_dp, btest(group%ops(g), d - 1))
+         end do
+      end do
       ao%nao = shells%nao
       ao%nop = group%order
 

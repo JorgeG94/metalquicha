@@ -47,6 +47,8 @@ module mqc_czt_direct
    public :: block_density_max
    public :: pair_degeneracy
    public :: pair_work_order
+   public :: shell_images, pair_leads, quartet_orbit
+      !! The petite list, shared with the two-electron gradient
    public :: omp_threads
    public :: build_fock
    public :: build_fock_direct
@@ -334,7 +336,7 @@ contains
       do s = 1, tab%nbas
          a = tab%bas(LIBCINT_ATOM_OF, s) + 1
          if (a < 1 .or. a > natm) then
-            call error%set(ERROR_VALIDATION, "skeleton Fock build: the atom images "// &
+            call error%set(ERROR_VALIDATION, "skeleton build: the atom images "// &
                            "do not cover the atoms of this basis")
             return
          end if
@@ -355,7 +357,7 @@ contains
          do s = 1, tab%nbas
             a = atom_images(tab%bas(LIBCINT_ATOM_OF, s) + 1, g)
             if (rank(s) > count(a)) then
-               call error%set(ERROR_VALIDATION, "skeleton Fock build: two atoms a "// &
+               call error%set(ERROR_VALIDATION, "skeleton build: two atoms a "// &
                               "symmetry operation exchanges carry different shells")
                return
             end if
@@ -363,7 +365,7 @@ contains
             if (tab%bas(LIBCINT_ANG_OF, t) /= tab%bas(LIBCINT_ANG_OF, s) .or. &
                 tab%bas(LIBCINT_NPRIM_OF, t) /= tab%bas(LIBCINT_NPRIM_OF, s) .or. &
                 tab%bas(LIBCINT_NCTR_OF, t) /= tab%bas(LIBCINT_NCTR_OF, s)) then
-               call error%set(ERROR_VALIDATION, "skeleton Fock build: two atoms a "// &
+               call error%set(ERROR_VALIDATION, "skeleton build: two atoms a "// &
                               "symmetry operation exchanges carry different shells")
                return
             end if

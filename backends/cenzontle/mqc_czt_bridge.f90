@@ -3003,13 +3003,15 @@ contains
                                   n_occupied=scf%n_occupied, &
                                   n_occupied_beta=scf%n_occupied_beta, &
                                   gradient=result%gradient, error=error, &
-                                  aux=aux_arg, xc=xc_arg)
+                                  aux=aux_arg, xc=xc_arg, &
+                                  atom_images=sym_ao%atom_images, atom_ops=sym_ao%atom_ops)
          else
             call czt_scf_gradient(mol, scf%density, orbitals=scf%orbitals, &
                                   orbital_energies=scf%orbital_energies, &
                                   n_occupied=scf%n_occupied, &
                                   gradient=result%gradient, error=error, &
-                                  aux=aux_arg, xc=xc_arg)
+                                  aux=aux_arg, xc=xc_arg, &
+                                  atom_images=sym_ao%atom_images, atom_ops=sym_ao%atom_ops)
          end if
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, "gradient: "//error%get_message())
