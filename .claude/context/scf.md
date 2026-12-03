@@ -205,6 +205,22 @@ from its `symm/geom.py`, credited in `README.md`. Abelian groups only.
 - The group and the occupied count per irrep reach the output JSON under
   `symmetry`, through `calculation_result_t`. **Those fields are not in the
   MPI send/receive of a result**, which is fine only while symmetry is refused
-  for fragmented runs. Not implemented at all:
-  occupations fixed per irrep, and the petite-list Fock build that would make
-  symmetry save time (terco's `trc_sym_pairs`).
+  for fragmented runs. Not implemented at all: occupations fixed per irrep.
+- **The direct Fock build is a skeleton build under symmetry**
+  (`build_fock_direct`, `build_fock_direct_uhf`, argument `atom_images`): one
+  shell quartet of every set the group maps onto each other, weighted by the
+  size of the set. What comes back is *not* the Fock matrix; its totally
+  symmetric part is, and for an Abelian group that part is exactly the
+  irrep-block-diagonal one, so `symmetrize_blocked` -- which the SCF already
+  called -- finishes it. Three things follow. The density has to be totally
+  symmetric, so the guess-stage builds are not skeleton ones and only the
+  iterations, whose density comes from blocked orbitals, are. `Tr(D F)` does
+  not see the difference, so the energy needs no symmetrising. And anything
+  that reads the Fock matrix between the build and the symmetrisation would
+  read nonsense, which is one more reason PCM and the projector are refused.
+  Shell images are frame independent (the k-th shell of an atom goes to the
+  k-th shell of its image), which is why this works in the input frame where
+  the AO maps do not exist. Measured: naphthalene/cc-pVDZ, D2h, 4 threads, Fock
+  builds 19.1 s -> 4.9 s; ethylene computes 1520 of 5562 quartets. Less than
+  the order of the group because quartets on symmetry elements are their own
+  images. The in-core, fitted and XC paths are untouched.
