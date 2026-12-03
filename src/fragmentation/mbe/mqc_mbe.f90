@@ -1092,7 +1092,8 @@ contains
       ! one of those makes the split unknowable rather than zero.
       allocate (correlation(fragment_count))
       do i = 1_int64, fragment_count
-         correlation(i) = results(i)%energy%mp2%total() + results(i)%energy%cc%total()
+         correlation(i) = results(i)%energy%mp2%total() + results(i)%energy%cc%total() &
+                          + results(i)%energy%mrpt2
       end do
       split_correlation = .not. interaction .and. any(correlation /= 0.0_dp)
       if (split_correlation .and. any(results(1:fragment_count)%energy_total_only)) then

@@ -84,10 +84,9 @@ module mqc_method_mcscf
 
       ! Perturbative corrections
       logical :: use_pt2 = .false.
-         !! Apply perturbative correction after CASSCF. No implementation
-         !! exists, so no keyword reaches it.
+         !! Apply a perturbative correction after the CASSCF or CASCI
       character(len=16) :: pt2_type = "nevpt2"
-         !! PT2 type: "caspt2", "nevpt2"
+         !! "nevpt2", strongly contracted; nothing else reaches the backend
       real(dp) :: ipea_shift = 0.25_dp
          !! IPEA shift for CASPT2 (Hartree)
       real(dp) :: imaginary_shift = 0.0_dp
@@ -159,6 +158,8 @@ contains
       settings%mcscf%max_macro_iter = this%options%max_macro_iter
       settings%mcscf%orbital_convergence = this%options%orbital_tol
       settings%mcscf%n_states = this%options%n_states
+      settings%mcscf%use_pt2 = this%options%use_pt2
+      settings%mcscf%pt2_type = this%options%pt2_type
       if (allocated(this%options%state_weights)) then
          settings%mcscf%state_weights = this%options%state_weights
       end if

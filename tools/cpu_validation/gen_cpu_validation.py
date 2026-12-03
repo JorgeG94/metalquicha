@@ -907,6 +907,27 @@ MCSCF_CASES = [
 # in ten teaches people to ignore the suite. test_mqc_mcscf.f90 keeps that case
 # and says what it costs.
 
+# Strongly contracted NEVPT2 on a CAS reference, against PySCF's `mrpt.NEVPT`.
+# Water CASCI(4,4)/6-31G is the cheap case with every perturber class
+# populated; water CASSCF(6,5)/STO-3G has no virtual orbital at all, so the
+# six classes that need one (S_r, S_ijrs, S_ijr, S_rsi, S_rs, S_ir) are empty
+# and only S_i and S_ij remain -- the case that catches a class term divided by
+# an absent function's zero norm; the twisted ethylene is an optimised
+# diradical reference with virtuals.
+#
+# **No molecule here may have degenerate canonical orbitals.** SC-NEVPT2
+# contracts one function per orbital pair, so it is not invariant to a
+# rotation inside a degenerate block of core or virtual orbitals, and the
+# eigensolver's choice of basis there is arbitrary. N2 was tried: its CASCI
+# correction moves by 2e-8 between thread counts here and by 4e-8 between CI
+# tolerances in PySCF, all of it in S_rs, while water agrees to 1e-10.
+NEVPT2_CASES = [
+    # molecule  basis      nelecas  ncas  optimize
+    ("water",   "6-31g",   4,       4,    False),
+    ("water",   "sto-3g",  6,       5,    True),
+    ("c2h4_twisted", "cc-pvdz", 2,  2,    True),
+]
+
 # Gradients of an optimised MCSCF, on the two active spaces this suite already
 # knows PySCF converges. They differ in the way that matters here: water in
 # STO-3G has *no* virtual orbitals at all -- two inactive plus five active is
@@ -3630,6 +3651,39 @@ def pyscf_mcscf(atoms, basis, nelecas, ncas, optimize=True, avas_labels=None):
     return mc_energy, total, int(ncas), mcscf_note
 
 
+def pyscf_nevpt2(atoms, basis, nelecas, ncas, optimize):
+    """SC-NEVPT2 on a CASCI or a multi-start CASSCF reference.
+
+    Returns the CAS energy, the NEVPT2 correlation energy and the multi-start
+    note. `mrpt.NEVPT` canonicalises the orbitals and re-solves the CI itself,
+    which is what metalquicha does, so the two agree on the reference energy
+    as well as on the correction.
+    """
+    from pyscf import gto, scf, mcscf, mrpt
+
+    mol = gto.Mole()
+    mol.atom = [(s, (x, y, z)) for s, x, y, z in atoms]
+    mol.unit = "Angstrom"
+    mol.basis = {sym: bse_to_pyscf(basis, sym) for sym in {a[0] for a in atoms}}
+    mol.build()
+    mf = scf.RHF(mol)
+    mf.conv_tol = 1e-12
+    mf.kernel()
+    if not mf.converged:
+        raise SystemExit(f"PySCF RHF did not converge for {basis}")
+    if optimize:
+        mc, cas_energy, note = _best_casscf(mf, None, mol, nelecas, ncas, basis)
+    else:
+        mc = mcscf.CASCI(mf, ncas, nelecas)
+        mc.fcisolver.conv_tol = 1e-12
+        mc.kernel()
+        cas_energy, note = float(mc.e_tot), None
+    nev = mrpt.NEVPT(mc)
+    nev.verbose = 0
+    correlation = float(nev.kernel())
+    return cas_energy, correlation, note
+
+
 def pyscf_mcscf_gradient(atoms, basis, nelecas, ncas):
     """CASSCF energy and analytic nuclear gradient, in Hartree/Bohr.
 
@@ -4601,6 +4655,55 @@ ROHF_CASES = [
 ]
 
 
+def nevpt2_entries(written, dry_run):
+    """Write the SC-NEVPT2 decks and return their manifest entries.
+
+    A function for the reason `cosx_entries` is: it is also what splices these
+    cases into an existing manifest without regenerating the rest.
+    """
+    entries = []
+    for name, basis, nelecas, ncas, optimize in NEVPT2_CASES:
+        mol = multiref_molecule(name)
+        cas_energy, correlation, note = pyscf_nevpt2(
+            mol.atoms, basis, nelecas, ncas, optimize)
+        tag = normalize_basis_name(basis)
+        tag += "" if optimize else "_casci"
+        tag += f"_{nelecas}e{ncas}o_nevpt2"
+        deck = deck_for(f"{CPU_MQC}/mcscf", f"cpu_{name}_{tag}")
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            d = deck_json(xyz_for(mol), basis,
+                          method="casscf" if optimize else "casci")
+            d["keywords"]["mcscf"] = {
+                "n_active_electrons": nelecas,
+                "n_active_orbitals": ncas,
+                "max_macro_iter": 300,
+                "pt2": "nevpt2",
+            }
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        theory = "CASSCF" if optimize else "CASCI"
+        entry = {
+            "name": f"SC-NEVPT2 on {theory} CAS({nelecas},{ncas}) {mol.label} {basis} (CPU)",
+            "input": deck,
+            "expected_energy": round(cas_energy + correlation, 12),
+            # The total alone would pass a wrong correction on a reference that
+            # is wrong the other way; the split pins each half.
+            "expected_output": {
+                "scf_energy": round(cas_energy, 10),
+                "correlation_parts.nevpt2": round(correlation, 10),
+            },
+            "output_tolerance": 1e-08,
+            "type": "unfragmented",
+        }
+        if note:
+            entry["reference_note"] = note
+        entries.append(entry)
+        print(f"{mol.label:6s} {basis:12s} NEVPT2/{theory:8s} "
+              f"CAS({nelecas},{ncas}) E={cas_energy:.12f} "
+              f"corr={correlation:.12f}", flush=True)
+    return entries
+
+
 def rohf_entries(written, dry_run):
     """Write the restricted open-shell decks and return their manifest entries.
 
@@ -4851,6 +4954,10 @@ def main():
                     help="write only the unrestricted MP2 decks and splice "
                          "their entries into the existing manifest, leaving "
                          "every other entry and deck untouched")
+    ap.add_argument("--only-nevpt2", action="store_true",
+                    help="write only the SC-NEVPT2 decks and splice their "
+                         "entries into the existing manifest, leaving every "
+                         "other entry and deck untouched")
     ap.add_argument("--only-rohf", action="store_true",
                     help="write only the restricted open-shell decks and "
                          "splice their entries into the existing manifest, "
@@ -4990,6 +5097,26 @@ def main():
             else:
                 mol.xyz = f"sample_inputs/{name}.xyz"
         entries = ump2_entries(set(), args.dry_run)
+        if args.dry_run:
+            return 0
+        manifest = json.loads(MANIFEST.read_text())
+        new_inputs = {e["input"] for e in entries}
+        manifest["tests"] = [t for t in manifest["tests"]
+                             if t["input"] not in new_inputs] + entries
+        MANIFEST.write_text(json.dumps(manifest, indent=4) + "\n")
+        print(f"\nspliced {len(entries)} entries into {MANIFEST}")
+        return 0
+
+    if args.only_nevpt2:
+        for name in {c[0] for c in NEVPT2_CASES}:
+            mol = multiref_molecule(name)
+            if mol.xyz:
+                mol.atoms = read_xyz(INPUTS / mol.xyz)
+            else:
+                mol.xyz = f"sample_inputs/{name}.xyz"
+                if not args.dry_run:
+                    write_xyz(INPUTS / mol.xyz, mol)
+        entries = nevpt2_entries(set(), args.dry_run)
         if args.dry_run:
             return 0
         manifest = json.loads(MANIFEST.read_text())
@@ -5295,6 +5422,8 @@ def main():
         tests.append(entry)
         print(f"{mol.label:6s} {basis:12s} {theory:24s} "
               f"CAS({nelecas_used},{ncas_used}) E={energy:.12f}", flush=True)
+
+    tests.extend(nevpt2_entries(written, args.dry_run))
 
     for name, basis, nelecas, ncas in MCSCF_GRADIENT_CASES:
         mol = multiref_molecule(name)

@@ -326,6 +326,9 @@ module mqc_config_types
          !! `keywords.mcscf.optimize_orbitals` override.
       integer :: mcscf_max_macro_iter = 100
       real(dp) :: mcscf_orbital_convergence = 1.0e-6_dp
+      logical :: mcscf_nevpt2 = .false.
+         !! `keywords.mcscf.pt2` is "nevpt2": strongly contracted NEVPT2 on the
+         !! CASSCF or CASCI wave function
       integer :: mcscf_n_states = 1
          !! `keywords.mcscf.n_states` -- roots the orbitals average over. One
          !! is an ordinary (non-averaged) CASSCF/CASCI.

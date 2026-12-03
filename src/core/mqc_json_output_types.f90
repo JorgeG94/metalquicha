@@ -70,7 +70,7 @@ module mqc_json_output_types
          !! (`keywords.pcm.correlation "ptd"`), beside the total it is inside.
       logical :: has_solvation = .false.
       real(dp) :: correlation_energy = 0.0_dp
-         !! One system's post-SCF correlation energy, MP2 and CC parts
+         !! One system's post-SCF correlation energy, MP2, CC and NEVPT2 parts
          !! together. Already inside `total_energy`.
       real(dp) :: correlation_parts(N_CORRELATION_PARTS) = 0.0_dp
          !! The same in the order of `CORRELATION_PART_NAMES`; the entries
@@ -162,8 +162,8 @@ module mqc_json_output_types
          !! energy of re-forming that bond and is not an interaction energy.
       real(dp), allocatable :: sum_by_level(:)        !! Energy sum per level
       real(dp), allocatable :: fragment_correlation(:)
-         !! (fragment_count) each term's correlation energy, MP2 and CC parts.
-         !! Allocated, with the two below, only when some term has one.
+         !! (fragment_count) each term's correlation energy, MP2, CC and
+         !! NEVPT2 parts. Allocated, with the two below, only when some term has one.
       real(dp), allocatable :: correlation_deltas(:)
          !! (fragment_count) the correlation part of `delta_energies`
       real(dp), allocatable :: correlation_by_level(:)
@@ -625,7 +625,7 @@ contains
 
       parts = correlation_parts(energy)
       if (all(parts == 0.0_dp)) return
-      this%correlation_energy = energy%mp2%total() + energy%cc%total()
+      this%correlation_energy = energy%mp2%total() + energy%cc%total() + energy%mrpt2
       this%correlation_parts = parts
       this%correlation_part_present = parts /= 0.0_dp
       this%has_correlation = .true.

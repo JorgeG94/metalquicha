@@ -629,9 +629,10 @@ contains
    function mcscf_keys() result(keys)
       !! The active space, and how hard to work at it
       !!
-      !! **Only what the backend actually acts on is listed.** `mcscf_config_t`
-      !! also carries fields for a CASPT2/NEVPT2 correction that nothing
-      !! implements, so those keys stay off the list. `n_states`/`weights`
+      !! **Only what the backend actually acts on is listed.** `pt2` takes
+      !! "nevpt2"; the reader refuses CASPT2 and the other NEVPT2 variants by
+      !! name, and the shift keys `mcscf_config_t` carries for CASPT2 stay off
+      !! the list. `n_states`/`weights`
       !! select a state-averaged CASSCF (see `run_czt_mcscf` for what it is
       !! refused with). `gradient_roots` names which of those states a
       !! Gradient driver's fused multi-root gradient builds; default is
@@ -655,6 +656,7 @@ contains
       call allow(keys, "weights")
       call allow(keys, "gradient_roots")
       call allow(keys, "nac_pairs")
+      call allow(keys, "pt2")
    end function mcscf_keys
 
    function hessian_keys() result(keys)

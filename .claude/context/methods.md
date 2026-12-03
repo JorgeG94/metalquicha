@@ -193,6 +193,34 @@ The methods:
   gradient takes the off-diagonal relaxed density in those blocks from the
   Lagrangian, divided by the orbital-energy gap, and skips degenerate pairs;
   using the amplitudes' value there is right for CCSD and wrong for (T).
+- `NEVPT2` - `keywords.mcscf.pt2: "nevpt2"`, strongly contracted, single
+  state, energy only (`mqc_czt_nevpt2`, densities in `mqc_nevpt_densities`).
+  It transliterates PySCF's `mrpt/nevpt2.py` class by class, and every class
+  agrees with it to 1e-10 on water CASCI(4,4)/6-31G. **Its densities are raw
+  operator products**, `dm2 = <E_pq E_rs>` and `dm3 = <E_pq E_rs E_tu>`:
+  `mqc_rdm`'s `d` has `delta_qr D_ps` taken off, and mixing the two
+  conventions is wrong by terms that look like a small, plausible number.
+  The four-particle density enters only contracted with `(pq|rs)` (`f3ca`,
+  `f3ac`), so the eighth-rank array is never formed; `test_mqc_czt_nevpt2`
+  checks all of them through `sum_t E_tt = N` against an unsymmetric made-up
+  tensor, which is what catches a transposed index. PySCF's own
+  `fci.direct_spin1.contract_1e` symmetrises its operator, so it is not
+  `E_pq |Psi>` and cannot serve as a reference for one. The orbitals are
+  canonicalised (generalised Fock over core and virtuals, natural active)
+  before anything else, since the class denominators assume orbital
+  energies on the diagonal. **The CI is rotated into those orbitals, never
+  re-solved** (`mqc_ci_transform`, from the caller's `cas_reference_t`):
+  exact, and a Davidson seeded with the already-converged vector took 364 s
+  at N2 CAS(12,12) against 37 s from nothing, its residual starting at the
+  noise floor of the sigma product. **SC-NEVPT2 is not invariant to a
+  rotation inside a degenerate block of core or virtual orbitals** (one
+  contracted function per pair), and with no point-group symmetry here the
+  eigensolver picks that basis arbitrarily: N2 CASCI moved by 2e-8 between
+  thread counts, all in S_rs, and PySCF by 4e-8 between CI tolerances. A
+  CASSCF reference is worse, since the correction is first order in the
+  orbitals: N2 CASSCF differed from PySCF by 8.5e-7 with the CAS energies
+  equal to 1e-11. Validate on molecules without degenerate orbitals. Refused by name: CASPT2, PC- and QD-NEVPT2, `n_states > 1`,
+  ORMAS, a gradient.
 
 ## The terco backend
 

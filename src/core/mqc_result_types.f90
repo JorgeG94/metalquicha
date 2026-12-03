@@ -23,16 +23,18 @@ module mqc_result_types
    public :: scf_status_label
    public :: correlation_parts
 
-   integer, parameter, public :: N_CORRELATION_PARTS = 5
+   integer, parameter, public :: N_CORRELATION_PARTS = 6
       !! How many pieces `correlation_parts` splits a correlation energy into
    character(len=*), parameter :: PART_MP2_SS = "mp2_same_spin"
    character(len=*), parameter :: PART_MP2_OS = "mp2_opposite_spin"
    character(len=*), parameter :: PART_CC_S = "cc_singles"
    character(len=*), parameter :: PART_CC_D = "cc_doubles"
    character(len=*), parameter :: PART_CC_T = "cc_triples"
+   character(len=*), parameter :: PART_NEVPT2 = "nevpt2"
    character(len=17), parameter, public :: CORRELATION_PART_NAMES(N_CORRELATION_PARTS) = &
                                            [character(len=17) :: PART_MP2_SS, PART_MP2_OS, &
-                                                                  PART_CC_S, PART_CC_D, PART_CC_T]
+                                                                  PART_CC_S, PART_CC_D, PART_CC_T, &
+                                                                  PART_NEVPT2]
       !! The names those pieces are reported under, in the order they come
 
    integer, parameter :: SCF_UNKNOWN = 0
@@ -87,7 +89,8 @@ module mqc_result_types
    type :: energy_t
       !! Container for quantum chemistry energy components
       !!
-      !! The total is `scf + dispersion + dh_pt2 + solvation + mp2%total() + cc%total()`.
+      !! The total is `scf + dispersion + dh_pt2 + solvation + mp2%total() +
+      !! cc%total() + mrpt2`.
       real(dp) :: scf = 0.0_dp           !! SCF/HF/KS reference energy (Hartree)
       real(dp) :: dispersion = 0.0_dp
          !! Empirical dispersion, from `keywords.dft.dispersion`. Kept out of
@@ -104,6 +107,9 @@ module mqc_result_types
          !! energy then carries it inside `scf`.
       type(mp2_energy_t) :: mp2          !! MP2 correlation components
       type(cc_energy_t) :: cc            !! Coupled cluster correlation components
+      real(dp) :: mrpt2 = 0.0_dp
+         !! A multireference perturbation correction, NEVPT2, added to the
+         !! CASSCF or CASCI energy held in `scf`
       ! add more as needed, also need to modify the total energy function
    contains
       procedure :: total => energy_total     !! Compute total energy from components
@@ -407,8 +413,9 @@ module mqc_result_types
       logical :: has_dipole_derivatives = .false.    !! Dipole derivatives have been computed
 
       ! The same expansion carried out over each term's correlation energy
-      ! alone, `energy%mp2%total() + energy%cc%total()`. Set only when some
-      ! term has one; the reference part of any level is the total minus this.
+      ! alone, `energy%mp2%total() + energy%cc%total() + energy%mrpt2`. Set
+      ! only when some term has one; the reference part of any level is the
+      ! total minus this.
       real(dp) :: correlation_energy = 0.0_dp
          !! Correlation part of `total_energy` (Hartree)
       real(dp), allocatable :: correlation_by_level(:)
@@ -494,14 +501,15 @@ contains
       !! A term's correlation energy in its separately reportable pieces
       !!
       !! In the order of `CORRELATION_PART_NAMES`: the MP2 same- and
-      !! opposite-spin parts, each scaled as the method scales it, then the CC
-      !! singles, doubles and triples. They add up to `mp2%total() +
-      !! cc%total()`; a method fills only its own, and leaves the rest zero.
+      !! opposite-spin parts, each scaled as the method scales it, the CC
+      !! singles, doubles and triples, then NEVPT2. They add up to
+      !! `mp2%total() + cc%total() + mrpt2`; a method fills only its own, and
+      !! leaves the rest zero.
       type(energy_t), intent(in) :: energy
       real(dp) :: parts(N_CORRELATION_PARTS)
 
       parts = [energy%mp2%ss_scale*energy%mp2%ss, energy%mp2%os_scale*energy%mp2%os, &
-               energy%cc%singles, energy%cc%doubles, energy%cc%triples]
+               energy%cc%singles, energy%cc%doubles, energy%cc%triples, energy%mrpt2]
    end function correlation_parts
 
    pure function cc_total(this) result(total)
@@ -546,7 +554,7 @@ contains
 
       ! this line needs to me modified if more components are added
       total = this%scf + this%dispersion + this%dh_pt2 + this%solvation &
-              + this%mp2%total() + this%cc%total()
+              + this%mp2%total() + this%cc%total() + this%mrpt2
    end function energy_total
 
    subroutine energy_reset(this)
@@ -555,6 +563,7 @@ contains
       this%scf = 0.0_dp
       this%dispersion = 0.0_dp
       this%dh_pt2 = 0.0_dp
+      this%mrpt2 = 0.0_dp
       this%solvation = 0.0_dp
       call this%mp2%reset()
       call this%cc%reset()
@@ -913,6 +922,7 @@ contains
       call send(comm, result%energy%scf, dest, tag)
       call send(comm, result%energy%dispersion, dest, tag)
       call send(comm, result%energy%dh_pt2, dest, tag)
+      call send(comm, result%energy%mrpt2, dest, tag)
       call send(comm, result%energy%solvation, dest, tag)
       call send(comm, result%energy%mp2%ss_scale, dest, tag)
       call send(comm, result%energy%mp2%os_scale, dest, tag)
@@ -1026,6 +1036,7 @@ contains
       ! Send other energy components (blocking to avoid needing multiple request handles)
       call send(comm, result%energy%dispersion, dest, tag)
       call send(comm, result%energy%dh_pt2, dest, tag)
+      call send(comm, result%energy%mrpt2, dest, tag)
       call send(comm, result%energy%solvation, dest, tag)
       call send(comm, result%energy%mp2%ss_scale, dest, tag)
       call send(comm, result%energy%mp2%os_scale, dest, tag)
@@ -1147,6 +1158,7 @@ contains
       call recv(comm, result%energy%scf, source, tag, status)
       call recv(comm, result%energy%dispersion, source, tag, status)
       call recv(comm, result%energy%dh_pt2, source, tag, status)
+      call recv(comm, result%energy%mrpt2, source, tag, status)
       call recv(comm, result%energy%solvation, source, tag, status)
       call recv(comm, result%energy%mp2%ss_scale, source, tag, status)
       call recv(comm, result%energy%mp2%os_scale, source, tag, status)
@@ -1276,6 +1288,7 @@ contains
       ! Receive other energy components (blocking to avoid needing multiple request handles)
       call recv(comm, result%energy%dispersion, source, tag, status)
       call recv(comm, result%energy%dh_pt2, source, tag, status)
+      call recv(comm, result%energy%mrpt2, source, tag, status)
       call recv(comm, result%energy%solvation, source, tag, status)
       call recv(comm, result%energy%mp2%ss_scale, source, tag, status)
       call recv(comm, result%energy%mp2%os_scale, source, tag, status)

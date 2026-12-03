@@ -68,8 +68,9 @@ Refused rather than silently ignored
   fragment machinery or MPI packing, so a fragmented deck with
   ``n_states > 1`` is refused rather than silently reporting only the
   averaged total.
-- CASPT2/NEVPT2 corrections are not implemented, and no keyword accepts
-  them, state-averaged or not.
+- ``keywords.mcscf.pt2`` with ``n_states > 1``: NEVPT2 on several roots
+  of one set of averaged orbitals is quasi-degenerate NEVPT2, which is not
+  implemented. Single-state SC-NEVPT2 is, and CASPT2 is not, either way.
 
 What the gradient is
 =====================

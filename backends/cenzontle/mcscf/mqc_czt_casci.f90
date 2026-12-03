@@ -44,6 +44,7 @@ module mqc_czt_casci
    private
 
    public :: active_space_integrals
+   public :: fock_from_packed
    public :: run_czt_casci
    public :: run_czt_ormas_ci
    public :: casci_result_t

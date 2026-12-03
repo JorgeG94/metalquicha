@@ -1002,7 +1002,10 @@ does not apply.
    coupled cluster and a double hybrid do not. An open-shell double hybrid has
    an energy and no gradient
 3. **Multireference dynamic correlation**: CASSCF and ORMAS-SCF give the
-   reference, and there is no NEVPT2, CASPT2 or MRCI on top of it. The
+   reference, and the one correction on top of it is single-state strongly
+   contracted NEVPT2 (``keywords.mcscf.pt2``), energy only. There is no
+   CASPT2, partially contracted or quasi-degenerate NEVPT2, or MRCI; NEVPT2
+   on a state average, on an ORMAS space, or with a gradient is refused. The
    multiconfigurational path also needs an even electron count, because it
    starts from a closed-shell SCF. State averaging is singlets only
 4. **Local and explicitly correlated methods**: there is no DLPNO or
@@ -1072,7 +1075,8 @@ Planned Features
    - The unrestricted gradient of conventional MP2, of RI-MP2 over a fitted
      reference, and of a double hybrid. RI-MP2 over an exact unrestricted
      reference has one
-   - Multireference perturbation theory (NEVPT2) on top of CASSCF
+   - Quasi-degenerate NEVPT2 on a state average, and a NEVPT2 gradient.
+     Single-state SC-NEVPT2 energies exist; CASPT2 is the other candidate
    - Excited-state gradients. The Z-vector pieces mostly exist; the assembly
      does not
    - F12 variants: these parse but have no implementation
