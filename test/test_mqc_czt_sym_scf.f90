@@ -40,6 +40,7 @@ contains
                   new_unittest("water_cation_rohf", test_cation_rohf), &
                   new_unittest("water_b3lyp", test_water_dft), &
                   new_unittest("skeleton_fock_build", test_skeleton), &
+                  new_unittest("occupations_per_irrep", test_occupations), &
                   new_unittest("direct_minimisation_is_refused", test_refused) &
                   ]
    end subroutine collect_mqc_czt_sym_scf_tests
@@ -58,9 +59,10 @@ contains
       end do
    end function turn
 
-   subroutine water(basis, mol, ao, group, error)
+   subroutine water(basis, mol, ao, group, error, spherical)
       !! C2v water, turned and moved off the origin, with its SO basis
       character(len=*), intent(in) :: basis
+      logical, intent(in), optional :: spherical   !! Default false: Cartesian d
       type(czt_molecule_t), intent(out) :: mol
       type(sym_ao_t), intent(out) :: ao
       character(len=3), intent(out) :: group
@@ -69,7 +71,10 @@ contains
       type(sym_geom_t) :: geom
       real(dp) :: r(3, 3)
       integer :: i
+      logical :: cartesian
 
+      cartesian = .true.
+      if (present(spherical)) cartesian = .not. spherical
       r = ANGSTROM_TO_BOHR*reshape([0.0_dp, 0.0_dp, 0.1173_dp, &
                                     0.0_dp, 0.7572_dp, -0.4692_dp, &
                                     0.0_dp, -0.7572_dp, -0.4692_dp], [3, 3])
@@ -81,7 +86,7 @@ contains
       if (error%has_error()) return
       group = geom%group%name
       call build_czt_molecule([8, 1, 1], ["O ", "H ", "H "], geom%r_sym, basis, mol, error, &
-                              force_cartesian=.true.)
+                              force_cartesian=cartesian)
       if (error%has_error()) return
       call sym_ao_in_input_frame(mol, geom, ao, error)
    end subroutine water
@@ -297,6 +302,54 @@ contains
       call check(error, 3*skel_stats%quartets_computed < full_stats%quartets_computed, &
                  "the skeleton build computed too many quartets to be one")
    end subroutine test_skeleton
+
+   subroutine test_occupations(error)
+      !! States the aufbau filling does not reach, against PySCF 2.15.1 with
+      !! `irrep_nelec`: the water cation with its hole in the 3a1 orbital
+      !! (unrestricted, 2A1) and in the 1b2 orbital (restricted open, 2B2).
+      !! cc-pVDZ, whose tables here and in PySCF agree; the 6-31G* ones differ
+      !! in the eighth decimal.
+      type(error_type), allocatable, intent(out) :: error
+      real(dp), parameter :: E_2A1_UHF = -75.5472698010_dp
+      real(dp), parameter :: E_2B2_ROHF = -75.3857022230_dp
+      type(czt_molecule_t) :: mol
+      type(sym_ao_t) :: ao
+      type(rhf_result_t) :: r
+      type(error_t) :: err
+      character(len=3) :: group
+      integer, allocatable :: alpha(:), beta(:)
+
+      call water("cc-pvdz", mol, ao, group, err, spherical=.true.)
+      alpha = [3, 0, 1, 1]
+      beta = [2, 0, 1, 1]
+      call run_czt_uhf(mol, 9, 2, 200, E_TOL, D_TOL, .false., r, err, symmetry=ao, &
+                       irrep_occupied=alpha, irrep_occupied_beta=beta)
+      call check(error,.not. err%has_error() .and. r%converged, "2A1: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, abs(r%energy - E_2A1_UHF) < 1.0e-8_dp, "2A1 is not pyscf's")
+      if (allocated(error)) return
+      call check(error, all(occupied(r%orbital_irreps_beta, 4, 4) == beta), &
+                 "the beta orbitals are not the ones asked for")
+      if (allocated(error)) return
+
+      beta = [3, 0, 1, 0]
+      call run_czt_uhf(mol, 9, 2, 200, E_TOL, D_TOL, .false., r, err, symmetry=ao, &
+                       irrep_occupied=alpha, irrep_occupied_beta=beta, restricted_open=.true.)
+      call check(error,.not. err%has_error() .and. r%converged, "2B2: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, abs(r%energy - E_2B2_ROHF) < 1.0e-8_dp, "2B2 is not pyscf's")
+      if (allocated(error)) return
+      ! One set of orbitals: the four doubly occupied ones, then the open b2.
+      call check(error, all(occupied(r%orbital_irreps, 4, 4) == beta) .and. &
+                 r%orbital_irreps(5) == 4, "the open shell is not the b2 orbital")
+      if (allocated(error)) return
+
+      ! Eleven orbitals for nine electrons.
+      alpha = [4, 0, 1, 1]
+      call run_czt_uhf(mol, 9, 2, 200, E_TOL, D_TOL, .false., r, err, symmetry=ao, &
+                       irrep_occupied=alpha, irrep_occupied_beta=beta)
+      call check(error, err%has_error(), "occupations that do not add up must be refused")
+   end subroutine test_occupations
 
    subroutine test_refused(error)
       !! What rotates orbitals between irreps is named, not run

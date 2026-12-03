@@ -205,7 +205,15 @@ from its `symm/geom.py`, credited in `README.md`. Abelian groups only.
 - The group and the occupied count per irrep reach the output JSON under
   `symmetry`, through `calculation_result_t`. **Those fields are not in the
   MPI send/receive of a result**, which is fine only while symmetry is refused
-  for fragmented runs. Not implemented at all: occupations fixed per irrep.
+  for fragmented runs.
+- **Occupations per irrep** (`keywords.scf.symmetry_occupied`, `_beta`) are an
+  ordering, not a mask: `diagonalize_blocked` puts the orbitals asked for first
+  and the density builders keep taking the first `n_occ` columns. So orbital
+  energies are not ascending across the occupied boundary, and anything that
+  assumes they are (a gap, a denominator) sees a non-aufbau reference; that is
+  why correlated methods are refused with it. A restricted open shell passes
+  beta's list as `inner`, which orders doubly occupied, then singly, then
+  empty. Reference: PySCF's `irrep_nelec`, on cc-pVDZ rather than 6-31G*.
 - **The direct Fock build is a skeleton build under symmetry**
   (`build_fock_direct`, `build_fock_direct_uhf`, argument `atom_images`): one
   shell quartet of every set the group maps onto each other, weighted by the

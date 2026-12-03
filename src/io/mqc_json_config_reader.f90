@@ -840,6 +840,38 @@ contains
       type(error_t), intent(inout) :: error
 
       character(len=:), allocatable :: text
+      logical :: found
+
+      call json%get("keywords.scf.symmetry_occupied", config%scf_symmetry_occupied, found)
+      if (.not. found .and. allocated(config%scf_symmetry_occupied)) then
+         deallocate (config%scf_symmetry_occupied)
+      end if
+      call json%get("keywords.scf.symmetry_occupied_beta", &
+                    config%scf_symmetry_occupied_beta, found)
+      if (.not. found .and. allocated(config%scf_symmetry_occupied_beta)) then
+         deallocate (config%scf_symmetry_occupied_beta)
+      end if
+      call json%clear_exceptions()
+      if (allocated(config%scf_symmetry_occupied)) then
+         if (any(config%scf_symmetry_occupied < 0)) then
+            call error%set(ERROR_VALIDATION, "keywords.scf.symmetry_occupied counts "// &
+                           "orbitals and cannot be negative.")
+            return
+         end if
+      end if
+      if (allocated(config%scf_symmetry_occupied_beta)) then
+         if (any(config%scf_symmetry_occupied_beta < 0)) then
+            call error%set(ERROR_VALIDATION, "keywords.scf.symmetry_occupied_beta "// &
+                           "counts orbitals and cannot be negative.")
+            return
+         end if
+         if (.not. allocated(config%scf_symmetry_occupied)) then
+            call error%set(ERROR_VALIDATION, "keywords.scf.symmetry_occupied_beta "// &
+                           "needs keywords.scf.symmetry_occupied beside it, which "// &
+                           "is then alpha's.")
+            return
+         end if
+      end if
 
       call optional_string(json, "keywords.scf.symmetry", text)
       if (allocated(text)) then
@@ -875,6 +907,25 @@ contains
       character(len=*), parameter :: KEY = "keywords.scf.symmetry"
       integer :: backend_kind
 
+      if (allocated(config%scf_symmetry_occupied)) then
+         if (.not. allocated(config%scf_symmetry)) then
+            call error%set(ERROR_VALIDATION, "keywords.scf.symmetry_occupied needs "// &
+                           KEY//": the irreps it counts are those of a point group.")
+            return
+         end if
+         if (config%scf_symmetry == "off" .or. config%scf_symmetry == "c1") then
+            call error%set(ERROR_VALIDATION, "keywords.scf.symmetry_occupied needs "// &
+                           KEY//": the irreps it counts are those of a point group.")
+            return
+         end if
+         if (config%method /= METHOD_TYPE_HF .and. config%method /= METHOD_TYPE_DFT) then
+            call error%set(ERROR_VALIDATION, "keywords.scf.symmetry_occupied is "// &
+                           "implemented for Hartree-Fock and DFT only: a correlated "// &
+                           "method on a reference that is not the aufbau one has "// &
+                           "not been checked.")
+            return
+         end if
+      end if
       if (.not. allocated(config%scf_symmetry)) return
       if (config%scf_symmetry == "off") return
 

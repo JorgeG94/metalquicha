@@ -23,6 +23,7 @@ module mqc_scf_symmetry
    public :: symmetry_orthogonalizer
    public :: diagonalize_blocked
    public :: symmetrize_blocked
+   public :: check_irrep_occupations
 
 contains
 
@@ -108,23 +109,66 @@ contains
       transform = x_all(:, 1:n_mo)
    end subroutine symmetry_orthogonalizer
 
-   subroutine diagonalize_blocked(fock, x, blocks, coeff, eigenvalues, irrep, error)
+   subroutine check_irrep_occupations(blocks, occupied, n_expected, what, error)
+      !! Refuse occupations per irrep that the basis or the electron count rules out
+      integer, intent(in) :: blocks(:)     !! Orbitals each irrep has
+      integer, intent(in) :: occupied(:)   !! Orbitals to occupy in each
+      integer, intent(in) :: n_expected    !! What they have to add up to
+      character(len=*), intent(in) :: what  !! Names the list in a message
+      type(error_t), intent(inout) :: error
+
+      character(len=32) :: got, want
+
+      if (size(occupied) /= size(blocks)) then
+         write (got, "(i0)") size(occupied)
+         write (want, "(i0)") size(blocks)
+         call error%set(ERROR_VALIDATION, what//" lists "//trim(got)// &
+                        " irreps and the point group has "//trim(want)//".")
+         return
+      end if
+      if (any(occupied < 0) .or. any(occupied > blocks)) then
+         call error%set(ERROR_VALIDATION, what//" asks an irrep for more "// &
+                        "orbitals than the basis gives it, or for fewer than none.")
+         return
+      end if
+      if (sum(occupied) /= n_expected) then
+         write (got, "(i0)") sum(occupied)
+         write (want, "(i0)") n_expected
+         call error%set(ERROR_VALIDATION, what//" adds up to "//trim(got)// &
+                        " orbitals and the molecule fills "//trim(want)//".")
+      end if
+   end subroutine check_irrep_occupations
+
+   subroutine diagonalize_blocked(fock, x, blocks, coeff, eigenvalues, irrep, error, &
+                                  occupied, inner)
       !! Orbitals of a Fock matrix, each irrep's block diagonalised alone
       !!
       !! The orbitals come back in ascending energy across irreps, a tie going
       !! to the earlier irrep, so the first `n_occ` columns are the aufbau
       !! occupation exactly as they are without symmetry. Elements of
       !! `X^T F X` between irreps are never read.
+      !!
+      !! With `occupied` the lowest `occupied(i)` orbitals of irrep i come
+      !! first, in ascending energy among themselves, and everything else
+      !! after them, so the first `sum(occupied)` columns are the occupation
+      !! asked for and the energies are no longer ascending across that
+      !! boundary. `inner` splits the leading group the same way once more.
       real(dp), intent(in) :: fock(:, :), x(:, :)
       integer, intent(in) :: blocks(:)   !! Columns of `x` in each irrep
       real(dp), allocatable, intent(inout) :: coeff(:, :), eigenvalues(:)
       integer, allocatable, intent(inout) :: irrep(:)
          !! (n_mo): the irrep of each orbital, 1-based in the order of `blocks`.
       type(error_t), intent(inout) :: error
+      integer, allocatable, intent(in), optional :: occupied(:)
+         !! Orbitals of each irrep to put first; unallocated is absent
+      integer, allocatable, intent(in), optional :: inner(:)
+         !! Of those, how many to put first of all: the doubly occupied
+         !! orbitals of a restricted open shell. Unallocated is absent.
 
+      integer, parameter :: N_TIER = 3
       real(dp), allocatable :: work(:, :), f_blk(:, :), c_blk(:, :), e_blk(:)
-      integer, allocatable :: ptr(:), first(:)
-      integer :: n_ao, n_mo, ir, nk, off, m, pick, info
+      integer, allocatable :: ptr(:), first(:), limit(:, :)
+      integer :: n_ao, n_mo, ir, nk, off, m, pick, info, tier
 
       n_ao = size(x, 1)
       n_mo = size(x, 2)
@@ -158,21 +202,38 @@ contains
       allocate (eigenvalues(n_mo), coeff(n_ao, n_mo), irrep(n_mo), ptr(size(blocks)))
       ! Each block's spectrum is ascending, so the merge only ever compares
       ! the next unused level of each irrep.
+      !
+      ! How far into each irrep a tier reaches. Without occupations every tier
+      ! reaches the end, so the first one takes everything.
+      allocate (limit(size(blocks), N_TIER))
+      limit = spread(blocks, 2, N_TIER)
+      if (present(occupied)) then
+         if (allocated(occupied)) limit(:, 2) = min(occupied, blocks)
+      end if
+      limit(:, 1) = limit(:, 2)
+      if (present(inner)) then
+         if (allocated(inner)) limit(:, 1) = min(inner, limit(:, 2))
+      end if
       ptr = 0
-      do m = 1, n_mo
-         pick = 0
-         do ir = 1, size(blocks)
-            if (ptr(ir) >= blocks(ir)) cycle
-            if (pick == 0) then
-               pick = ir
-            else if (e_blk(first(ir) + ptr(ir) + 1) < e_blk(first(pick) + ptr(pick) + 1)) then
-               pick = ir
-            end if
+      m = 0
+      do tier = 1, N_TIER
+         do
+            pick = 0
+            do ir = 1, size(blocks)
+               if (ptr(ir) >= limit(ir, tier)) cycle
+               if (pick == 0) then
+                  pick = ir
+               else if (e_blk(first(ir) + ptr(ir) + 1) < e_blk(first(pick) + ptr(pick) + 1)) then
+                  pick = ir
+               end if
+            end do
+            if (pick == 0) exit
+            m = m + 1
+            ptr(pick) = ptr(pick) + 1
+            eigenvalues(m) = e_blk(first(pick) + ptr(pick))
+            coeff(:, m) = c_blk(:, first(pick) + ptr(pick))
+            irrep(m) = pick
          end do
-         ptr(pick) = ptr(pick) + 1
-         eigenvalues(m) = e_blk(first(pick) + ptr(pick))
-         coeff(:, m) = c_blk(:, first(pick) + ptr(pick))
-         irrep(m) = pick
       end do
    end subroutine diagonalize_blocked
 

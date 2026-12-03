@@ -133,6 +133,11 @@ module mqc_method_config
          !! `keywords.scf.symmetry`: 'off', 'auto' or an Abelian point group
       real(dp) :: symmetry_tolerance = 0.0_dp
          !! Bohr; zero is the detection's own default
+      integer, allocatable :: symmetry_occupied(:)
+         !! Orbitals to occupy in each irrep (alpha's, for an open shell);
+         !! unallocated is the aufbau filling
+      integer, allocatable :: symmetry_occupied_beta(:)
+         !! The same for beta; an open shell only
       character(len=32) :: aux_basis_set = "def2-universal-jkfit"
          !! Auxiliary (JKFIT) basis for the density-fitted J and K. Required,
          !! not optional, for the cuEST backend, which exposes no conventional
@@ -495,6 +500,11 @@ module mqc_method_config
          !! `keywords.scf.symmetry`: 'off', 'auto' or an Abelian point group
       real(dp) :: symmetry_tolerance = 0.0_dp
          !! Bohr; zero is the detection's own default
+      integer, allocatable :: symmetry_occupied(:)
+         !! Orbitals to occupy in each irrep (alpha's, for an open shell);
+         !! unallocated is the aufbau filling
+      integer, allocatable :: symmetry_occupied_beta(:)
+         !! The same for beta; an open shell only
       logical :: density_fitting = .false.
          !! Fit J and K rather than computing exact integrals
       logical :: cosx = .false.

@@ -1245,6 +1245,57 @@ contains
       end if
    end subroutine detect_point_group
 
+   subroutine irrep_occupations(settings, ao, have_group, open_shell, occ_a, occ_b, error)
+      !! `keywords.scf.symmetry_occupied` as the SCF takes it, or a refusal
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(sym_ao_t), intent(in) :: ao
+      logical, intent(in) :: have_group   !! Whether a point group was found
+      logical, intent(in) :: open_shell   !! Whether the SCF carries two spins
+      integer, allocatable, intent(out) :: occ_a(:), occ_b(:)
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.scf.symmetry_occupied"
+      character(len=:), allocatable :: names
+      integer :: ir
+
+      if (.not. allocated(settings%symmetry_occupied)) return
+      if (.not. have_group) then
+         call error%set(ERROR_VALIDATION, KEY//" counts the orbitals of each irrep, "// &
+                        "and this molecule has no symmetry to give it any.")
+         return
+      end if
+      if (size(settings%symmetry_occupied) /= ao%nop) then
+         names = ""
+         do ir = 1, ao%nop
+            names = names//" "//trim(ao%group%irrep_names(ir))
+         end do
+         call error%set(ERROR_VALIDATION, KEY//" has "// &
+                        int_to_text(size(settings%symmetry_occupied))// &
+                        " entries, and "//trim(ao%group%name)//" has "// &
+                        int_to_text(ao%nop)//" irreps, in this order:"//names//".")
+         return
+      end if
+      occ_a = settings%symmetry_occupied
+      occ_b = occ_a
+      if (allocated(settings%symmetry_occupied_beta)) then
+         occ_b = settings%symmetry_occupied_beta
+      else if (open_shell) then
+         call error%set(ERROR_VALIDATION, KEY//" on an open shell needs "//KEY// &
+                        "_beta beside it: the two spins fill different orbitals.")
+         return
+      end if
+      if (size(occ_b) /= ao%nop) then
+         call error%set(ERROR_VALIDATION, KEY//"_beta has "//int_to_text(size(occ_b))// &
+                        " entries, and "//trim(ao%group%name)//" has "// &
+                        int_to_text(ao%nop)//" irreps.")
+         return
+      end if
+      if (.not. open_shell .and. any(occ_b /= occ_a)) then
+         call error%set(ERROR_VALIDATION, KEY//"_beta differs from "//KEY// &
+                        " on a closed shell. Set model.unrestricted, or give one list.")
+      end if
+   end subroutine irrep_occupations
+
    subroutine irrep_summary(scf, names)
       !! Occupied orbitals per irrep, one row per spin the SCF carried
       type(rhf_result_t), intent(in) :: scf
@@ -1330,6 +1381,8 @@ contains
       type(sym_ao_t), target :: sym_ao
       type(sym_ao_t), pointer :: sym_arg
          !! Disassociated without symmetry, which the SCF reads as absent
+      integer, allocatable :: occ_a(:), occ_b(:)
+         !! `keywords.scf.symmetry_occupied` per spin; unallocated is aufbau
       type(rhf_result_t) :: scf
       type(pcm_context_t) :: pcm_ctx
       type(error_t) :: error
@@ -1815,6 +1868,15 @@ contains
          end if
          sym_arg => sym_ao
       end if
+      call irrep_occupations(settings, sym_ao, associated(sym_arg), &
+                             fragment%multiplicity /= 1 .or. settings%unrestricted &
+                             .or. settings%restricted_open, occ_a, occ_b, error)
+      if (error%has_error()) then
+         call result%error%set(ERROR_VALIDATION, error%get_message())
+         result%has_error = .true.
+         call mol%destroy()
+         return
+      end if
 
       ! The electrons the SCF actually solves for: an ECP replaced the core, and
       ! `fragment` cannot know that, being built before any basis or potential
@@ -2251,7 +2313,8 @@ contains
                              gdm_max_rotation=settings%gdm_max_rotation, &
                              second_order=use_second_order, &
                              soscf_start=settings%soscf_start, restricted_open=rohf, &
-                             symmetry=sym_arg)
+                             symmetry=sym_arg, irrep_occupied=occ_a, &
+                             irrep_occupied_beta=occ_b)
          else if (keep_fit) then
             call run_czt_rhf(mol, nelec, settings%max_iter, settings%energy_tol, &
                              settings%density_tol, settings%verbose, scf, error, &
@@ -2268,7 +2331,7 @@ contains
                              b_ao_out=scf_b_ao, gdm=use_gdm, &
                              gdm_start=settings%gdm_start, &
                              gdm_max_rotation=settings%gdm_max_rotation, &
-                             symmetry=sym_arg)
+                             symmetry=sym_arg, irrep_occupied=occ_a)
          else
             call run_czt_rhf(mol, nelec, settings%max_iter, settings%energy_tol, &
                              settings%density_tol, settings%verbose, scf, error, &
@@ -2284,7 +2347,7 @@ contains
                              cosx_final_grid=settings%cosx_final_grid, gdm=use_gdm, &
                              gdm_start=settings%gdm_start, &
                              gdm_max_rotation=settings%gdm_max_rotation, &
-                             symmetry=sym_arg)
+                             symmetry=sym_arg, irrep_occupied=occ_a)
          end if
          ! Kept alive: the gradient below has to be told the same auxiliary
          ! basis this SCF fitted with. Released once past it.
@@ -2301,7 +2364,8 @@ contains
                           gdm_max_rotation=settings%gdm_max_rotation, &
                           second_order=use_second_order, &
                           soscf_start=settings%soscf_start, restricted_open=rohf, &
-                          symmetry=sym_arg)
+                          symmetry=sym_arg, irrep_occupied=occ_a, &
+                          irrep_occupied_beta=occ_b)
       else
          ! Store the integrals when they fit, rather than rebuilding every
          ! quartet at every iteration. The threshold is memory alone: the stored
@@ -2324,7 +2388,7 @@ contains
                           soscf_start=settings%soscf_start, gdm=use_gdm, &
                           gdm_start=settings%gdm_start, &
                           gdm_max_rotation=settings%gdm_max_rotation, &
-                          symmetry=sym_arg)
+                          symmetry=sym_arg, irrep_occupied=occ_a)
       end if
       if (error%has_error()) then
          call result%error%set(ERROR_VALIDATION, error%get_message())

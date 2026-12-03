@@ -12,7 +12,8 @@ module test_mqc_scf_symmetry
    use pic_lapack_interfaces, only: pic_syev
    use mqc_error, only: error_t
    use mqc_scf_common, only: build_orthogonalizer
-   use mqc_scf_symmetry, only: symmetry_orthogonalizer, diagonalize_blocked, symmetrize_blocked
+   use mqc_scf_symmetry, only: symmetry_orthogonalizer, diagonalize_blocked, symmetrize_blocked, &
+                               check_irrep_occupations
    implicit none
    private
    public :: collect_mqc_scf_symmetry_tests
@@ -31,6 +32,7 @@ contains
                   new_unittest("blocked_spectrum_is_the_dense_one", test_spectrum), &
                   new_unittest("orbitals_have_one_irrep_each", test_labels), &
                   new_unittest("degenerate_irreps_do_not_mix", test_degenerate), &
+                  new_unittest("occupations_per_irrep_order_the_orbitals", test_occupied), &
                   new_unittest("linear_dependence_is_dropped_per_irrep", test_lindep), &
                   new_unittest("symmetrize_removes_only_the_coupling", test_symmetrize), &
                   new_unittest("mismatched_basis_is_refused", test_refused) &
@@ -204,6 +206,53 @@ contains
          if (allocated(error)) return
       end do
    end subroutine test_degenerate
+
+   subroutine test_occupied(error)
+      !! The orbitals asked for come first, the `inner` ones first of all.
+      !! With F = S every level is degenerate to rounding, so nothing but the
+      !! occupations can be deciding which irreps lead.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      real(dp), allocatable :: x(:, :), coeff(:, :), eps(:)
+      integer, allocatable :: blocks(:), irrep(:), plain(:), occupied(:), inner(:), nothing(:)
+      integer :: n_mo
+
+      call symmetry_orthogonalizer(model_overlap(), so_basis(), DIMS, x, blocks, n_mo, err)
+      call diagonalize_blocked(model_overlap(), x, blocks, coeff, eps, plain, err)
+      call diagonalize_blocked(model_overlap(), x, blocks, coeff, eps, irrep, err, &
+                               occupied=nothing, inner=nothing)
+      call check(error, all(irrep == plain), "unallocated occupations change nothing")
+      if (allocated(error)) return
+
+      occupied = [1, 2]
+      call diagonalize_blocked(model_overlap(), x, blocks, coeff, eps, irrep, err, &
+                               occupied=occupied)
+      call check(error, count(irrep(1:3) == 1) == 1 .and. count(irrep(1:3) == 2) == 2, &
+                 "one of the first irrep and two of the second lead")
+      if (allocated(error)) return
+      call check(error, count(irrep == 1) == 3 .and. count(irrep == 2) == 3, &
+                 "no orbital is lost or repeated")
+      if (allocated(error)) return
+
+      inner = [0, 1]
+      call diagonalize_blocked(model_overlap(), x, blocks, coeff, eps, irrep, err, &
+                               occupied=occupied, inner=inner)
+      call check(error, irrep(1) == 2 .and. count(irrep(2:3) == 1) == 1, &
+                 "the inner orbital leads the occupied ones")
+      if (allocated(error)) return
+
+      call check_irrep_occupations(blocks, occupied, 3, "the list", err)
+      call check(error,.not. err%has_error(), "a list that fits is accepted")
+      if (allocated(error)) return
+      call check_irrep_occupations(blocks, occupied, 4, "the list", err)
+      call check(error, err%has_error(), "a list that does not add up is refused")
+      if (allocated(error)) return
+      call check_irrep_occupations(blocks, [4, 0], 4, "the list", err)
+      call check(error, err%has_error(), "more orbitals than an irrep has is refused")
+      if (allocated(error)) return
+      call check_irrep_occupations(blocks, [1, 1, 1], 3, "the list", err)
+      call check(error, err%has_error(), "a list of the wrong length is refused")
+   end subroutine test_occupied
 
    subroutine test_lindep(error)
       !! Function 6 is alone in its irrep with 5 in the other; scaling its

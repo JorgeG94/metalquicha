@@ -452,6 +452,8 @@ contains
       call allow(keys, "maxiter")
       call allow(keys, "symmetry")
       call allow(keys, "symmetry_tolerance")
+      call allow(keys, "symmetry_occupied")
+      call allow(keys, "symmetry_occupied_beta")
       call allow(keys, "tolerance")
       call allow(keys, "density_tolerance")
       call allow(keys, "gradient_tolerance")

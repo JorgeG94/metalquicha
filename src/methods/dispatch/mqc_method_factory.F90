@@ -216,6 +216,12 @@ contains
       options%linear_dependence = config%scf%linear_dependence
       options%symmetry = config%scf%symmetry
       options%symmetry_tolerance = config%scf%symmetry_tolerance
+      if (allocated(config%scf%symmetry_occupied)) then
+         options%symmetry_occupied = config%scf%symmetry_occupied
+      end if
+      if (allocated(config%scf%symmetry_occupied_beta)) then
+         options%symmetry_occupied_beta = config%scf%symmetry_occupied_beta
+      end if
       options%use_diis = config%scf%use_diis
       options%diis_size = config%scf%diis_size
       options%incremental_fock = config%scf%incremental_fock

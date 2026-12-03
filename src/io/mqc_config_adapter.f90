@@ -369,6 +369,13 @@ contains
          driver_config%method_config%scf%symmetry = mqc_config%scf_symmetry
       end if
       driver_config%method_config%scf%symmetry_tolerance = mqc_config%scf_symmetry_tolerance
+      if (allocated(mqc_config%scf_symmetry_occupied)) then
+         driver_config%method_config%scf%symmetry_occupied = mqc_config%scf_symmetry_occupied
+      end if
+      if (allocated(mqc_config%scf_symmetry_occupied_beta)) then
+         driver_config%method_config%scf%symmetry_occupied_beta = &
+            mqc_config%scf_symmetry_occupied_beta
+      end if
       ! Carry across whether the deck actually named them, not just what they
       ! came out as: MAKEFP, whose own default is stricter, cannot otherwise
       ! tell "the user wants 1e-6" from "nobody said anything".

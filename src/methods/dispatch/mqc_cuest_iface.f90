@@ -216,6 +216,11 @@ module mqc_cuest_iface
          !! the CPU backend only
       real(dp) :: symmetry_tolerance = 0.0_dp
          !! Bohr; zero is the detection's own default
+      integer, allocatable :: symmetry_occupied(:)
+         !! Orbitals to occupy in each irrep (alpha's, for an open shell);
+         !! unallocated is the aufbau filling
+      integer, allocatable :: symmetry_occupied_beta(:)
+         !! The same for beta; an open shell only
 
       logical :: allow_crap_scf = .false.
          !! Keep a non-converged SCF instead of failing the fragment. Same
@@ -318,6 +323,12 @@ contains
       settings%linear_dependence = options%linear_dependence
       settings%symmetry = options%symmetry
       settings%symmetry_tolerance = options%symmetry_tolerance
+      if (allocated(options%symmetry_occupied)) then
+         settings%symmetry_occupied = options%symmetry_occupied
+      end if
+      if (allocated(options%symmetry_occupied_beta)) then
+         settings%symmetry_occupied_beta = options%symmetry_occupied_beta
+      end if
       settings%use_diis = options%use_diis
       settings%diis_size = options%diis_size
       settings%incremental_fock = options%incremental_fock

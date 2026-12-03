@@ -19,7 +19,7 @@ module mqc_czt_rhf
    use mqc_diis, only: diis_state_t, ACCEL_DIIS, ACCEL_SWITCH
    use mqc_fock_projector, only: fock_projector_t
    use mqc_scf_symmetry, only: symmetry_orthogonalizer, diagonalize_blocked, &
-                               symmetrize_blocked
+                               symmetrize_blocked, check_irrep_occupations
    use mqc_czt_sym_ao, only: sym_ao_t
    ! `build_fock` lives in `mqc_czt_direct` and is re-exported below: this
    ! module cannot own it any more, because the shared response product
@@ -268,6 +268,8 @@ module mqc_czt_rhf
       integer, allocatable :: sym_atoms(:, :)
          !! (natm, nop) atom images, which make the direct build a skeleton
          !! one; unallocated without symmetry
+      integer, allocatable :: sym_occupied(:)
+         !! Orbitals to occupy in each irrep; unallocated is the aufbau filling
       real(dp), allocatable :: bmat(:, :)     !! Fitted B(mu nu, P); unallocated if not fitted
       real(dp), allocatable :: bmat_lr(:, :)  !! The same against erf(omega r)/r
       type(df_jfit_t) :: jfit         !! Coulomb-only fit; `jfit%raw` unallocated unless one was built
@@ -631,9 +633,13 @@ contains
                           level_shift, linear_dependence, b_ao_out, accelerator, grad_tol, &
                           incremental_fock, convergence, scf, second_order, soscf_start, &
                           cosx, cosx_grid_level, cosx_final_grid, gdm, gdm_start, &
-                          gdm_max_rotation, symmetry)
+                          gdm_max_rotation, symmetry, irrep_occupied)
       !! Drive a closed-shell SCF to convergence
       type(czt_molecule_t), intent(in) :: mol
+      integer, allocatable, intent(in), optional :: irrep_occupied(:)
+         !! Orbitals to occupy in each irrep, in the order of the group's
+         !! irreps, in place of the lowest overall. Needs `symmetry`;
+         !! unallocated is absent.
       type(sym_ao_t), intent(in), optional :: symmetry
          !! The symmetry-adapted basis of `mol`, in the frame `mol` is in. With
          !! it the orbitals are found one irrep at a time and
@@ -981,6 +987,13 @@ contains
                                       ops%sym_blocks, ops%n_mo, error, smallest_overlap=s_min, &
                                       smallest_kept=s_kept, threshold=lindep)
          if (allocated(symmetry%atom_images)) ops%sym_atoms = symmetry%atom_images
+         if (present(irrep_occupied) .and. .not. error%has_error()) then
+            if (allocated(irrep_occupied)) then
+               call check_irrep_occupations(ops%sym_blocks, irrep_occupied, ops%n_occ, &
+                                            "keywords.scf.symmetry_occupied", error)
+               ops%sym_occupied = irrep_occupied
+            end if
+         end if
       else
          call build_orthogonalizer(ops%s, ops%x, ops%n_mo, error, smallest_overlap=s_min, &
                                    smallest_kept=s_kept, threshold=lindep)
@@ -1051,7 +1064,7 @@ contains
       end select
 
       call diagonalize(st%fock, ops%x, ops%n_ao, ops%n_mo, st%coeff, st%eigenvalues, error, &
-                       blocks=ops%sym_blocks, irrep=st%irrep)
+                       blocks=ops%sym_blocks, irrep=st%irrep, occupied=ops%sym_occupied)
       if (error%has_error()) return
       call build_density_closed_shell(st%coeff, ops%n_occ, st%density)
 
@@ -1515,7 +1528,7 @@ contains
       end if
 
       call diagonalize(st%fock, ops%x, ops%n_ao, ops%n_mo, st%coeff, st%eigenvalues, error, &
-                       blocks=ops%sym_blocks, irrep=st%irrep)
+                       blocks=ops%sym_blocks, irrep=st%irrep, occupied=ops%sym_occupied)
       if (error%has_error()) return
       call build_density_closed_shell(st%coeff, ops%n_occ, st%density)
       t_rest_iter = t_rest_iter - clk%seconds_of(STAGE_DIAG)
@@ -1562,7 +1575,8 @@ contains
 
    subroutine do_uhf_iteration(iter, mol, h, s, x, eri, bounds, n_ao, n_mo, n_alpha, n_beta, &
                                nsq, msq, want_incremental, use_pcm, shift, taper, start_cycle, &
-                               accel, conv, verbose, kohn_sham_run, sym_blocks, sym_atoms, st, clk, &
+                               accel, conv, verbose, kohn_sham_run, sym_blocks, sym_atoms, &
+                               sym_occ_a, sym_occ_b, sym_occ_inner, st, clk, &
                                xc, pcm, &
                                result, error)
       !! One unrestricted SCF iteration: build, extrapolate, shift, diagonalise, test
@@ -1597,6 +1611,9 @@ contains
          !! Columns of `x` in each irrep; unallocated without symmetry
       integer, intent(in), allocatable :: sym_atoms(:, :)
          !! Atom images for the skeleton build; unallocated without symmetry
+      integer, intent(in), allocatable :: sym_occ_a(:), sym_occ_b(:), sym_occ_inner(:)
+         !! Occupations per irrep and spin, and the doubly occupied part of a
+         !! restricted open shell; unallocated is the aufbau filling
       type(uhf_state_t), intent(inout) :: st
       type(timing_report_t), intent(inout) :: clk
       type(xc_context_t), intent(inout), optional :: xc
@@ -1704,7 +1721,8 @@ contains
       end if
 
       call diagonalize(st%fock_a, x, n_ao, n_mo, st%coeff_a, st%eig_a, error, &
-                       blocks=sym_blocks, irrep=st%irrep_a)
+                       blocks=sym_blocks, irrep=st%irrep_a, occupied=sym_occ_a, &
+                       inner=sym_occ_inner)
       if (error%has_error()) return
       if (st%rohf) then
          ! `fock_a` is the effective matrix, shifted against alpha's virtual
@@ -1714,7 +1732,7 @@ contains
          if (allocated(st%irrep_a)) st%irrep_b = st%irrep_a
       else
          call diagonalize(st%fock_b, x, n_ao, n_mo, st%coeff_b, st%eig_b, error, &
-                          blocks=sym_blocks, irrep=st%irrep_b)
+                          blocks=sym_blocks, irrep=st%irrep_b, occupied=sym_occ_b)
          if (error%has_error()) return
       end if
       call build_density_spin(st%coeff_a, n_alpha, st%d_a)
@@ -2957,7 +2975,7 @@ contains
                           level_shift, linear_dependence, accelerator, grad_tol, &
                           incremental_fock, convergence, scf, aux, gdm, gdm_start, &
                           gdm_max_rotation, second_order, soscf_start, restricted_open, &
-                          symmetry)
+                          symmetry, irrep_occupied, irrep_occupied_beta)
       !! Drive an unrestricted SCF to convergence
       !!
       !! Two Fock matrices sharing one Coulomb field: F_sigma = H + J(D_a + D_b)
@@ -2992,6 +3010,12 @@ contains
          !! The symmetry-adapted basis of `mol`, in the frame `mol` is in. With
          !! it each spin's orbitals are found one irrep at a time and
          !! `result%orbital_irreps` and `orbital_irreps_beta` label them.
+      integer, allocatable, intent(in), optional :: irrep_occupied(:)
+         !! Orbitals to occupy in each irrep, in the order of the group's
+         !! irreps, in place of the lowest overall. Needs `symmetry`;
+         !! unallocated is absent.
+      integer, allocatable, intent(in), optional :: irrep_occupied_beta(:)
+         !! The same for beta; `irrep_occupied` is then alpha's. Both or neither.
       logical, intent(in), optional :: restricted_open
          !! Restricted open-shell Hartree-Fock or Kohn-Sham: the two spins
          !! share their orbital spaces, alpha filling `n_alpha` orbitals and
@@ -3119,6 +3143,7 @@ contains
       character(len=LINE_LEN) :: line
       logical :: use_gdm, accel_gdm, use_soscf, accel_soscf
       integer, allocatable :: sym_blocks(:), sym_atoms(:, :)
+      integer, allocatable :: sym_occ_a(:), sym_occ_b(:), sym_occ_inner(:)
       real(dp) :: gdm_at, gdm_cap_rad, soscf_at
       integer :: gdm_switch, soscf_switch
 
@@ -3213,6 +3238,19 @@ contains
                                       n_mo, error, smallest_overlap=s_min, &
                                       smallest_kept=s_kept, threshold=lindep)
          if (allocated(symmetry%atom_images)) sym_atoms = symmetry%atom_images
+         if (present(irrep_occupied) .and. present(irrep_occupied_beta) &
+             .and. .not. error%has_error()) then
+            if (allocated(irrep_occupied) .and. allocated(irrep_occupied_beta)) then
+               call check_irrep_occupations(sym_blocks, irrep_occupied, n_alpha, &
+                                            "keywords.scf.symmetry_occupied", error)
+               if (error%has_error()) return
+               call check_irrep_occupations(sym_blocks, irrep_occupied_beta, n_beta, &
+                                            "keywords.scf.symmetry_occupied_beta", error)
+               if (error%has_error()) return
+               sym_occ_a = irrep_occupied
+               sym_occ_b = irrep_occupied_beta
+            end if
+         end if
       else
          call build_orthogonalizer(s, x, n_mo, error, smallest_overlap=s_min, &
                                    smallest_kept=s_kept, threshold=lindep)
@@ -3308,6 +3346,19 @@ contains
       end if
       st%rohf = .false.
       if (present(restricted_open)) st%rohf = restricted_open
+      ! One set of orbitals: beta's are the leading part of alpha's, irrep by
+      ! irrep, so beta cannot ask an irrep for more than alpha does.
+      if (st%rohf .and. allocated(sym_occ_a)) then
+         if (any(sym_occ_b > sym_occ_a)) then
+            call error%set(ERROR_VALIDATION, "model.restricted_open with "// &
+                           "keywords.scf.symmetry_occupied_beta above "// &
+                           "keywords.scf.symmetry_occupied in some irrep: the beta "// &
+                           "orbitals of a restricted open shell are a subset of "// &
+                           "the alpha ones.")
+            return
+         end if
+         sym_occ_inner = sym_occ_b
+      end if
       if (st%rohf) then
          ! Both finish an SCF over independent alpha and beta rotations, which
          ! is the freedom a restricted open shell does not have.
@@ -3380,17 +3431,18 @@ contains
             continue
          end select
          call diagonalize(st%fock_a, x, n_ao, n_mo, st%coeff_a, st%eig_a, error, &
-                          blocks=sym_blocks, irrep=st%irrep_a)
+                          blocks=sym_blocks, irrep=st%irrep_a, occupied=sym_occ_a, &
+                          inner=sym_occ_inner)
          if (error%has_error()) return
          st%coeff_b = st%coeff_a
          st%eig_b = st%eig_a
          if (allocated(st%irrep_a)) st%irrep_b = st%irrep_a
       else
          call diagonalize(st%fock_a, x, n_ao, n_mo, st%coeff_a, st%eig_a, error, &
-                          blocks=sym_blocks, irrep=st%irrep_a)
+                          blocks=sym_blocks, irrep=st%irrep_a, occupied=sym_occ_a)
          if (error%has_error()) return
          call diagonalize(st%fock_b, x, n_ao, n_mo, st%coeff_b, st%eig_b, error, &
-                          blocks=sym_blocks, irrep=st%irrep_b)
+                          blocks=sym_blocks, irrep=st%irrep_b, occupied=sym_occ_b)
          if (error%has_error()) return
       end if
       call build_density_spin(st%coeff_a, n_alpha, st%d_a)
@@ -3472,7 +3524,8 @@ contains
       do iter = 1, max_iter
          call do_uhf_iteration(iter, mol, h, s, x, eri, bounds, n_ao, n_mo, n_alpha, n_beta, &
                                nsq, msq, want_incremental, use_pcm, shift, taper, start_cycle, &
-                               accel, conv, verbose, kohn_sham_run, sym_blocks, sym_atoms, st, clk, &
+                               accel, conv, verbose, kohn_sham_run, sym_blocks, sym_atoms, &
+                               sym_occ_a, sym_occ_b, sym_occ_inner, st, clk, &
                                xc, pcm, &
                                result, error)
          if (error%has_error()) return
@@ -4458,7 +4511,8 @@ contains
                      ". Run this one with keywords.scf.symmetry: off.")
    end subroutine refuse_with_symmetry
 
-   subroutine diagonalize(fock, x, n_ao, n_mo, coeff, eigenvalues, error, blocks, irrep)
+   subroutine diagonalize(fock, x, n_ao, n_mo, coeff, eigenvalues, error, blocks, irrep, &
+                          occupied, inner)
       !! F' = X^T F X, diagonalise, and bring the orbitals back: C = X C'
       real(dp), intent(in) :: fock(:, :), x(:, :)
       integer, intent(in) :: n_ao, n_mo
@@ -4469,6 +4523,8 @@ contains
          !! diagonalised on its own; `irrep` has to come with it.
       integer, allocatable, intent(inout), optional :: irrep(:)
          !! Irrep of each orbital, filled only on the blocked path
+      integer, allocatable, intent(in), optional :: occupied(:), inner(:)
+         !! Occupations per irrep for the blocked path; see `diagonalize_blocked`
 
       real(dp), allocatable :: work(:, :), f_ortho(:, :)
       integer :: info
@@ -4477,7 +4533,8 @@ contains
       blocked = .false.
       if (present(blocks) .and. present(irrep)) blocked = allocated(blocks)
       if (blocked) then
-         call diagonalize_blocked(fock, x, blocks, coeff, eigenvalues, irrep, error)
+         call diagonalize_blocked(fock, x, blocks, coeff, eigenvalues, irrep, error, &
+                                  occupied=occupied, inner=inner)
          return
       end if
 

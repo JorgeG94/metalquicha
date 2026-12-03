@@ -229,6 +229,12 @@ module mqc_config_types
          !! `keywords.scf.symmetry_tolerance`, Bohr: how far an atom may sit
          !! from its image and still count as symmetric. Zero is the
          !! detection's own default.
+      integer, allocatable :: scf_symmetry_occupied(:)
+         !! `keywords.scf.symmetry_occupied`: orbitals to occupy in each irrep,
+         !! in the order the output lists the irreps. Alpha's when
+         !! `scf_symmetry_occupied_beta` is given too. Unallocated is aufbau.
+      integer, allocatable :: scf_symmetry_occupied_beta(:)
+         !! `keywords.scf.symmetry_occupied_beta`
       character(len=:), allocatable :: scf_accelerator
          !! `keywords.scf.accelerator`: 'diis' (the default), 'adiis',
          !! 'ediis' or 'soscf'. The energy-based pair runs only while the

@@ -1130,6 +1130,29 @@ SCF Options
   is computed. Naphthalene in cc-pVDZ spends a quarter of the time in its Fock
   builds in D2h. A molecule small enough for the integrals to be stored, a
   density-fitted run, and the exchange-correlation quadrature do not gain.
+- ``symmetry_occupied``: How many orbitals to occupy in each irrep, as a
+  list in the order the output gives the irreps, instead of the lowest ones
+  overall. This is how a state the aufbau filling does not reach is converged:
+  the water cation fills ``[3, 0, 1, 1]`` alpha and ``[3, 0, 0, 1]`` beta in
+  C2v (A1, A2, B1, B2) on its own, and
+
+  .. code-block:: json
+
+     "scf": {
+       "symmetry": "c2v",
+       "symmetry_occupied":      [3, 0, 1, 1],
+       "symmetry_occupied_beta": [2, 0, 1, 1]
+     }
+
+  puts the hole in an a1 orbital instead. The ``symmetry.occupied`` block of
+  an earlier output can be pasted in as a starting point. A closed shell
+  gives one list; an open shell gives both, ``symmetry_occupied`` being
+  alpha's, and for a restricted open shell beta may not exceed alpha in any
+  irrep. The lists have to add up to the electrons there are and fit the
+  group the run ends up in, or the run is refused. Hartree-Fock and DFT only.
+  The reported HOMO and LUMO are then the last orbital filled and the first
+  one left empty, which need not be the highest and lowest in energy.
+- ``symmetry_occupied_beta``: The same for the beta electrons.
 - ``symmetry_tolerance``: How far, in Bohr, an atom may sit from its
   symmetry image and still count (default: 1e-5). Widen it for a geometry that
   is only nearly symmetric, and expect the atoms to move by up to that much.

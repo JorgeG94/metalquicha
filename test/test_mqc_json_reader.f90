@@ -3989,6 +3989,45 @@ contains
                  "symmetry over fragments must be refused")
       if (allocated(error)) return
 
+      ! Occupations per irrep: read as given, and meaningless without a group.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
+                      '"scf": {"symmetry": "c2v", "symmetry_occupied": [3, 0, 1, 1], '// &
+                      '"symmetry_occupied_beta": [3, 0, 0, 1]}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, allocated(config%scf_symmetry_occupied) .and. &
+                 allocated(config%scf_symmetry_occupied_beta), &
+                 "both occupation lists should have been read")
+      if (allocated(error)) return
+      call check(error, all(config%scf_symmetry_occupied == [3, 0, 1, 1]) .and. &
+                 all(config%scf_symmetry_occupied_beta == [3, 0, 0, 1]), &
+                 "the occupations arrive as written")
+      if (allocated(error)) return
+
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
+                      '"scf": {"symmetry_occupied": [1]}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error() .and. &
+                 index(parse_error%get_message(), "symmetry_occupied needs") > 0, &
+                 "occupations without a point group must be refused")
+      if (allocated(error)) return
+
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
+                      '"scf": {"symmetry": "auto", "symmetry_occupied_beta": [1]}', "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "beta occupations alone must be refused")
+      if (allocated(error)) return
+
+      call write_deck('"method": "mp2", "basis": "sto-3g"', "Energy", &
+                      '"scf": {"symmetry": "auto", "symmetry_occupied": [1]}', "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a correlated method on fixed occupations must be refused")
+      if (allocated(error)) return
+
       ! 'off' is not a request, so nothing that would refuse one applies.
       call write_deck('"method": "mp2", "basis": "sto-3g"', "Energy", &
                       '"scf": {"symmetry": "off"}', "", two_atoms())
