@@ -20,6 +20,8 @@ module test_mqc_czt_sym_scf
    use mqc_czt_sym_frame, only: sym_ao_in_input_frame
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf, run_czt_uhf
    use mqc_czt_xc, only: xc_context_t, xc_context_create, xc_available
+   use mqc_czt_direct, only: schwarz_bounds, build_fock_direct, direct_stats_t
+   use mqc_scf_symmetry, only: symmetry_orthogonalizer, symmetrize_blocked
    implicit none
    private
    public :: collect_mqc_czt_sym_scf_tests
@@ -37,6 +39,7 @@ contains
                   new_unittest("water_cation_uhf", test_cation_uhf), &
                   new_unittest("water_cation_rohf", test_cation_rohf), &
                   new_unittest("water_b3lyp", test_water_dft), &
+                  new_unittest("skeleton_fock_build", test_skeleton), &
                   new_unittest("direct_minimisation_is_refused", test_refused) &
                   ]
    end subroutine collect_mqc_czt_sym_scf_tests
@@ -82,6 +85,19 @@ contains
       if (error%has_error()) return
       call sym_ao_in_input_frame(mol, geom, ao, error)
    end subroutine water
+
+   subroutine ethylene(r)
+      !! Planar D2h ethylene lying along no axis, Bohr
+      real(dp), intent(out) :: r(3, 6)
+
+      r = ANGSTROM_TO_BOHR*reshape([ &
+                                   0.526520450515_dp, 0.324448380767_dp, 0.256397569036_dp, &
+                                   -0.526520450515_dp, -0.324448380767_dp, -0.256397569036_dp, &
+                                   0.451912789164_dp, 1.363287665810_dp, 0.564038003178_dp, &
+                                   1.485992847902_dp, -0.169126365123_dp, 0.379656194986_dp, &
+                                   -1.485992847902_dp, 0.169126365123_dp, -0.379656194986_dp, &
+                                   -0.451912789164_dp, -1.363287665810_dp, -0.564038003178_dp], [3, 6])
+   end subroutine ethylene
 
    pure function occupied(irreps, n_occ, n_irrep) result(counts)
       !! How many of the first `n_occ` orbitals fall in each irrep
@@ -137,13 +153,7 @@ contains
       type(error_t) :: err
       real(dp) :: r(3, 6)
 
-      r = ANGSTROM_TO_BOHR*reshape([ &
-                                   0.526520450515_dp, 0.324448380767_dp, 0.256397569036_dp, &
-                                   -0.526520450515_dp, -0.324448380767_dp, -0.256397569036_dp, &
-                                   0.451912789164_dp, 1.363287665810_dp, 0.564038003178_dp, &
-                                   1.485992847902_dp, -0.169126365123_dp, 0.379656194986_dp, &
-                                   -1.485992847902_dp, 0.169126365123_dp, -0.379656194986_dp, &
-                                   -0.451912789164_dp, -1.363287665810_dp, -0.564038003178_dp], [3, 6])
+      call ethylene(r)
       geom = sym_geom_detect(r, Z, err)
       call build_czt_molecule(Z, SYMBOLS, geom%r_sym, "cc-pvdz", mol, err)
       call sym_ao_in_input_frame(mol, geom, ao, err)
@@ -234,6 +244,59 @@ contains
       call check(error, all(occupied(sym%orbital_irreps, 5, 4) == [3, 0, 1, 1]), &
                  "occupied orbitals per irrep are not pyscf's")
    end subroutine test_water_dft
+
+   subroutine test_skeleton(error)
+      !! One quartet of every symmetry-equivalent set, weighted by the size of
+      !! the set, gives a matrix whose totally symmetric part is the Fock
+      !! matrix -- and it has to cost fewer integrals, or it is not a skeleton.
+      type(error_type), allocatable, intent(out) :: error
+      integer, parameter :: Z(6) = [6, 6, 1, 1, 1, 1]
+      character(len=2), parameter :: SYMBOLS(6) = ["C ", "C ", "H ", "H ", "H ", "H "]
+      type(sym_geom_t) :: geom
+      type(czt_molecule_t) :: mol
+      type(sym_ao_t) :: ao
+      type(rhf_result_t) :: scf
+      type(direct_stats_t) :: full_stats, skel_stats
+      type(error_t) :: err
+      real(dp), allocatable :: s(:, :), h(:, :), bounds(:, :), full(:, :), skel(:, :), x(:, :)
+      integer, allocatable :: blocks(:), no_images(:, :)
+      real(dp) :: r(3, 6)
+      integer :: n_mo
+
+      call ethylene(r)
+      geom = sym_geom_detect(r, Z, err)
+      call build_czt_molecule(Z, SYMBOLS, geom%r_sym, "cc-pvdz", mol, err)
+      call sym_ao_in_input_frame(mol, geom, ao, err)
+      call run_czt_rhf(mol, 16, 100, E_TOL, D_TOL, .false., scf, err, symmetry=ao)
+      call check(error,.not. err%has_error() .and. scf%converged, "reference: "//err%get_message())
+      if (allocated(error)) return
+
+      call mol%overlap(s)
+      allocate (h(mol%nao, mol%nao), full(mol%nao, mol%nao), skel(mol%nao, mol%nao))
+      h = 0.0_dp
+      call schwarz_bounds(mol, bounds, err)
+      ! Unallocated images are the same as none: the plain build.
+      call build_fock_direct(mol, h, scf%density, bounds, full, full_stats, err, &
+                             atom_images=no_images)
+      call build_fock_direct(mol, h, scf%density, bounds, skel, skel_stats, err, &
+                             atom_images=ao%atom_images)
+      call check(error,.not. err%has_error(), "builds: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(skel - full)) > 1.0e-3_dp, &
+                 "a skeleton is not the Fock matrix until it is symmetrised")
+      if (allocated(error)) return
+
+      call symmetry_orthogonalizer(s, ao%u, ao%irrep_dim, x, blocks, n_mo, err)
+      call symmetrize_blocked(skel, s, x, blocks)
+      call symmetrize_blocked(full, s, x, blocks)
+      call check(error, maxval(abs(skel - full)) < 1.0e-9_dp, &
+                 "the symmetrised skeleton is not the Fock matrix")
+      if (allocated(error)) return
+      ! D2h has eight operations, but every atom of ethylene lies on a mirror
+      ! plane, so many quartets are their own images: 1520 of 5562 are computed.
+      call check(error, 3*skel_stats%quartets_computed < full_stats%quartets_computed, &
+                 "the skeleton build computed too many quartets to be one")
+   end subroutine test_skeleton
 
    subroutine test_refused(error)
       !! What rotates orbitals between irreps is named, not run

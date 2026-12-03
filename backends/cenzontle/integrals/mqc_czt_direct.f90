@@ -36,7 +36,9 @@ module mqc_czt_direct
                                 two_electron_block, two_electron_optimizer, &
                                 eri_shell_table_t, eri_shell_table, &
                                 eri_schwarz_collapse
-   use libcint_fortran, only: libcint_del_optimizer, LIBCINT_PTR_RANGE_OMEGA
+   use libcint_fortran, only: libcint_del_optimizer, LIBCINT_PTR_RANGE_OMEGA, &
+                              LIBCINT_ATOM_OF, LIBCINT_ANG_OF, LIBCINT_NPRIM_OF, &
+                              LIBCINT_NCTR_OF
    implicit none
    private
 
@@ -312,6 +314,122 @@ contains
       last = l(1:ntile)
    end subroutine shell_tiles
 
+   subroutine shell_images(tab, atom_images, images, error)
+      !! Where each operation of a point group sends each shell of `tab`
+      !!
+      !! Symmetry-equivalent atoms carry the same shells in the same order, so
+      !! the image of an atom's k-th shell is the image atom's k-th shell.
+      type(eri_shell_table_t), intent(in) :: tab
+      integer, intent(in) :: atom_images(:, :)   !! (natm, nop), atoms 1-based
+      integer, allocatable, intent(out) :: images(:, :)   !! (tab%nbas, nop), shells 1-based
+      type(error_t), intent(inout) :: error
+
+      integer, allocatable :: rank(:), count(:), first(:), on_atom(:)
+      integer :: natm, nop, s, a, g, t
+
+      natm = size(atom_images, 1)
+      nop = size(atom_images, 2)
+      allocate (rank(tab%nbas), count(natm), first(natm + 1), on_atom(tab%nbas))
+      count = 0
+      do s = 1, tab%nbas
+         a = tab%bas(LIBCINT_ATOM_OF, s) + 1
+         if (a < 1 .or. a > natm) then
+            call error%set(ERROR_VALIDATION, "skeleton Fock build: the atom images "// &
+                           "do not cover the atoms of this basis")
+            return
+         end if
+         count(a) = count(a) + 1
+         rank (s) = count(a)
+      end do
+      first(1) = 0
+      do a = 1, natm
+         first(a + 1) = first(a) + count(a)
+      end do
+      do s = 1, tab%nbas
+         a = tab%bas(LIBCINT_ATOM_OF, s) + 1
+         on_atom(first(a) + rank(s)) = s
+      end do
+
+      allocate (images(tab%nbas, nop))
+      do g = 1, nop
+         do s = 1, tab%nbas
+            a = atom_images(tab%bas(LIBCINT_ATOM_OF, s) + 1, g)
+            if (rank(s) > count(a)) then
+               call error%set(ERROR_VALIDATION, "skeleton Fock build: two atoms a "// &
+                              "symmetry operation exchanges carry different shells")
+               return
+            end if
+            t = on_atom(first(a) + rank(s))
+            if (tab%bas(LIBCINT_ANG_OF, t) /= tab%bas(LIBCINT_ANG_OF, s) .or. &
+                tab%bas(LIBCINT_NPRIM_OF, t) /= tab%bas(LIBCINT_NPRIM_OF, s) .or. &
+                tab%bas(LIBCINT_NCTR_OF, t) /= tab%bas(LIBCINT_NCTR_OF, s)) then
+               call error%set(ERROR_VALIDATION, "skeleton Fock build: two atoms a "// &
+                              "symmetry operation exchanges carry different shells")
+               return
+            end if
+            images(s, g) = t
+         end do
+      end do
+   end subroutine shell_images
+
+   pure function pair_key(a, b) result(key)
+      !! The position of the unordered shell pair {a, b} in the triangle
+      integer, intent(in) :: a, b
+      integer(int64) :: key
+      integer(int64) :: hi, lo
+
+      hi = int(max(a, b), int64)
+      lo = int(min(a, b), int64)
+      key = hi*(hi - 1_int64)/2_int64 + lo
+   end function pair_key
+
+   pure function pair_leads(images, s1, s2) result(leads)
+      !! Whether no operation sends the pair {s1, s2} to a later pair
+      integer, intent(in) :: images(:, :)
+      integer, intent(in) :: s1, s2
+      logical :: leads
+      integer :: g
+      integer(int64) :: own
+
+      own = pair_key(s1, s2)
+      leads = .true.
+      do g = 1, size(images, 2)
+         if (pair_key(images(s1, g), images(s2, g)) > own) then
+            leads = .false.
+            return
+         end if
+      end do
+   end function pair_leads
+
+   pure function quartet_orbit(images, s1, s2, s3, s4) result(orbit)
+      !! How many distinct quartets the group maps (s1 s2|s3 s4) onto, or zero
+      !!
+      !! Zero when some operation sends it to a later quartet, so that exactly
+      !! one member of every such set returns its size. Quartets are compared
+      !! up to the eight index permutations of an integral.
+      integer, intent(in) :: images(:, :)
+      integer, intent(in) :: s1, s2, s3, s4
+      real(dp) :: orbit
+      integer :: g, fixed
+      integer(int64) :: bra, ket, own_hi, own_lo, hi, lo
+
+      bra = pair_key(s1, s2)
+      ket = pair_key(s3, s4)
+      own_hi = max(bra, ket)
+      own_lo = min(bra, ket)
+      fixed = 0
+      orbit = 0.0_dp
+      do g = 1, size(images, 2)
+         bra = pair_key(images(s1, g), images(s2, g))
+         ket = pair_key(images(s3, g), images(s4, g))
+         hi = max(bra, ket)
+         lo = min(bra, ket)
+         if (hi > own_hi .or. (hi == own_hi .and. lo > own_lo)) return
+         if (hi == own_hi .and. lo == own_lo) fixed = fixed + 1
+      end do
+      orbit = real(size(images, 2), dp)/real(fixed, dp)
+   end function quartet_orbit
+
    pure function pair_degeneracy(s1, s2, s3, s4) result(deg)
       !! The eightfold permutational weight this quartet carries
       !!
@@ -424,7 +542,7 @@ contains
    end subroutine build_fock
 
    subroutine build_fock_direct(mol, h, density, bounds, fock, stats, error, screen_tol, &
-                                k_scale, j_scale, omega, density_screen)
+                                k_scale, j_scale, omega, density_screen, atom_images)
       !! F = H + J - K/2, without forming the integral tensor
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: h(:, :)          !! Core Hamiltonian
@@ -463,6 +581,14 @@ contains
          !! which depends on the basis alone, and is bit-for-bit equal to
          !! `build_fock_direct_many` with one density.
 
+      integer, allocatable, intent(in), optional :: atom_images(:, :)
+         !! (natm, nop): the atom each operation of a point group sends each
+         !! atom to. Present and allocated, only one quartet of every set the
+         !! group maps onto each other is computed, weighted by the size of the
+         !! set, and what comes back is a *skeleton*: its totally symmetric
+         !! part is the Fock matrix, and nothing else about it is meaningful.
+         !! The density has to be totally symmetric for that to hold.
+
       real(dp), allocatable :: buf(:), g(:, :), g_local(:, :), d_half(:, :)
       real(dp), allocatable :: dsh(:, :)
       real(dp), allocatable :: env_local(:)
@@ -485,6 +611,9 @@ contains
       real(dp) :: tol, deg, value, scaled
       real(dp) :: kq
       logical :: weight_density
+      integer, allocatable :: shell_image(:, :)
+      real(dp) :: orbit
+      logical :: skeleton
 
       n = mol%nao
       if (size(h, 1) /= n .or. size(density, 1) /= n .or. size(fock, 1) /= n) then
@@ -506,6 +635,14 @@ contains
       ! both are read inside the parallel region.
       call eri_shell_table(mol, tab)
       call eri_schwarz_collapse(mol, bounds, bq)
+      skeleton = .false.
+      if (present(atom_images)) skeleton = allocated(atom_images)
+      if (skeleton) then
+         call shell_images(tab, atom_images, shell_image, error)
+         if (error%has_error()) return
+      else
+         allocate (shell_image(0, 0))
+      end if
       dims = tab%dims
       offs = tab%offs(1:tab%nbas)
       block_max = tab%block_max
@@ -594,10 +731,10 @@ contains
       ! thousands of times the first.
       !$omp parallel default(none) &
       !$omp    shared(mol, tab, bq, dsh, d_half, g, dims, offs, pair_i, pair_j, order, npair, tol, opt, n, &
-      !$omp           block_max, kq, jf, env_local, weight_density) &
+      !$omp           block_max, kq, jf, env_local, weight_density, skeleton, shell_image) &
       !$omp    private(itask, ij, kl, s1, s2, s3, s4, d1, d2, d3, d4, o1, o2, o3, o4, &
       !$omp            shls, f1, f2, f3, f4, b1, b2, b3, b4, idx, ret, deg, value, scaled, schwarz, &
-      !$omp            buf, g_local, thread_clock, t_thread) &
+      !$omp            buf, g_local, thread_clock, t_thread, orbit) &
       !$omp    reduction(+:n_total, n_computed, n_screened, n_schwarz, n_density) &
       !$omp    reduction(max:t_thread_max) reduction(+:t_thread_sum, n_thread_ran)
       allocate (buf(block_max**4))
@@ -614,6 +751,11 @@ contains
          o1 = offs(s1)
          d2 = dims(s2)
          o2 = offs(s2)
+         ! A quartet leads its set only if its bra pair leads its own, so most
+         ! rows go here without a quartet being looked at.
+         if (skeleton) then
+            if (.not. pair_leads(shell_image, s1, s2)) cycle
+         end if
 
          do kl = 1, ij
             s3 = pair_i(kl)
@@ -631,6 +773,11 @@ contains
             ! exceeds one -- `deg` reaches eight. The two counters only attribute
             ! the decision.
             deg = pair_degeneracy(s1, s2, s3, s4)
+            if (skeleton) then
+               orbit = quartet_orbit(shell_image, s1, s2, s3, s4)
+               if (orbit <= 0.0_dp) cycle
+               deg = deg*orbit
+            end if
             schwarz = bq(s1, s2)*bq(s3, s4)
             if (weight_density) then
                if (schwarz*density_weight(dsh, s1, s2, s3, s4, jf, kq, deg) < tol) then
@@ -2176,7 +2323,7 @@ contains
    end subroutine build_fock_direct_nosym
 
    subroutine build_fock_direct_uhf(mol, h, d_alpha, d_beta, bounds, fock_a, fock_b, stats, error, &
-                                    screen_tol, k_scale, j_scale, omega)
+                                    screen_tol, k_scale, j_scale, omega, atom_images)
       !! F_sigma = H + J(D_alpha + D_beta) - K(D_sigma), without the tensor
       !!
       !! The same quartet loop as the closed-shell build, differing only in what
@@ -2208,6 +2355,14 @@ contains
          !! default, is the full Coulomb kernel. See the closed-shell build for
          !! why the Schwarz bounds need no rebuilding for an attenuated pass.
 
+      integer, allocatable, intent(in), optional :: atom_images(:, :)
+         !! (natm, nop): the atom each operation of a point group sends each
+         !! atom to. Present and allocated, only one quartet of every set the
+         !! group maps onto each other is computed, weighted by the size of the
+         !! set, and what comes back is a *skeleton*: its totally symmetric
+         !! part is the Fock matrix, and nothing else about it is meaningful.
+         !! The density has to be totally symmetric for that to hold.
+
       real(dp), allocatable :: buf(:), ga(:, :), gb(:, :), ga_local(:, :), gb_local(:, :)
       real(dp), allocatable :: d_coul(:, :)
       real(dp), allocatable :: dsh(:, :)
@@ -2226,6 +2381,9 @@ contains
       integer(int64) :: n_total, n_computed, n_screened, n_schwarz, n_density
       real(dp) :: schwarz
       real(dp) :: tol, deg, value, scaled
+      integer, allocatable :: shell_image(:, :)
+      real(dp) :: orbit
+      logical :: skeleton
 
       n = mol%nao
       if (size(h, 1) /= n .or. size(d_alpha, 1) /= n .or. size(d_beta, 1) /= n &
@@ -2245,6 +2403,14 @@ contains
       ! both are read inside the parallel region.
       call eri_shell_table(mol, tab)
       call eri_schwarz_collapse(mol, bounds, bq)
+      skeleton = .false.
+      if (present(atom_images)) skeleton = allocated(atom_images)
+      if (skeleton) then
+         call shell_images(tab, atom_images, shell_image, error)
+         if (error%has_error()) return
+      else
+         allocate (shell_image(0, 0))
+      end if
       dims = tab%dims
       offs = tab%offs(1:tab%nbas)
       block_max = tab%block_max
@@ -2324,10 +2490,10 @@ contains
       !$omp parallel default(none) &
       !$omp    shared(mol, tab, bq, dsh, d_coul, d_alpha, d_beta, ga, gb, dims, offs, pair_i, pair_j, &
       !$omp            order, &
-      !$omp            npair, tol, opt, n, block_max, kq, env_local) &
+      !$omp            npair, tol, opt, n, block_max, kq, env_local, skeleton, shell_image) &
       !$omp    private(itask, ij, kl, s1, s2, s3, s4, d1, d2, d3, d4, o1, o2, o3, o4, &
       !$omp            shls, f1, f2, f3, f4, b1, b2, b3, b4, idx, ret, deg, value, scaled, schwarz, &
-      !$omp            buf, ga_local, gb_local) &
+      !$omp            buf, ga_local, gb_local, orbit) &
       !$omp    reduction(+:n_total, n_computed, n_screened, n_schwarz, n_density)
       allocate (buf(block_max**4))
       allocate (ga_local(n, n), gb_local(n, n))
@@ -2343,6 +2509,11 @@ contains
          o1 = offs(s1)
          d2 = dims(s2)
          o2 = offs(s2)
+         ! A quartet leads its set only if its bra pair leads its own, so most
+         ! rows go here without a quartet being looked at.
+         if (skeleton) then
+            if (.not. pair_leads(shell_image, s1, s2)) cycle
+         end if
 
          do kl = 1, ij
             s3 = pair_i(kl)
@@ -2363,6 +2534,11 @@ contains
             ! exceeds one -- `deg` reaches eight. The two counters only attribute
             ! the decision.
             deg = pair_degeneracy(s1, s2, s3, s4)
+            if (skeleton) then
+               orbit = quartet_orbit(shell_image, s1, s2, s3, s4)
+               if (orbit <= 0.0_dp) cycle
+               deg = deg*orbit
+            end if
             schwarz = bq(s1, s2)*bq(s3, s4)
             if (schwarz*density_weight(dsh, s1, s2, s3, s4, 1.0_dp, kq, deg) < tol) then
                n_screened = n_screened + 1_int64

@@ -1123,9 +1123,13 @@ SCF Options
   ``Gradient``, ``Hessian`` and ``Optimize`` drivers. Refused by name: the
   semiempirical and multireference methods, ``keywords.fragmentation``,
   ``keywords.neo``, ``second_order``, ``gdm``, a continuum solvent, and
-  chain-of-spheres exchange. The symmetry is used to label and separate the
-  orbitals; the integrals are still computed over the whole molecule, so it
-  does not yet make a run faster.
+  chain-of-spheres exchange.
+
+  It also makes the SCF faster where the two-electron integrals are computed
+  directly: of every set of integrals the group maps onto each other only one
+  is computed. Naphthalene in cc-pVDZ spends a quarter of the time in its Fock
+  builds in D2h. A molecule small enough for the integrals to be stored, a
+  density-fitted run, and the exchange-correlation quadrature do not gain.
 - ``symmetry_tolerance``: How far, in Bohr, an atom may sit from its
   symmetry image and still count (default: 1e-5). Widen it for a geometry that
   is only nearly symmetric, and expect the atoms to move by up to that much.

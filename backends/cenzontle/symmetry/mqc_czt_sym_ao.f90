@@ -79,6 +79,9 @@ module mqc_czt_sym_ao
       integer, allocatable :: irrep_off(:)
          !! Columns of irrep i are irrep_off(i)+1 .. irrep_off(i)+irrep_dim(i).
       integer, allocatable :: irrep_dim(:)   !! SOs of each irrep
+      integer, allocatable :: atom_images(:, :)
+         !! (natm, nop): the atom operation g sends atom a to, 1-based. It
+         !! does not depend on the frame.
    end type sym_ao_t
 
 contains
@@ -298,6 +301,7 @@ contains
          return
       end if
       ao%group = group
+      ao%atom_images = perm
       ao%nao = shells%nao
       ao%nop = group%order
 

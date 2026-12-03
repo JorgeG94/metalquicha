@@ -265,6 +265,9 @@ module mqc_czt_rhf
       real(dp), allocatable :: x(:, :)        !! Orthogonaliser, (n_ao, n_mo)
       integer, allocatable :: sym_blocks(:)
          !! Columns of `x` in each irrep; unallocated without symmetry
+      integer, allocatable :: sym_atoms(:, :)
+         !! (natm, nop) atom images, which make the direct build a skeleton
+         !! one; unallocated without symmetry
       real(dp), allocatable :: bmat(:, :)     !! Fitted B(mu nu, P); unallocated if not fitted
       real(dp), allocatable :: bmat_lr(:, :)  !! The same against erf(omega r)/r
       type(df_jfit_t) :: jfit         !! Coulomb-only fit; `jfit%raw` unallocated unless one was built
@@ -977,6 +980,7 @@ contains
          call symmetry_orthogonalizer(ops%s, symmetry%u, symmetry%irrep_dim, ops%x, &
                                       ops%sym_blocks, ops%n_mo, error, smallest_overlap=s_min, &
                                       smallest_kept=s_kept, threshold=lindep)
+         if (allocated(symmetry%atom_images)) ops%sym_atoms = symmetry%atom_images
       else
          call build_orthogonalizer(ops%s, ops%x, ops%n_mo, error, smallest_overlap=s_min, &
                                    smallest_kept=s_kept, threshold=lindep)
@@ -1305,9 +1309,13 @@ contains
       else
          call assemble_fock(mol, ops%h, st%density, st%coeff, ops%n_occ, ops%bmat, ops%eri, &
                             ops%bounds, xc, st%fock, result%electronic, error, clk=clk, &
-                            bmat_lr=ops%bmat_lr, cosx=ops%cosx, jfit=ops%jfit)
+                            bmat_lr=ops%bmat_lr, cosx=ops%cosx, jfit=ops%jfit, &
+                            atom_images=ops%sym_atoms)
       end if
       if (error%has_error()) return
+      if (allocated(ops%sym_blocks)) then
+         call symmetrize_blocked(st%fock, ops%s, ops%x, ops%sym_blocks)
+      end if
       ! Last use of the fitted tensor: a caller that asked for it takes the
       ! allocation itself rather than a copy of several gigabytes.
       if (present(b_ao_out) .and. allocated(ops%bmat)) call move_alloc(ops%bmat, b_ao_out)
@@ -1424,18 +1432,21 @@ contains
          st%incr%full_builds = st%incr%full_builds + 1
          call assemble_fock(mol, ops%h, st%density, st%coeff, ops%n_occ, ops%bmat, ops%eri, ops%bounds, xc, &
                             st%fock, st%e_elec, error, clk=clk, screening=st%screening, &
-                            bmat_lr=ops%bmat_lr, cosx=ops%cosx_coarse, jfit=ops%jfit)
+                            bmat_lr=ops%bmat_lr, cosx=ops%cosx_coarse, jfit=ops%jfit, &
+                            atom_images=ops%sym_atoms)
       else if (ctrl%incremental) then
          call assemble_fock(mol, ops%h, st%density, st%coeff, ops%n_occ, ops%bmat, ops%eri, ops%bounds, xc, &
                             st%fock, st%e_elec, error, clk=clk, screening=st%screening, incr=st%incr, &
-                            bmat_lr=ops%bmat_lr, cosx=ops%cosx, jfit=ops%jfit)
+                            bmat_lr=ops%bmat_lr, cosx=ops%cosx, jfit=ops%jfit, &
+                            atom_images=ops%sym_atoms)
       else
          ! Counted here rather than in the assembler: without `incr` it has
          ! no state to record into, and every build here is a full one.
          st%incr%full_builds = st%incr%full_builds + 1
          call assemble_fock(mol, ops%h, st%density, st%coeff, ops%n_occ, ops%bmat, ops%eri, ops%bounds, xc, &
                             st%fock, st%e_elec, error, clk=clk, screening=st%screening, &
-                            bmat_lr=ops%bmat_lr, cosx=ops%cosx, jfit=ops%jfit)
+                            bmat_lr=ops%bmat_lr, cosx=ops%cosx, jfit=ops%jfit, &
+                            atom_images=ops%sym_atoms)
       end if
       if (error%has_error()) return
       ! The continuum, after the gas-phase pieces and before the commutator:
@@ -1551,7 +1562,8 @@ contains
 
    subroutine do_uhf_iteration(iter, mol, h, s, x, eri, bounds, n_ao, n_mo, n_alpha, n_beta, &
                                nsq, msq, want_incremental, use_pcm, shift, taper, start_cycle, &
-                               accel, conv, verbose, kohn_sham_run, sym_blocks, st, clk, xc, pcm, &
+                               accel, conv, verbose, kohn_sham_run, sym_blocks, sym_atoms, st, clk, &
+                               xc, pcm, &
                                result, error)
       !! One unrestricted SCF iteration: build, extrapolate, shift, diagonalise, test
       !!
@@ -1583,6 +1595,8 @@ contains
       logical, intent(in) :: verbose, kohn_sham_run
       integer, intent(in), allocatable :: sym_blocks(:)
          !! Columns of `x` in each irrep; unallocated without symmetry
+      integer, intent(in), allocatable :: sym_atoms(:, :)
+         !! Atom images for the skeleton build; unallocated without symmetry
       type(uhf_state_t), intent(inout) :: st
       type(timing_report_t), intent(inout) :: clk
       type(xc_context_t), intent(inout), optional :: xc
@@ -1607,12 +1621,13 @@ contains
       if (want_incremental) then
          call assemble_fock_uhf(mol, h, st%d_a, st%d_b, eri, bounds, xc, st%fock_a, st%fock_b, &
                                 st%e_elec, error, clk=clk, incr=st%incr, bmat=st%bmat, &
-                                bmat_lr=st%bmat_lr)
+                                bmat_lr=st%bmat_lr, atom_images=sym_atoms)
       else
          ! No `st%incr` to record into, and every build here is a full one.
          st%incr%full_builds = st%incr%full_builds + 1
          call assemble_fock_uhf(mol, h, st%d_a, st%d_b, eri, bounds, xc, st%fock_a, st%fock_b, &
-                                st%e_elec, error, clk=clk, bmat=st%bmat, bmat_lr=st%bmat_lr)
+                                st%e_elec, error, clk=clk, bmat=st%bmat, bmat_lr=st%bmat_lr, &
+                                atom_images=sym_atoms)
       end if
       if (error%has_error()) return
       ! The continuum sees one density -- the total -- and both spins feel
@@ -3103,7 +3118,7 @@ contains
       real(dp) :: lindep
       character(len=LINE_LEN) :: line
       logical :: use_gdm, accel_gdm, use_soscf, accel_soscf
-      integer, allocatable :: sym_blocks(:)
+      integer, allocatable :: sym_blocks(:), sym_atoms(:, :)
       real(dp) :: gdm_at, gdm_cap_rad, soscf_at
       integer :: gdm_switch, soscf_switch
 
@@ -3197,6 +3212,7 @@ contains
          call symmetry_orthogonalizer(s, symmetry%u, symmetry%irrep_dim, x, sym_blocks, &
                                       n_mo, error, smallest_overlap=s_min, &
                                       smallest_kept=s_kept, threshold=lindep)
+         if (allocated(symmetry%atom_images)) sym_atoms = symmetry%atom_images
       else
          call build_orthogonalizer(s, x, n_mo, error, smallest_overlap=s_min, &
                                    smallest_kept=s_kept, threshold=lindep)
@@ -3456,7 +3472,8 @@ contains
       do iter = 1, max_iter
          call do_uhf_iteration(iter, mol, h, s, x, eri, bounds, n_ao, n_mo, n_alpha, n_beta, &
                                nsq, msq, want_incremental, use_pcm, shift, taper, start_cycle, &
-                               accel, conv, verbose, kohn_sham_run, sym_blocks, st, clk, xc, pcm, &
+                               accel, conv, verbose, kohn_sham_run, sym_blocks, sym_atoms, st, clk, &
+                               xc, pcm, &
                                result, error)
          if (error%has_error()) return
          if (result%converged) exit
@@ -3490,8 +3507,13 @@ contains
       ! Rebuilt from the density that passed the test, as the restricted path
       ! does, so the reported energy belongs to the reported orbitals.
       call assemble_fock_uhf(mol, h, st%d_a, st%d_b, eri, bounds, xc, st%fock_a, st%fock_b, &
-                             result%electronic, error, bmat=st%bmat, bmat_lr=st%bmat_lr)
+                             result%electronic, error, bmat=st%bmat, bmat_lr=st%bmat_lr, &
+                             atom_images=sym_atoms)
       if (error%has_error()) return
+      if (allocated(sym_blocks)) then
+         call symmetrize_blocked(st%fock_a, s, x, sym_blocks)
+         call symmetrize_blocked(st%fock_b, s, x, sym_blocks)
+      end if
       if (use_pcm) then
          call pcm%operator_matrix(mol, st%d_a + st%d_b, st%v_pcm, e_pcm, error)
          if (error%has_error()) return
@@ -3637,7 +3659,7 @@ contains
 
    subroutine assemble_fock(mol, h, density, coeff, n_occ, bmat, eri, bounds, xc, &
                             fock, e_elec, error, clk, screening, incr, bmat_lr, jfit, cosx, &
-                            energy_only)
+                            energy_only, atom_images)
       !! The Fock matrix for this density, and the electronic energy that belongs to it
       !!
       !! The energy comes back with the Fock matrix because for Kohn-Sham the
@@ -3647,6 +3669,10 @@ contains
       !! energy is taken from the Fock matrix *before* V_xc is added, and E_xc
       !! is added on top.
       type(czt_molecule_t), intent(in) :: mol
+      integer, allocatable, intent(in), optional :: atom_images(:, :)
+         !! Atom images under a point group, handed to the direct build to make
+         !! it a skeleton one. The caller has to symmetrise what comes back,
+         !! and the density has to be totally symmetric.
       real(dp), intent(in) :: h(:, :), density(:, :)
       real(dp), intent(in) :: coeff(:, :)
       integer, intent(in) :: n_occ
@@ -3846,7 +3872,8 @@ contains
             if (full_build) then
                incr%full_builds = incr%full_builds + 1
                call build_fock_direct(mol, h, density, bounds, fock, stats, error, &
-                                      k_scale=k_scale)
+                                      k_scale=k_scale, &
+                                      atom_images=atom_images)
                if (error%has_error()) return
                if (.not. allocated(incr%g_ref)) then
                   allocate (incr%g_ref(size(h, 1), size(h, 2)))
@@ -3868,7 +3895,8 @@ contains
                   h_zero = 0.0_dp
                   call build_fock_direct(mol, h_zero, density, bounds, k_lr, stats, &
                                          error, k_scale=xc%rs_k_lr, j_scale=0.0_dp, &
-                                         omega=xc%rs_omega)
+                                         omega=xc%rs_omega, &
+                                         atom_images=atom_images)
                   if (error%has_error()) return
                   incr%g_ref_lr = k_lr
                   fock = fock + k_lr
@@ -3897,7 +3925,8 @@ contains
                ! trial vector the solver drives to zero, and the operator has to
                ! stay the same linear map from one matvec to the next.
                call build_fock_direct(mol, h_zero, d_delta, bounds, g_delta, stats, error, &
-                                      k_scale=k_scale, density_screen=.true.)
+                                      k_scale=k_scale, density_screen=.true., &
+                                      atom_images=atom_images)
                if (error%has_error()) return
                incr%g_ref = incr%g_ref + g_delta
                ! The attenuated exchange on the same delta. `erf(omega r)/r`
@@ -3906,7 +3935,8 @@ contains
                if (want_lr) then
                   call build_fock_direct(mol, h_zero, d_delta, bounds, g_delta, stats, &
                                          error, k_scale=xc%rs_k_lr, j_scale=0.0_dp, &
-                                         omega=xc%rs_omega, density_screen=.true.)
+                                         omega=xc%rs_omega, density_screen=.true., &
+                                         atom_images=atom_images)
                   if (error%has_error()) return
                   incr%g_ref_lr = incr%g_ref_lr + g_delta
                end if
@@ -3918,7 +3948,8 @@ contains
             end if
          else
             call build_fock_direct(mol, h, density, bounds, fock, stats, error, &
-                                   k_scale=k_scale)
+                                   k_scale=k_scale, &
+                                   atom_images=atom_images)
             if (error%has_error()) return
          end if
 
@@ -3933,7 +3964,8 @@ contains
             h_zero = 0.0_dp
             call build_fock_direct(mol, h_zero, density, bounds, k_lr, stats, &
                                    error, k_scale=xc%rs_k_lr, j_scale=0.0_dp, &
-                                   omega=xc%rs_omega)
+                                   omega=xc%rs_omega, &
+                                   atom_images=atom_images)
             if (error%has_error()) return
             fock = fock + k_lr
             deallocate (k_lr, h_zero)
@@ -3995,7 +4027,8 @@ contains
    end subroutine density_energy
 
    subroutine assemble_fock_uhf(mol, h, d_alpha, d_beta, eri, bounds, xc, &
-                                fock_a, fock_b, e_elec, error, clk, incr, bmat, bmat_lr)
+                                fock_a, fock_b, e_elec, error, clk, incr, bmat, bmat_lr, &
+                                atom_images)
       !! Both spin Fock matrices for this pair of densities, and their energy
       !!
       !! The unrestricted twin of `assemble_fock`. The energy comes back with the
@@ -4004,6 +4037,10 @@ contains
       !! mean field and wrong for a functional, so it is taken before V_xc is
       !! added and E_xc is added on top.
       type(czt_molecule_t), intent(in) :: mol
+      integer, allocatable, intent(in), optional :: atom_images(:, :)
+         !! Atom images under a point group, handed to the direct build to make
+         !! it a skeleton one. The caller has to symmetrise what comes back,
+         !! and the density has to be totally symmetric.
       real(dp), intent(in) :: h(:, :), d_alpha(:, :), d_beta(:, :)
       real(dp), allocatable, intent(in) :: eri(:, :, :, :)
       real(dp), allocatable, intent(in) :: bounds(:, :)
@@ -4100,7 +4137,8 @@ contains
                       .or. incr%settled
          if (full_build) then
             call build_fock_direct_uhf(mol, h, d_alpha, d_beta, bounds, fock_a, fock_b, &
-                                       stats, error, k_scale=k_scale)
+                                       stats, error, k_scale=k_scale, &
+                                       atom_images=atom_images)
             if (error%has_error()) return
             if (.not. allocated(incr%g_ref)) then
                allocate (incr%g_ref(n, n), incr%d_ref(n, n))
@@ -4123,7 +4161,8 @@ contains
                call build_fock_direct_uhf(mol, h_zero, d_alpha, d_beta, bounds, &
                                           k_lr_a, k_lr_b, stats, error, &
                                           k_scale=xc%rs_k_lr, j_scale=0.0_dp, &
-                                          omega=xc%rs_omega)
+                                          omega=xc%rs_omega, &
+                                          atom_images=atom_images)
                if (error%has_error()) return
                incr%g_ref_lr = k_lr_a
                incr%g_ref_lr_b = k_lr_b
@@ -4147,7 +4186,8 @@ contains
             ! to ask for it. The restricted path needs `density_screen=.true.`
             ! explicitly only because it also serves CPHF, which must opt out.
             call build_fock_direct_uhf(mol, h_zero, da_delta, db_delta, bounds, &
-                                       ga_delta, gb_delta, stats, error, k_scale=k_scale)
+                                       ga_delta, gb_delta, stats, error, k_scale=k_scale, &
+                                       atom_images=atom_images)
             if (error%has_error()) return
             incr%g_ref = incr%g_ref + ga_delta
             incr%g_ref_b = incr%g_ref_b + gb_delta
@@ -4155,7 +4195,8 @@ contains
                call build_fock_direct_uhf(mol, h_zero, da_delta, db_delta, bounds, &
                                           ga_delta, gb_delta, stats, error, &
                                           k_scale=xc%rs_k_lr, j_scale=0.0_dp, &
-                                          omega=xc%rs_omega)
+                                          omega=xc%rs_omega, &
+                                          atom_images=atom_images)
                if (error%has_error()) return
                incr%g_ref_lr = incr%g_ref_lr + ga_delta
                incr%g_ref_lr_b = incr%g_ref_lr_b + gb_delta
@@ -4173,7 +4214,8 @@ contains
          end if
       else
          call build_fock_direct_uhf(mol, h, d_alpha, d_beta, bounds, fock_a, fock_b, &
-                                    stats, error, k_scale=k_scale)
+                                    stats, error, k_scale=k_scale, &
+                                    atom_images=atom_images)
          if (error%has_error()) return
          if (want_lr) then
             ! Zero core Hamiltonian and no Coulomb, so this pass returns the
@@ -4183,7 +4225,8 @@ contains
             call build_fock_direct_uhf(mol, h_zero, d_alpha, d_beta, bounds, &
                                        k_lr_a, k_lr_b, stats, error, &
                                        k_scale=xc%rs_k_lr, j_scale=0.0_dp, &
-                                       omega=xc%rs_omega)
+                                       omega=xc%rs_omega, &
+                                       atom_images=atom_images)
             if (error%has_error()) return
             fock_a = fock_a + k_lr_a
             fock_b = fock_b + k_lr_b
