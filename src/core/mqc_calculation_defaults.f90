@@ -80,6 +80,12 @@ module mqc_calculation_defaults
    integer, parameter, public :: STATE_SPIN_TRIPLET = 3
    !! Spin-flipped excitation out of a closed shell. Numbered as the spin
    !! multiplicity 2S+1, so the code reads as the thing it names.
+   integer, parameter, public :: STATE_SPIN_SPIN_FLIP = -2
+   !! A spin-flip state: one alpha electron of a high-spin reference moved to
+   !! a beta orbital. Its multiplicity is not known from how it was made --
+   !! some such states are singlets, one is a component of the reference's
+   !! own multiplet, others are mixtures -- so it travels with an `<S^2>`
+   !! and is labelled by its construction.
    integer, parameter, public :: STATE_SPIN_UNRESTRICTED = -1
    !! An excitation of an unrestricted reference, which is not a spin
    !! eigenstate and so has no multiplicity to report.

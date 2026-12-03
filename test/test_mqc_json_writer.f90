@@ -23,7 +23,8 @@ module test_mqc_json_writer
    use json_module, only: json_file
    use mqc_program_limits, only: N_EFMO_TERMS
    use mqc_result_types, only: STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET, &
-                               STATE_SPIN_UNRESTRICTED, STATE_SPIN_UNKNOWN, energy_t
+                               STATE_SPIN_UNRESTRICTED, STATE_SPIN_UNKNOWN, &
+                               STATE_SPIN_SPIN_FLIP, energy_t
    implicit none
    private
 
@@ -54,6 +55,8 @@ contains
                                test_unrestricted_spin), &
                   new_unittest("couplings_are_written_with_a_single_gradient_root", &
                                test_nac_with_one_root), &
+                  new_unittest("spin_flip_states_carry_their_spin_square", &
+                               test_spin_flip_states), &
                   new_unittest("polarizability_section_holds_the_tensor_and_its_invariants", &
                                test_polarizability_section) &
                   ]
@@ -120,6 +123,51 @@ contains
       call json%info("jw_nac_one_root.mcscf_states.states(2).gradient_norm", found=found)
       call check(error,.not. found, "a root gradient_roots did not name carries a gradient")
    end subroutine test_nac_with_one_root
+
+   subroutine test_spin_flip_states(error)
+      !! A spin-flip state is labelled by how it was made and carries `<S^2>`
+      !!
+      !! Its multiplicity is not known from its construction, so the label is
+      !! "spin-flip" and the number that says what the state is travels beside
+      !! it. A spectrum without the array -- every other route's -- must not
+      !! gain the key.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(json_output_data_t) :: data
+      type(json_file) :: json
+      character(len=:), allocatable :: label
+      real(dp) :: value
+      logical :: found
+
+      data%output_mode = OUTPUT_MODE_UNFRAGMENTED
+      data%total_energy = -38.4_dp
+      data%has_energy = .true.
+      data%excitation_energies = [0.006_dp, 0.084_dp]
+      data%state_spin = [STATE_SPIN_SPIN_FLIP, STATE_SPIN_SPIN_FLIP]
+      data%excited_method = "sf-tda"
+      data%excited_spin = "spin-flip"
+      data%has_excited_states = .true.
+
+      call written_document(data, json, "jw_sf_no_s2.json")
+      call json%info("jw_sf_no_s2.excited_states.states(1).spin_square", found=found)
+      call check(error,.not. found, "spin_square was written with no <S^2> computed")
+      if (allocated(error)) return
+      call json%destroy()
+
+      data%excited_spin_square = [2.048_dp, 0.0195_dp]
+      call written_document(data, json, "jw_sf.json")
+      call json%get("jw_sf.excited_states.states(2).spin_square", value, found)
+      call check(error, found, "<S^2> of a spin-flip state was not written")
+      if (allocated(error)) return
+      call check(error, abs(value - 0.0195_dp) < 1.0e-12_dp, &
+                 "<S^2> came back changed, or against the wrong state")
+      if (allocated(error)) return
+      call json%get("jw_sf.excited_states.states(1).spin", label, found)
+      call check(error, found, "a spin-flip state has no spin label")
+      if (allocated(error)) return
+      call check(error, label == "spin-flip", &
+                 "a spin-flip state is labelled '"//label//"'")
+   end subroutine test_spin_flip_states
 
    subroutine test_polarizability_section(error)
       !! The `polarizability` section is the tensor as stored, with the two

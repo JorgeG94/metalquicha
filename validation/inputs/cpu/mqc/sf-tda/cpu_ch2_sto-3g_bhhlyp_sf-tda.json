@@ -1,0 +1,40 @@
+{
+    "schema": {
+        "name": "mqc-frag",
+        "version": "1.0"
+    },
+    "molecules": [
+        {
+            "xyz": "../../../sample_inputs/ch2_triplet.xyz",
+            "molecular_charge": 0,
+            "molecular_multiplicity": 3
+        }
+    ],
+    "model": {
+        "method": "dft",
+        "basis": "sto-3g",
+        "functional": "bhhlyp"
+    },
+    "keywords": {
+        "scf": {
+            "maxiter": 200,
+            "tolerance": 1e-12,
+            "density_tolerance": 1e-10,
+            "gradient_tolerance": 1e-10
+        },
+        "excited_states": {
+            "n_states": 4,
+            "method": "sf-tda",
+            "tolerance": 1e-08
+        },
+        "dft": {
+            "grid_level": 3
+        }
+    },
+    "system": {
+        "logger": {
+            "level": "Verbose"
+        }
+    },
+    "driver": "Energy"
+}

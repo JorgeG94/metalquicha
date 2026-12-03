@@ -294,6 +294,9 @@ contains
                            if (allocated(result%nto_leading_weight)) then
                               json_data%nto_leading_weight = result%nto_leading_weight
                            end if
+                           if (allocated(result%excited_spin_square)) then
+                              json_data%excited_spin_square = result%excited_spin_square
+                           end if
                            if (allocated(result%state_spin)) then
                               json_data%state_spin = result%state_spin
                            end if
@@ -577,6 +580,9 @@ contains
                end if
                if (allocated(result%nto_leading_weight)) then
                   json_data%nto_leading_weight = result%nto_leading_weight
+               end if
+               if (allocated(result%excited_spin_square)) then
+                  json_data%excited_spin_square = result%excited_spin_square
                end if
                if (allocated(result%state_spin)) then
                   json_data%state_spin = result%state_spin

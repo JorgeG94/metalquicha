@@ -13,7 +13,7 @@ module mqc_json_writer
    use mqc_fragment_table_writer, only: write_fragment_table
    use mqc_result_types, only: N_CORRELATION_PARTS, CORRELATION_PART_NAMES
    use mqc_result_types, only: STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET, &
-                               STATE_SPIN_UNRESTRICTED
+                               STATE_SPIN_UNRESTRICTED, STATE_SPIN_SPIN_FLIP
    use json_module, only: json_core, json_value
    use mqc_nmr_summary, only: shielding_summary
    use mqc_nmr_isotopes, only: nmr_isotope, reduced_to_hertz, reduced_to_si, &
@@ -1115,6 +1115,10 @@ contains
              size(data%nto_leading_weight) >= n_states) then
             call json%add(entry, "nto_leading_weight", data%nto_leading_weight(i))
          end if
+         if (allocated(data%excited_spin_square) .and. &
+             size(data%excited_spin_square) >= n_states) then
+            call json%add(entry, "spin_square", data%excited_spin_square(i))
+         end if
       end do
    end subroutine write_excited_states_section
 
@@ -1260,6 +1264,8 @@ contains
          label = "triplet"
       case (STATE_SPIN_UNRESTRICTED)
          label = "unrestricted"
+      case (STATE_SPIN_SPIN_FLIP)
+         label = "spin-flip"
       case default
          ! STATE_SPIN_UNKNOWN, and anything a later spin treatment adds
          ! without teaching this routine about it. The initialiser above

@@ -277,6 +277,117 @@ Example
 See :doc:`input_files` for the full keyword list and
 :doc:`developer_json_output` for the shape of what comes back.
 
+Spin-flip states
+================
+
+Diradicals, breaking bonds and the crossing between a ground state and its
+first excited singlet are all cases where the closed-shell reference is the
+wrong place to start from, and ordinary linear response inherits its faults.
+The **triplet** is usually well described by one determinant even there.
+Spin-flip TDA starts from it and applies excitations that move one alpha
+electron into a beta orbital, so the :math:`M_S = 0` states come out as
+"excitations" of the triplet. The closed-shell configuration, the open-shell
+ones and the doubly excited one are each a single flip away, and are treated
+alike.
+
+.. code-block:: json
+
+   {
+     "molecules": [{"xyz": "ch2.xyz", "molecular_charge": 0,
+                    "molecular_multiplicity": 3}],
+     "model": {"method": "dft", "basis": "cc-pvdz", "functional": "bhhlyp"},
+     "driver": "Energy",
+     "keywords": {"excited_states": {"n_states": 6, "method": "sf-tda"}}
+   }
+
+``"method": "sf-tda"`` asks for it, and the **reference multiplicity is the
+high-spin one**: 3 to reach singlets and the triplet's own :math:`M_S = 0`
+partner. The reference is unrestricted.
+
+What the operator is
+--------------------
+
+Over alpha-occupied (:math:`i, j`) to beta-virtual (:math:`a, b`) pairs,
+
+.. math::
+
+   A_{ia,jb} = \delta_{ij}\delta_{ab}(\epsilon^\beta_a - \epsilon^\alpha_i)
+               - c_x\,(ij|ab)
+
+This is the **collinear** form of Shao, Head-Gordon and Krylov. There is no
+Coulomb term, since the transition density carries no charge, and no
+exchange-correlation kernel: what couples the flips is exact exchange alone,
+at the fraction :math:`c_x` the functional has. Two consequences:
+
+- **Use a functional with about half exact exchange.** ``bhhlyp`` is the
+  standard choice. A pure functional has :math:`c_x = 0`, nothing couples the
+  flips, and the roots are bare orbital-energy differences; the run says so in
+  a warning and gives them.
+- Every functional the program has works mechanically, range-separated
+  hybrids and meta-GGAs included, because none contributes a kernel.
+
+Reading the output
+------------------
+
+Energies are **relative to the triplet reference**, and each state comes with
+its :math:`\langle S^2\rangle`:
+
+.. code-block:: text
+
+   Spin-flip TDA states, relative to the high-spin reference
+   state       E (Hartree)     rel (eV)    <S^2>   leading flip (alpha -> beta), weight
+       1    -78.4103606891       0.7935   2.0122      8 ->   8   0.4775
+       2    -78.4099126789       0.8057   0.0125      9 ->   9   0.4672
+       3    -78.3173537923       3.3243   0.0743      9 ->   8   0.4769
+       4    -78.3150950449       3.3858   0.0743      8 ->   9   0.4871
+       5    -78.1776205225       7.1267   1.0102      8 ->  10   0.6145
+
+That is ethylene twisted to 90 degrees, BHHLYP in cc-pVDZ. Read
+:math:`\langle S^2\rangle` before anything else:
+
+- **near 0**: a singlet. States 2 to 4 are the diradical singlet and the two
+  zwitterionic ones.
+- **near 2**: the :math:`M_S = 0` component of the triplet (state 1). It is
+  the same state as the reference, and its distance from zero measures what
+  the collinear approximation costs: 0.8 eV here, 0.2 eV at Hartree-Fock on
+  methylene, 1.3 eV with BHHLYP on methylene.
+- **near 1**: a mixture of singlet and triplet that describes no physical
+  state (state 5). A single flip does not reach every determinant a spin
+  eigenfunction needs, so some roots come out like this. Discard them.
+
+Because of the second point, **take energy differences between spin-flip
+states**, not between a state and the reference: the singlet-triplet gap is
+state 2 minus state 1, not state 2's ``rel``.
+
+In the output file each state carries ``"spin": "spin-flip"``, its
+``excitation_energy_hartree`` (relative to the reference, and negative when
+the state lies below it), its ``total_energy_hartree`` and ``spin_square``.
+
+What it does not do
+-------------------
+
+- **No transition moments.** Between the reference and a state one unit of
+  :math:`M_S` below it the dipole vanishes by spin, and the moments between
+  two spin-flip states are not built. No oscillator strengths are written.
+- No gradients, no full (non-Tamm-Dancoff) spin-flip response, no
+  noncollinear kernel, and no spin-adapted or mixed-reference variant, so the
+  contaminated roots are reported and not repaired.
+- A restricted open-shell reference, density fitting, a continuum solvent, a
+  correlated method and ``spin`` in the same block are refused by name.
+
+How it is checked
+-----------------
+
+The operator never forms :math:`A`. A unit test assembles it from four-index
+integrals and requires the operator applied to every unit vector to reproduce
+it (4e-16). Roots and :math:`\langle S^2\rangle` are held to a dense
+diagonalisation made with PySCF's integrals
+(``tools/cpu_validation/sf_tda_reference.py``), which the ``sftda`` module of
+pyscf-forge reproduces to 1e-14 hartree. Through the program, on triplet
+methylene: 7e-10 hartree or better for Hartree-Fock, BHHLYP, CAM-B3LYP, wB97X,
+TPSSh and PBE. The :math:`\langle S^2\rangle` formula was checked against the
+state written out over Slater determinants.
+
 What is not here
 ================
 

@@ -17,6 +17,7 @@ module mqc_czt_bridge
    use mqc_timing, only: timing_report_t
    use mqc_physical_fragment, only: physical_fragment_t
    use mqc_result_types, only: calculation_result_t, SCF_CONVERGED, SCF_NOT_CONVERGED, &
+                               STATE_SPIN_SPIN_FLIP, &
                                scf_not_converged_message
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_elements, only: element_number_to_symbol, core_orbital_count
@@ -63,6 +64,7 @@ module mqc_czt_bridge
                             polarizability_derivatives_analytic
    use mqc_czt_nmr, only: czt_nmr_shielding, print_shielding_report
    use mqc_czt_spin_coupling, only: czt_fermi_contact, print_coupling_report
+   use mqc_czt_sf_tda, only: spin_flip_excitations
    use mqc_czt_cphf, only: static_polarizability
    use mqc_czt_ri_mp2_gradient, only: czt_ri_mp2_gradient
    use mqc_czt_mp2, only: mp2_result_t, run_czt_mp2, run_czt_ri_mp2, &
@@ -1909,13 +1911,24 @@ contains
                                      "this calculation: "//decline//". Refused rather "// &
                                      "than approximated -- a spectrum from the wrong "// &
                                      "operator converges and looks like a spectrum.")
+            else if (trim(settings%excited%method) == "sf-tda") then
+               ! Spin-flip needs an alpha electron to move into an orbital
+               ! beta leaves empty: a triplet or higher, unrestricted.
+               if (fragment%multiplicity < 3) then
+                  call result%error%set(ERROR_VALIDATION, "keywords.excited_states.method "// &
+                                        "'sf-tda' flips an alpha electron of a high-spin "// &
+                                        "reference, and this one has multiplicity "// &
+                                        int_to_text(fragment%multiplicity)//". Set "// &
+                                        "molecular_multiplicity to 3 (or higher) to reach "// &
+                                        "the states one flip below it.")
+               end if
             else if (trim(settings%excited%method) /= "tda" .and. &
                      trim(settings%excited%method) /= "rpa") then
                call result%error%set(ERROR_VALIDATION, "keywords.excited_states.method "// &
                                      "is '"//trim(settings%excited%method)//"', and "// &
-                                     "this backend has 'tda' and 'rpa'. Refused rather "// &
-                                     "than resolved to whichever is nearer: the two are "// &
-                                     "different eigenproblems and both converge.")
+                                     "this backend has 'tda', 'rpa' and 'sf-tda'. Refused "// &
+                                     "rather than resolved to whichever is nearer: they "// &
+                                     "are different eigenproblems and all converge.")
             end if
             if (result%error%has_error()) then
                result%has_error = .true.
@@ -2298,8 +2311,67 @@ contains
       ! (`check_excited_states_run`): by the time a fragment or a displacement
       ! reaches this line, the deck that would have paid for it has already
       ! been refused by name.
+      ! Spin-flip states, out of the high-spin reference just converged. No
+      ! transition moments follow: between the reference and a state one unit
+      ! of `M_S` below it the dipole vanishes by spin, and the moments between
+      ! two spin-flip states are not built.
       if (settings%excited%enabled .and. settings%excited%n_states > 0 &
-          .and. .not. result%has_error) then
+          .and. trim(settings%excited%method) == "sf-tda" .and. .not. result%has_error) then
+         block
+            real(dp), allocatable :: omega(:), amplitudes(:, :), spin_square(:)
+            type(error_t) :: sf_error
+            real(dp) :: c_x, k_lr, rs_omega
+
+            c_x = 1.0_dp
+            k_lr = 0.0_dp
+            rs_omega = 0.0_dp
+            if (kohn_sham) then
+               c_x = xc%exx_fraction
+               if (xc%range_separated) then
+                  k_lr = xc%rs_k_lr
+                  rs_omega = xc%rs_omega
+               end if
+               if (c_x == 0.0_dp .and. k_lr == 0.0_dp) then
+                  call logger%warning("  spin-flip: this functional has no exact "// &
+                                      "exchange, and in the collinear approximation "// &
+                                      "nothing else couples the flips. The roots are "// &
+                                      "orbital-energy differences.")
+               end if
+            end if
+            call spin_flip_excitations(mol, scf%orbitals, scf%orbital_energies, &
+                                       scf%n_occupied, scf%orbitals_beta, &
+                                       scf%orbital_energies_beta, scf%n_occupied_beta, &
+                                       settings%excited%n_states, omega, amplitudes, &
+                                       spin_square, sf_error, k_scale=c_x, &
+                                       rs_k_lr=k_lr, rs_omega=rs_omega, &
+                                       tolerance=settings%excited%tolerance, &
+                                       max_iter=settings%excited%max_iter, &
+                                       max_subspace=settings%excited%max_subspace, &
+                                       batch=settings%excited%batch, &
+                                       verbose=settings%verbose)
+            if (sf_error%has_error()) then
+               call result%error%set(ERROR_VALIDATION, "the spin-flip solve failed: "// &
+                                     sf_error%get_message())
+               result%has_error = .true.
+               if (kohn_sham) call xc%destroy()
+               call aux%destroy()
+               call mol%destroy()
+               return
+            end if
+            call print_spin_flip_report(scf%energy, omega, spin_square, amplitudes, &
+                                        size(scf%orbitals_beta, 2) - scf%n_occupied_beta, &
+                                        scf%n_occupied_beta)
+            result%excitation_energies = omega
+            result%excited_total_energies = scf%energy + omega
+            result%excited_spin_square = spin_square
+            allocate (result%state_spin(size(omega)))
+            result%state_spin = STATE_SPIN_SPIN_FLIP
+            result%has_excited_states = .true.
+         end block
+      end if
+
+      if (settings%excited%enabled .and. settings%excited%n_states > 0 &
+          .and. trim(settings%excited%method) /= "sf-tda" .and. .not. result%has_error) then
          block
             real(dp), allocatable :: omega(:), x_amplitudes(:, :), y_amplitudes(:, :)
             integer, allocatable :: omega_spin(:)
@@ -4442,6 +4514,14 @@ contains
       else if (n_caps > 0) then
          reason = "hydrogen caps on the fragment, whose response has nowhere to be "// &
                   "redistributed to"
+      else if (trim(settings%excited%method) == "sf-tda" .and. settings%excited%spin_set) then
+         reason = "keywords.excited_states.spin = '"//trim(settings%excited%spin)// &
+                  "' with method 'sf-tda', whose roots are not chosen by spin: each "// &
+                  "comes back with its <S^2>. Remove the key"
+      else if (trim(settings%excited%method) == "sf-tda") then
+         ! Collinear spin-flip has no exchange-correlation kernel, so the
+         ! refusals below, which are all about a kernel, do not apply to it.
+         reason = ""
       else if (kohn_sham .and. xc%any_mgga) then
          reason = "a meta-GGA functional, whose kernel exists but has no validated "// &
                   "reference to check it against"
@@ -4483,6 +4563,35 @@ contains
       ! CAM-B3LYP spectrum it produces is checked against a table in
       ! `test_mqc_czt_tddft`.
    end function excited_decline_reason
+
+   subroutine print_spin_flip_report(reference_energy, excitations, spin_square, &
+                                     amplitudes, n_vir_b, n_occ_b)
+      !! The spin-flip states: energy, `<S^2>` and the leading flip of each
+      real(dp), intent(in) :: reference_energy   !! The high-spin reference's, Hartree
+      real(dp), intent(in) :: excitations(:)     !! Relative to the reference, Hartree
+      real(dp), intent(in) :: spin_square(:)
+      real(dp), intent(in) :: amplitudes(:, :)
+         !! (n_vir_b*n_occ_a, n_states), virtual fastest
+      integer, intent(in) :: n_vir_b   !! Beta virtuals, the fast index of a column
+      integer, intent(in) :: n_occ_b
+         !! Beta electrons, so a beta virtual can be printed by orbital number
+
+      character(len=128) :: line
+      integer :: k, lead, i, a
+
+      call logger%info("  Spin-flip TDA states, relative to the high-spin reference")
+      call logger%info("  state       E (Hartree)     rel (eV)    <S^2>   "// &
+                       "leading flip (alpha -> beta), weight")
+      do k = 1, size(excitations)
+         lead = maxloc(abs(amplitudes(:, k)), dim=1)
+         i = (lead - 1)/n_vir_b + 1
+         a = lead - (i - 1)*n_vir_b
+         write (line, "(2x,i5,f18.10,f13.4,f9.4,3x,i4,a,i4,f9.4)") k, &
+            reference_energy + excitations(k), excitations(k)*HARTREE_TO_EV, &
+            spin_square(k), i, " ->", n_occ_b + a, amplitudes(lead, k)**2
+         call logger%info(trim(line))
+      end do
+   end subroutine print_spin_flip_report
 
    subroutine print_polarizability_report(alpha)
       !! The static polarizability tensor and its isotropic value, to the log

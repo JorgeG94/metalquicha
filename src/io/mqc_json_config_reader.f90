@@ -1675,11 +1675,11 @@ contains
       call optional_string(json, "keywords.excited_states.method", text)
       if (allocated(text)) then
          select case (to_lower(trim(adjustl(text))))
-         case ("tda", "rpa")
+         case ("tda", "rpa", "sf-tda")
             config%excited_method = to_lower(trim(adjustl(text)))
          case default
             call error%set(ERROR_VALIDATION, "unknown keywords.excited_states.method '"// &
-                           trim(text)//"'. Accepted: tda, rpa")
+                           trim(text)//"'. Accepted: tda, rpa, sf-tda")
             return
          end select
          deallocate (text)
@@ -1697,6 +1697,12 @@ contains
             return
          end select
          deallocate (text)
+      end if
+      ! Spin-flip roots are not chosen by spin, so an unset `spin` says so
+      ! and does not keep the word that means a closed shell's singlets. A
+      ! deck that set it is refused where the reference is known.
+      if (trim(config%excited_method) == "sf-tda" .and. .not. config%excited_spin_set) then
+         config%excited_spin = "spin-flip"
       end if
 
       call optional_real(json, "keywords.excited_states.tolerance", config%excited_tolerance)
