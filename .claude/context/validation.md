@@ -14,7 +14,7 @@ under `cpu/mqc/` is deleted by the next regeneration.
 Validation categories under `cpu/mqc/` are `bond_orders ccsd ccsd-t charges cosx counterpoise
 df-dft df-hf df-uhf dft dh ecp efmo efp fmo fukui gdm gradient hessian interaction_energy
 makefp mcscf mp2 neo nmr optimize pcm quao raman rhf ri-ccsd ri-ccsd-t ri-mp2 sapt scs-mp2
-rohf soscf sos-mp2 tddft udft uhf` -- worth checking against before assuming
+rohf soscf sos-mp2 symmetry tddft udft uhf` -- worth checking against before assuming
 something is untested. That list is `ls validation/inputs/cpu/mqc/`; it went stale twice
 because it was maintained by hand, so check the directory rather than this
 line if something is missing from it.

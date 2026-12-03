@@ -4585,6 +4585,113 @@ ROHF_CASES = [
 ]
 
 
+# Point-group symmetry. `(molecule, basis, charge, multiplicity,
+# restricted_open, alpha, beta)`; `alpha` and `beta` are the occupied
+# orbitals of each irrep in PySCF's irrep order, or None for the aufbau
+# filling. The water cation's ground state is 2B1; the other two holes are
+# states only the occupations reach.
+SYMMETRY_CASES = [
+    ("water", "cc-pvdz", 0, 1, False, None, None),
+    ("water", "cc-pvdz", 1, 2, False, None, None),
+    ("water", "cc-pvdz", 1, 2, False, [3, 0, 1, 1], [2, 0, 1, 1]),
+    ("water", "cc-pvdz", 1, 2, True, [3, 0, 1, 1], [3, 0, 1, 0]),
+]
+
+
+def pyscf_symmetry(atoms, basis, charge, multiplicity, restricted_open, alpha, beta):
+    """Energy, point group, irrep names and occupations per irrep and spin.
+
+    PySCF with `symmetry=True`, and `irrep_nelec` when occupations are asked
+    for. The occupations come back from the converged orbitals either way, so
+    an aufbau case pins what PySCF found rather than what was assumed.
+    """
+    from pyscf import gto, scf
+
+    mol = gto.Mole()
+    mol.atom = [(s, (x, y, z)) for s, x, y, z in atoms]
+    mol.unit = "Angstrom"
+    symbols = {a[0] for a in atoms}
+    mol.basis = {s: bse_to_pyscf(basis, s) for s in symbols}
+    mol.charge = charge
+    mol.spin = multiplicity - 1
+    mol.cart = molecule_form(basis, symbols) == CARTESIAN
+    mol.symmetry = True
+    mol.verbose = 0
+    mol.build()
+
+    if multiplicity == 1:
+        mf = scf.RHF(mol)
+    elif restricted_open:
+        mf = scf.ROHF(mol)
+    else:
+        mf = scf.UHF(mol)
+    if alpha is not None:
+        mf.irrep_nelec = {name: (a, b) if multiplicity != 1 else 2 * a
+                          for name, a, b in zip(mol.irrep_name, alpha, beta or alpha)}
+    mf.conv_tol = 1e-12
+    energy = mf.kernel()
+    if not mf.converged:
+        raise RuntimeError("the symmetry reference did not converge")
+    filled = mf.get_irrep_nelec()
+    if multiplicity == 1:
+        occ_a = [filled[name] // 2 for name in mol.irrep_name]
+        occ_b = None
+    else:
+        occ_a = [filled[name][0] for name in mol.irrep_name]
+        occ_b = [filled[name][1] for name in mol.irrep_name]
+    return energy, mol.groupname, list(mol.irrep_name), occ_a, occ_b
+
+
+def symmetry_entries(written, dry_run):
+    """Write the point-group symmetry decks and return their manifest entries.
+
+    A function for the reason `cosx_entries` is: it is also what splices these
+    cases into an existing manifest without regenerating the rest.
+    """
+    entries = []
+    for name, basis, charge, mult, restricted_open, alpha, beta in SYMMETRY_CASES:
+        mol = MOLECULES[name]
+        energy, group, irreps, occ_a, occ_b = pyscf_symmetry(
+            mol.atoms, basis, charge, mult, restricted_open, alpha, beta)
+        tag = f"{normalize_basis_name(basis)}_q{charge}_m{mult}"
+        if restricted_open:
+            tag += "_rohf"
+        if alpha is not None:
+            tag += "_occ" + "".join(str(n) for n in beta)
+        deck = deck_for(f"{CPU_MQC}/symmetry", f"cpu_{name}_{tag}")
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            extra = {"symmetry": "auto"}
+            if alpha is not None:
+                extra["symmetry_occupied"] = alpha
+                extra["symmetry_occupied_beta"] = beta
+            d = deck_json(xyz_for(mol), basis, multiplicity=mult, charge=charge,
+                          scf_extra=extra)
+            if restricted_open:
+                d["model"]["restricted_open"] = True
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        theory = "RHF" if mult == 1 else ("ROHF" if restricted_open else "UHF")
+        state = "aufbau" if alpha is None else "occupations fixed per irrep"
+        pins = {"symmetry.point_group": group, "symmetry.irreps": irreps,
+                "symmetry.occupied": occ_a}
+        if occ_b is not None:
+            pins["symmetry.occupied_beta"] = occ_b
+        entries.append({
+            "name": f"{theory} {mol.label} {basis} charge {charge} multiplicity {mult} "
+                    f"in {group}, {state} (CPU)",
+            "input": deck,
+            "expected_energy": round(energy, 12),
+            "expected_output": pins,
+            "type": "unfragmented",
+            "reference_note": "PySCF with symmetry=True"
+                              + (" and irrep_nelec" if alpha is not None else "")
+                              + "; group, irrep order and occupations are its own",
+        })
+        print(f"{mol.label:6s} {basis:12s} {theory} q={charge} {group} "
+              f"alpha {occ_a} beta {occ_b} reference E={energy:.12f}", flush=True)
+    return entries
+
+
 def rohf_entries(written, dry_run):
     """Write the restricted open-shell decks and return their manifest entries.
 
@@ -4835,6 +4942,10 @@ def main():
                     help="write only the unrestricted MP2 decks and splice "
                          "their entries into the existing manifest, leaving "
                          "every other entry and deck untouched")
+    ap.add_argument("--only-symmetry", action="store_true",
+                    help="write only the point-group symmetry decks and "
+                         "splice their entries into the existing manifest, "
+                         "leaving every other entry and deck untouched")
     ap.add_argument("--only-rohf", action="store_true",
                     help="write only the restricted open-shell decks and "
                          "splice their entries into the existing manifest, "
@@ -4974,6 +5085,24 @@ def main():
             else:
                 mol.xyz = f"sample_inputs/{name}.xyz"
         entries = ump2_entries(set(), args.dry_run)
+        if args.dry_run:
+            return 0
+        manifest = json.loads(MANIFEST.read_text())
+        new_inputs = {e["input"] for e in entries}
+        manifest["tests"] = [t for t in manifest["tests"]
+                             if t["input"] not in new_inputs] + entries
+        MANIFEST.write_text(json.dumps(manifest, indent=4) + "\n")
+        print(f"\nspliced {len(entries)} entries into {MANIFEST}")
+        return 0
+
+    if args.only_symmetry:
+        for name in {c[0] for c in SYMMETRY_CASES}:
+            mol = MOLECULES[name]
+            if mol.xyz:
+                mol.atoms = read_xyz(INPUTS / mol.xyz)
+            else:
+                mol.xyz = f"sample_inputs/{name}.xyz"
+        entries = symmetry_entries(set(), args.dry_run)
         if args.dry_run:
             return 0
         manifest = json.loads(MANIFEST.read_text())
@@ -6215,6 +6344,7 @@ def main():
     tests.extend(df_hessian_entries(written, args.dry_run))
     tests.extend(df_unrestricted_entries(written, args.dry_run))
     tests.extend(rohf_entries(written, args.dry_run))
+    tests.extend(symmetry_entries(written, args.dry_run))
     tests.extend(ump2_entries(written, args.dry_run))
     tests.extend(ump2_gradient_entries(written, args.dry_run))
     tests.extend(ri_hessian_entries(written, args.dry_run))

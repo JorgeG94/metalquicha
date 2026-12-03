@@ -8693,6 +8693,112 @@
             "gradient_tolerance": 1e-07,
             "check_translation": true,
             "requires": "libxc"
+        },
+        {
+            "name": "RHF H2O cc-pvdz charge 0 multiplicity 1 in C2v, aufbau (CPU)",
+            "input": "inputs/cpu/mqc/symmetry/cpu_water_cc-pvdz_q0_m1.json",
+            "expected_energy": -76.026435906898,
+            "expected_output": {
+                "symmetry.point_group": "C2v",
+                "symmetry.irreps": [
+                    "A1",
+                    "A2",
+                    "B1",
+                    "B2"
+                ],
+                "symmetry.occupied": [
+                    3,
+                    0,
+                    1,
+                    1
+                ]
+            },
+            "type": "unfragmented",
+            "reference_note": "PySCF with symmetry=True; group, irrep order and occupations are its own"
+        },
+        {
+            "name": "UHF H2O cc-pvdz charge 1 multiplicity 2 in C2v, aufbau (CPU)",
+            "input": "inputs/cpu/mqc/symmetry/cpu_water_cc-pvdz_q1_m2.json",
+            "expected_energy": -75.632676016985,
+            "expected_output": {
+                "symmetry.point_group": "C2v",
+                "symmetry.irreps": [
+                    "A1",
+                    "A2",
+                    "B1",
+                    "B2"
+                ],
+                "symmetry.occupied": [
+                    3,
+                    0,
+                    1,
+                    1
+                ],
+                "symmetry.occupied_beta": [
+                    3,
+                    0,
+                    0,
+                    1
+                ]
+            },
+            "type": "unfragmented",
+            "reference_note": "PySCF with symmetry=True; group, irrep order and occupations are its own"
+        },
+        {
+            "name": "UHF H2O cc-pvdz charge 1 multiplicity 2 in C2v, occupations fixed per irrep (CPU)",
+            "input": "inputs/cpu/mqc/symmetry/cpu_water_cc-pvdz_q1_m2_occ2011.json",
+            "expected_energy": -75.553148106304,
+            "expected_output": {
+                "symmetry.point_group": "C2v",
+                "symmetry.irreps": [
+                    "A1",
+                    "A2",
+                    "B1",
+                    "B2"
+                ],
+                "symmetry.occupied": [
+                    3,
+                    0,
+                    1,
+                    1
+                ],
+                "symmetry.occupied_beta": [
+                    2,
+                    0,
+                    1,
+                    1
+                ]
+            },
+            "type": "unfragmented",
+            "reference_note": "PySCF with symmetry=True and irrep_nelec; group, irrep order and occupations are its own"
+        },
+        {
+            "name": "ROHF H2O cc-pvdz charge 1 multiplicity 2 in C2v, occupations fixed per irrep (CPU)",
+            "input": "inputs/cpu/mqc/symmetry/cpu_water_cc-pvdz_q1_m2_rohf_occ3010.json",
+            "expected_energy": -75.380681845112,
+            "expected_output": {
+                "symmetry.point_group": "C2v",
+                "symmetry.irreps": [
+                    "A1",
+                    "A2",
+                    "B1",
+                    "B2"
+                ],
+                "symmetry.occupied": [
+                    3,
+                    0,
+                    1,
+                    1
+                ],
+                "symmetry.occupied_beta": [
+                    3,
+                    0,
+                    1,
+                    0
+                ]
+            },
+            "type": "unfragmented",
+            "reference_note": "PySCF with symmetry=True and irrep_nelec; group, irrep order and occupations are its own"
         }
     ]
 }
