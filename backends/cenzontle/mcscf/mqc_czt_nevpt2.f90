@@ -44,6 +44,7 @@ module mqc_czt_nevpt2
    private
 
    public :: nevpt2_result_t
+   public :: cas_reference_t
    public :: run_czt_nevpt2
    public :: NEVPT2_CLASS_NAMES
 
@@ -52,6 +53,10 @@ module mqc_czt_nevpt2
                                   ["S_r   ", "S_i   ", "S_ijrs", "S_ijr ", &
                                    "S_rsi ", "S_rs  ", "S_ij  ", "S_ir  "]
       !! The order `classes` is reported in
+
+   real(dp), parameter :: SELF_SOLVE_TOLERANCE = 1.0e-11_dp
+      !! Residual norm the CI is solved to when the caller gives no reference
+      !! vector: the bridge's own CASCI threshold
 
    real(dp), parameter :: NUMERICAL_ZERO = 1.0e-14_dp
       !! A contracted function whose norm is below this is absent, and its
@@ -67,30 +72,36 @@ module mqc_czt_nevpt2
          !! Each class's contribution, in `NEVPT2_CLASS_NAMES` order
    end type nevpt2_result_t
 
+   type :: cas_reference_t
+      !! A converged CAS ground state, handed over so that it is not solved again
+      real(dp), allocatable :: ci(:, :)
+         !! (n_alpha_strings, n_beta_strings), in the orbitals it was solved in
+      real(dp) :: energy = 0.0_dp   !! Its total energy, Hartree
+   contains
+      procedure :: destroy => cas_reference_destroy
+   end type cas_reference_t
+
 contains
 
    subroutine run_czt_nevpt2(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
-                             result, error, ci_tolerance, verbose, reference_ci, &
-                             reference_energy)
+                             result, error, verbose, reference)
       !! SC-NEVPT2 on the CAS wave function the orbitals define
       !!
       !! `orbitals` are a converged CASSCF's, or the reference SCF's for a
-      !! CASCI. The ground state in them is `reference_ci` when the caller
-      !! has it, and is solved for here otherwise; either way it is carried
-      !! into the canonical orbitals by rotation, not solved for again.
+      !! CASCI. The ground state in them is `reference` when the caller has
+      !! it, and is solved for here otherwise, to `SELF_SOLVE_TOLERANCE`;
+      !! either way it is carried into the canonical orbitals by rotation, not
+      !! solved for again.
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: orbitals(:, :)        !! (n_ao, n_mo)
       integer, intent(in) :: n_inactive, n_active
       integer, intent(in) :: n_alpha, n_beta        !! Active electrons, per spin
       type(nevpt2_result_t), intent(out) :: result
       type(error_t), intent(inout) :: error
-      real(dp), intent(in), optional :: ci_tolerance
       logical, intent(in), optional :: verbose
-      real(dp), intent(in), optional :: reference_ci(:, :)
-         !! (n_alpha_strings, n_beta_strings), the ground state in `orbitals`,
-         !! converged as tightly as `ci_tolerance` asks
-      real(dp), intent(in), optional :: reference_energy
-         !! Its total energy; required with `reference_ci`
+      type(cas_reference_t), intent(in), optional :: reference
+         !! The ground state in `orbitals`, converged as tightly as the CI
+         !! should be
 
       real(dp), allocatable :: eri(:, :), canonical(:, :), energies(:)
       real(dp), allocatable :: active_rotation(:, :), m_alpha(:, :), m_beta(:, :)
@@ -104,13 +115,10 @@ contains
       type(casci_result_t) :: casci
       type(link_table_t) :: alpha, beta
       character(len=128) :: line
-      real(dp) :: tolerance
       integer :: n_mo, n_occ, n_virtual, p, q, r, s, k
       logical :: loud
 
       if (error%has_error()) return
-      tolerance = 1.0e-11_dp
-      if (present(ci_tolerance)) tolerance = ci_tolerance
       loud = .false.
       if (present(verbose)) loud = verbose
       n_mo = size(orbitals, 2)
@@ -131,20 +139,20 @@ contains
 
       ! The reference's own CI and density, for the Fock matrix the orbitals
       ! are canonicalised against.
-      if (present(reference_ci) .neqv. present(reference_energy)) then
-         call error%set(ERROR_VALIDATION, "NEVPT2 takes the reference CI vector and "// &
-                        "its energy together, or neither.")
-         return
-      end if
-      if (present(reference_ci)) then
-         ci = reference_ci
-         result%reference_energy = reference_energy
+      if (present(reference)) then
+         if (.not. allocated(reference%ci)) then
+            call error%set(ERROR_VALIDATION, "NEVPT2 was handed a reference with no "// &
+                           "CI vector.")
+            return
+         end if
+         ci = reference%ci
+         result%reference_energy = reference%energy
          call active_space_rdms(ci, alpha, beta, dm1, rdm2, error)
          if (error%has_error()) return
          deallocate (rdm2)
       else
          call run_czt_casci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, casci, &
-                            error, tolerance=tolerance, eri_packed=eri)
+                            error, tolerance=SELF_SOLVE_TOLERANCE, eri_packed=eri)
          if (error%has_error()) return
          ci = casci%ci_vector
          dm1 = casci%dm1
@@ -289,6 +297,11 @@ contains
          if (n < 1) cycle
          allocate (block(n, n), values(n))
          block = fock_mo(lo:hi, lo:hi)
+         ! TODO(mqc): SC-NEVPT2 is not invariant to a rotation inside a
+         ! degenerate block of these orbitals, and the eigenvectors of one are
+         ! arbitrary, so a linear molecule reproduces only to about 1e-8
+         ! (N2: 2e-8 between thread counts). A fixed convention for degenerate
+         ! eigenvectors, or point-group symmetry, would make it deterministic.
          call pic_syev(block, values, jobz="V", uplo="U", info=info)
          if (info /= 0) then
             call error%set(ERROR_VALIDATION, "a block of the generalised Fock matrix "// &
@@ -1624,5 +1637,12 @@ contains
       end do
       !$omp end parallel do
    end subroutine make_a13
+
+   subroutine cas_reference_destroy(self)
+      !! Release the CI vector
+      class(cas_reference_t), intent(inout) :: self
+      if (allocated(self%ci)) deallocate (self%ci)
+      self%energy = 0.0_dp
+   end subroutine cas_reference_destroy
 
 end module mqc_czt_nevpt2

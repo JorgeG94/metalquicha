@@ -28,6 +28,7 @@ module mqc_nevpt_densities
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_determinants, only: link_table_t
    use mqc_ci, only: excitations_block
+   use mqc_memory, only: memory_budget
    implicit none
    private
 
@@ -37,6 +38,10 @@ module mqc_nevpt_densities
       !! Working memory one determinant block may take. The double excitations
       !! `E_pq E_rs |Psi>` of a block are `n_orb^4` doubles per determinant,
       !! which is what this bounds.
+
+   real(dp), parameter :: MEMORY_SHARE = 0.8_dp
+      !! Fraction of the memory the machine reports free that this pass may
+      !! plan on, before it refuses
 
 contains
 
@@ -56,6 +61,7 @@ contains
       real(dp), allocatable :: t1(:, :, :), gathered(:, :), m2(:, :), ci_flat(:)
       real(dp), allocatable :: t2(:, :, :), r(:, :), g(:, :, :), w(:, :, :, :)
       real(dp), allocatable :: tt(:, :), v(:, :, :), phi(:, :), phi2(:, :), h(:, :)
+      real(dp) :: needed, budget
       integer :: n, npair, na, nb, ndet, per_block, first, last, width, col, ia, ib
       integer :: p, q, rr, s, i, j, k, l, a, c, e, d, f, x, rs, kl, ji, pq
       integer(int64) :: per_string
@@ -82,6 +88,25 @@ contains
       if (any(shape(eri) /= n)) then
          call error%set(ERROR_VALIDATION, "the active-space integrals are not "// &
                         to_char(n)//" orbitals on each index.")
+         return
+      end if
+
+      ! What stays resident through the pass: the single excitations of every
+      ! determinant (`t1`, the one array not blocked), the contraction target
+      ! and the three sixth-rank outputs, plus one block of double
+      ! excitations. Refused up front rather than left to fail in `allocate`,
+      ! since `t1` alone is 18 GB at CAS(14,14).
+      per_string = (int(npair, int64)*int(npair, int64) + 3_int64*int(npair, int64)) &
+                   *int(na, int64)*8_int64
+      needed = 8.0_dp*(real(ndet, dp)*real(npair, dp) + 6.0_dp*real(npair, dp)**3) &
+               + real(min(BLOCK_BYTES, int(nb, int64)*per_string), dp)
+      budget = memory_budget(huge(1.0_dp), MEMORY_SHARE)
+      if (needed > budget) then
+         call error%set(ERROR_VALIDATION, "NEVPT2 over "//to_char(n)//" active orbitals "// &
+                        "and "//to_char(ndet)//" determinants needs about "// &
+                        trim(gigabytes(needed))//" GB for its densities, and "// &
+                        trim(gigabytes(budget))//" GB is available. Use a smaller "// &
+                        "active space, or set system.memory_gb if more is free.")
          return
       end if
 
@@ -136,8 +161,6 @@ contains
       ! Blocked over beta strings. A block holds t2(pq, I, rs) = (E_pq E_rs
       ! Psi)_I for its determinants I, and r(x, I) the three kets the bra side
       ! is contracted with: phi_ac, phi'_ac and E_ac Psi itself.
-      per_string = (int(npair, int64)*int(npair, int64) + 3_int64*int(npair, int64)) &
-                   *int(na, int64)*8_int64
       per_block = int(min(int(nb, int64), max(1_int64, BLOCK_BYTES/per_string)))
       allocate (t2(npair, na*per_block, npair), r(3*npair, na*per_block))
       allocate (g(npair, 3*npair, npair), h(npair, 3*npair))
@@ -251,5 +274,13 @@ contains
       end do
       deallocate (g)
    end subroutine nevpt_density_matrices
+
+   pure function gigabytes(bytes) result(text)
+      !! A byte count as gigabytes, one decimal
+      real(dp), intent(in) :: bytes
+      character(len=32) :: text
+      write (text, "(f0.1)") bytes/1.0e9_dp
+      if (text(1:1) == ".") text = "0"//text
+   end function gigabytes
 
 end module mqc_nevpt_densities

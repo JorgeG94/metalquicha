@@ -85,7 +85,7 @@ module mqc_czt_bridge
    use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, &
                             natural_orbitals
    use mqc_czt_mcscf_gradient, only: czt_mcscf_gradient
-   use mqc_czt_nevpt2, only: run_czt_nevpt2, nevpt2_result_t
+   use mqc_czt_nevpt2, only: run_czt_nevpt2, nevpt2_result_t, cas_reference_t
    use mqc_czt_sa_gradient, only: UNEQUAL_WEIGHT_TOL
    use mqc_czt_sa_nac, only: czt_sa_casscf_gradients_nacs
    implicit none
@@ -4775,6 +4775,7 @@ contains
       type(casscf_result_t) :: casscf
       type(casci_result_t) :: casci
       type(nevpt2_result_t) :: nevpt2
+      type(cas_reference_t) :: nevpt2_reference
       type(valence_wavefunction_t) :: converged
          !! Offered to the bonding analysis, which takes it up only if it is
          !! over the full valence space. Filled unconditionally.
@@ -5266,16 +5267,19 @@ contains
       ! `scf`, so the output's split reports the CAS energy as the reference.
       if (settings%mcscf%use_pt2) then
          if (settings%mcscf%optimize_orbitals) then
+            nevpt2_reference%ci = casscf%ci_vector
+            nevpt2_reference%energy = casscf%energy
             call run_czt_nevpt2(mol, casscf%orbitals, space(1), space(2), space(3), &
-                                space(4), nevpt2, error, ci_tolerance=CI_TOLERANCE, &
-                                verbose=settings%verbose, reference_ci=casscf%ci_vector, &
-                                reference_energy=casscf%energy)
+                                space(4), nevpt2, error, verbose=settings%verbose, &
+                                reference=nevpt2_reference)
          else
+            nevpt2_reference%ci = casci%ci_vector
+            nevpt2_reference%energy = casci%energy
             call run_czt_nevpt2(mol, reference, space(1), space(2), space(3), space(4), &
-                                nevpt2, error, ci_tolerance=CI_TOLERANCE, &
-                                verbose=settings%verbose, reference_ci=casci%ci_vector, &
-                                reference_energy=casci%energy)
+                                nevpt2, error, verbose=settings%verbose, &
+                                reference=nevpt2_reference)
          end if
+         call nevpt2_reference%destroy()
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())
             result%has_error = .true.

@@ -33,7 +33,7 @@ module test_mqc_czt_nevpt2
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
    use mqc_czt_casci, only: run_czt_casci, casci_result_t
-   use mqc_czt_nevpt2, only: nevpt2_result_t, run_czt_nevpt2
+   use mqc_czt_nevpt2, only: nevpt2_result_t, run_czt_nevpt2, cas_reference_t
    use mqc_determinants, only: link_table_t, build_link_table
    use mqc_rdm, only: active_space_rdms
    use mqc_nevpt_densities, only: nevpt_density_matrices
@@ -66,7 +66,9 @@ contains
 
       testsuite = [ &
                   new_unittest("density identities", test_density_identities), &
-                  new_unittest("water CASCI(4,4) against PySCF", test_water_casci) &
+                  new_unittest("water CASCI(4,4) against PySCF", test_water_casci), &
+                  new_unittest("a handed-over CAS state against PySCF", test_reference_state), &
+                  new_unittest("a reference without a CI vector is refused", test_empty_reference) &
                   ]
    end subroutine collect_mqc_czt_nevpt2_tests
 
@@ -227,8 +229,7 @@ contains
       call check(error,.not. err%has_error(), "the water CASCI should run")
       if (allocated(error)) return
 
-      call run_czt_nevpt2(mol, scf%orbitals, 3, 4, 2, 2, pt2, err, &
-                          ci_tolerance=1.0e-12_dp, verbose=.false.)
+      call run_czt_nevpt2(mol, scf%orbitals, 3, 4, 2, 2, pt2, err, verbose=.false.)
       call check(error,.not. err%has_error(), "NEVPT2 should run")
       if (allocated(error)) return
 
@@ -245,6 +246,78 @@ contains
 
       call mol%destroy()
    end subroutine test_water_casci
+
+   subroutine test_reference_state(error)
+      !! The path the bridge takes: the converged CASCI is handed over, rotated
+      !! into the canonical orbitals and never solved again. Its energy must come
+      !! through unchanged, and every class must match both PySCF and the run
+      !! that solves its own CASCI.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(casci_result_t) :: cas
+      type(cas_reference_t) :: reference
+      type(nevpt2_result_t) :: handed, solved
+      type(error_t) :: err
+      integer :: k
+
+      call water_casci(mol, scf, cas, err)
+      call check(error,.not. err%has_error(), "the water CASCI should run")
+      if (allocated(error)) return
+
+      reference%ci = cas%ci_vector
+      reference%energy = cas%energy
+      call run_czt_nevpt2(mol, scf%orbitals, 3, 4, 2, 2, handed, err, verbose=.false., &
+                          reference=reference)
+      call check(error,.not. err%has_error(), "NEVPT2 from a handed-over state should run")
+      if (allocated(error)) return
+      call run_czt_nevpt2(mol, scf%orbitals, 3, 4, 2, 2, solved, err, verbose=.false.)
+      call check(error,.not. err%has_error(), "NEVPT2 solving its own CASCI should run")
+      if (allocated(error)) return
+
+      call check(error, handed%reference_energy == cas%energy, &
+                 "the handed-over energy should be reported unchanged")
+      if (allocated(error)) return
+      do k = 1, 8
+         call check(error, abs(handed%classes(k) - PYSCF_CLASSES(k)) < 1.0e-9_dp, &
+                    "every class from the handed-over state should be PySCF's")
+         if (allocated(error)) return
+         call check(error, abs(handed%classes(k) - solved%classes(k)) < 1.0e-10_dp, &
+                    "every class should not depend on who solved the CASCI")
+         if (allocated(error)) return
+      end do
+      call check(error, abs(handed%correlation - PYSCF_CORRELATION) < 1.0e-9_dp, &
+                 "the correlation from the handed-over state should be PySCF's")
+
+      call reference%destroy()
+      call mol%destroy()
+   end subroutine test_reference_state
+
+   subroutine test_empty_reference(error)
+      !! A reference with no CI vector is an error, not a cue to solve the CASCI
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(cas_reference_t) :: reference
+      type(nevpt2_result_t) :: pt2
+      type(error_t) :: err
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "6-31g", mol, err)
+      if (.not. err%has_error()) then
+         call run_czt_rhf(mol, 10, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      end if
+      call check(error,.not. err%has_error(), "the water RHF should run")
+      if (allocated(error)) return
+
+      reference%energy = -75.0_dp
+      call run_czt_nevpt2(mol, scf%orbitals, 3, 4, 2, 2, pt2, err, verbose=.false., &
+                          reference=reference)
+      call check(error, err%has_error(), "a reference without a CI vector should be refused")
+
+      call mol%destroy()
+   end subroutine test_empty_reference
 
 end module test_mqc_czt_nevpt2
 

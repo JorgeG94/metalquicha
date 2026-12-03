@@ -1656,11 +1656,21 @@ function, for the dynamic correlation the active space leaves out:
 
 It runs after a ``casscf`` on the optimised orbitals, or after a ``casci`` on
 the SCF's. The inactive and virtual orbitals are made semicanonical, the active
-ones natural, and the CI solved again in them; the reported reference energy is
-that CASCI's, which is the CAS energy unchanged. The correction is the sum of
-eight classes of perturber, printed one by one, and appears in the output as
-``correlation_parts.nevpt2`` and in ``total_energy``. The numbers are checked
-against PySCF's ``mrpt.NEVPT`` class by class, to :math:`10^{-9}` hartree.
+ones natural, and the converged CI vector is rotated into them. That is exact:
+rotating the active orbitals changes neither the state nor its energy, so the CI
+is never solved twice and the reference energy is the CAS energy unchanged. The
+correction is the sum of eight classes of perturber, printed one by one, and
+appears in the output as ``correlation_parts.nevpt2`` and in ``total_energy``.
+The numbers are checked against PySCF's ``mrpt.NEVPT`` class by class, to
+:math:`10^{-9}` hartree.
+
+The cost is the three- and four-particle densities, which grow as the number of
+determinants times the sixth power of the active orbital count. On four threads
+a cc-pVDZ CAS(12,12) adds about 100 s to its CASCI. The memory is dominated by
+one array of ``determinants x n_active^2`` doubles: 1 GB at CAS(12,12), 18 GB at
+CAS(14,14). A run that would not fit is refused before it starts, with the
+size it needs; ``system.memory_gb`` raises the budget where the machine reports
+less than is really free.
 
 **Degenerate orbitals make the last digits arbitrary.** Strong contraction
 builds one perturber per orbital pair, so the correction is not invariant to a

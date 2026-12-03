@@ -207,8 +207,12 @@ The methods:
   `fci.direct_spin1.contract_1e` symmetrises its operator, so it is not
   `E_pq |Psi>` and cannot serve as a reference for one. The orbitals are
   canonicalised (generalised Fock over core and virtuals, natural active)
-  and the CI re-solved before anything else, since the class denominators
-  assume orbital energies on the diagonal. **SC-NEVPT2 is not invariant to a
+  before anything else, since the class denominators assume orbital
+  energies on the diagonal. **The CI is rotated into those orbitals, never
+  re-solved** (`mqc_ci_transform`, from the caller's `cas_reference_t`):
+  exact, and a Davidson seeded with the already-converged vector took 364 s
+  at N2 CAS(12,12) against 37 s from nothing, its residual starting at the
+  noise floor of the sigma product. **SC-NEVPT2 is not invariant to a
   rotation inside a degenerate block of core or virtual orbitals** (one
   contracted function per pair), and with no point-group symmetry here the
   eigensolver picks that basis arbitrarily: N2 CASCI moved by 2e-8 between
