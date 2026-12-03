@@ -337,6 +337,16 @@ contains
          if (error%has_error()) return
       end if
 
+      ! The quadrature grid does not have the symmetry of the molecule, so the
+      ! exchange-correlation term leaves a part that is not totally symmetric:
+      ! 1e-6 Hartree/Bohr for B3LYP and 2e-5 for wB97X on ethylene at grid
+      ! level 3, where the symmetric parts with and without the point group
+      ! agree to 1e-11 and 3e-10. It is noise, and it is taken out.
+      if (present(atom_images) .and. present(atom_ops)) then
+         if (allocated(atom_images) .and. allocated(atom_ops)) then
+            call symmetrize_gradient(gradient, atom_images, atom_ops)
+         end if
+      end if
    end subroutine czt_scf_gradient
 
    subroutine xc_gradient(ctx, mol, density, gradient, error, density_beta)

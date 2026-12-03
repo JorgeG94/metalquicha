@@ -247,9 +247,13 @@ from its `symm/geom.py`, credited in `README.md`. Abelian groups only.
   gradient step 11.2 s -> 4.2 s, equal to the plain gradient to 3e-11 (that
   is the screening, which weighs a leader by its set). The MP2 gradients call
   the same routine without images.
-- **A DFT gradient with symmetry differs from the plain one by 1e-7 to 1e-6**
-  (ethylene/cc-pVDZ: B3LYP 9e-8, wB97X 1e-6) while the energies agree to
-  1e-12 and 5e-10. It is not the skeleton gradient -- the number is the same
-  to 1e-12 with and without it -- and Hartree-Fock agrees to 1e-12. Not
-  explained yet; the size is what an SCF converged to a slightly different
-  density would give, since the gradient is first order in it.
+- **A DFT gradient is symmetrised under a point group, and differs from the
+  plain one by the quadrature noise that removes.** The grid does not have the
+  molecule's symmetry, so the XC term of the gradient has a part that is not
+  totally symmetric: ethylene/cc-pVDZ at grid level 3, 9e-7 for B3LYP and 2e-5
+  for wB97X, the same with and without the group. `czt_scf_gradient` projects
+  it out when it is given the group. The symmetric parts of the two runs agree
+  to 1e-11 and 3e-10, so a symmetry-versus-plain comparison of a DFT gradient
+  has to project the plain one first; compared raw they differ by 1e-7 to
+  1e-6, shrinking to 6e-10 at grid level 7. It is not SCF convergence
+  (tightening it changes nothing) and Hartree-Fock agrees to 1e-12 unprojected.

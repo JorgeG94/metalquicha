@@ -22,7 +22,7 @@ module test_mqc_czt_sym_scf
    use mqc_czt_xc, only: xc_context_t, xc_context_create, xc_available
    use mqc_czt_direct, only: schwarz_bounds, build_fock_direct, direct_stats_t
    use mqc_scf_symmetry, only: symmetry_orthogonalizer, symmetrize_blocked
-   use mqc_czt_gradient, only: two_electron_gradient, symmetrize_gradient
+   use mqc_czt_gradient, only: two_electron_gradient, symmetrize_gradient, czt_scf_gradient
    implicit none
    private
    public :: collect_mqc_czt_sym_scf_tests
@@ -235,6 +235,7 @@ contains
       type(xc_context_t) :: xc
       type(error_t) :: err
       character(len=3) :: group
+      real(dp), allocatable :: g_plain(:, :), g_sym(:, :), part(:, :)
 
       if (.not. xc_available()) return
       call water("6-31g*", mol, ao, group, err)
@@ -250,6 +251,33 @@ contains
       if (allocated(error)) return
       call check(error, all(occupied(sym%orbital_irreps, 5, 4) == [3, 0, 1, 1]), &
                  "occupied orbitals per irrep are not pyscf's")
+      if (allocated(error)) return
+
+      ! The same grid puts a part into the gradient that is not totally
+      ! symmetric. With the group it is taken out, and what is left is the
+      ! symmetric part of the plain gradient.
+      call czt_scf_gradient(mol, plain%density, orbitals=plain%orbitals, &
+                            orbital_energies=plain%orbital_energies, &
+                            n_occupied=plain%n_occupied, gradient=g_plain, error=err, xc=xc)
+      call czt_scf_gradient(mol, sym%density, orbitals=sym%orbitals, &
+                            orbital_energies=sym%orbital_energies, &
+                            n_occupied=sym%n_occupied, gradient=g_sym, error=err, xc=xc, &
+                            atom_images=ao%atom_images, atom_ops=ao%atom_ops)
+      call check(error,.not. err%has_error(), "gradients: "//err%get_message())
+      if (allocated(error)) return
+      part = g_plain
+      call symmetrize_gradient(part, ao%atom_images, ao%atom_ops)
+      ! 4.8e-7 here; were it nothing, the checks below would prove nothing.
+      call check(error, maxval(abs(part - g_plain)) > 1.0e-8_dp, &
+                 "the plain gradient has no asymmetric part to remove")
+      if (allocated(error)) return
+      call check(error, maxval(abs(part - g_sym)) < 1.0e-8_dp, &
+                 "the gradient with the group is not the symmetric part of the plain one")
+      if (allocated(error)) return
+      part = g_sym
+      call symmetrize_gradient(part, ao%atom_images, ao%atom_ops)
+      call check(error, maxval(abs(part - g_sym)) < 1.0e-12_dp, &
+                 "the gradient with the group is not totally symmetric")
    end subroutine test_water_dft
 
    subroutine test_skeleton(error)
