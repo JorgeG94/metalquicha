@@ -277,6 +277,19 @@ Under `properties`, beside `keywords`: `bonding_analysis` (the quasi-atomic
 analysis), `charges`, `bond_orders`, `fukui` and `natural_orbitals`. None
 changes an energy, and a failure in one is a warning, not an error.
 
+**Bond orders and the QUAO bond index are assembled over an MBE** (any driver
+but `InteractionEnergy`, disjoint fragments only; GMBE and the embedded
+schemes refuse in `check_bond_order_support`). `compute_mbe` folds each term's
+`bond_orders` and `quao_rows%atom_bond_index` in with the same collapsed
+weights as the Hessian, a pair with a cap in it dropped
+(`accumulate_fragment_pair_matrix`). At MBE(N) it is the unfragmented matrix to
+1e-14, capped or not, which is what the two validation decks pin against
+PySCF. Until this was added a fragmented deck computed every term's matrix,
+printed nothing, wrote nothing and said nothing; and `result_send` never sent
+`bond_orders`, so a worker's were lost even had anything summed them. The QUAO
+kinetic bond order is not expanded: its per-term interaction tables are what
+`InteractionEnergy` reports instead.
+
 `properties.natural_orbitals` diagonalises the most complete one-particle
 density the method has (`mqc_czt_natural_orbitals`, density in the AO basis,
 overlap orthogonalised canonically): the spin-summed density of an

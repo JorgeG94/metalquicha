@@ -721,6 +721,11 @@ four.
   an open one. Reported per atom pair with the per-atom valence beside it, at
   no cost beyond the SCF. Shaped like ``charges``: the object is the request
   and ``scheme`` only says which definition. ``properties.bond_orders``.
+- **Bond orders over fragments**: on a many-body expansion of disjoint
+  fragments, both bond-order schemes and the quasi-atomic bond index of
+  ``properties.bonding_analysis`` are expanded as the energy is, caps dropped,
+  into one matrix for the whole system. At the order that reaches the whole
+  system it is the unfragmented matrix. See :doc:`charges_and_bond_orders`.
 
 Charges and bond orders have a second surface as well: the Python interface
 reaches both directly, from a closed-shell Hartree-Fock density, for the

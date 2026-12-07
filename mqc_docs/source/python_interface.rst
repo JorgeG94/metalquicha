@@ -667,6 +667,14 @@ rest available.
    * - ``atomic_charges``
      - The charges a calculation wrote: ``scheme``, ``sum``, and ``atoms``.
        ``System.compute_charges`` is the other route and needs no driver.
+   * - ``bond_orders``
+     - The bond orders a calculation wrote: ``scheme``, the whole ``matrix``
+       and each atom's ``valence``. On a many-body expansion they are every
+       term's expanded as the energy is, and ``mbe_level`` says to what order.
+   * - ``quao_bond_index``
+     - The quasi-atomic analysis's atom-pair bond index, a Wiberg bond order
+       in the quasi-atomic basis, as a whole ``matrix``; expanded over a
+       many-body expansion as ``bond_orders`` is.
    * - ``fukui``
      - Per-atom ``f_plus``/``f_minus``/``f_zero``/``dual`` and the global
        descriptors. Check ``anion_bound`` first: a negative electron affinity

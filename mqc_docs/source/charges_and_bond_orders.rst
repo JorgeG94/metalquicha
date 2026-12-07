@@ -138,6 +138,33 @@ threshold applied here would answer it silently. The diagonal is zero: an atom
 is not bonded to itself, and what the block sum would put there is a different
 quantity.
 
+On a fragmented run
+~~~~~~~~~~~~~~~~~~~
+
+Over a many-body expansion of disjoint fragments (``keywords.fragmentation``
+``"method": "MBE"``, any driver but ``InteractionEnergy``) every term computes
+its own matrix and the expansion sums them as it sums the energy: each term's
+matrix weighted by that term's coefficient and added onto the system's atom
+pairs. The same goes for the quasi-atomic bond index of
+:doc:`bonding_analysis`. A pair with a hydrogen cap in it is dropped -- the cap
+is not an atom of the system, and the bond it stands in for is whole in the
+larger terms that hold both its ends. The section gains ``"mbe_level"``, and the
+log prints the assembled pairs and each atom's sum.
+
+At the order that reaches the whole system the result *is* the whole system's
+matrix, and the validation suite holds it there against PySCF on the
+unfragmented molecule. Below that order it converges as the energy does. For a
+water hexamer in STO-3G the largest error in any element is 0.017 at MBE(2) and
+0.0027 at MBE(3) (``wiberg_lowdin``), and the strongest hydrogen bond's order is
+0.068, 0.082 and 0.084 at MBE(2), MBE(3) and unfragmented. n-Decane cut into five C\ :sub:`2`
+units gives its cut C--C bonds 0.9918 at MBE(2) against 0.9923 unfragmented.
+
+Nothing is assembled when a term failed to produce its matrix, or when the terms
+used different schemes; the run says so and reports the energy. Counterpoise
+leaves them unassembled for the reason it leaves the shieldings, and overlapping
+fragments and the embedded schemes (GMBE, FMO, EE-MBE, EFMO) refuse the request
+by name.
+
 **Numbers to expect**, restricted Hartree--Fock:
 
 ===============  =======  ========  ========  ========

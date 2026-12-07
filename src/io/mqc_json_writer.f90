@@ -270,6 +270,7 @@ contains
       call write_ieda_section(json, main_obj, data)
       call write_charges_section(json, main_obj, data)
       call write_bond_orders_section(json, main_obj, data)
+      call write_quao_bond_index_section(json, main_obj, data)
       call write_natural_orbitals_section(json, main_obj, data)
       call write_intrinsic_orbitals_section(json, main_obj, data)
       call write_fukui_section(json, main_obj, data)
@@ -937,6 +938,11 @@ contains
       if (len_trim(data%analysis_density) > 0) then
          call json%add(section, "density", trim(data%analysis_density))
       end if
+      ! Present only for an assembled matrix, so a reader can tell it from one
+      ! calculation's.
+      if (data%bond_orders_mbe_level > 0) then
+         call json%add(section, "mbe_level", data%bond_orders_mbe_level)
+      end if
 
       ! Row by row, symmetric, zero on the diagonal -- an atom is not bonded
       ! to itself and the diagonal of this matrix is a different quantity.
@@ -960,6 +966,54 @@ contains
          call json%add(entry, "valence", data%bond_order_valences(i))
       end do
    end subroutine write_bond_orders_section
+
+   subroutine write_quao_bond_index_section(json, parent, data)
+      !! The quasi-atomic bonding analysis's atom-pair matrices
+      !!
+      !! The bond index is the Wiberg-style one: the sum of squared bond orders
+      !! between the quasi-atomic orbitals of two atoms. Written whole, as the
+      !! Mayer matrix is, so the threshold a bond is read off at is the
+      !! reader's. The kinetic bond order goes beside it when it is one
+      !! calculation's; an assembled run expands the index only.
+      type(json_core), intent(inout) :: json
+      type(json_value), pointer, intent(in) :: parent
+      type(json_output_data_t), intent(in) :: data
+
+      type(json_value), pointer :: section
+
+      if (.not. allocated(data%quao_bond_index)) return
+
+      call json%create_object(section, "quao_bond_index")
+      call json%add(parent, section)
+      call json%add(section, "analysis", "gms_quao")
+      if (data%quao_mbe_level > 0) call json%add(section, "mbe_level", data%quao_mbe_level)
+      call add_square_matrix(json, section, "matrix", data%quao_bond_index)
+      if (allocated(data%quao_kinetic_bond_order)) then
+         call add_square_matrix(json, section, "kinetic_bond_order_kcal_mol", &
+                                data%quao_kinetic_bond_order)
+      end if
+   end subroutine write_quao_bond_index_section
+
+   subroutine add_square_matrix(json, parent, name, matrix)
+      !! An (n, n) matrix as an array of its rows
+      type(json_core), intent(inout) :: json
+      type(json_value), pointer, intent(in) :: parent
+      character(len=*), intent(in) :: name
+      real(dp), intent(in) :: matrix(:, :)
+
+      type(json_value), pointer :: arr, row
+      integer :: i, j
+
+      call json%create_array(arr, name)
+      call json%add(parent, arr)
+      do i = 1, size(matrix, 1)
+         call json%create_array(row, "")
+         call json%add(arr, row)
+         do j = 1, size(matrix, 2)
+            call json%add(row, "", matrix(i, j))
+         end do
+      end do
+   end subroutine add_square_matrix
 
    subroutine write_fukui_section(json, parent, data)
       !! Where the molecule reacts, per atom, for something other than a reader

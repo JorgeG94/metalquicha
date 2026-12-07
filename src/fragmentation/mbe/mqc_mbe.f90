@@ -216,7 +216,7 @@ contains
 
    subroutine accumulate_fragment_derivatives(frag_result, monomers, sys_geom, coeff, mbe_result, &
                                               do_grad, do_hess, do_dipole_derivs, world_comm, &
-                                              do_shielding, do_raman)
+                                              do_shielding, do_raman, do_bond_orders, do_bond_index)
       !! Fold coeff * (one fragment's derivatives) into the system-sized totals
       !!
       !! The fragment is rebuilt once and shared by all three quantities, each
@@ -225,7 +225,7 @@ contains
       use mqc_result_types, only: calculation_result_t, mbe_result_t
       use mqc_physical_fragment, only: build_fragment_from_indices, redistribute_cap_gradients, &
                                        redistribute_cap_hessian, redistribute_cap_dipole_derivatives, &
-                                       accumulate_fragment_shielding
+                                       accumulate_fragment_shielding, accumulate_fragment_pair_matrix
       use mqc_error, only: error_t
       type(calculation_result_t), intent(in) :: frag_result
       integer, intent(in) :: monomers(:)  !! Monomer indices making up this fragment
@@ -243,17 +243,25 @@ contains
          !! Fold the polarizability derivatives in too, by the dipole
          !! derivatives' own rule: a column per Cartesian coordinate, a cap's
          !! shared between the two atoms that move it.
+      logical, intent(in), optional :: do_bond_orders
+         !! Fold the bond-order matrix in too, a pair with a cap in it dropped
+      logical, intent(in), optional :: do_bond_index
+         !! Fold the quasi-atomic atom-pair bond index in too, by the same rule
 
       type(physical_fragment_t) :: fragment
       type(error_t) :: error
       logical :: shielding
 
-      logical :: raman
+      logical :: raman, bond_orders, bond_index
 
       shielding = .false.
       if (present(do_shielding)) shielding = do_shielding
       raman = .false.
       if (present(do_raman)) raman = do_raman
+      bond_orders = .false.
+      if (present(do_bond_orders)) bond_orders = do_bond_orders
+      bond_index = .false.
+      if (present(do_bond_index)) bond_index = do_bond_index
 
       if (allocated(sys_geom%bonds)) then
          ! Rebuild fragment to recover local->global mapping and cap information
@@ -289,17 +297,27 @@ contains
             call accumulate_fragment_shielding(fragment, frag_result%nmr_shielding, &
                                                mbe_result%nmr_shielding, scale=coeff)
          end if
+         if (bond_orders) then
+            call accumulate_fragment_pair_matrix(fragment, frag_result%bond_orders, &
+                                                 mbe_result%bond_orders, scale=coeff)
+         end if
+         if (bond_index) then
+            call accumulate_fragment_pair_matrix(fragment, frag_result%quao_rows%atom_bond_index, &
+                                                 mbe_result%quao_bond_index, scale=coeff)
+         end if
 
          call fragment%destroy()
       else
          call accumulate_uncapped(frag_result, monomers, sys_geom, coeff, mbe_result, &
-                                  do_grad, do_hess, do_dipole_derivs, shielding, raman)
+                                  do_grad, do_hess, do_dipole_derivs, shielding, raman, &
+                                  bond_orders, bond_index)
       end if
 
    end subroutine accumulate_fragment_derivatives
 
    subroutine accumulate_uncapped(frag_result, monomers, sys_geom, coeff, mbe_result, &
-                                  do_grad, do_hess, do_dipole_derivs, do_shielding, do_raman)
+                                  do_grad, do_hess, do_dipole_derivs, do_shielding, do_raman, &
+                                  do_bond_orders, do_bond_index)
       !! Accumulation path for systems without bond connectivity
       !!
       !! With no caps and fixed-size monomers the local->global map is pure
@@ -314,6 +332,8 @@ contains
       logical, intent(in) :: do_shielding
          !! Add this term's shielding tensors to `mbe_result%nmr_shielding`
       logical, intent(in) :: do_raman
+      logical, intent(in) :: do_bond_orders  !! Add this term's bond-order matrix
+      logical, intent(in) :: do_bond_index   !! Add this term's quasi-atomic bond index
 
       integer :: i_mon, i_atom, j_mon, j_atom, icart
       integer :: frag_atom_i, frag_atom_j, sys_atom_i, sys_atom_j
@@ -355,12 +375,24 @@ contains
                end do
             end if
 
-            if (do_hess) then
+            if (do_hess .or. do_bond_orders .or. do_bond_index) then
                frag_atom_j = 0
                do j_mon = 1, n_monomers
                   do j_atom = 1, per_monomer
                      frag_atom_j = frag_atom_j + 1
                      sys_atom_j = (monomers(j_mon) - 1)*per_monomer + j_atom
+
+                     if (do_bond_orders) then
+                        mbe_result%bond_orders(sys_atom_i, sys_atom_j) = &
+                           mbe_result%bond_orders(sys_atom_i, sys_atom_j) &
+                           + coeff*frag_result%bond_orders(frag_atom_i, frag_atom_j)
+                     end if
+                     if (do_bond_index) then
+                        mbe_result%quao_bond_index(sys_atom_i, sys_atom_j) = &
+                           mbe_result%quao_bond_index(sys_atom_i, sys_atom_j) &
+                           + coeff*frag_result%quao_rows%atom_bond_index(frag_atom_i, frag_atom_j)
+                     end if
+                     if (.not. do_hess) cycle
 
                      mbe_result%hessian(3*sys_atom_i - 2:3*sys_atom_i, 3*sys_atom_j - 2:3*sys_atom_j) = &
                         mbe_result%hessian(3*sys_atom_i - 2:3*sys_atom_i, 3*sys_atom_j - 2:3*sys_atom_j) + &
@@ -962,6 +994,7 @@ contains
       logical :: compute_raman
       real(dp), allocatable :: raman_activities(:), raman_depolarization(:)
       logical :: compute_shielding
+      logical :: compute_bond_orders, compute_bond_index
       type(fragment_lookup_t) :: lookup
       type(timer_type) :: assembly_timer
       logical, allocatable :: joined_pairs(:, :)
@@ -1070,6 +1103,14 @@ contains
          end do
       end if
       if (interaction) compute_shielding = .false.
+
+      ! Bond orders and the quasi-atomic bond index are properties of an atom
+      ! pair, expanded as the Hessian's atom-pair blocks are: each term's
+      ! matrix mapped onto the system's atoms and weighted. Assembled when
+      ! every term carries one; a reduced expansion has no system to report,
+      ! and its reference's bonding is reported per term instead.
+      call decide_pair_properties(results, fragment_count, present(sys_geom) .and. .not. interaction, &
+                                  compute_bond_orders, compute_bond_index)
 
       ! Get logger configuration
       call logger%configuration(level=current_log_level)
@@ -1250,6 +1291,13 @@ contains
                              "from an ordinary one")
          compute_shielding = .false.
       end if
+      if (scheme /= COUNTERPOISE_NONE .and. (compute_bond_orders .or. compute_bond_index)) then
+         call logger%warning("bond orders are not assembled under counterpoise: "// &
+                             "the expansion's weights do not know a ghosted term "// &
+                             "from an ordinary one")
+         compute_bond_orders = .false.
+         compute_bond_index = .false.
+      end if
       if (scheme /= COUNTERPOISE_NONE .and. &
           (compute_grad .or. compute_hess .or. compute_dipole_derivs)) then
          ! `compute_mbe_coefficients` collapses the delta recursion with
@@ -1271,7 +1319,16 @@ contains
          allocate (mbe_result%nmr_shielding(3, 3, sys_geom%total_atoms))
          mbe_result%nmr_shielding = 0.0_dp
       end if
-      if (compute_grad .or. compute_hess .or. compute_dipole_derivs .or. compute_shielding) then
+      if (compute_bond_orders) then
+         allocate (mbe_result%bond_orders(sys_geom%total_atoms, sys_geom%total_atoms))
+         mbe_result%bond_orders = 0.0_dp
+      end if
+      if (compute_bond_index) then
+         allocate (mbe_result%quao_bond_index(sys_geom%total_atoms, sys_geom%total_atoms))
+         mbe_result%quao_bond_index = 0.0_dp
+      end if
+      if (compute_grad .or. compute_hess .or. compute_dipole_derivs .or. compute_shielding &
+          .or. compute_bond_orders .or. compute_bond_index) then
          allocate (coeffs(fragment_count))
          call compute_mbe_coefficients(polymers, fragment_count, max_level, lookup, coeffs)
       end if
@@ -1301,7 +1358,9 @@ contains
             call accumulate_fragment_derivatives(results(i), polymers(i, 1:fragment_size), sys_geom, coeffs(i), &
                                                  mbe_result, compute_grad, compute_hess, compute_dipole_derivs, &
                                                  world_comm, do_shielding=compute_shielding, &
-                                                 do_raman=compute_raman)
+                                                 do_raman=compute_raman, &
+                                                 do_bond_orders=compute_bond_orders, &
+                                                 do_bond_index=compute_bond_index)
          end do
          call assembly_timer%stop()
          call logger%debug("Time to assemble MBE derivatives: "// &
@@ -1313,6 +1372,19 @@ contains
          if (compute_shielding) then
             call logger%info("MBE shieldings assembled for "// &
                              to_char(sys_geom%total_atoms)//" atoms")
+         end if
+         if (compute_bond_orders) then
+            ! One scheme across the terms, which `decide_pair_properties` checked
+            mbe_result%bond_order_scheme = results(1)%bond_order_scheme
+            mbe_result%bond_order_density = results(1)%analysis_density
+            call print_assembled_pair_matrix(mbe_result%bond_orders, sys_geom, &
+                                             trim(bond_order_title(mbe_result%bond_order_scheme))// &
+                                             " bond orders, MBE("//to_char(max_level)//")")
+         end if
+         if (compute_bond_index) then
+            call print_assembled_pair_matrix(mbe_result%quao_bond_index, sys_geom, &
+                                             "Quasi-atomic bond index, MBE("// &
+                                             to_char(max_level)//")")
          end if
       end if
 
@@ -1457,6 +1529,7 @@ contains
                      json_data%nmr_shielding = mbe_result%nmr_shielding
                      json_data%atomic_numbers = sys_geom%element_numbers
                   end if
+                  call copy_pair_properties(mbe_result, max_level, json_data)
 
                   ! Copy hessian if available
                   if (mbe_result%has_hessian) then
@@ -1627,6 +1700,7 @@ contains
             json_data%nmr_shielding = mbe_result%nmr_shielding
             json_data%atomic_numbers = sys_geom%element_numbers
          end if
+         call copy_pair_properties(mbe_result, max_level, json_data)
       end if
 
       ! Cleanup
@@ -1635,6 +1709,141 @@ contains
       if (allocated(coeffs)) deallocate (coeffs)
 
    end subroutine compute_mbe
+
+   subroutine decide_pair_properties(results, fragment_count, allowed, bond_orders, bond_index)
+      !! Whether the terms' bond orders and quasi-atomic bond indices can be assembled
+      !!
+      !! Each is assembled when every term carries one, and the bond orders
+      !! only when every term's are of one scheme: a Mayer order and an xTB
+      !! one are different numbers, and their sum would be neither. Some terms
+      !! with one and some without is a failed analysis, said once.
+      use mqc_result_types, only: calculation_result_t
+      type(calculation_result_t), intent(in) :: results(:)
+      integer(int64), intent(in) :: fragment_count
+      logical, intent(in) :: allowed  !! The expansion has a system to report them for
+      logical, intent(out) :: bond_orders, bond_index
+
+      integer(int64) :: i, with_orders, with_index
+      logical :: one_scheme
+
+      bond_orders = .false.
+      bond_index = .false.
+      if (.not. allowed .or. fragment_count < 1) return
+
+      with_orders = 0
+      with_index = 0
+      one_scheme = .true.
+      do i = 1_int64, fragment_count
+         if (results(i)%has_bond_orders .and. allocated(results(i)%bond_orders)) then
+            with_orders = with_orders + 1
+            if (results(i)%bond_order_scheme /= results(1)%bond_order_scheme) one_scheme = .false.
+         end if
+         if (results(i)%has_quao_rows .and. allocated(results(i)%quao_rows%atom_bond_index)) then
+            with_index = with_index + 1
+         end if
+      end do
+
+      bond_orders = with_orders == fragment_count .and. one_scheme
+      if (with_orders == fragment_count .and. .not. one_scheme) then
+         call logger%warning("bond orders are not assembled: the terms computed them "// &
+                             "under different schemes")
+      else if (with_orders > 0 .and. with_orders < fragment_count) then
+         call logger%warning("bond orders are not assembled: "// &
+                             to_char(fragment_count - with_orders)//" of "// &
+                             to_char(fragment_count)//" terms have none")
+      end if
+
+      bond_index = with_index == fragment_count
+      if (with_index > 0 .and. with_index < fragment_count) then
+         call logger%warning("the quasi-atomic bond index is not assembled: "// &
+                             to_char(fragment_count - with_index)//" of "// &
+                             to_char(fragment_count)//" terms have no bonding analysis")
+      end if
+   end subroutine decide_pair_properties
+
+   subroutine copy_pair_properties(mbe_result, max_level, json_data)
+      !! Hand the assembled atom-pair matrices to the JSON writer
+      use mqc_result_types, only: mbe_result_t
+      type(mbe_result_t), intent(in) :: mbe_result
+      integer, intent(in) :: max_level
+      type(json_output_data_t), intent(inout) :: json_data
+
+      if (allocated(mbe_result%bond_orders)) then
+         json_data%bond_orders = mbe_result%bond_orders
+         json_data%bond_order_valences = sum(mbe_result%bond_orders, dim=2)
+         json_data%bond_order_scheme = mbe_result%bond_order_scheme
+         json_data%analysis_density = mbe_result%bond_order_density
+         json_data%bond_orders_mbe_level = max_level
+         json_data%has_bond_orders = .true.
+      end if
+      if (allocated(mbe_result%quao_bond_index)) then
+         json_data%quao_bond_index = mbe_result%quao_bond_index
+         json_data%quao_mbe_level = max_level
+      end if
+   end subroutine copy_pair_properties
+
+   pure function bond_order_title(scheme) result(title)
+      !! A scheme's name as the assembled report heads it
+      character(len=*), intent(in) :: scheme
+      character(len=:), allocatable :: title
+
+      select case (trim(scheme))
+      case ("mayer")
+         title = "Mayer"
+      case ("wiberg_lowdin")
+         title = "Wiberg (Lowdin basis)"
+      case ("xtb")
+         title = "xTB Wiberg-Mayer"
+      case default
+         title = trim(scheme)
+      end select
+   end function bond_order_title
+
+   subroutine print_assembled_pair_matrix(matrix, sys_geom, title)
+      !! The pairs of an assembled atom-pair matrix above `PAIR_REPORT_THRESHOLD`, and each atom's sum
+      !!
+      !! Atoms are numbered from 1, as the unfragmented bond-order report
+      !! numbers them, so the two tables can be read side by side.
+      use mqc_elements, only: element_number_to_symbol
+      real(dp), intent(in) :: matrix(:, :)  !! (total_atoms, total_atoms)
+      type(system_geometry_t), intent(in) :: sys_geom
+      character(len=*), intent(in) :: title
+
+      real(dp), parameter :: PAIR_REPORT_THRESHOLD = 0.10_dp
+         !! The unfragmented report's cut, so the two list the same pairs
+      character(len=120) :: line
+      integer :: a, b, n
+
+      n = size(matrix, 1)
+      call logger%info("")
+      call logger%info("  ==== "//title//" ====")
+      call logger%info("")
+      write (line, "(a,f6.2,a)") "    pairs above ", PAIR_REPORT_THRESHOLD, ":"
+      call logger%info(trim(line))
+      do a = 1, n
+         do b = a + 1, n
+            if (abs(matrix(a, b)) < PAIR_REPORT_THRESHOLD) cycle
+            write (line, "(6x,a9,'--',a9,f13.4)") atom_tag(a), atom_tag(b), matrix(a, b)
+            call logger%info(trim(line))
+         end do
+      end do
+      call logger%info("")
+      call logger%info("     atom         sum")
+      do a = 1, n
+         write (line, "(6x,a9,f13.4)") atom_tag(a), sum(matrix(a, :))
+         call logger%info(trim(line))
+      end do
+
+   contains
+
+      function atom_tag(atom) result(tag)
+         !! "O 1": the element and the 1-based atom number
+         integer, intent(in) :: atom
+         character(len=9) :: tag
+
+         tag = trim(element_number_to_symbol(sys_geom%element_numbers(atom)))//" "//to_char(atom)
+      end function atom_tag
+   end subroutine print_assembled_pair_matrix
 
    subroutine compute_gmbe(monomers, n_monomers, monomer_results, &
                            n_intersections, intersection_results, &

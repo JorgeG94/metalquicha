@@ -38,7 +38,8 @@ contains
                   new_unittest("mp2_spin_parts_add_up_by_level", test_mp2_parts), &
                   new_unittest("cc_triples_expand_on_their_own", test_cc_parts), &
                   new_unittest("shieldings_expand_atom_by_atom", test_shielding_assembly), &
-                  new_unittest("raman_derivatives_expand_like_dipole_ones", test_raman_assembly) &
+                  new_unittest("raman_derivatives_expand_like_dipole_ones", test_raman_assembly), &
+                  new_unittest("bond_orders_expand_pair_by_pair", test_pair_property_assembly) &
                   ]
    end subroutine collect_mqc_mbe_tests
 
@@ -1229,6 +1230,154 @@ contains
          end do
       end function increment
    end subroutine test_shielding_assembly
+
+   subroutine test_pair_property_assembly(error)
+      !! Bond orders and the quasi-atomic bond index are expanded per atom pair.
+      !!
+      !! Three monomers of two atoms and every term through the pairs, as in
+      !! the shielding test. A pair's value in a term is its own value plus one
+      !! increment for each monomer in the term that holds neither atom. A
+      !! pair split between two monomers is then in exactly one dimer and comes
+      !! out as its own value; a pair inside a monomer comes out as its own
+      !! value plus the increments from both other monomers. The own values are
+      !! not symmetric, so a transposed map fails too. Both matrices go through
+      !! the same path, so the bond index is given different numbers to show
+      !! the two are not crossed.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: N_MON = 3, PER = 2, N_TERMS = 6, N_ATOMS = N_MON*PER
+      type(calculation_result_t), allocatable :: results(:)
+      type(mbe_result_t) :: mbe_result, partial, mixed
+      type(system_geometry_t) :: sys_geom
+      integer, allocatable :: polymers(:, :), atoms_of(:)
+      real(dp) :: expected
+      integer :: iterm, slot, mon, a, b, i, j, n_in_term, other, mon_a, mon_b
+
+      sys_geom%n_monomers = N_MON
+      sys_geom%atoms_per_monomer = PER
+      sys_geom%total_atoms = N_ATOMS
+      allocate (sys_geom%element_numbers(N_ATOMS), sys_geom%coordinates(3, N_ATOMS))
+      sys_geom%element_numbers = 1
+      sys_geom%coordinates = 0.0_dp
+
+      allocate (polymers(N_TERMS, 2), results(N_TERMS))
+      polymers = 0
+      polymers(1, 1) = 1
+      polymers(2, 1) = 2
+      polymers(3, 1) = 3
+      polymers(4, 1:2) = [1, 2]
+      polymers(5, 1:2) = [1, 3]
+      polymers(6, 1:2) = [2, 3]
+      do iterm = 1, N_TERMS
+         n_in_term = count(polymers(iterm, :) > 0)
+         results(iterm)%has_energy = .true.
+         results(iterm)%energy%scf = -1.0_dp*n_in_term
+         ! The term's atoms in its own order, monomer by monomer
+         allocate (atoms_of(PER*n_in_term))
+         do slot = 1, n_in_term
+            do a = 1, PER
+               atoms_of((slot - 1)*PER + a) = (polymers(iterm, slot) - 1)*PER + a
+            end do
+         end do
+         allocate (results(iterm)%bond_orders(PER*n_in_term, PER*n_in_term))
+         allocate (results(iterm)%quao_rows%atom_bond_index(PER*n_in_term, PER*n_in_term))
+         do j = 1, PER*n_in_term
+            do i = 1, PER*n_in_term
+               a = atoms_of(i)
+               b = atoms_of(j)
+               results(iterm)%bond_orders(i, j) = in_term(a, b, polymers(iterm, 1:n_in_term))
+               results(iterm)%quao_rows%atom_bond_index(i, j) = &
+                  2.0_dp*in_term(a, b, polymers(iterm, 1:n_in_term)) + 0.5_dp
+            end do
+         end do
+         results(iterm)%bond_order_scheme = "mayer"
+         results(iterm)%analysis_density = "scf"
+         results(iterm)%has_bond_orders = .true.
+         results(iterm)%has_quao_rows = .true.
+         deallocate (atoms_of)
+      end do
+
+      call compute_mbe(polymers, int(N_TERMS, int64), 2, results, mbe_result, sys_geom)
+      call check(error, allocated(mbe_result%bond_orders), "the bond orders were not assembled")
+      if (allocated(error)) return
+      call check(error, allocated(mbe_result%quao_bond_index), &
+                 "the quasi-atomic bond index was not assembled")
+      if (allocated(error)) return
+      call check(error, trim(mbe_result%bond_order_scheme) == "mayer", &
+                 "the assembled scheme is not the terms'")
+      if (allocated(error)) return
+
+      do b = 1, N_ATOMS
+         do a = 1, N_ATOMS
+            mon_a = (a - 1)/PER + 1
+            mon_b = (b - 1)/PER + 1
+            expected = own_value(a, b)
+            if (mon_a == mon_b) then
+               do other = 1, N_MON
+                  if (other /= mon_a) expected = expected + increment(a, b, other)
+               end do
+            end if
+            call check(error, abs(mbe_result%bond_orders(a, b) - expected) < 1.0e-12_dp, &
+                       "an assembled bond order is wrong")
+            if (allocated(error)) return
+            ! The bond index is affine in the same value, and an affine map's
+            ! constant cancels through the expansion's weights (they sum to one)
+            call check(error, abs(mbe_result%quao_bond_index(a, b) - (2.0_dp*expected + 0.5_dp)) &
+                       < 1.0e-12_dp, "an assembled bond index is wrong")
+            if (allocated(error)) return
+         end do
+      end do
+
+      ! One term without its matrix, and nothing is assembled
+      deallocate (results(5)%bond_orders)
+      results(5)%has_bond_orders = .false.
+      call compute_mbe(polymers, int(N_TERMS, int64), 2, results, partial, sys_geom)
+      call check(error,.not. allocated(partial%bond_orders), &
+                 "bond orders were assembled from an incomplete set of terms")
+      if (allocated(error)) return
+      call check(error, allocated(partial%quao_bond_index), &
+                 "a missing bond-order matrix stopped the bond index too")
+      if (allocated(error)) return
+
+      ! Every term with one, but not all of one scheme: nothing
+      results(5)%bond_orders = results(4)%bond_orders
+      results(5)%has_bond_orders = .true.
+      results(5)%bond_order_scheme = "wiberg_lowdin"
+      call compute_mbe(polymers, int(N_TERMS, int64), 2, results, mixed, sys_geom)
+      call check(error,.not. allocated(mixed%bond_orders), &
+                 "bond orders of two schemes were summed")
+
+   contains
+
+      pure function in_term(a, b, monomers) result(v)
+         !! The pair's value in a term holding `monomers`
+         integer, intent(in) :: a, b, monomers(:)
+         real(dp) :: v
+         integer :: k
+
+         v = own_value(a, b)
+         do k = 1, size(monomers)
+            if (monomers(k) /= (a - 1)/PER + 1 .and. monomers(k) /= (b - 1)/PER + 1) &
+               v = v + increment(a, b, monomers(k))
+         end do
+      end function in_term
+
+      pure function own_value(a, b) result(v)
+         !! A pair's value alone; not symmetric
+         integer, intent(in) :: a, b
+         real(dp) :: v
+
+         v = 0.1_dp*a + 0.01_dp*b**2
+      end function own_value
+
+      pure function increment(a, b, monomer) result(v)
+         !! What the presence of `monomer` adds to a pair
+         integer, intent(in) :: a, b, monomer
+         real(dp) :: v
+
+         v = 0.003_dp*a*monomer - 0.0007_dp*b
+      end function increment
+   end subroutine test_pair_property_assembly
 
 end module test_mqc_mbe
 
