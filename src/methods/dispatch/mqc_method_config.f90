@@ -442,6 +442,9 @@ module mqc_method_config
          !! Whether `spin` came from the deck rather than from the default
          !! above. A backend whose reference has no spin-adapted manifolds
          !! refuses an explicit request and answers a silent one.
+      character(len=16) :: spin_orbit = "none"
+         !! "none", "somf", "one_electron" or "koseki": the operator the roots
+         !! are coupled through, if any.
       real(dp) :: tolerance = DEFAULT_EXCITED_TOL
          !! Residual at which a root is accepted.
       integer :: max_iter = DEFAULT_EXCITED_MAX_ITER
@@ -972,6 +975,7 @@ contains
       this%excited%method = "rpa"
       this%excited%spin = "singlet"
       this%excited%spin_set = .false.
+      this%excited%spin_orbit = "none"
       this%excited%tolerance = DEFAULT_EXCITED_TOL
       this%excited%max_iter = DEFAULT_EXCITED_MAX_ITER
       this%excited%max_subspace = 0

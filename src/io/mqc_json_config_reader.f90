@@ -1709,6 +1709,19 @@ contains
          config%excited_spin = "spin-flip"
       end if
 
+      call optional_string(json, "keywords.excited_states.spin_orbit", text)
+      if (allocated(text)) then
+         select case (to_lower(trim(adjustl(text))))
+         case ("none", "somf", "one_electron", "koseki")
+            config%excited_spin_orbit = to_lower(trim(adjustl(text)))
+         case default
+            call error%set(ERROR_VALIDATION, "unknown keywords.excited_states.spin_orbit '"// &
+                           trim(text)//"'. Accepted: none, somf, one_electron, koseki")
+            return
+         end select
+         deallocate (text)
+      end if
+
       call optional_real(json, "keywords.excited_states.tolerance", config%excited_tolerance)
       if (config%excited_tolerance < MIN_EXCITED_TOL) then
          call error%set(ERROR_VALIDATION, "keywords.excited_states.tolerance is "// &

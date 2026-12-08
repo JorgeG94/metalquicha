@@ -77,6 +77,9 @@ module mqc_physical_constants
    real(dp), parameter, public :: HARTREE_TO_EV = 27.211386245988_dp
    !! Hartree to eV
 
+   real(dp), parameter, public :: HARTREE_TO_CM1 = 219474.6313632_dp
+   !! Hartree to wavenumbers, cm^-1 (CODATA 2018)
+
    real(dp), parameter, public :: HARTREE_TO_KCALMOL = 627.5094740631_dp
    !! Hartree to kcal/mol
 

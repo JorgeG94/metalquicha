@@ -89,6 +89,11 @@ B3LYP, UHF and CH3I gradients within 2e-10 of PySCF. **A DF reference is not
 in the suite** because the non-relativistic DF-HF gradient of HBr is already
 2.2e-8 from PySCF (with nothing relativistic in it), past the 1e-8 bound.
 
+TDA and RPA excited states run on X2C orbitals unchanged; the TeH2 spin-orbit
+deck pins its spectrum and strengths against PySCF's `.sfx2c1e()` TDA. The
+transition moments, like the spin-orbit operator, are the non-relativistic
+operators (no picture change), as in PySCF.
+
 ## Method by method
 
 The methods:

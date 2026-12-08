@@ -12,4 +12,5 @@ target_sources(
           mqc_czt_esp_batch.f90
           mqc_czt_gemm_threads.f90
           mqc_czt_giao.f90
-          mqc_czt_x2c.f90)
+          mqc_czt_x2c.f90
+          mqc_czt_spin_orbit.f90)

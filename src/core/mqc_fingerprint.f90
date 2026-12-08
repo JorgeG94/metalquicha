@@ -243,6 +243,7 @@ contains
          call h%int(config%excited%n_states)
          call h%text(trim(config%excited%method))
          call h%text(trim(config%excited%spin))
+         call h%text(trim(config%excited%spin_orbit))
          call h%real(config%excited%tolerance)
       end if
    end subroutine add_method

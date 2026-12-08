@@ -8944,6 +8944,407 @@
             "gradient_tolerance": 1e-08,
             "check_translation": true,
             "type": "unfragmented"
+        },
+        {
+            "name": "RHF TDA spin-orbit (somf) H2S cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/soc/cpu_h2s_cc-pvdz_somf.json",
+            "expected_energy": -398.694538006053,
+            "expected_excitation_energies": [
+                0.217485057192,
+                0.242967942189,
+                0.245272668669,
+                0.27978841545,
+                0.293831375103,
+                0.404894578919
+            ],
+            "expected_oscillator_strengths": [
+                0.0,
+                0.0,
+                0.0,
+                0.007649293282,
+                0.0,
+                0.261962650075
+            ],
+            "expected_state_spins": [
+                "triplet",
+                "triplet",
+                "singlet",
+                "singlet",
+                "triplet",
+                "singlet"
+            ],
+            "excitation_tolerance": 5e-09,
+            "oscillator_tolerance": 1e-07,
+            "expected_output": {
+                "excited_states.spin_orbit.ground_triplet_cm1": {
+                    "value": [
+                        163.549199,
+                        126.149401,
+                        105.764197
+                    ],
+                    "tolerance": 0.0001
+                },
+                "excited_states.spin_orbit.singlet_triplet_cm1": {
+                    "value": [
+                        [
+                            0.0,
+                            58.67696,
+                            135.509555
+                        ],
+                        [
+                            57.844421,
+                            0.0,
+                            29.025131
+                        ],
+                        [
+                            13.731793,
+                            142.469841,
+                            94.314534
+                        ]
+                    ],
+                    "tolerance": 0.0001
+                },
+                "excited_states.spin_orbit.levels[*].energy_hartree": {
+                    "value": [
+                        -4.701941e-06,
+                        0.217478999553,
+                        0.217479786713,
+                        0.217482140831,
+                        0.242936403355,
+                        0.242969120054,
+                        0.242970858551,
+                        0.24529594596,
+                        0.279788333878,
+                        0.293835876891,
+                        0.293837514314,
+                        0.293839636645,
+                        0.404898871686
+                    ],
+                    "tolerance": 5e-09
+                }
+            },
+            "type": "unfragmented"
+        },
+        {
+            "name": "RHF TDA spin-orbit (one_electron) H2S cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/soc/cpu_h2s_cc-pvdz_one_electron.json",
+            "expected_energy": -398.694538006053,
+            "expected_excitation_energies": [
+                0.217485057192,
+                0.242967942189,
+                0.245272668669,
+                0.27978841545,
+                0.293831375103,
+                0.404894578919
+            ],
+            "expected_oscillator_strengths": [
+                0.0,
+                0.0,
+                0.0,
+                0.007649293282,
+                0.0,
+                0.261962650075
+            ],
+            "expected_state_spins": [
+                "triplet",
+                "triplet",
+                "singlet",
+                "singlet",
+                "triplet",
+                "singlet"
+            ],
+            "excitation_tolerance": 5e-09,
+            "oscillator_tolerance": 1e-07,
+            "expected_output": {
+                "excited_states.spin_orbit.ground_triplet_cm1": {
+                    "value": [
+                        202.560429,
+                        155.410472,
+                        131.493484
+                    ],
+                    "tolerance": 0.0001
+                },
+                "excited_states.spin_orbit.singlet_triplet_cm1": {
+                    "value": [
+                        [
+                            0.0,
+                            71.853905,
+                            168.826134
+                        ],
+                        [
+                            70.862149,
+                            0.0,
+                            36.295132
+                        ],
+                        [
+                            17.117408,
+                            177.739708,
+                            116.470116
+                        ]
+                    ],
+                    "tolerance": 0.0001
+                },
+                "excited_states.spin_orbit.levels[*].energy_hartree": {
+                    "value": [
+                        -7.198971e-06,
+                        0.217475682826,
+                        0.217476971432,
+                        0.21748068328,
+                        0.242920674667,
+                        0.242969528827,
+                        0.242972316101,
+                        0.245307111098,
+                        0.27978823483,
+                        0.293838441653,
+                        0.293840930089,
+                        0.293844200195,
+                        0.404901210463
+                    ],
+                    "tolerance": 5e-09
+                }
+            },
+            "type": "unfragmented"
+        },
+        {
+            "name": "RHF TDA spin-orbit (koseki) H2S cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/soc/cpu_h2s_cc-pvdz_koseki.json",
+            "expected_energy": -398.694538006053,
+            "expected_excitation_energies": [
+                0.217485057192,
+                0.242967942189,
+                0.245272668669,
+                0.27978841545,
+                0.293831375103,
+                0.404894578919
+            ],
+            "expected_oscillator_strengths": [
+                0.0,
+                0.0,
+                0.0,
+                0.007649293282,
+                0.0,
+                0.261962650075
+            ],
+            "expected_state_spins": [
+                "triplet",
+                "triplet",
+                "singlet",
+                "singlet",
+                "triplet",
+                "singlet"
+            ],
+            "excitation_tolerance": 5e-09,
+            "oscillator_tolerance": 1e-07,
+            "expected_output": {
+                "excited_states.spin_orbit.ground_triplet_cm1": {
+                    "value": [
+                        172.176709,
+                        132.079875,
+                        111.79579
+                    ],
+                    "tolerance": 0.0001
+                },
+                "excited_states.spin_orbit.singlet_triplet_cm1": {
+                    "value": [
+                        [
+                            0.0,
+                            61.048949,
+                            143.526443
+                        ],
+                        [
+                            60.207936,
+                            0.0,
+                            30.852394
+                        ],
+                        [
+                            14.549158,
+                            151.107445,
+                            98.973864
+                        ]
+                    ],
+                    "tolerance": 0.0001
+                },
+                "excited_states.spin_orbit.levels[*].energy_hartree": {
+                    "value": [
+                        -5.201586e-06,
+                        0.217478284683,
+                        0.217479205989,
+                        0.217481899574,
+                        0.242933763939,
+                        0.24296909719,
+                        0.242971099808,
+                        0.245297572943,
+                        0.279788273648,
+                        0.293836482858,
+                        0.293838289414,
+                        0.293840649079,
+                        0.404899368952
+                    ],
+                    "tolerance": 5e-09
+                }
+            },
+            "type": "unfragmented"
+        },
+        {
+            "name": "B3LYP TDA spin-orbit (somf) H2S cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/soc/cpu_h2s_cc-pvdz_b3lyp_somf.json",
+            "expected_energy": -399.409279619494,
+            "expected_excitation_energies": [
+                0.2094287872,
+                0.221531615561,
+                0.230596421951,
+                0.248254368753,
+                0.294523931172,
+                0.36093757584
+            ],
+            "expected_oscillator_strengths": [
+                0.0,
+                0.0,
+                0.0,
+                0.007604051327,
+                0.0,
+                0.172458240641
+            ],
+            "expected_state_spins": [
+                "triplet",
+                "triplet",
+                "singlet",
+                "singlet",
+                "triplet",
+                "singlet"
+            ],
+            "excitation_tolerance": 1e-07,
+            "oscillator_tolerance": 1e-07,
+            "expected_output": {
+                "excited_states.spin_orbit.ground_triplet_cm1": {
+                    "value": [
+                        168.435794,
+                        128.78934,
+                        121.029112
+                    ],
+                    "tolerance": 0.0001
+                },
+                "excited_states.spin_orbit.singlet_triplet_cm1": {
+                    "value": [
+                        [
+                            0.0,
+                            60.793796,
+                            144.431792
+                        ],
+                        [
+                            59.563353,
+                            0.0,
+                            20.214451
+                        ],
+                        [
+                            30.850326,
+                            143.60425,
+                            100.526224
+                        ]
+                    ],
+                    "tolerance": 0.0001
+                },
+                "excited_states.spin_orbit.levels[*].energy_hartree": {
+                    "value": [
+                        -5.396468e-06,
+                        0.209419927365,
+                        0.209421815921,
+                        0.209422174584,
+                        0.22152299095,
+                        0.221536444964,
+                        0.221538228177,
+                        0.230598167117,
+                        0.248256100193,
+                        0.294526981203,
+                        0.29452917101,
+                        0.294530810617,
+                        0.360943952708
+                    ],
+                    "tolerance": 1e-07
+                }
+            },
+            "type": "unfragmented",
+            "requires": "libxc"
+        },
+        {
+            "name": "sf-X2C-1e RHF TDA spin-orbit (somf) TeH2 sto-3g (CPU)",
+            "input": "inputs/cpu/mqc/soc/cpu_teh2_sto-3g_x2c_somf.json",
+            "expected_energy": -6670.443613937726,
+            "expected_excitation_energies": [
+                0.23033696835,
+                0.263831477718,
+                0.298330012344,
+                0.338973864504,
+                0.418592671383,
+                0.434474655338
+            ],
+            "expected_oscillator_strengths": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.17961376448,
+                0.660057527269
+            ],
+            "expected_state_spins": [
+                "triplet",
+                "singlet",
+                "triplet",
+                "triplet",
+                "singlet",
+                "singlet"
+            ],
+            "excitation_tolerance": 5e-09,
+            "oscillator_tolerance": 1e-07,
+            "expected_output": {
+                "excited_states.spin_orbit.ground_triplet_cm1": {
+                    "value": [
+                        755.809723,
+                        436.363423,
+                        0.0
+                    ],
+                    "tolerance": 0.0001
+                },
+                "excited_states.spin_orbit.singlet_triplet_cm1": {
+                    "value": [
+                        [
+                            0.0,
+                            482.499997,
+                            362.595923
+                        ],
+                        [
+                            377.438728,
+                            122.91459,
+                            265.584535
+                        ],
+                        [
+                            483.648494,
+                            0.0,
+                            67.947222
+                        ]
+                    ],
+                    "tolerance": 0.0001
+                },
+                "excited_states.spin_orbit.levels[*].energy_hartree": {
+                    "value": [
+                        -6.4287787e-05,
+                        0.230227184658,
+                        0.230288351729,
+                        0.23031598403,
+                        0.263659531255,
+                        0.298348068797,
+                        0.298415284452,
+                        0.298415998839,
+                        0.338997573494,
+                        0.339028801877,
+                        0.339059824471,
+                        0.418629461249,
+                        0.434499562968
+                    ],
+                    "tolerance": 5e-09
+                }
+            },
+            "type": "unfragmented"
         }
-    ]
+]
 }

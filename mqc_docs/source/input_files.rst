@@ -468,11 +468,11 @@ It needs an all-electron basis: with ``ecp`` it is refused, because the
 potential already stands in for a relativistic core. Refused by name as well:
 
 - the two-component ``x2c`` with spin-orbit coupling, ``dkh`` and ``zora``,
-  which are not implemented;
+  which are not implemented (spin-orbit coupling between excited states is
+  ``keywords.excited_states.spin_orbit``, on top of ``sfx2c1e``);
 - correlated gradients (MP2, coupled cluster, the double hybrids), Hessians,
-  NMR shieldings and couplings, polarizabilities, Raman, excited states, the
-  bonding analysis and Hirshfeld charges, none of which is built or validated
-  with it;
+  NMR shieldings and couplings, polarizabilities, Raman, the bonding analysis
+  and Hirshfeld charges, none of which is built or validated with it;
 - xTB, MCSCF, SAPT, EFP, MakeFP, FMO and EFMO, which build their own molecules
   and would run non-relativistic, and the F12 methods;
 - the GPU backends.
@@ -483,6 +483,10 @@ PySCF's speed of light set to the same value: seven cases under
 Hartree-Fock, PBE, B3LYP, MP2 and CCSD(T) on HBr in cc-pVDZ to
 :math:`4\times10^{-11}` hartree, and Hartree-Fock on HI in STO-3G, 132 hartree
 below its non-relativistic energy, to :math:`5\times10^{-10}`.
+
+Excited states run on the X2C orbitals; their transition moments are the
+non-relativistic operators, as in PySCF, against whose TDA the TeH\ :sub:`2`
+spin-orbit case pins the spectrum.
 
 Analytic gradients are implemented for Hartree-Fock and Kohn-Sham,
 restricted and unrestricted: the derivative of the decoupling follows PySCF's
@@ -1844,6 +1848,13 @@ reference:
 - ``batch`` (default: 12): trial vectors contracted against one pass over the
   integrals -- the same trade-off ``keywords.hessian.response_batch`` makes, on
   a different solve.
+- ``spin_orbit`` (default: ``"none"``): couple the ground state and the roots
+  through a spin-orbit operator and report the couplings and the mixed
+  levels. ``"somf"`` is the spin-orbit mean field and the one to use;
+  ``"one_electron"`` is the bare Breit-Pauli term and ``"koseki"`` that term
+  over Koseki's effective charges (hydrogen to argon only). Needs ``"method":
+  "tda"`` and ``"spin": "both"`` over a closed shell, and an all-electron
+  basis; see :doc:`excited_states`.
 
 Each root comes back with its excitation energy, its spin, the excited
 state's own total energy, its transition dipole and oscillator strength in

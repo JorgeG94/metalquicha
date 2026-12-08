@@ -2178,7 +2178,8 @@ contains
       call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
                       '"excited_states": {"n_states": 6, "method": "TDA", '// &
                       '"spin": "Both", "tolerance": 1.0e-7, "max_iter": 40, '// &
-                      '"max_subspace": 120, "batch": 5}', "", two_atoms())
+                      '"max_subspace": 120, "batch": 5, "spin_orbit": "SOMF"}', "", &
+                      two_atoms())
       call read_deck(config, parse_error)
       call check(error,.not. parse_error%has_error(), parse_error%get_message())
       if (allocated(error)) return
@@ -2201,6 +2202,9 @@ contains
       call check(error, config%excited_max_subspace, 120)
       if (allocated(error)) return
       call check(error, config%excited_batch, 5)
+      if (allocated(error)) return
+      call check(error, trim(config%excited_spin_orbit) == "somf", &
+                 "excited_states.spin_orbit must be stored lowercased")
       if (allocated(error)) return
 
       ! A key not named keeps its default rather than whatever the previous
@@ -2234,6 +2238,9 @@ contains
       if (allocated(error)) return
       call check(error, config%excited_batch, DEFAULT_RESPONSE_BATCH)
       if (allocated(error)) return
+      call check(error, trim(config%excited_spin_orbit) == "none", &
+                 "no spin-orbit coupling is the default")
+      if (allocated(error)) return
 
       ! The block absent entirely: off, which is what leaves every existing
       ! calculation unchanged.
@@ -2253,6 +2260,16 @@ contains
       call read_deck(config, parse_error)
       call check(error, parse_error%has_error(), &
                  "an unknown excited_states.method was accepted")
+      if (allocated(error)) return
+
+      ! An operator that does not exist is refused, not replaced by the
+      ! mean field: the three give couplings tens of percent apart.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
+                      '"excited_states": {"n_states": 3, "method": "tda", '// &
+                      '"spin": "both", "spin_orbit": "breit-pauli"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "an unknown excited_states.spin_orbit was accepted")
       if (allocated(error)) return
 
       ! Spin-flip is a third method. Its roots are not chosen by spin, so

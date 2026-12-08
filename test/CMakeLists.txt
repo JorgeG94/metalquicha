@@ -645,6 +645,12 @@ if(MQC_ENABLE_CZT)
   addtest(mqc_czt_x2c)
   target_link_libraries(test_mqc_czt_x2c PRIVATE ${MQC_INTEGRALS_LIBS})
 
+  # The three spin-orbit operators against PySCF's integrals on H2S, and the TDA
+  # state interaction built on the mean-field one: couplings and levels against
+  # a reference that checks its own formula over Slater determinants.
+  addtest(mqc_czt_spin_orbit)
+  target_link_libraries(test_mqc_czt_spin_orbit PRIVATE ${MQC_INTEGRALS_LIBS})
+
   # Mayer bond orders, against PySCF and numpy over the same density and
   # overlap. Unlike a population charge these have a reference, so the numbers
   # themselves are pinned -- including the open-shell case, where the formula is

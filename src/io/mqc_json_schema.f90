@@ -676,9 +676,10 @@ contains
    end function hessian_keys
 
    function excited_states_keys() result(keys)
-      !! `keywords.excited_states`: how many roots, of what kind, and how the
-      !! eigensolver stops. Seven keys and no synonyms -- the block is new, so
-      !! there is no older spelling to keep working.
+      !! `keywords.excited_states`: how many roots, of what kind, how the
+      !! eigensolver stops, and whether they are coupled by spin-orbit. No
+      !! synonyms -- the block is new, so there is no older spelling to keep
+      !! working.
       type(key_set_t) :: keys
       call allow(keys, "n_states")
       call allow(keys, "method")
@@ -687,6 +688,7 @@ contains
       call allow(keys, "max_iter")
       call allow(keys, "max_subspace")
       call allow(keys, "batch")
+      call allow(keys, "spin_orbit")
    end function excited_states_keys
 
    function aimd_keys() result(keys)

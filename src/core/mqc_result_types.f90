@@ -294,6 +294,25 @@ module mqc_result_types
          !! nothing in an excitation energy says which kind it is.
       logical :: has_excited_states = .false.
 
+      ! Spin-orbit coupling of the roots above, when
+      ! `keywords.excited_states.spin_orbit` asked for it. All six are
+      ! allocated together or not at all; see `mqc_czt_soc_tda` for what each is.
+      integer, allocatable :: soc_singlet_states(:)
+         !! (n_singlets) where each singlet sits among the roots, 1-based
+      integer, allocatable :: soc_triplet_states(:)
+         !! (n_triplets) where each triplet sits among the roots, 1-based
+      real(dp), allocatable :: soc_ground_triplet(:)
+         !! (n_triplets) `sqrt(sum_M |<S_0|H_SO|T_n,M>|^2)`, Hartree
+      real(dp), allocatable :: soc_singlet_triplet(:, :)
+         !! (n_singlets, n_triplets) the same between excited singlets and
+         !! triplets, Hartree
+      real(dp), allocatable :: soc_level_energies(:)
+         !! (1 + n_singlets + 3 n_triplets) the spin-orbit levels, ascending,
+         !! Hartree relative to the spin-free ground state
+      real(dp), allocatable :: soc_level_singlet_weight(:)
+         !! (1 + n_singlets + 3 n_triplets) each level's ground and singlet
+         !! weight, 0 to 1
+
       ! State-averaged CASSCF, when `keywords.mcscf.n_states` asked for more
       ! than one. `energy%scf` is `E_SA = sum_J w_J E_J`, the quantity the
       ! orbitals were actually optimised against -- these five carry what it
@@ -632,6 +651,14 @@ contains
       if (allocated(this%nto_leading_weight)) deallocate (this%nto_leading_weight)
       if (allocated(this%excited_spin_square)) deallocate (this%excited_spin_square)
       if (allocated(this%state_spin)) deallocate (this%state_spin)
+      if (allocated(this%soc_singlet_states)) deallocate (this%soc_singlet_states)
+      if (allocated(this%soc_triplet_states)) deallocate (this%soc_triplet_states)
+      if (allocated(this%soc_ground_triplet)) deallocate (this%soc_ground_triplet)
+      if (allocated(this%soc_singlet_triplet)) deallocate (this%soc_singlet_triplet)
+      if (allocated(this%soc_level_energies)) deallocate (this%soc_level_energies)
+      if (allocated(this%soc_level_singlet_weight)) then
+         deallocate (this%soc_level_singlet_weight)
+      end if
       if (allocated(this%mcscf_state_energies)) deallocate (this%mcscf_state_energies)
       if (allocated(this%mcscf_state_spins)) deallocate (this%mcscf_state_spins)
       if (allocated(this%mcscf_state_weights)) deallocate (this%mcscf_state_weights)
@@ -837,6 +864,22 @@ contains
       end if
    end subroutine send_quao_rows
 
+   subroutine send_spin_orbit(result, comm, dest, tag)
+      !! The spin-orbit coupling of the roots, flag first; see `recv_spin_orbit`
+      type(calculation_result_t), intent(in) :: result
+      type(comm_t), intent(in) :: comm
+      integer, intent(in) :: dest, tag
+
+      call send(comm, allocated(result%soc_level_energies), dest, tag)
+      if (.not. allocated(result%soc_level_energies)) return
+      call send(comm, result%soc_singlet_states, dest, tag)
+      call send(comm, result%soc_triplet_states, dest, tag)
+      call send(comm, result%soc_ground_triplet, dest, tag)
+      call send(comm, result%soc_singlet_triplet, dest, tag)
+      call send(comm, result%soc_level_energies, dest, tag)
+      call send(comm, result%soc_level_singlet_weight, dest, tag)
+   end subroutine send_spin_orbit
+
    subroutine send_polarizability_derivatives(result, comm, dest, tag)
       !! The polarizability derivatives, for Raman activities, when there are any
       !!
@@ -1006,6 +1049,25 @@ contains
       end if
    end subroutine recv_quao_rows
 
+   subroutine recv_spin_orbit(result, comm, source, tag)
+      !! The spin-orbit coupling of the roots, into a result `destroy` has emptied
+      type(calculation_result_t), intent(inout) :: result
+      type(comm_t), intent(in) :: comm
+      integer, intent(in) :: source, tag
+
+      type(MPI_Status) :: status
+      logical :: present
+
+      call recv(comm, present, source, tag, status)
+      if (.not. present) return
+      call recv(comm, result%soc_singlet_states, source, tag, status)
+      call recv(comm, result%soc_triplet_states, source, tag, status)
+      call recv(comm, result%soc_ground_triplet, source, tag, status)
+      call recv(comm, result%soc_singlet_triplet, source, tag, status)
+      call recv(comm, result%soc_level_energies, source, tag, status)
+      call recv(comm, result%soc_level_singlet_weight, source, tag, status)
+   end subroutine recv_spin_orbit
+
    subroutine result_send(result, comm, dest, tag)
       !! Send calculation result over MPI (blocking)
       type(calculation_result_t), intent(in) :: result
@@ -1111,6 +1173,7 @@ contains
       end if
 
       call send_quao_rows(result, comm, dest, tag)
+      call send_spin_orbit(result, comm, dest, tag)
 
       ! Failure state last, so the receiver has the whole payload drained
       ! before it decides whether to trust any of it.
@@ -1226,6 +1289,7 @@ contains
       end if
 
       call send_quao_rows(result, comm, dest, tag)
+      call send_spin_orbit(result, comm, dest, tag)
 
       ! Failure state last, so the receiver has the whole payload drained
       ! before it decides whether to trust any of it.
@@ -1351,6 +1415,7 @@ contains
       end if
 
       call recv_quao_rows(result, comm, source, tag)
+      call recv_spin_orbit(result, comm, source, tag)
 
       call recv_error_state(result, comm, source, tag)
    end subroutine result_recv
@@ -1482,6 +1547,7 @@ contains
       end if
 
       call recv_quao_rows(result, comm, source, tag)
+      call recv_spin_orbit(result, comm, source, tag)
 
       call recv_error_state(result, comm, source, tag)
    end subroutine result_irecv

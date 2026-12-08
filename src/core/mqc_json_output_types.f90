@@ -115,6 +115,15 @@ module mqc_json_output_types
       real(dp), allocatable :: nto_leading_weight(:)    !! (n_states) 0 to 1
       real(dp), allocatable :: excited_spin_square(:)   !! (n_states) `<S^2>`, where computed
       integer, allocatable :: state_spin(:)             !! (n_states) STATE_SPIN_*
+      ! Spin-orbit coupling of the roots, as `calculation_result_t` carries it.
+      integer, allocatable :: soc_singlet_states(:)     !! (n_singlets) 1-based root numbers
+      integer, allocatable :: soc_triplet_states(:)     !! (n_triplets) 1-based root numbers
+      real(dp), allocatable :: soc_ground_triplet(:)    !! (n_triplets) Hartree
+      real(dp), allocatable :: soc_singlet_triplet(:, :)  !! (n_singlets, n_triplets) Hartree
+      real(dp), allocatable :: soc_level_energies(:)    !! (n_levels) Hartree, from the spin-free ground state
+      real(dp), allocatable :: soc_level_singlet_weight(:)  !! (n_levels) 0 to 1
+      character(len=16) :: spin_orbit_operator = ""
+         !! `keywords.excited_states.spin_orbit`: which operator coupled them
       character(len=16) :: excited_method = ""
          !! Which response problem produced them: "tda" or "rpa". Written
          !! beside the numbers because the two are different answers to the
@@ -614,6 +623,14 @@ contains
       if (allocated(this%nto_leading_weight)) deallocate (this%nto_leading_weight)
       if (allocated(this%excited_spin_square)) deallocate (this%excited_spin_square)
       if (allocated(this%state_spin)) deallocate (this%state_spin)
+      if (allocated(this%soc_singlet_states)) deallocate (this%soc_singlet_states)
+      if (allocated(this%soc_triplet_states)) deallocate (this%soc_triplet_states)
+      if (allocated(this%soc_ground_triplet)) deallocate (this%soc_ground_triplet)
+      if (allocated(this%soc_singlet_triplet)) deallocate (this%soc_singlet_triplet)
+      if (allocated(this%soc_level_energies)) deallocate (this%soc_level_energies)
+      if (allocated(this%soc_level_singlet_weight)) then
+         deallocate (this%soc_level_singlet_weight)
+      end if
       if (allocated(this%mcscf_state_energies)) deallocate (this%mcscf_state_energies)
       if (allocated(this%mcscf_state_spins)) deallocate (this%mcscf_state_spins)
       if (allocated(this%mcscf_state_weights)) deallocate (this%mcscf_state_weights)
@@ -671,6 +688,7 @@ contains
       this%has_excited_states = .false.
       this%excited_method = ""
       this%excited_spin = ""
+      this%spin_orbit_operator = ""
       this%has_mcscf_states = .false.
       this%fragment_count = 0
       this%max_level = 0
