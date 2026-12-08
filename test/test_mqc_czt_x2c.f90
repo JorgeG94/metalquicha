@@ -1,0 +1,213 @@
+!! The sf-X2C-1e core Hamiltonian, against PySCF
+module test_mqc_czt_x2c
+   !! References are PySCF 2.15 `scf.RHF(mol).sfx2c1e()` on this repository's
+   !! basis JSON (read through `tools/cpu_validation/gen_cpu_validation.py`'s
+   !! `bse_to_pyscf`), spherical functions, with
+   !! `lib.param.LIGHT_SPEED = 1/7.2973525693e-3` so both sides use the same
+   !! speed of light. Geometries in Bohr, hydrogen at the origin and the
+   !! halogen on +z:
+   !!
+   !!     HBr  r = 2.672 bohr, cc-pVDZ   (32 functions)
+   !!     HI   r = 3.04  bohr, STO-3G    (28 functions)
+   !!
+   !! Two molecules because they reach different code: cc-pVDZ on bromine is a
+   !! general contraction that shares exponents between shells, so it tests
+   !! the merge of duplicate primitives; STO-3G on iodine is segmented and
+   !! has a relativistic shift of 132 hartree in the total energy, large
+   !! enough that a wrong sign anywhere in the decoupling cannot hide.
+   !!
+   !! The matrix is compared through its trace, its Frobenius norm and three
+   !! elements. Each of those moves by hartrees if the operator is wrong; the
+   !! SCF energy then checks that the whole matrix, not only its diagonal,
+   !! is the one PySCF builds.
+   use testdrive, only: new_unittest, unittest_type, error_type, check
+   use pic_types, only: dp
+   use mqc_error, only: error_t
+   use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
+   use mqc_czt_x2c, only: apply_sfx2c1e
+   use mqc_czt_rhf, only: run_czt_rhf, rhf_result_t
+   implicit none
+   private
+   public :: collect_mqc_czt_x2c
+
+   real(dp), parameter :: MATRIX_TOL = 1.0e-8_dp
+      !! The matrix is built by the same algebra on the same integrals; what
+      !! separates the two is eigensolver rounding on elements of order 10^3.
+   real(dp), parameter :: ENERGY_TOL = 1.0e-8_dp
+      !! Both SCFs converged to 1e-10 or tighter in the density.
+
+contains
+
+   subroutine collect_mqc_czt_x2c(testsuite)
+      type(unittest_type), allocatable, intent(out) :: testsuite(:)
+
+      testsuite = [ &
+                  new_unittest("hbr_ccpvdz_core_hamiltonian_matches_pyscf", test_hbr_matrix), &
+                  new_unittest("hi_sto3g_core_hamiltonian_matches_pyscf", test_hi_matrix), &
+                  new_unittest("hbr_ccpvdz_rhf_energy_matches_pyscf", test_hbr_energy), &
+                  new_unittest("hi_sto3g_rhf_energy_matches_pyscf", test_hi_energy), &
+                  new_unittest("an_ecp_is_refused", test_ecp_refused) &
+                  ]
+   end subroutine collect_mqc_czt_x2c
+
+   subroutine hydrogen_halide(z, symbol, r, basis, mol, err)
+      integer, intent(in) :: z
+      character(len=*), intent(in) :: symbol, basis
+      real(dp), intent(in) :: r   !! bohr
+      type(czt_molecule_t), intent(out) :: mol
+      type(error_t), intent(inout) :: err
+
+      real(dp) :: c(3, 2)
+      character(len=2) :: symbols(2)
+
+      c = 0.0_dp
+      c(3, 2) = r
+      symbols = [character(len=2) :: "H", symbol]
+      call build_czt_molecule([1, z], symbols, c, basis, mol, err)
+   end subroutine hydrogen_halide
+
+   subroutine check_matrix(error, mol, trace_ref, fro_ref, h11_ref, h12_ref, hnn_ref)
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t), intent(in) :: mol
+      real(dp), intent(in) :: trace_ref, fro_ref, h11_ref, h12_ref, hnn_ref
+
+      real(dp), allocatable :: h(:, :)
+      real(dp) :: trace
+      integer :: i, n
+
+      call mol%core_hamiltonian(h)
+      n = size(h, 1)
+      trace = 0.0_dp
+      do i = 1, n
+         trace = trace + h(i, i)
+      end do
+      call check(error, trace, trace_ref, "trace", thr=MATRIX_TOL, rel=.true.)
+      if (allocated(error)) return
+      call check(error, sqrt(sum(h**2)), fro_ref, "Frobenius norm", thr=MATRIX_TOL, rel=.true.)
+      if (allocated(error)) return
+      call check(error, h(1, 1), h11_ref, "h(1,1)", thr=MATRIX_TOL, rel=.true.)
+      if (allocated(error)) return
+      call check(error, h(1, 2), h12_ref, "h(1,2)", thr=MATRIX_TOL, rel=.true.)
+      if (allocated(error)) return
+      call check(error, h(n, n), hnn_ref, "h(n,n)", thr=MATRIX_TOL, rel=.true.)
+   end subroutine check_matrix
+
+   subroutine relativistic_molecule(z, symbol, r, basis, nao, mol, error)
+      integer, intent(in) :: z, nao
+      character(len=*), intent(in) :: symbol, basis
+      real(dp), intent(in) :: r
+      type(czt_molecule_t), intent(out) :: mol
+      type(error_type), allocatable, intent(out) :: error
+
+      type(error_t) :: err
+
+      call hydrogen_halide(z, symbol, r, basis, mol, err)
+      call check(error,.not. err%has_error(), "building the molecule")
+      if (allocated(error)) return
+      call check(error, mol%nao, nao, "number of functions")
+      if (allocated(error)) return
+      call apply_sfx2c1e(mol, err)
+      if (err%has_error()) then
+         call check(error, .false., "apply_sfx2c1e: "//err%get_message())
+      end if
+   end subroutine relativistic_molecule
+
+   subroutine test_hbr_matrix(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+
+      call relativistic_molecule(35, "Br", 2.672_dp, "cc-pvdz", 32, mol, error)
+      if (allocated(error)) return
+      call check_matrix(error, mol, -2037.0696504185341_dp, 719.2181452471855_dp, &
+                        -13.372252599861737_dp, -11.860813905695675_dp, -17.953039263446883_dp)
+   end subroutine test_hbr_matrix
+
+   subroutine test_hi_matrix(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+
+      call relativistic_molecule(53, "I", 3.04_dp, "sto-3g", 28, mol, error)
+      if (allocated(error)) return
+      call check_matrix(error, mol, -5192.137814049329_dp, 1971.2573225757537_dp, &
+                        -17.857008850924874_dp, -0.938174822905411_dp, -65.55098875379636_dp)
+   end subroutine test_hi_matrix
+
+   subroutine check_energy(error, mol, nelec, e_ref)
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t), intent(in) :: mol
+      integer, intent(in) :: nelec
+      real(dp), intent(in) :: e_ref
+
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+
+      call run_czt_rhf(mol, nelec, 200, 1.0e-11_dp, 1.0e-9_dp, .false., scf, err)
+      call check(error,.not. err%has_error(), "the SCF")
+      if (allocated(error)) return
+      call check(error, scf%energy, e_ref, "sf-X2C-1e RHF energy", thr=ENERGY_TOL)
+   end subroutine check_energy
+
+   subroutine test_hbr_energy(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+
+      ! Non-relativistic: -2572.97024145427
+      call relativistic_molecule(35, "Br", 2.672_dp, "cc-pvdz", 32, mol, error)
+      if (allocated(error)) return
+      call check_energy(error, mol, 36, -2597.626993294223_dp)
+   end subroutine test_hbr_energy
+
+   subroutine test_hi_energy(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+
+      ! Non-relativistic: -6851.2547028402505
+      call relativistic_molecule(53, "I", 3.04_dp, "sto-3g", 28, mol, error)
+      if (allocated(error)) return
+      call check_energy(error, mol, 54, -6983.129188285821_dp)
+   end subroutine test_hi_energy
+
+   subroutine test_ecp_refused(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+      type(error_t) :: err
+      real(dp) :: c(3, 2)
+      character(len=2) :: symbols(2)
+
+      c = 0.0_dp
+      c(3, 2) = 3.04_dp
+      symbols = [character(len=2) :: "H", "I"]
+      call build_czt_molecule([1, 53], symbols, c, "def2-svp", mol, err, ecp_name="def2-ecp")
+      call check(error,.not. err%has_error(), "building the molecule with an ECP")
+      if (allocated(error)) return
+      call apply_sfx2c1e(mol, err)
+      call check(error, err%has_error(), "X2C on an ECP molecule must be refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "effective core potential") > 0, &
+                 "the refusal names the ECP: "//err%get_message())
+   end subroutine test_ecp_refused
+
+end module test_mqc_czt_x2c
+
+program tester
+   use, intrinsic :: iso_fortran_env, only: error_unit
+   use testdrive, only: run_testsuite, new_testsuite, testsuite_type
+   use test_mqc_czt_x2c, only: collect_mqc_czt_x2c
+   implicit none
+   integer :: stat, is
+   type(testsuite_type), allocatable :: testsuites(:)
+   character(len=*), parameter :: fmt = '("#", *(1x, a))'
+
+   stat = 0
+   testsuites = [new_testsuite("mqc_czt_x2c", collect_mqc_czt_x2c)]
+
+   do is = 1, size(testsuites)
+      write (error_unit, fmt) "Testing:", testsuites(is)%name
+      call run_testsuite(testsuites(is)%collect, error_unit, stat)
+   end do
+
+   if (stat > 0) then
+      write (error_unit, '(i0, 1x, a)') stat, "test(s) failed!"
+      error stop
+   end if
+end program tester
