@@ -199,10 +199,8 @@ option(MQC_ENABLE_TERCO "Link to terco for a device-resident SCF (HF/DFT)" OFF)
 set(MQC_LIBFINT_REPOSITORY
     "https://github.com/JorgeG94/libfint.git"
     CACHE STRING "Where to fetch libfint from")
-# TODO(mqc): pinned to the commit of JorgeG94/libfint#28, which exports the X2C
-# and spin-orbit integrals. Move back to a release tag once that is tagged.
 set(MQC_LIBFINT_TAG
-    "96151beccd4a193cc125bfa42e8d0a531103b8ff"
+    "v0.10.0"
     CACHE STRING "libfint revision to build against")
 
 set(MQC_CREST_REPOSITORY

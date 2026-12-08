@@ -73,7 +73,7 @@ step for step, through its metric-inverse-root fallback because pic has no
 `lib.param.LIGHT_SPEED = 1/7.2973525693e-3` (`gen_cpu_validation.py` does).
 With that, HBr/cc-pVDZ agrees to 4e-11 from HF through CCSD(T), and HI/STO-3G
 to 5e-10. W = <p.Vp> is libfint's `libcint_1e_pnucp_*`, exported for this in
-JorgeG94/libfint#28; the libfint pin points at that commit until it is tagged.
+JorgeG94/libfint#28 and first released in libfint v0.10.0.
 
 **The gradient replaces both halves of dh/dR.** `sfx2c1e_hcore_gradient`
 returns the whole `sum D dh_X2C/dR` -- Hellmann-Feynman and basis-function
