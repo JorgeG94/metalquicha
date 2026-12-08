@@ -31,6 +31,7 @@ module mqc_czt_bridge
    use mqc_czt_ecp, only: ecp_refuses_auto_frozen_core
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, &
                                 angular_form_name
+   use mqc_czt_x2c, only: apply_sfx2c1e
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf, run_czt_uhf, &
                           SCF_GUESS_GWH, SCF_GUESS_SAC, SCF_GUESS_SAD, SCF_GUESS_PROJ, &
                           SCF_GUESS_MINAO
@@ -1679,6 +1680,50 @@ contains
             return
          end if
       end if
+      ! sf-X2C-1e changes the core Hamiltonian and nothing else, which the SCF
+      ! and the correlated energies built on it take as they are. What needs
+      ! the Hamiltonian's derivative, or a property operator transformed to
+      ! the same picture, would run and return a non-relativistic answer.
+      if (trim(settings%relativistic) == "sfx2c1e") then
+         block
+            character(len=:), allocatable :: what
+
+            what = ""
+            if (do_gradient) then
+               what = "an analytic gradient (the derivative of the X2C core "// &
+                      "Hamiltonian is not built)"
+            else if (do_hessian) then
+               what = "a Hessian (the derivative of the X2C core Hamiltonian is "// &
+                      "not built)"
+            else if (settings%nmr_shielding .or. settings%spin_spin_coupling) then
+               what = "NMR properties (the magnetic operators are not transformed "// &
+                      "to the X2C picture)"
+            else if (settings%polarizability .or. settings%raman) then
+               what = "the polarizability or Raman activities (not validated with "// &
+                      "the X2C Hamiltonian)"
+            else if (settings%excited%enabled) then
+               what = "excited states (not validated with the X2C Hamiltonian)"
+            else if (trim(settings%bonding_analysis) /= "none" .or. &
+                     settings%bonding_energy) then
+               what = "the bonding analysis (it partitions the non-relativistic "// &
+                      "kinetic energy)"
+            else if (allocated(settings%charges_scheme)) then
+               if (trim(settings%charges_scheme) == "hirshfeld") then
+                  what = "Hirshfeld charges (the free-atom densities are "// &
+                         "non-relativistic)"
+               end if
+            end if
+            if (len(what) > 0) then
+               call result%error%set(ERROR_VALIDATION, "model.relativistic 'sfx2c1e' "// &
+                                     "gives energies from Hartree-Fock, DFT and the "// &
+                                     "correlated methods on them; "//what// &
+                                     " is not implemented with it.")
+               result%has_error = .true.
+               return
+            end if
+         end block
+      end if
+
       allocate (symbols(fragment%n_atoms))
       do iatom = 1, fragment%n_atoms
          symbols(iatom) = element_number_to_symbol(fragment%element_numbers(iatom))
@@ -1697,6 +1742,18 @@ contains
          call result%error%set(ERROR_VALIDATION, error%get_message())
          result%has_error = .true.
          return
+      end if
+      if (trim(settings%relativistic) == "sfx2c1e") then
+         ! From here on `mol%core_hamiltonian` is the X2C one, for the SCF and
+         ! for every correlated method that reads it.
+         call apply_sfx2c1e(mol, error)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+         call logger%info("Scalar relativity: spin-free X2C-1e core Hamiltonian")
       end if
 
       ! The electrons the SCF actually solves for: an ECP replaced the core, and

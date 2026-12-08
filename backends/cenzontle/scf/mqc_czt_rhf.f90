@@ -586,6 +586,14 @@ contains
       call logger%large_info(trim(line))
       write (line, "(a,f22.10)") "    total                       ", electronic + nuclear
       call logger%large_info(trim(line))
+      if (allocated(mol%relativistic_hcore)) then
+         ! The X2C core Hamiltonian is not T + V_ne, so the split below, and
+         ! the virial ratio built on it, would be wrong rather than relativistic.
+         call logger%large_info("    (sf-X2C-1e core Hamiltonian: not split into "// &
+                                "kinetic and potential)")
+         deallocate (kinetic, core)
+         return
+      end if
       write (line, "(a,f22.10)") "    electron-electron potential ", v_ee
       call logger%large_info(trim(line))
       write (line, "(a,f22.10)") "    nucleus-electron potential  ", v_ne

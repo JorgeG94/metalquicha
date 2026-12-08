@@ -148,6 +148,8 @@ contains
                   new_unittest("fukui_scf_inherit_false_drops_the_seed", test_fukui_scf_no_inherit), &
                   new_unittest("fukui_scf_inherits_the_current_guess_spelling", &
                                test_fukui_scf_guess_spelling), &
+                  new_unittest("model_relativistic_is_read_and_refused_by_name", &
+                               test_relativistic), &
                   new_unittest("scf_maxiter_named_flag", test_maxiter_named), &
                   new_unittest("scf_convergence_metric", test_convergence_metric), &
                   new_unittest("restricted_open_keyword", test_restricted_open), &
@@ -1167,6 +1169,70 @@ contains
       call read_deck(config, parse_error)
       call check(error,.not. parse_error%has_error(), parse_error%get_message())
    end subroutine test_df_without_aux
+
+   subroutine test_relativistic(error)
+      !! `model.relativistic`: read and lowered, and what is not implemented refused
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+      character(len=16), parameter :: refused(7) = [character(len=16) :: &
+                                                    "x2c", "dkh2", "zora", "bogus", "", &
+                                                    "SF-X2C-1E", "sfx2c"]
+      integer :: i
+
+      ! Absent: unallocated, which the adapter leaves as "none".
+      call write_deck('"method": "HF", "basis": "sto-3g"', "Energy", "", "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error,.not. allocated(config%relativistic), "absent means unset")
+      if (allocated(error)) return
+
+      ! Any case: stored lowered, the spelling the backend compares against.
+      call write_deck('"method": "HF", "basis": "sto-3g", "relativistic": "SFX2C1E"', &
+                      "Energy", "", "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, allocated(config%relativistic), "read")
+      if (allocated(error)) return
+      call check(error, config%relativistic == "sfx2c1e", "lowered: "//config%relativistic)
+      if (allocated(error)) return
+
+      ! The other Hamiltonians, a misspelling and an alias are refused.
+      do i = 1, size(refused)
+         call write_deck('"method": "HF", "basis": "sto-3g", "relativistic": "'// &
+                         trim(refused(i))//'"', "Energy", "", "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error, parse_error%has_error(), "'"//trim(refused(i))// &
+                    "' should be refused")
+         if (allocated(error)) return
+         call parse_error%clear()
+      end do
+
+      ! With an effective core potential, and on a path that builds its own
+      ! molecules, it would be dropped or doubled: refused.
+      call write_deck('"method": "HF", "basis": "def2-svp", "ecp": "def2-ecp", '// &
+                      '"relativistic": "sfx2c1e"', "Energy", "", "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, index(parse_error%get_message(), "relativistic") > 0, &
+                 "X2C with an ECP should be refused by name: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+      call write_deck('"method": "gfn2", "relativistic": "sfx2c1e"', "Energy", "", "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, index(parse_error%get_message(), "relativistic") > 0, &
+                 "X2C with xTB should be refused by name: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+      call write_deck('"method": "HF", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                      "Energy", '"fragmentation": {"method": "fmo", "level": 2}', "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, index(parse_error%get_message(), "relativistic") > 0, &
+                 "X2C with FMO should be refused by name: "//parse_error%get_message())
+   end subroutine test_relativistic
 
    subroutine test_fmo_scf_keywords(error)
       !! FMO's inner per-fragment SCF controls reach the config from the deck

@@ -113,6 +113,8 @@ contains
       call check_fukui_guess(core, root, error)
       call check_ecp_supported(core, root, error)
       if (error%has_error()) return
+      call check_relativistic(core, root, error)
+      if (error%has_error()) return
       call check_grandchild_object(core, root, "system", "logger", logger_keys(), error)
       if (error%has_error()) return
 
@@ -206,6 +208,7 @@ contains
       call allow(keys, "method")
       call allow(keys, "basis")
       call allow(keys, "ecp")
+      call allow(keys, "relativistic")
       call allow(keys, "aux_basis")
       call allow(keys, "functional")
       call allow(keys, "cartesian")
@@ -1240,6 +1243,139 @@ contains
          end select
       end if
    end subroutine check_ecp_supported
+
+   subroutine check_relativistic(core, root, error)
+      !! `model.relativistic` names a Hamiltonian we have, on a path that uses it
+      !!
+      !! "sfx2c1e" replaces the core Hamiltonian of the molecule the Hartree-Fock
+      !! and DFT builder makes, so it reaches that SCF and every correlated
+      !! method built on it, and a many-body expansion, whose fragments go
+      !! through the same builder. The paths that build their own molecules --
+      !! MCSCF, SAPT, EFP, MakeFP, FMO and EFMO -- would run non-relativistic
+      !! without saying so, and are refused here, as are the semiempirical
+      !! methods, which have no core Hamiltonian of this kind. What the
+      !! cenzontle backend refuses nearer the calculation (derivatives, response
+      !! properties) and the GPU backends refuse in their own drivers.
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: root
+      type(error_t), intent(inout) :: error
+
+      type(json_value), pointer :: model, entry
+      character(len=:), allocatable :: text, name, method, driver, frag_method, ecp
+      logical :: found
+
+      if (error%has_error()) return
+      call core%get(root, "model", model, found)
+      if (.not. found .or. .not. associated(model)) return
+      call core%get(model, "relativistic", entry, found)
+      if (.not. found .or. .not. associated(entry)) return
+      call core%get(model, "relativistic", text)
+      if (core%failed()) then
+         call core%clear_exceptions()
+         call error%set(ERROR_VALIDATION, "model.relativistic is a string: 'none' or "// &
+                        "'sfx2c1e'.")
+         return
+      end if
+      name = lowered(trim(adjustl(text)))
+
+      select case (name)
+      case ("none")
+         return
+      case ("sfx2c1e")
+         ! The one implemented, and the reader passes this spelling through.
+      case ("x2c", "x2c1e", "x2c-1e")
+         call error%set(ERROR_VALIDATION, "model.relativistic '"//trim(text)//"' is "// &
+                        "the two-component X2C with spin-orbit coupling, which is not "// &
+                        "implemented. 'sfx2c1e' is its spin-free part.")
+         return
+      case ("dkh", "dkh2", "dkh3", "douglas-kroll", "douglas-kroll-hess")
+         call error%set(ERROR_VALIDATION, "model.relativistic '"//trim(text)//"': the "// &
+                        "Douglas-Kroll-Hess Hamiltonian is not implemented. 'sfx2c1e' "// &
+                        "is the scalar-relativistic Hamiltonian that is.")
+         return
+      case ("zora", "sr-zora")
+         call error%set(ERROR_VALIDATION, "model.relativistic '"//trim(text)//"': ZORA "// &
+                        "is not implemented. 'sfx2c1e' is the scalar-relativistic "// &
+                        "Hamiltonian that is.")
+         return
+      case default
+         call error%set(ERROR_VALIDATION, "unknown model.relativistic '"//trim(text)// &
+                        "'. It is 'none', the default, or 'sfx2c1e', the spin-free "// &
+                        "one-electron exact two-component Hamiltonian.")
+         return
+      end select
+
+      call core%get(model, "ecp", entry, found)
+      if (found .and. associated(entry)) then
+         call core%get(model, "ecp", ecp)
+         if (len_trim(ecp) > 0) then
+            call error%set(ERROR_VALIDATION, "model.relativistic 'sfx2c1e' with "// &
+                           "model.ecp: an effective core potential already stands in "// &
+                           "for a relativistic core, and X2C on top of it would count "// &
+                           "that core's relativity twice. Use an all-electron basis, or "// &
+                           "drop one of the two.")
+            return
+         end if
+      end if
+
+      call core%get(model, "method", entry, found)
+      if (found .and. associated(entry)) then
+         call core%get(model, "method", method)
+         select case (lowered(trim(adjustl(method))))
+         case ("gfn1", "gfn2", "gfn0", "xtb")
+            call error%set(ERROR_VALIDATION, "model.relativistic is set, but '"// &
+                           trim(method)//"' is a semiempirical method with no "// &
+                           "all-electron core Hamiltonian to make relativistic. Remove "// &
+                           "model.relativistic, or choose an ab initio method.")
+         case ("mcscf", "casscf", "casci", "ormas", "ormas-scf", "ormasscf", &
+               "sapt0", "sapt", "sapt2", "efp", "efp2")
+            call error%set(ERROR_VALIDATION, "model.relativistic is set, but '"// &
+                           trim(method)//"' builds its own molecules and does not "// &
+                           "carry the relativistic core Hamiltonian yet: it would run "// &
+                           "non-relativistic without saying so. Hartree-Fock and DFT, "// &
+                           "and the correlated methods built on them, do carry it.")
+         case ("mp2-f12", "ri-mp2-f12", "df-mp2-f12", "ccsd-f12", "ri-ccsd-f12", &
+               "ccsd(t)-f12", "ri-ccsd(t)-f12")
+            ! The F12 intermediates are built from the non-relativistic kinetic
+            ! operator, so they would mix the two Hamiltonians.
+            call error%set(ERROR_VALIDATION, "model.relativistic is set, but the "// &
+                           "explicitly correlated method '"//trim(method)//"' builds "// &
+                           "its intermediates from the non-relativistic kinetic "// &
+                           "operator. Refused rather than mixed; the conventional "// &
+                           "method without -F12 carries the relativistic Hamiltonian.")
+         case default
+         end select
+         if (error%has_error()) return
+      end if
+
+      call core%get(root, "driver", entry, found)
+      if (found .and. associated(entry)) then
+         call core%get(root, "driver", driver)
+         select case (lowered(trim(adjustl(driver))))
+         case ("makefp", "makeefp")
+            call error%set(ERROR_VALIDATION, "model.relativistic is set, but the MakeFP "// &
+                           "driver does not carry the relativistic core Hamiltonian: "// &
+                           "the fragment potential would be made non-relativistic "// &
+                           "without saying so.")
+            return
+         case default
+         end select
+      end if
+
+      call core%get(root, "keywords.fragmentation.method", entry, found)
+      if (found .and. associated(entry)) then
+         call core%get(root, "keywords.fragmentation.method", frag_method)
+         select case (lowered(trim(adjustl(frag_method))))
+         case ("fmo", "efmo")
+            call error%set(ERROR_VALIDATION, "model.relativistic is set, but "// &
+                           "fragmentation method '"//trim(frag_method)//"' does not "// &
+                           "carry the relativistic core Hamiltonian: its fragments "// &
+                           "would run non-relativistic without saying so. A many-body "// &
+                           "expansion (MBE, GMBE) does carry it.")
+         case default
+         end select
+      end if
+   end subroutine check_relativistic
 
    subroutine check_bond_orders(core, root, error)
       !! `properties.bond_orders.scheme` names a definition we have

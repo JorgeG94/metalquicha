@@ -32,7 +32,7 @@ module mqc_czt_x2c
    !!
    !! The speed of light is `1/FINE_STRUCTURE`, CODATA 2018. PySCF's
    !! `lib.param.LIGHT_SPEED` is an older value, 4.4e-9 relatively larger,
-   !! which moves a heavy atom's energy in the seventh decimal; a reference
+   !! which moves HI in STO-3G by 1e-6 hartree; a reference
    !! made with PySCF sets it to this one.
    !!
    !! A point nucleus, as libcint's default nuclear model and PySCF's.

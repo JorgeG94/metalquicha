@@ -186,6 +186,7 @@ MOLECULES = {
     "agh": _mol("AgH", "Ag", diatomic("Ag", "H", 1.6179)),
     "snh4": _mol("SnH4", "Sn", tetrahedral_ah4("Sn", "H", 1.7110)),
     "teh2": _mol("TeH2", "Te", bent_ah2("Te", "H", 1.6580, 90.25)),
+    "hbr": _mol("HBr", "Br", diatomic("Br", "H", 1.4145)),
     "hi": _mol("HI", "I", diatomic("I", "H", 1.6090)),
     "i2": _mol("I2", "I", diatomic("I", "I", 2.6663)),
     # Strontium rather than xenon for the bare-atom case. Both are closed shell
@@ -1781,8 +1782,10 @@ def write_xyz(path, mol):
 
 def deck_json(xyz_rel, basis, aux="", multiplicity=1, method="hf", correlation=None,
               cc=None, aux_only=False, properties=None, ecp="", charge=0,
-              excited_states=None, scf_extra=None):
+              excited_states=None, scf_extra=None, relativistic=""):
     model = {"method": method, "basis": basis}
+    if relativistic:
+        model["relativistic"] = relativistic
     if ecp:
         # Its own key rather than something the basis implies: def2-SVP is used
         # with def2-ECP above krypton and without it below, and the same orbital
@@ -4581,6 +4584,119 @@ DF_UNRESTRICTED_CASES = [
 ]
 
 
+# Spin-free one-electron X2C: (molecule, basis, method, functional, auxiliary,
+# frozen core). All-electron sets only -- the deck refuses an ECP with X2C.
+# Hydrogen bromide in cc-pVDZ is the workhorse: bromine's general contraction
+# shares exponents between shells, which is the case the decontraction has to
+# merge, and its relativistic shift is 25 hartree. Hydrogen iodide in STO-3G
+# is the heavy case, 132 hartree, at a size CI can afford. Every method here
+# changes only through the core Hamiltonian, so one molecule per rung is
+# enough to show that rung reads it.
+X2C_CASES = [
+    ("hbr", "cc-pvdz", "hf", "", "", 0),
+    ("hi", "sto-3g", "hf", "", "", 0),
+    ("hbr", "cc-pvdz", "hf", "", "def2-universal-jkfit", 0),
+    ("hbr", "cc-pvdz", "dft", "pbe", "", 0),
+    ("hbr", "cc-pvdz", "dft", "b3lyp", "", 0),
+    ("hbr", "cc-pvdz", "mp2", "", "", 0),
+    ("hbr", "cc-pvdz", "ccsd(t)", "", "", 9),
+]
+X2C_GRID_LEVEL = 3
+
+#: PySCF's `lib.param.LIGHT_SPEED` is 137.03599967994, which is not CODATA
+#: 2018's 1/alpha; metalquicha uses `1/FINE_STRUCTURE`. The two differ by
+#: 4.4e-9 relatively, which moves the HI energy by about 1e-6 hartree, so the
+#: reference is made with ours.
+X2C_LIGHT_SPEED = 1.0/7.2973525693e-3
+
+
+def pyscf_x2c(atoms, basis, method, functional, aux, frozen):
+    """Reference sf-X2C-1e total energy, through PySCF's `.sfx2c1e()`.
+
+    `.sfx2c1e()` replaces `get_hcore` and nothing else, so the correlated
+    methods on top see the relativistic core Hamiltonian through the
+    reference's Fock matrix, exactly as ours do.
+    """
+    from pyscf import cc, df, dft, gto, lib, mp, scf
+
+    lib.param.LIGHT_SPEED = X2C_LIGHT_SPEED
+    mol = gto.Mole()
+    mol.atom = [(s, (x, y, z)) for s, x, y, z in atoms]
+    mol.unit = "Angstrom"
+    symbols = {a[0] for a in atoms}
+    mol.basis = {s: bse_to_pyscf(basis, s) for s in symbols}
+    mol.charge = 0
+    mol.spin = 0
+    mol.cart = molecule_form(basis, symbols) == CARTESIAN
+    mol.verbose = 0
+    mol.build()
+    if method == "dft":
+        mf = dft.RKS(mol).sfx2c1e()
+        mf.xc = functional
+        mf.grids.level = X2C_GRID_LEVEL
+    else:
+        mf = scf.RHF(mol).sfx2c1e()
+    if aux:
+        mf = mf.density_fit(auxbasis={s: bse_to_pyscf(aux, s) for s in symbols})
+    mf.conv_tol = 1e-12
+    energy = mf.kernel()
+    if method == "mp2":
+        pt = mp.MP2(mf, frozen=frozen)
+        pt.kernel()
+        energy += pt.e_corr
+    elif method == "ccsd(t)":
+        mycc = cc.CCSD(mf, frozen=frozen)
+        mycc.conv_tol = 1e-11
+        mycc.kernel()
+        energy += mycc.e_corr + mycc.ccsd_t()
+    return float(energy), mol.nao
+
+
+def x2c_entries(written, dry_run):
+    """Write the sf-X2C-1e decks and return their manifest entries."""
+    entries = []
+    for name, basis, method, functional, aux, frozen in X2C_CASES:
+        mol = MOLECULES[name]
+        energy, nao = pyscf_x2c(mol.atoms, basis, method, functional, aux, frozen)
+        tag = functional.replace("-", "") if functional else method.replace("(", "").replace(")", "")
+        if aux:
+            tag = "df" + tag
+        if method in ("mp2", "ccsd(t)"):
+            tag += f"_f{frozen}"
+        deck = deck_for(f"{CPU_MQC}/x2c", f"cpu_{name}_{normalize_basis_name(basis)}_x2c_{tag}")
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            correlation = None
+            cc_block = None
+            if method in ("mp2", "ccsd(t)"):
+                correlation = {"freeze_core": frozen > 0}
+                if frozen > 0:
+                    correlation["n_frozen_core"] = frozen
+            if method == "ccsd(t)":
+                cc_block = {"tolerance": 1e-10}
+            d = deck_json(xyz_for(mol), basis, aux=aux, method=method,
+                          correlation=correlation, cc=cc_block,
+                          relativistic="sfx2c1e")
+            if functional:
+                d["model"]["functional"] = functional
+                d["keywords"]["dft"] = {"grid_level": X2C_GRID_LEVEL}
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        what = functional.upper() if functional else method.upper()
+        if aux:
+            what = "DF-" + what
+        if method in ("mp2", "ccsd(t)"):
+            what += f" frozen {frozen}"
+        entries.append({
+            "name": f"sf-X2C-1e {what} {mol.label} {basis} (CPU)",
+            "input": deck,
+            "expected_energy": round(energy, 12),
+            "type": "unfragmented",
+        })
+        print(f"{mol.label:6s} {basis:12s} x2c {what:20s} nao={nao:4d} E={energy:.12f}",
+              flush=True)
+    return entries
+
+
 def df_unrestricted_entries(written, dry_run):
     """Write the fitted unrestricted decks and return their manifest entries.
 
@@ -4985,6 +5101,10 @@ def main():
                     help="write only the fitted-correlation Hessian decks and "
                          "splice their entries into the existing manifest, "
                          "leaving every other entry and deck untouched")
+    ap.add_argument("--only-x2c", action="store_true",
+                    help="write only the sf-X2C-1e decks and splice their "
+                         "entries into the existing manifest, leaving every "
+                         "other entry and deck untouched")
     args = ap.parse_args()
 
     # Reference energies must not depend on how many cores the generating
@@ -5124,6 +5244,26 @@ def main():
                 if not args.dry_run:
                     write_xyz(INPUTS / mol.xyz, mol)
         entries = nevpt2_entries(set(), args.dry_run)
+        if args.dry_run:
+            return 0
+        manifest = json.loads(MANIFEST.read_text())
+        new_inputs = {e["input"] for e in entries}
+        manifest["tests"] = [t for t in manifest["tests"]
+                             if t["input"] not in new_inputs] + entries
+        MANIFEST.write_text(json.dumps(manifest, indent=4) + "\n")
+        print(f"\nspliced {len(entries)} entries into {MANIFEST}")
+        return 0
+
+    if args.only_x2c:
+        for name in {c[0] for c in X2C_CASES}:
+            mol = MOLECULES[name]
+            if mol.xyz:
+                mol.atoms = read_xyz(INPUTS / mol.xyz)
+            else:
+                mol.xyz = f"sample_inputs/{name}.xyz"
+                if not args.dry_run:
+                    write_xyz(INPUTS / mol.xyz, mol)
+        entries = x2c_entries(set(), args.dry_run)
         if args.dry_run:
             return 0
         manifest = json.loads(MANIFEST.read_text())
@@ -6374,6 +6514,7 @@ def main():
     tests.extend(cosx_entries(written, args.dry_run))
     tests.extend(ri_ccsd_gradient_entries(written, args.dry_run))
     tests.extend(ecp_gradient_entries(written, args.dry_run))
+    tests.extend(x2c_entries(written, args.dry_run))
 
     manifest = {"description": DESCRIPTION, "tolerance": TOLERANCE, "tests": tests}
     if args.dry_run:

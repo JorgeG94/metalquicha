@@ -211,6 +211,9 @@ module mqc_config_types
          !! same as an empty one: a deck that names a set gets it applied to
          !! whichever atoms the file covers, and a deck that names none gets
          !! an all-electron calculation.
+      character(len=:), allocatable :: relativistic
+         !! `model.relativistic`, lowered. Unallocated means "none". The schema
+         !! has already refused every value but "none" and "sfx2c1e".
       character(len=:), allocatable :: aux_basis
       logical :: cartesian = .false.
          !! Read the basis in Cartesian form whatever its file declares.

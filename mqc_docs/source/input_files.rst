@@ -446,6 +446,43 @@ checked at the integral rather than through an SCF -- ytterbium is 81 basis
 functions with a g shell, and too slow to sit in this suite. See
 ``test/test_mqc_ecp_matrix.f90``.
 
+Scalar relativity
+^^^^^^^^^^^^^^^^^
+
+``relativistic`` selects the one-electron Hamiltonian. ``"none"`` is the
+default; ``"sfx2c1e"`` is the spin-free, one-electron exact two-component
+Hamiltonian (sf-X2C-1e), which decouples the electronic and positronic
+solutions of the one-electron Dirac equation exactly in the decontracted basis
+and keeps the scalar part.
+
+.. code-block:: json
+
+   "model": { "method": "hf", "basis": "cc-pvdz", "relativistic": "sfx2c1e" }
+
+Only the core Hamiltonian changes, so Hartree-Fock, Kohn-Sham, density-fitted
+references, MP2 and coupled cluster all take it, and so does a many-body
+expansion, whose fragments are built the same way. The speed of light is
+:math:`1/\alpha` from CODATA 2018.
+
+It needs an all-electron basis: with ``ecp`` it is refused, because the
+potential already stands in for a relativistic core. Refused by name as well:
+
+- the two-component ``x2c`` with spin-orbit coupling, ``dkh`` and ``zora``,
+  which are not implemented;
+- gradients and Hessians, NMR shieldings and couplings, polarizabilities,
+  Raman, excited states, the bonding analysis and Hirshfeld charges, none of
+  which is built or validated with it;
+- xTB, MCSCF, SAPT, EFP, MakeFP, FMO and EFMO, which build their own molecules
+  and would run non-relativistic, and the F12 methods;
+- the GPU backends.
+
+References are PySCF's ``.sfx2c1e()`` on this repository's basis files, with
+PySCF's speed of light set to the same value: seven cases under
+``validation/inputs/cpu/mqc/x2c/``, Hartree-Fock, density-fitted
+Hartree-Fock, PBE, B3LYP, MP2 and CCSD(T) on HBr in cc-pVDZ to
+:math:`4\times10^{-11}` hartree, and Hartree-Fock on HI in STO-3G, 132 hartree
+below its non-relativistic energy, to :math:`5\times10^{-10}`.
+
 Kohn-Sham DFT, on the CPU through libfint and libxc:
 
 - ``DFT`` (also ``KS``, ``Kohn-Sham``) selects the method; **which** functional is

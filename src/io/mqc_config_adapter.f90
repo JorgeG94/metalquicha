@@ -178,6 +178,9 @@ contains
       if (allocated(mqc_config%ecp)) then
          driver_config%method_config%ecp_set = mqc_config%ecp
       end if
+      if (allocated(mqc_config%relativistic)) then
+         driver_config%method_config%relativistic = mqc_config%relativistic
+      end if
       if (allocated(mqc_config%aux_basis)) then
          driver_config%method_config%scf%aux_basis_set = mqc_config%aux_basis
          driver_config%method_config%scf%aux_basis_named = .true.

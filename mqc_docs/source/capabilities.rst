@@ -144,6 +144,10 @@ is GAMESS. The work is threaded with OpenMP throughout.
 - **Effective core potentials**: ``model.ecp``, given in a file separate from
   the basis. Energies and analytic gradients; a Hessian is taken by
   differences of the gradient.
+- **Scalar relativity**: ``model.relativistic: "sfx2c1e"``, the spin-free
+  one-electron X2C core Hamiltonian, all-electron. Energies from Hartree-Fock,
+  Kohn-Sham, MP2 and coupled cluster, alone or in a many-body expansion; no
+  gradients yet.
 - **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling.
   The same- and opposite-spin components are kept separately. ``freeze_core``
   is on by default. An open shell runs over an unrestricted reference, exact
@@ -391,6 +395,13 @@ What has a gradient on the CPU backend, at a glance:
        gradients. MCSCF, SAPT, FMO, xTB and the GPU
        backend refuse a potential, as does an automatically counted frozen
        core
+   * - Scalar relativity (sf-X2C-1e)
+     - no
+     - ``model.relativistic: "sfx2c1e"``. Energies from Hartree-Fock,
+       Kohn-Sham, MP2 and coupled cluster, all-electron only. Gradients,
+       Hessians, response properties and excited states are refused, as are an
+       ECP and the paths that build their own molecules (MCSCF, SAPT, FMO,
+       EFMO, EFP)
    * - Kohn-Sham: range-separated hybrid
      - yes
      - **Needs an auxiliary basis.** The exact-ERI path builds no second
@@ -988,12 +999,11 @@ Each of these is a refusal by name unless it says otherwise. A deck that asks
 for one gets an error naming what is missing, not a number from a formula that
 does not apply.
 
-1. **Relativistic Hamiltonians**: none -- no ZORA, DKH or X2C, and no spin-orbit
-   coupling operator. An effective core potential is the nearest thing
-   available and is a real one: a set fitted to a relativistic reference
-   carries much of the effect for the valence, which is why ECPs are used on
-   heavy elements as much for that as for the cost. It is not a relativistic
-   Hamiltonian and does not become one
+1. **Relativistic Hamiltonians**: scalar relativity only, through
+   ``model.relativistic: "sfx2c1e"``, and for energies only. There is no
+   spin-orbit coupling operator, no two-component X2C, and no ZORA or DKH;
+   each is refused by name. The derivatives of the X2C Hamiltonian, and
+   property operators in its picture, are not built
 2. **Open-shell correlation**: unrestricted MP2 has one gradient, RI-MP2 over
    an exact reference (``czt_uri_mp2_gradient``), which is also what a Hessian
    of it differences. It matches differences of PySCF's fitted unrestricted
