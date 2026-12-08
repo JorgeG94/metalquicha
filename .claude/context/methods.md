@@ -75,6 +75,20 @@ With that, HBr/cc-pVDZ agrees to 4e-11 from HF through CCSD(T), and HI/STO-3G
 to 5e-10. W = <p.Vp> is libfint's `libcint_1e_pnucp_*`, exported for this in
 JorgeG94/libfint#28; the libfint pin points at that commit until it is tagged.
 
+**The gradient replaces both halves of dh/dR.** `sfx2c1e_hcore_gradient`
+returns the whole `sum D dh_X2C/dR` -- Hellmann-Feynman and basis-function
+terms together -- so `czt_scf_gradient` skips `hellmann_feynman_gradient` and
+the `dT + dV` block when `relativistic_hcore` is allocated and keeps only the
+overlap term. It is PySCF's `sfx2c1e_grad.gen_sf_hfw` ported literally: full
+first-order perturbation theory over every solution of the modified Dirac
+equation, once per atom and direction, O(3 natm (2n)^3). It needs libfint's
+`ippnucp` and `ipprinvp`, exported for it in the same libfint PR. A correlated
+gradient would call the same routine with its relaxed density; until one does,
+MP2, CC and double-hybrid gradients are refused under X2C. Measured: HF, PBE,
+B3LYP, UHF and CH3I gradients within 2e-10 of PySCF. **A DF reference is not
+in the suite** because the non-relativistic DF-HF gradient of HBr is already
+2.2e-8 from PySCF (with nothing relativistic in it), past the 1e-8 bound.
+
 ## Method by method
 
 The methods:

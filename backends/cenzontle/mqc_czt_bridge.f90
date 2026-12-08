@@ -1690,9 +1690,9 @@ contains
             character(len=:), allocatable :: what
 
             what = ""
-            if (do_gradient) then
-               what = "an analytic gradient (the derivative of the X2C core "// &
-                      "Hamiltonian is not built)"
+            if (do_gradient .and. (settings%run_mp2 .or. settings%run_cc)) then
+               what = "a correlated gradient (the X2C core Hamiltonian derivative "// &
+                      "is built for Hartree-Fock and DFT only so far)"
             else if (do_hessian) then
                what = "a Hessian (the derivative of the X2C core Hamiltonian is "// &
                       "not built)"
@@ -2898,6 +2898,16 @@ contains
          ! combination that cannot be assembled, rather than the whole
          ! functional: unchecked, this returns the hybrid's gradient against
          ! the double hybrid's energy, right in shape and wrong by a third.
+         if (kohn_sham .and. xc%pt2_fraction /= 0.0_dp .and. &
+             allocated(mol%relativistic_hcore)) then
+            call result%error%set(ERROR_VALIDATION, "a double hybrid gradient with "// &
+                                  "model.relativistic 'sfx2c1e' is not implemented: "// &
+                                  "its MP2 term would differentiate the "// &
+                                  "non-relativistic core Hamiltonian.")
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
          if (kohn_sham .and. xc%pt2_fraction /= 0.0_dp) then
             if (unrestricted) then
                call result%error%set(ERROR_VALIDATION, "a double hybrid gradient over "// &

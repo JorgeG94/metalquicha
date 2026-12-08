@@ -24,7 +24,7 @@ module test_mqc_czt_x2c
    use pic_types, only: dp
    use mqc_error, only: error_t
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
-   use mqc_czt_x2c, only: apply_sfx2c1e
+   use mqc_czt_x2c, only: apply_sfx2c1e, sfx2c1e_core_hamiltonian, sfx2c1e_hcore_gradient
    use mqc_czt_rhf, only: run_czt_rhf, rhf_result_t
    implicit none
    private
@@ -33,6 +33,14 @@ module test_mqc_czt_x2c
    real(dp), parameter :: MATRIX_TOL = 1.0e-8_dp
       !! The matrix is built by the same algebra on the same integrals; what
       !! separates the two is eigensolver rounding on elements of order 10^3.
+   real(dp), parameter :: FD_STEP = 1.0e-2_dp
+      !! Bohr. Central differences at h and h/2 combined by Richardson
+      !! extrapolation, which leaves an error of order h^4.
+   real(dp), parameter :: FD_TOL = 2.0e-7_dp
+      !! Hartree/bohr, on components up to 45. The differences are of traces
+      !! of order 10^3, so they are limited by rounding, not by the step:
+      !! the worst component falls from 7e-7 at h = 1e-3 to 2e-7 at 4e-3 and
+      !! 9e-8 at 1e-2. A missing or wrong term is of order one.
    real(dp), parameter :: ENERGY_TOL = 1.0e-8_dp
       !! Both SCFs converged to 1e-10 or tighter in the density.
 
@@ -46,7 +54,9 @@ contains
                   new_unittest("hi_sto3g_core_hamiltonian_matches_pyscf", test_hi_matrix), &
                   new_unittest("hbr_ccpvdz_rhf_energy_matches_pyscf", test_hbr_energy), &
                   new_unittest("hi_sto3g_rhf_energy_matches_pyscf", test_hi_energy), &
-                  new_unittest("an_ecp_is_refused", test_ecp_refused) &
+                  new_unittest("an_ecp_is_refused", test_ecp_refused), &
+                  new_unittest("hcore_gradient_matches_finite_differences", &
+                               test_gradient_fd) &
                   ]
    end subroutine collect_mqc_czt_x2c
 
@@ -186,6 +196,86 @@ contains
       call check(error, index(err%get_message(), "effective core potential") > 0, &
                  "the refusal names the ECP: "//err%get_message())
    end subroutine test_ecp_refused
+
+   subroutine test_gradient_fd(error)
+      !! `sum D dh/dR` against differences of `tr(D h(R))` at a fixed AO density
+      !!
+      !! Independent of PySCF: whatever the derivative of the decoupling gets
+      !! wrong, the differences of the energy-like trace see. A bent H-Br-H, so
+      !! no component of any atom vanishes by symmetry, and a fixed density
+      !! with off-diagonal structure, so every element of dh is weighted.
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+      type(error_t) :: err
+      real(dp), allocatable :: density(:, :), grad(:, :)
+      real(dp) :: coords(3, 3), fd(2), richardson
+      character(len=160) :: what
+      integer :: i, j, ia, comp, k
+
+      coords = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                        0.3_dp, -0.2_dp, 2.672_dp, &
+                        2.1_dp, 0.4_dp, 3.5_dp], [3, 3])
+      call build_three(coords, mol, err)
+      call check(error,.not. err%has_error(), "building the molecule")
+      if (allocated(error)) return
+      allocate (density(mol%nao, mol%nao))
+      do j = 1, mol%nao
+         do i = 1, mol%nao
+            density(i, j) = 1.0_dp/(1.0_dp + abs(i - j)) + 0.01_dp*real(i + j, dp)
+         end do
+      end do
+
+      allocate (grad(3, 3))
+      grad = 0.0_dp
+      call sfx2c1e_hcore_gradient(mol, density, grad, err)
+      call check(error,.not. err%has_error(), "the gradient")
+      if (allocated(error)) return
+
+      do ia = 1, 3
+         do comp = 1, 3
+            do k = 1, 2
+               fd(k) = (trace_at(ia, comp, FD_STEP/k) - trace_at(ia, comp, -FD_STEP/k)) &
+                       /(2.0_dp*FD_STEP/k)
+            end do
+            richardson = (4.0_dp*fd(2) - fd(1))/3.0_dp
+            write (what, "(a,i0,a,i0,2(a,es22.14))") "atom ", ia, " component ", comp, &
+               ": analytic ", grad(comp, ia), " differences ", richardson
+            call check(error, grad(comp, ia), richardson, trim(what), thr=FD_TOL)
+            if (allocated(error)) return
+         end do
+      end do
+
+   contains
+
+      function trace_at(atom, direction, step) result(tr)
+         integer, intent(in) :: atom, direction
+         real(dp), intent(in) :: step
+         real(dp) :: tr
+
+         type(czt_molecule_t) :: moved
+         type(error_t) :: e
+         real(dp) :: c(3, 3)
+         real(dp), allocatable :: h(:, :)
+
+         c = coords
+         c(direction, atom) = c(direction, atom) + step
+         call build_three(c, moved, e)
+         call sfx2c1e_core_hamiltonian(moved, h, e)
+         tr = sum(density*h)
+      end function trace_at
+
+   end subroutine test_gradient_fd
+
+   subroutine build_three(coords, mol, err)
+      real(dp), intent(in) :: coords(3, 3)
+      type(czt_molecule_t), intent(out) :: mol
+      type(error_t), intent(inout) :: err
+
+      character(len=2) :: symbols(3)
+
+      symbols = [character(len=2) :: "H", "Br", "H"]
+      call build_czt_molecule([1, 35, 1], symbols, coords, "sto-3g", mol, err)
+   end subroutine build_three
 
 end module test_mqc_czt_x2c
 

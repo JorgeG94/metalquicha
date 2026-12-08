@@ -202,7 +202,7 @@ set(MQC_LIBFINT_REPOSITORY
 # TODO(mqc): pinned to the commit of JorgeG94/libfint#28, which exports the X2C
 # and spin-orbit integrals. Move back to a release tag once that is tagged.
 set(MQC_LIBFINT_TAG
-    "b4e50f065c7fd1020323f2470752ea9f2582a7d1"
+    "96151beccd4a193cc125bfa42e8d0a531103b8ff"
     CACHE STRING "libfint revision to build against")
 
 set(MQC_CREST_REPOSITORY

@@ -469,9 +469,10 @@ potential already stands in for a relativistic core. Refused by name as well:
 
 - the two-component ``x2c`` with spin-orbit coupling, ``dkh`` and ``zora``,
   which are not implemented;
-- gradients and Hessians, NMR shieldings and couplings, polarizabilities,
-  Raman, excited states, the bonding analysis and Hirshfeld charges, none of
-  which is built or validated with it;
+- correlated gradients (MP2, coupled cluster, the double hybrids), Hessians,
+  NMR shieldings and couplings, polarizabilities, Raman, excited states, the
+  bonding analysis and Hirshfeld charges, none of which is built or validated
+  with it;
 - xTB, MCSCF, SAPT, EFP, MakeFP, FMO and EFMO, which build their own molecules
   and would run non-relativistic, and the F12 methods;
 - the GPU backends.
@@ -482,6 +483,16 @@ PySCF's speed of light set to the same value: seven cases under
 Hartree-Fock, PBE, B3LYP, MP2 and CCSD(T) on HBr in cc-pVDZ to
 :math:`4\times10^{-11}` hartree, and Hartree-Fock on HI in STO-3G, 132 hartree
 below its non-relativistic energy, to :math:`5\times10^{-10}`.
+
+Analytic gradients are implemented for Hartree-Fock and Kohn-Sham,
+restricted and unrestricted: the derivative of the decoupling follows PySCF's
+``sfx2c1e_grad`` (Cheng and Gauss, *J. Chem. Phys.* **135**, 084114 (2011)).
+Five more cases hold them -- Hartree-Fock, PBE and B3LYP on HBr, an
+unrestricted triplet HBr in STO-3G, and methyl iodide in STO-3G -- each to
+:math:`2\times10^{-10}` hartree/bohr of PySCF's, with the functionals' grid
+response included on both sides. A density-fitted reference is not yet among
+them: on HBr its non-relativistic gradient is already :math:`2\times10^{-8}`
+from PySCF's.
 
 Kohn-Sham DFT, on the CPU through libfint and libxc:
 
