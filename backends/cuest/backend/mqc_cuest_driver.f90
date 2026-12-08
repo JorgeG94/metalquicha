@@ -94,6 +94,16 @@ contains
          return
       end if
 
+      if (trim(settings%relativistic) /= "none") then
+         call error%set(ERROR_VALIDATION, "model.relativistic '"// &
+                        trim(settings%relativistic)//"' is not carried by the GPU "// &
+                        "backend, which builds its own non-relativistic core "// &
+                        "Hamiltonian. Refused rather than answered wrongly; the CPU "// &
+                        "backend carries it.")
+         call record_failure(result, error)
+         return
+      end if
+
       ! This backend's DIIS is device-resident and Pulay-only -- there is no
       ! EDIIS or ADIIS under `backends/cuest` -- so anything else is refused
       ! rather than run as DIIS without saying so. The unimplemented and the

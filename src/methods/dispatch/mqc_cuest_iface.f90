@@ -44,6 +44,10 @@ module mqc_cuest_iface
          !! basis does not imply a potential, and asking for one on a light
          !! element is not an error -- the reader returns no channels and the
          !! term is zero.
+      character(len=16) :: relativistic = "none"
+         !! `model.relativistic`: "none", or "sfx2c1e" for the spin-free
+         !! one-electron X2C core Hamiltonian. Only the cenzontle path acts on
+         !! it; the GPU backends refuse it.
       character(len=32) :: aux_basis_set = "def2-universal-jkfit"
          !! Auxiliary (JKFIT) basis. Required by cuEST, which fits J and K
          !! always.
@@ -294,6 +298,7 @@ contains
 
       settings%basis_set = options%basis_set
       settings%ecp_set = options%ecp_set
+      settings%relativistic = options%relativistic
       settings%aux_basis_set = options%aux_basis_set
       settings%aux_basis_named = options%aux_basis_named
       settings%cartesian = options%cartesian

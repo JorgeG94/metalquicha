@@ -680,7 +680,12 @@ contains
       type(cuest_scf_settings_t), intent(in) :: settings
       type(error_t), intent(inout) :: error
 
-      if (settings%run_cc .and. .not. settings%corr_density_fitting) then
+      if (trim(settings%relativistic) /= "none") then
+         call error%set(ERROR_VALIDATION, "model.relativistic '"// &
+                        trim(settings%relativistic)//"' has no terco counterpart: "// &
+                        "terco builds its own core Hamiltonian, which would be the "// &
+                        "non-relativistic one. Ask for backend 'libcint'.")
+      else if (settings%run_cc .and. .not. settings%corr_density_fitting) then
          call error%set(ERROR_VALIDATION, "terco carries RI-CCSD and RI-CCSD(T) only: "// &
                         "ask for method 'ri-ccsd' or 'ri-ccsd(t)' with model.aux_basis, "// &
                         "or for backend 'auto' to run the conventional one on the CPU.")
