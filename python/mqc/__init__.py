@@ -923,9 +923,10 @@ class Result:
         """The run's bond orders, or None.
 
         Present after a ``properties={"bond_orders": {...}}`` run. ``scheme``
-        names the definition (``"mayer"`` or ``"wiberg_lowdin"``), ``matrix``
-        is the square matrix in input atom order, zero on the diagonal, and
-        ``atoms`` carries each atom's ``valence``, the sum of its row.
+        names the definition (``"mayer"``, ``"wiberg_lowdin"`` or ``"xtb"``),
+        ``matrix`` is the square matrix in input atom order, zero on the
+        diagonal, and ``atoms`` carries each atom's ``valence``, the sum of
+        its row.
 
         On a fragmented run over a many-body expansion the matrix is every
         term's expanded as the energy is, and ``mbe_level`` says to what

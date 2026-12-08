@@ -1800,7 +1800,7 @@ contains
    end function bond_order_title
 
    subroutine print_assembled_pair_matrix(matrix, sys_geom, title)
-      !! The pairs of an assembled atom-pair matrix above `PAIR_REPORT_THRESHOLD`, and each atom's sum
+      !! The pairs of an assembled atom-pair matrix above `PAIR_REPORT_THRESHOLD`, and each atom's valence
       !!
       !! Atoms are numbered from 1, as the unfragmented bond-order report
       !! numbers them, so the two tables can be read side by side.
@@ -1812,9 +1812,10 @@ contains
       real(dp), parameter :: PAIR_REPORT_THRESHOLD = 0.10_dp
          !! The unfragmented report's cut, so the two list the same pairs
       character(len=120) :: line
-      integer :: a, b, n
+      integer :: a, b, n, shown
 
       n = size(matrix, 1)
+      shown = 0
       call logger%info("")
       call logger%info("  ==== "//title//" ====")
       call logger%info("")
@@ -1825,10 +1826,12 @@ contains
             if (abs(matrix(a, b)) < PAIR_REPORT_THRESHOLD) cycle
             write (line, "(6x,a9,'--',a9,f13.4)") atom_tag(a), atom_tag(b), matrix(a, b)
             call logger%info(trim(line))
+            shown = shown + 1
          end do
       end do
+      if (shown == 0) call logger%info("      none")
       call logger%info("")
-      call logger%info("     atom         sum")
+      call logger%info("     atom         valence")
       do a = 1, n
          write (line, "(6x,a9,f13.4)") atom_tag(a), sum(matrix(a, :))
          call logger%info(trim(line))
