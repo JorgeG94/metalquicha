@@ -7,5 +7,5 @@ mqc_fetch(
   GIT_REPOSITORY
   "https://github.com/JorgeG94/pic-blas/"
   GIT_TAG
-  "v0.3.5"
+  "v0.4.0"
   NAMESPACED_TARGET)

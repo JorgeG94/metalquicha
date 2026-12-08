@@ -48,7 +48,7 @@ in, from libfint's `pnucxp`, `prinvxp` (Koseki) and `p1vxp1` (SOMF, contracted
 `J - 3/2 (K + K')` exactly as `pyscf.prop.zfs.uhf.make_soc2e`); the prefactor
 was checked on the Li2+ 2p splitting (29.5835 cm^-1, exact). `mqc_czt_soc_tda`
 evaluates the one-body matrix element over each state's spin channels and
-diagonalises the Hermitian matrix as the doubled real one (pic has no `heev`).
+diagonalises the Hermitian matrix with `pic_heev` (pic-blas v0.4.0 on).
 PySCF has no such module (`prop.zfs` is experimental and does not run), so the
 reference is `tools/cpu_validation/soc_tda_reference.py`, whose formula is
 checked against Slater determinants (2e-19). It diagonalises TDA densely:

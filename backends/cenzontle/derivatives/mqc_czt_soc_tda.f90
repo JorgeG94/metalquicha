@@ -19,7 +19,7 @@ module mqc_czt_soc_tda
    !! `<0|O|D_j^b> = o_jb`, summed over the spin channels of the two states;
    !! `<0|O|0>` vanishes because the operator is traceless in spin.
    use pic_types, only: dp
-   use pic_lapack_interfaces, only: pic_syev
+   use pic_lapack_interfaces, only: pic_heev
    use mqc_error, only: error_t, ERROR_VALIDATION, ERROR_GENERIC
    use mqc_calculation_defaults, only: STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET
    implicit none
@@ -78,8 +78,8 @@ contains
       type(error_t), intent(inout) :: error
 
       real(dp), allocatable :: a_mo(:, :, :), u(:, :, :), pv(:, :, :, :), po(:, :, :, :)
-      real(dp), allocatable :: g(:, :), doubled(:, :), w(:), weight(:)
-      complex(dp), allocatable :: h(:, :)
+      real(dp), allocatable :: g(:, :), w(:), weight(:)
+      complex(dp), allocatable :: h(:, :), vectors(:, :)
       integer, allocatable :: basis_kind(:), basis_vector(:)
       complex(dp) :: spin(2, 2, N_COMP)
       integer :: n_mo, n_vir, n_states, ns, nt, n_basis, st, comp, p, q, m, t, first, last, info
@@ -177,27 +177,21 @@ contains
          end do
       end do
 
-      ! A Hermitian `H = R + iI` has the spectrum of the real symmetric
-      ! `[[R, -I], [I, R]]`, each eigenvalue twice, and an eigenvector
-      ! `(x; y)` of the doubled matrix is `x + iy` of the original.
-      allocate (doubled(2*n_basis, 2*n_basis), w(2*n_basis))
-      doubled(1:n_basis, 1:n_basis) = real(h, dp)
-      doubled(n_basis + 1:, n_basis + 1:) = real(h, dp)
-      doubled(1:n_basis, n_basis + 1:) = -aimag(h)
-      doubled(n_basis + 1:, 1:n_basis) = aimag(h)
-      call pic_syev(doubled, w, jobz="V", uplo="U", info=info)
+      allocate (vectors, source=h)
+      allocate (w(n_basis))
+      call pic_heev(vectors, w, jobz="V", uplo="U", info=info)
       if (info /= 0) then
          call error%set(ERROR_GENERIC, "the spin-orbit state-interaction matrix could "// &
                         "not be diagonalised")
          return
       end if
-      allocate (weight(2*n_basis))
-      do p = 1, 2*n_basis
-         weight(p) = sum(doubled(1:1 + ns, p)**2) + sum(doubled(n_basis + 1:n_basis + 1 + ns, p)**2)
+      allocate (weight(n_basis))
+      do p = 1, n_basis
+         weight(p) = sum(abs(vectors(1:1 + ns, p))**2)
       end do
       call average_degenerate(w, weight)
-      so%level_energies = w(1:2*n_basis:2)
-      so%level_singlet_weight = weight(1:2*n_basis:2)
+      call move_alloc(w, so%level_energies)
+      call move_alloc(weight, so%level_singlet_weight)
    end subroutine spin_orbit_states
 
    pure function spin_matrices() result(s)
