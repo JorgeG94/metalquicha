@@ -4686,12 +4686,15 @@ def x2c_entries(written, dry_run):
             what = "DF-" + what
         if method in ("mp2", "ccsd(t)"):
             what += f" frozen {frozen}"
-        entries.append({
+        entry = {
             "name": f"sf-X2C-1e {what} {mol.label} {basis} (CPU)",
             "input": deck,
             "expected_energy": round(energy, 12),
             "type": "unfragmented",
-        })
+        }
+        if functional:
+            entry["requires"] = "libxc"
+        entries.append(entry)
         print(f"{mol.label:6s} {basis:12s} x2c {what:20s} nao={nao:4d} E={energy:.12f}",
               flush=True)
     return entries
