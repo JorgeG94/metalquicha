@@ -3,7 +3,7 @@ module test_mqc_physical_fragment
    use mqc_physical_fragment, only: to_angstrom, to_bohr, initialize_system_geometry, &
                                     build_fragment_from_indices, &
                                     redistribute_cap_gradients, &
-                                    accumulate_fragment_shielding, &
+                                    accumulate_fragment_shielding, accumulate_fragment_pair_matrix, &
                                     system_geometry_t, physical_fragment_t, &
                                     check_system_geometry, severed_bond_pairs
    use mqc_config_types, only: bond_t
@@ -48,6 +48,7 @@ contains
                   new_unittest("cap_gradient_default_is_old_rule", test_cap_gradient_unscaled), &
                   new_unittest("cap_gradient_splits_when_scaled", test_cap_gradient_scaled), &
                   new_unittest("cap_shielding_is_dropped", test_cap_shielding_dropped), &
+                  new_unittest("cap_pairs_are_dropped", test_cap_pairs_dropped), &
                   new_unittest("pie_shieldings_of_agreeing_terms", test_pie_shieldings_agree), &
                   new_unittest("pie_shieldings_need_every_term", test_pie_shieldings_missing), &
                   new_unittest("h_cap_no_broken_bonds", test_h_cap_no_broken), &
@@ -456,6 +457,59 @@ contains
                  "the cap's tensor reached an atom of the system")
       call cleanup_test_files()
    end subroutine test_cap_shielding_dropped
+
+   subroutine test_cap_pairs_dropped(error)
+      !! A fragment's atom-pair matrix lands on the system's atom pairs, weighted,
+      !! and every pair with the cap in it lands nowhere
+      !!
+      !! Each entry is given a value no other has, and the matrix is not
+      !! symmetric, so an entry put on the wrong pair or transposed fails.
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys_geom
+      type(physical_fragment_t) :: fragment
+      type(bond_t), allocatable :: bonds(:)
+      type(error_t) :: parse_error
+      real(dp), allocatable :: frag_pairs(:, :), sys_pairs(:, :)
+      real(dp), parameter :: WEIGHT = -2.0_dp
+      integer :: i, j, n_real
+
+      call cap_test_fragment(sys_geom, fragment, bonds, parse_error)
+      if (parse_error%has_error()) then
+         call check(error, .false., parse_error%get_message()); call cleanup_test_files(); return
+      end if
+
+      n_real = fragment%n_atoms - fragment%n_caps
+      call check(error, fragment%n_caps == 1, "the fixture is meant to carry one cap")
+      if (allocated(error)) then; call cleanup_test_files(); return; end if
+
+      allocate (frag_pairs(fragment%n_atoms, fragment%n_atoms))
+      do j = 1, fragment%n_atoms
+         do i = 1, fragment%n_atoms
+            frag_pairs(i, j) = 10.0_dp*i + j
+         end do
+      end do
+      allocate (sys_pairs(sys_geom%total_atoms, sys_geom%total_atoms), source=0.0_dp)
+
+      call accumulate_fragment_pair_matrix(fragment, frag_pairs, sys_pairs, scale=WEIGHT)
+
+      do j = 1, n_real
+         do i = 1, n_real
+            call check(error, abs(sys_pairs(fragment%local_to_global(i), fragment%local_to_global(j)) &
+                                  - WEIGHT*frag_pairs(i, j)) < tol, &
+                       "a pair of real atoms did not land on its system pair, weighted")
+            if (allocated(error)) then; call cleanup_test_files(); return; end if
+         end do
+      end do
+      ! What is left once the real pairs are taken out is what the cap put in.
+      do j = 1, n_real
+         do i = 1, n_real
+            sys_pairs(fragment%local_to_global(i), fragment%local_to_global(j)) = 0.0_dp
+         end do
+      end do
+      call check(error, maxval(abs(sys_pairs)) < tol, &
+                 "a pair with the cap in it reached the system")
+      call cleanup_test_files()
+   end subroutine test_cap_pairs_dropped
 
    pure function marked_tensor(label) result(sigma)
       !! A tensor that names its owner: no two labels share one, and it is

@@ -58,7 +58,9 @@ contains
                   new_unittest("spin_flip_states_carry_their_spin_square", &
                                test_spin_flip_states), &
                   new_unittest("polarizability_section_holds_the_tensor_and_its_invariants", &
-                               test_polarizability_section) &
+                               test_polarizability_section), &
+                  new_unittest("bond_matrices_say_whether_they_were_assembled", &
+                               test_bond_matrices) &
                   ]
    end subroutine collect_mqc_json_writer_tests
 
@@ -223,6 +225,72 @@ contains
       call check(error, found .and. abs(value - sqrt(12.9_dp)) < 1.0e-12_dp, &
                  "the anisotropy is not the one the tensor's elements give")
    end subroutine test_polarizability_section
+
+   subroutine test_bond_matrices(error)
+      !! The quasi-atomic bond index is written whole, as stored, beside the
+      !! kinetic bond order when there is one, and both bond-order sections say
+      !! the expansion order only when they were assembled
+      !!
+      !! The matrix is not symmetric here, so a transposed write shows.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(json_output_data_t) :: data
+      type(json_file) :: json
+      real(dp) :: value
+      integer :: level
+      logical :: found
+
+      data%output_mode = OUTPUT_MODE_UNFRAGMENTED
+      data%total_energy = -76.0_dp
+      data%has_energy = .true.
+
+      call written_document(data, json, "jw_no_bond_index.json")
+      call json%info("jw_no_bond_index.quao_bond_index", found=found)
+      call check(error,.not. found, "a bond-index section was written with no matrix")
+      if (allocated(error)) return
+      call json%destroy()
+
+      data%quao_bond_index = reshape([0.0_dp, 0.93_dp, 0.02_dp, &
+                                      0.91_dp, 0.0_dp, 0.04_dp, &
+                                      0.03_dp, 0.05_dp, 0.0_dp], [3, 3])
+      data%quao_kinetic_bond_order = -10.0_dp*data%quao_bond_index
+      data%bond_orders = data%quao_bond_index
+      data%bond_order_valences = sum(data%bond_orders, dim=2)
+      data%bond_order_scheme = "mayer"
+      data%has_bond_orders = .true.
+      call written_document(data, json, "jw_bond_index.json")
+
+      ! Row 1, column 2 as stored: 0.91
+      call json%get("jw_bond_index.quao_bond_index.matrix(1)(2)", value, found)
+      call check(error, found .and. abs(value - 0.91_dp) < 1.0e-12_dp, &
+                 "the bond index was written transposed or not at all")
+      if (allocated(error)) return
+      call json%get("jw_bond_index.quao_bond_index.kinetic_bond_order_kcal_mol(1)(2)", value, found)
+      call check(error, found .and. abs(value + 9.1_dp) < 1.0e-12_dp, &
+                 "the kinetic bond order is missing beside the index")
+      if (allocated(error)) return
+      call json%info("jw_bond_index.quao_bond_index.mbe_level", found=found)
+      call check(error,.not. found, "one calculation's bond index claims an expansion order")
+      if (allocated(error)) return
+      call json%info("jw_bond_index.bond_orders.mbe_level", found=found)
+      call check(error,.not. found, "one calculation's bond orders claim an expansion order")
+      if (allocated(error)) return
+      call json%destroy()
+
+      ! Assembled: the order is said, and the kinetic bond order is not expanded
+      deallocate (data%quao_kinetic_bond_order)
+      data%quao_mbe_level = 3
+      data%bond_orders_mbe_level = 3
+      call written_document(data, json, "jw_bond_index_mbe.json")
+      call json%get("jw_bond_index_mbe.quao_bond_index.mbe_level", level, found)
+      call check(error, found .and. level == 3, "the assembled bond index does not say its order")
+      if (allocated(error)) return
+      call json%get("jw_bond_index_mbe.bond_orders.mbe_level", level, found)
+      call check(error, found .and. level == 3, "the assembled bond orders do not say their order")
+      if (allocated(error)) return
+      call json%info("jw_bond_index_mbe.quao_bond_index.kinetic_bond_order_kcal_mol", found=found)
+      call check(error,.not. found, "a kinetic bond order was written for an assembled run")
+   end subroutine test_bond_matrices
 
    subroutine written_document(data, json, path)
       !! Write `data` and open what came out, under a name of this test's own.

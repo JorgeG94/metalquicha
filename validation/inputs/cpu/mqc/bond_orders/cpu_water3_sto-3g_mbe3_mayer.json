@@ -1,0 +1,97 @@
+{
+    "schema": {
+        "name": "mbe-bond-orders",
+        "version": "1.0"
+    },
+    "model": {
+        "method": "hf",
+        "basis": "sto-3g"
+    },
+    "driver": "Energy",
+    "keywords": {
+        "fragmentation": {
+            "method": "MBE",
+            "level": 3
+        },
+        "scf": {
+            "maxiter": 200,
+            "tolerance": 1e-10
+        }
+    },
+    "system": {
+        "logger": {
+            "level": "Info"
+        }
+    },
+    "molecules": [
+        {
+            "symbols": [
+                "O",
+                "H",
+                "H",
+                "O",
+                "H",
+                "H",
+                "O",
+                "H",
+                "H"
+            ],
+            "geometry": [
+                0.8974,
+                -1.285111,
+                1.375674,
+                0.93366,
+                -1.620249,
+                0.461291,
+                1.538424,
+                -0.56327,
+                1.325981,
+                -1.559218,
+                -0.241778,
+                1.423474,
+                -2.064102,
+                -0.501966,
+                2.197464,
+                -0.677656,
+                -0.678646,
+                1.525237,
+                2.090789,
+                0.984452,
+                -0.045693,
+                1.258568,
+                1.498421,
+                -0.018646,
+                2.788216,
+                1.642098,
+                -0.093886
+            ],
+            "molecular_charge": 0,
+            "molecular_multiplicity": 1,
+            "fragments": [
+                [
+                    0,
+                    1,
+                    2
+                ],
+                [
+                    3,
+                    4,
+                    5
+                ],
+                [
+                    6,
+                    7,
+                    8
+                ]
+            ]
+        }
+    ],
+    "properties": {
+        "bond_orders": {
+            "scheme": "mayer"
+        },
+        "bonding_analysis": {
+            "type": "gms_quao"
+        }
+    }
+}

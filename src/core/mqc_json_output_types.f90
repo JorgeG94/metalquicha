@@ -276,6 +276,19 @@ module mqc_json_output_types
       real(dp), allocatable :: bond_order_valences(:)
       character(len=16) :: bond_order_scheme = ""
       logical :: has_bond_orders = .false.
+      integer :: bond_orders_mbe_level = 0
+         !! The expansion order the bond orders were assembled to; 0 when they
+         !! are one calculation's
+      real(dp), allocatable :: quao_bond_index(:, :)
+         !! (n_atoms, n_atoms) the quasi-atomic bonding analysis's atom-pair
+         !! bond index, the sum of squared orbital bond orders between two
+         !! atoms; symmetric, zero on the diagonal
+      real(dp), allocatable :: quao_kinetic_bond_order(:, :)
+         !! (n_atoms, n_atoms) kcal/mol, the atom-pair kinetic bond order.
+         !! Unallocated for an assembled run, which expands the index only.
+      integer :: quao_mbe_level = 0
+         !! The expansion order `quao_bond_index` was assembled to; 0 when it
+         !! is one calculation's
       real(dp), allocatable :: nmr_shielding(:, :, :)
          !! (3, 3, n_atoms) shielding tensors in ppm, first index the field's
          !! direction and second the nuclear moment's. Unallocated when none
@@ -575,6 +588,8 @@ contains
       if (allocated(this%spin_populations)) deallocate (this%spin_populations)
       if (allocated(this%bond_orders)) deallocate (this%bond_orders)
       if (allocated(this%bond_order_valences)) deallocate (this%bond_order_valences)
+      if (allocated(this%quao_bond_index)) deallocate (this%quao_bond_index)
+      if (allocated(this%quao_kinetic_bond_order)) deallocate (this%quao_kinetic_bond_order)
       if (allocated(this%fukui_plus)) deallocate (this%fukui_plus)
       if (allocated(this%fukui_minus)) deallocate (this%fukui_minus)
       if (allocated(this%fukui_dual)) deallocate (this%fukui_dual)
@@ -681,6 +696,8 @@ contains
       this%has_ieda = .false.
       this%has_fukui = .false.
       this%has_bond_orders = .false.
+      this%bond_orders_mbe_level = 0
+      this%quao_mbe_level = 0
       this%has_natural_orbitals = .false.
       this%has_intrinsic_orbitals = .false.
       this%has_stability = .false.

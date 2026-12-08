@@ -29,6 +29,7 @@ module mqc_physical_fragment
    public :: redistribute_cap_hessian    !! Redistribute hydrogen cap Hessian to original atoms
    public :: redistribute_cap_dipole_derivatives  !! Redistribute hydrogen cap dipole derivatives to original atoms
    public :: accumulate_fragment_shielding  !! Fold a fragment's shielding tensors onto the system's atoms
+   public :: accumulate_fragment_pair_matrix  !! Fold a fragment's atom-pair matrix onto the system's atom pairs
    public :: to_angstrom, to_bohr       !! Unit conversion utilities
    public :: calculate_monomer_distance  !! Calculate minimal distance between monomers in a fragment
    public :: severed_bond_pairs  !! Which monomer pairs a cut covalent bond joins
@@ -886,6 +887,33 @@ contains
                                               + w*fragment_shielding(:, :, i)
       end do
    end subroutine accumulate_fragment_shielding
+
+   pure subroutine accumulate_fragment_pair_matrix(fragment, fragment_matrix, system_matrix, scale)
+      !! Accumulate an atom-pair property of a fragment onto the system's atom pairs
+      !!
+      !! Both atoms of a pair go through `local_to_global`. A pair with a cap in
+      !! it is dropped: the cap is not an atom of the system, and the bond it
+      !! stands in for is whole in the larger terms that hold both its ends.
+      type(physical_fragment_t), intent(in) :: fragment
+      real(dp), intent(in) :: fragment_matrix(:, :)
+         !! (n_atoms_fragment, n_atoms_fragment), caps last
+      real(dp), intent(inout) :: system_matrix(:, :)  !! (n_atoms_system, n_atoms_system)
+      real(dp), intent(in), optional :: scale  !! Weight applied to this fragment (default 1)
+
+      integer :: i, j, n_real
+      real(dp) :: w
+
+      w = 1.0_dp
+      if (present(scale)) w = scale
+      n_real = fragment%n_atoms - fragment%n_caps
+      do j = 1, n_real
+         do i = 1, n_real
+            associate (gi => fragment%local_to_global(i), gj => fragment%local_to_global(j))
+               system_matrix(gi, gj) = system_matrix(gi, gj) + w*fragment_matrix(i, j)
+            end associate
+         end do
+      end do
+   end subroutine accumulate_fragment_pair_matrix
 
    subroutine check_system_geometry(sys_geom, error)
       !! Refuse a geometry with two atoms in the same place, before anything runs

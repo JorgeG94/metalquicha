@@ -919,6 +919,43 @@ class Result:
         return self._section("atomic_charges")
 
     @property
+    def bond_orders(self):
+        """The run's bond orders, or None.
+
+        Present after a ``properties={"bond_orders": {...}}`` run. ``scheme``
+        names the definition (``"mayer"``, ``"wiberg_lowdin"`` or ``"xtb"``),
+        ``matrix`` is the square matrix in input atom order, zero on the
+        diagonal, and ``atoms`` carries each atom's ``valence``, the sum of
+        its row.
+
+        On a fragmented run over a many-body expansion the matrix is every
+        term's expanded as the energy is, and ``mbe_level`` says to what
+        order; it is absent for one calculation's matrix.
+
+        This is the bond orders a *calculation* wrote.
+        `System.compute_bond_orders` is the other route, for deciding where
+        to cut a molecule before running anything.
+        """
+        return self._section("bond_orders")
+
+    @property
+    def quao_bond_index(self):
+        """The quasi-atomic bond index, or None.
+
+        Present after a ``properties={"bonding_analysis": {"type":
+        "gms_quao"}}`` run. ``matrix`` is the atom-pair bond index, the sum of
+        squared bond orders between the quasi-atomic orbitals of two atoms --
+        Wiberg's bond order in that basis -- square, in input atom order,
+        zero on the diagonal. ``kinetic_bond_order_kcal_mol`` sits beside it
+        for one calculation; on a many-body expansion only the index is
+        expanded, and ``mbe_level`` says to what order.
+
+        Under ``driver="InteractionEnergy"`` the reference fragment's bonding
+        is in `interaction_energy` instead, term by term.
+        """
+        return self._section("quao_bond_index")
+
+    @property
     def fukui(self):
         """The Fukui analysis, or None.
 

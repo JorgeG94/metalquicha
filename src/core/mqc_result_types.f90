@@ -404,6 +404,18 @@ module mqc_result_types
          !! (6, 3*natoms) polarizability derivatives for Raman activities,
          !! components xx, yy, zz, xy, xz, yz. Allocated by `compute_mbe`
          !! when every term carries its own.
+      real(dp), allocatable :: bond_orders(:, :)
+         !! (total_atoms, total_atoms) the terms' bond orders expanded as the
+         !! energy is, a cap's row and column dropped. Allocated by
+         !! `compute_mbe` when every term carries a matrix of one scheme.
+      character(len=16) :: bond_order_scheme = ""
+         !! The terms' scheme, the same for all of them
+      character(len=32) :: bond_order_density = ""
+         !! The density the terms' orders came from, as they named it
+      real(dp), allocatable :: quao_bond_index(:, :)
+         !! (total_atoms, total_atoms) the terms' quasi-atomic atom-pair bond
+         !! index expanded the same way. Allocated by `compute_mbe` when every
+         !! term ran the bonding analysis.
 
       ! Computation status flags
       logical :: has_energy = .false.                !! Energy has been computed
@@ -683,6 +695,8 @@ contains
       if (allocated(this%dipole_derivatives)) deallocate (this%dipole_derivatives)
       if (allocated(this%nmr_shielding)) deallocate (this%nmr_shielding)
       if (allocated(this%polarizability_derivatives)) deallocate (this%polarizability_derivatives)
+      if (allocated(this%bond_orders)) deallocate (this%bond_orders)
+      if (allocated(this%quao_bond_index)) deallocate (this%quao_bond_index)
       if (allocated(this%correlation_by_level)) deallocate (this%correlation_by_level)
       if (allocated(this%correlation_parts_by_level)) deallocate (this%correlation_parts_by_level)
       if (allocated(this%interaction_by_level)) deallocate (this%interaction_by_level)
@@ -706,6 +720,8 @@ contains
       this%reference_energy = 0.0_dp
       this%interaction_energy = 0.0_dp
       this%has_interaction = .false.
+      this%bond_order_scheme = ""
+      this%bond_order_density = ""
    end subroutine mbe_result_reset
 
    subroutine mbe_result_allocate_gradient(this, total_atoms)
@@ -849,6 +865,84 @@ contains
       if (present_here) call recv(comm, result%polarizability_derivatives, source, tag, status)
    end subroutine recv_polarizability_derivatives
 
+   subroutine send_bond_orders(result, comm, dest, tag)
+      !! The bond-order matrix, its valences, and the two names that say what it is
+      !!
+      !! Sent so that a fragmented run can assemble the system's matrix from
+      !! every term's. pic-mpi carries no character type, so the scheme and
+      !! the density's name go as character codes.
+      type(calculation_result_t), intent(in) :: result
+      type(comm_t), intent(in) :: comm
+      integer, intent(in) :: dest, tag
+
+      logical :: has_matrix
+
+      has_matrix = result%has_bond_orders .and. allocated(result%bond_orders)
+      call send(comm, has_matrix, dest, tag)
+      if (.not. has_matrix) return
+      call send(comm, result%bond_orders, dest, tag)
+      call send(comm, allocated(result%bond_order_valences), dest, tag)
+      if (allocated(result%bond_order_valences)) then
+         call send(comm, result%bond_order_valences, dest, tag)
+      end if
+      call send(comm, encode_text(result%bond_order_scheme), dest, tag)
+      call send(comm, encode_text(result%analysis_density), dest, tag)
+   end subroutine send_bond_orders
+
+   subroutine recv_bond_orders(result, comm, source, tag, status)
+      !! The bond orders, as `send_bond_orders` sent them
+      type(calculation_result_t), intent(inout) :: result
+      type(comm_t), intent(in) :: comm
+      integer, intent(in) :: source, tag
+      type(MPI_Status), intent(inout) :: status
+
+      integer(int32), allocatable :: encoded(:)
+      logical :: present_here
+
+      call recv(comm, present_here, source, tag, status)
+      if (.not. present_here) return
+      call recv(comm, result%bond_orders, source, tag, status)
+      call recv(comm, present_here, source, tag, status)
+      if (present_here) call recv(comm, result%bond_order_valences, source, tag, status)
+      call recv(comm, encoded, source, tag, status)
+      result%bond_order_scheme = decode_text(encoded)
+      call recv(comm, encoded, source, tag, status)
+      result%analysis_density = decode_text(encoded)
+      result%has_bond_orders = .true.
+   end subroutine recv_bond_orders
+
+   pure function encode_text(text) result(encoded)
+      !! A string as one character code per element, never empty
+      !!
+      !! A blank string goes as a single blank, since a zero-length message
+      !! is not one every MPI receive handles.
+      character(len=*), intent(in) :: text
+      integer(int32), allocatable :: encoded(:)
+
+      integer :: i, n
+
+      n = max(1, len_trim(text))
+      allocate (encoded(n))
+      encoded = iachar(" ")
+      do i = 1, len_trim(text)
+         encoded(i) = iachar(text(i:i))
+      end do
+   end function encode_text
+
+   pure function decode_text(encoded) result(text)
+      !! The string `encode_text` made, trailing blanks dropped
+      integer(int32), intent(in) :: encoded(:)
+      character(len=:), allocatable :: text
+
+      integer :: i
+
+      allocate (character(len=size(encoded)) :: text)
+      do i = 1, size(encoded)
+         text(i:i) = achar(encoded(i))
+      end do
+      text = trim(text)
+   end function decode_text
+
    subroutine send_shielding(result, comm, dest, tag)
       !! The shielding tensors, flattened to one column of nine per atom
       !!
@@ -967,6 +1061,7 @@ contains
 
       call send_shielding(result, comm, dest, tag)
       call send_polarizability_derivatives(result, comm, dest, tag)
+      call send_bond_orders(result, comm, dest, tag)
 
       ! Excited states, every array under one flag: the solver and the
       ! properties fill them together, so a receiver that got the energies
@@ -1081,6 +1176,7 @@ contains
 
       call send_shielding(result, comm, dest, tag)
       call send_polarizability_derivatives(result, comm, dest, tag)
+      call send_bond_orders(result, comm, dest, tag)
 
       ! Excited states, every array under one flag: the solver and the
       ! properties fill them together, so a receiver that got the energies
@@ -1207,6 +1303,7 @@ contains
 
       call recv_shielding(result, comm, source, tag, status)
       call recv_polarizability_derivatives(result, comm, source, tag, status)
+      call recv_bond_orders(result, comm, source, tag, status)
 
       ! Receive excited states, every array under one flag
       call recv(comm, result%has_excited_states, source, tag, status)
@@ -1337,6 +1434,7 @@ contains
 
       call recv_shielding(result, comm, source, tag, status)
       call recv_polarizability_derivatives(result, comm, source, tag, status)
+      call recv_bond_orders(result, comm, source, tag, status)
 
       ! Receive excited states, every array under one flag
       call recv(comm, result%has_excited_states, source, tag, status)

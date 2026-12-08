@@ -80,6 +80,35 @@ interference energy scaled by an empirical tenth, which brings it onto the
 scale of tabulated bond energies. That factor is admitted to be empirical in
 the paper and should be read as such.
 
+The atom-pair bond index
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The table's ``order`` belongs to one pair of orbitals. Summing the squares of
+those orders over every pair of orbitals on two atoms gives one number per atom
+pair, the **bond index**: Wiberg's bond order, taken in the quasi-atomic basis
+rather than Lowdin's. It is the number to read when the question is "how bonded
+are these two atoms" rather than "which orbitals bond them". For water in 6-31G
+the O--H index is 0.934, against 0.927 for ``"scheme": "wiberg_lowdin"`` and
+0.799 for Mayer.
+
+It is written to the JSON output whole, with the kinetic bond order summed over
+the same orbital pairs beside it:
+
+.. code-block:: json
+
+   "quao_bond_index": {
+     "analysis": "gms_quao",
+     "matrix": [[0.0, 0.9335, 0.9335], ...],
+     "kinetic_bond_order_kcal_mol": [[0.0, -48.76, -48.76], ...]
+   }
+
+Symmetric, zero on the diagonal, atoms in deck order. On a fragmented
+``driver: "Energy"``, ``"Gradient"`` or ``"Hessian"`` run over a many-body
+expansion, every term computes its own and the expansion sums them, as it does
+the energy; the section then carries ``"mbe_level"`` and no kinetic bond order,
+which is left per term. :doc:`charges_and_bond_orders` describes how the sum is
+taken and what it converges to.
+
 Where the energy goes
 ---------------------
 
@@ -698,10 +727,13 @@ Limits
 - Hydrogen through xenon. Past that the free-atom minimal basis this projects
   onto would need a relativistic treatment that does not exist here, and the
   analysis refuses rather than using a basis that does not describe the atom.
-- The output is printed, not written to the JSON output file, except under
-  ``driver: "InteractionEnergy"``. There the bonding between the reference
-  fragment and the rest of each term is written; see
-  :doc:`interaction_energy`.
+- The tables are printed, and only the atom-pair bond index (above) is written
+  to the JSON output, except under ``driver: "InteractionEnergy"``. There the
+  bonding between the reference fragment and the rest of each term is written
+  instead; see :doc:`interaction_energy`.
+- Over fragments, only a many-body expansion of disjoint fragments assembles
+  the bond index. Overlapping fragments (GMBE) and the embedded schemes refuse
+  the request.
 
 References
 ----------

@@ -506,6 +506,15 @@ contains
                json_data%analysis_density = result%analysis_density
                json_data%has_bond_orders = .true.
             end if
+            ! The quasi-atomic analysis's atom-pair matrices, which the log
+            ! prints only as orbital pairs. The bond index is the Wiberg-style
+            ! number a reader asks the analysis for.
+            if (result%has_quao_rows .and. allocated(result%quao_rows%atom_bond_index)) then
+               json_data%quao_bond_index = result%quao_rows%atom_bond_index
+               if (allocated(result%quao_rows%atom_kinetic_bond_order)) then
+                  json_data%quao_kinetic_bond_order = result%quao_rows%atom_kinetic_bond_order
+               end if
+            end if
             if (result%has_intrinsic_orbitals) then
                json_data%iao_charges = result%iao_charges
                json_data%ibo_populations = result%ibo_populations

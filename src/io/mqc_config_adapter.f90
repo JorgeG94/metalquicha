@@ -43,6 +43,8 @@ module mqc_config_adapter
    public :: check_property_support
    public :: check_raman_support
       !! Refuse an interaction-energy run the reduced expansion cannot honour
+   public :: check_bond_order_support
+      !! Refuse bond orders where the fragmentation does not assemble them
 
    type :: driver_config_t
       !! Runtime configuration for the driver (internal use only)
@@ -577,6 +579,7 @@ contains
       if (present(error)) then
          if (.not. error%has_error()) call check_property_support(driver_config, error)
          if (.not. error%has_error()) call check_raman_support(driver_config, error)
+         if (.not. error%has_error()) call check_bond_order_support(driver_config, error)
       end if
 
       ! Output control
@@ -1156,6 +1159,35 @@ contains
          return
       end if
    end subroutine check_property_support
+
+   subroutine check_bond_order_support(driver_config, error)
+      !! Refuse atom-pair bonding properties where the fragmentation does not assemble them
+      !!
+      !! Silent for an unfragmented run and for a many-body expansion over
+      !! disjoint fragments, which expands `properties.bond_orders` and the
+      !! quasi-atomic bond index of `properties.bonding_analysis` as it does
+      !! the energy. Overlapping fragments and the embedded schemes compute
+      !! each term's and would finish with neither in the output.
+      type(driver_config_t), intent(in) :: driver_config
+      type(error_t), intent(inout) :: error
+
+      character(len=:), allocatable :: asked
+
+      if (driver_config%nlevel <= 0) return
+      if (trim(driver_config%expansion_kind) == "mbe" &
+          .and. .not. driver_config%allow_overlapping_fragments) return
+      if (allocated(driver_config%method_config%properties%bond_order_scheme)) then
+         asked = "properties.bond_orders"
+      else if (trim(driver_config%method_config%properties%bonding_analysis) /= "none") then
+         asked = "properties.bonding_analysis"
+      else
+         return
+      end if
+      call error%set(ERROR_VALIDATION, asked//" is assembled only by a many-body "// &
+                     "expansion over disjoint fragments (keywords.fragmentation.method "// &
+                     "'mbe'). Overlapping fragments and the embedded schemes compute "// &
+                     "each term's and do not carry them into the whole system's.")
+   end subroutine check_bond_order_support
 
    subroutine check_raman_support(driver_config, error)
       !! Refuse `properties.raman` where the fragmentation does not assemble it

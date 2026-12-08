@@ -477,6 +477,13 @@ HAND_MAINTAINED = {
     # run whose table says 1.8543 has taken the right branch.
     "cpu/mqc/bond_orders/cpu_water_6-31g_mayer.json",
     "cpu/mqc/bond_orders/cpu_o2_cc-pvdz_mayer.json",
+    # Bond orders assembled by a many-body expansion, at the order that
+    # reaches the whole system, where the expansion returns the system's own
+    # matrix: three waters, and n-decane cut into capped C2 units. Referenced
+    # to PySCF on the unfragmented system by
+    # tools/cpu_validation/mbe_bond_orders_reference.py.
+    "cpu/mqc/bond_orders/cpu_water3_sto-3g_mbe3_mayer.json",
+    "cpu/mqc/bond_orders/cpu_decane_sto-3g_mbe5_mayer.json",
     "cpu/mqc/fukui/cpu_water_6-31g_fukui_chelpg.json",
     "cpu/mqc/fukui/cpu_water_6-31g_fukui_mulliken.json",
     # Condensed by Hirshfeld, whose weights come from free atoms and so divide
