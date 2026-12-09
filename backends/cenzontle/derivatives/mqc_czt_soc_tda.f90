@@ -18,10 +18,20 @@ module mqc_czt_soc_tda
    !! `<D_i^a|O|D_j^b> = delta_ij o_ab - delta_ab o_ji` and
    !! `<0|O|D_j^b> = o_jb`, summed over the spin channels of the two states;
    !! `<0|O|0>` vanishes because the operator is traceless in spin.
+   !!
+   !! Given the dipole integrals it also reports phosphorescence: the dipole,
+   !! spin-free, in the same basis by the same formula with the spin factor
+   !! the identity, rotated into the levels. The transition moment of a level
+   !! is taken from the lowest level, its oscillator strength is
+   !! `(2/3) dE |mu|^2`, and its radiative rate the Einstein coefficient in
+   !! vacuum, `(4/3) alpha^3 dE^3 |mu|^2`. `<0|mu|0>` is left out of the
+   !! matrix: that shifts it by a multiple of the identity and changes no
+   !! moment between two different levels.
    use pic_types, only: dp
    use pic_lapack_interfaces, only: pic_heev
    use mqc_error, only: error_t, ERROR_VALIDATION, ERROR_GENERIC
    use mqc_calculation_defaults, only: STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET
+   use mqc_physical_constants, only: FINE_STRUCTURE, AU_TIME_S
    implicit none
    private
 
@@ -36,6 +46,7 @@ module mqc_czt_soc_tda
    integer, parameter :: ALPHA = 1
    integer, parameter :: BETA = 2
    integer, parameter :: N_COMP = 3
+   integer, parameter :: N_SUBLEVELS = 3
    real(dp), parameter :: DEGENERATE_LEVELS = 1.0e-10_dp
       !! Hartree. Levels closer than this share one averaged singlet weight,
       !! since the eigenvectors within a degenerate set are not unique.
@@ -57,12 +68,28 @@ module mqc_czt_soc_tda
       real(dp), allocatable :: level_singlet_weight(:)
          !! (1 + n_singlets + 3 n_triplets) the weight of the ground state and
          !! the singlets in each level, 0 to 1; the rest is triplet
+      real(dp), allocatable :: level_oscillator_strength(:)
+         !! (1 + n_singlets + 3 n_triplets) length gauge, from the lowest level;
+         !! zero for the lowest itself. Allocated only when the dipole
+         !! integrals were given, as is everything below.
+      integer :: lowest_triplet = 0
+         !! Where the lowest triplet sits in the spin-free spectrum, 1-based
+      integer, allocatable :: phosphorescence_levels(:)
+         !! (3) the levels with the most lowest-triplet character, ascending
+      real(dp), allocatable :: phosphorescence_triplet_weight(:)
+         !! (3) the lowest triplet's weight in each of those levels, 0 to 1
+      real(dp), allocatable :: phosphorescence_rates(:)
+         !! (3) radiative rate of each to the lowest level, s^-1, in vacuum
+      real(dp) :: phosphorescence_lifetime = 0.0_dp
+         !! Seconds, `3 / sum(phosphorescence_rates)`: the three sublevels
+         !! equally populated, the high-temperature limit. Zero when every
+         !! rate is.
    end type spin_orbit_states_t
 
 contains
 
    subroutine spin_orbit_states(hso_ao, orbitals, n_occ, excitations, state_spin, &
-                                x_amplitudes, so, error)
+                                x_amplitudes, so, error, dipole_ao)
       !! Couple the ground state and the TDA roots through `hso_ao`
       real(dp), intent(in) :: hso_ao(:, :, :)
          !! (n_ao, n_ao, 3) from `spin_orbit_operator`: the operator is
@@ -76,6 +103,9 @@ contains
          !! (n_occ n_vir, n_states) flat `(i - 1) n_vir + a`, any normalisation
       type(spin_orbit_states_t), intent(out) :: so
       type(error_t), intent(inout) :: error
+      real(dp), intent(in), optional :: dipole_ao(:, :, :)
+         !! (n_ao, n_ao, 3) `<u|r|v>`, any origin; present, phosphorescence is
+         !! computed too
 
       real(dp), allocatable :: a_mo(:, :, :), u(:, :, :), pv(:, :, :, :), po(:, :, :, :)
       real(dp), allocatable :: g(:, :), w(:), weight(:)
@@ -190,9 +220,150 @@ contains
          weight(p) = sum(abs(vectors(1:1 + ns, p))**2)
       end do
       call average_degenerate(w, weight)
+      if (present(dipole_ao)) then
+         call phosphorescence(dipole_ao, orbitals, n_occ, excitations, u, basis_kind, &
+                              basis_vector, ns, vectors, w, so)
+      end if
       call move_alloc(w, so%level_energies)
       call move_alloc(weight, so%level_singlet_weight)
    end subroutine spin_orbit_states
+
+   subroutine phosphorescence(dipole_ao, orbitals, n_occ, excitations, u, basis_kind, &
+                              basis_vector, ns, vectors, w, so)
+      !! Oscillator strengths from the lowest level, and the lowest triplet's
+      !! three sublevels with their radiative rates
+      real(dp), intent(in) :: dipole_ao(:, :, :)    !! (n_ao, n_ao, 3)
+      real(dp), intent(in) :: orbitals(:, :)        !! (n_ao, n_mo)
+      integer, intent(in) :: n_occ
+      real(dp), intent(in) :: excitations(:)        !! (n_states) Hartree
+      real(dp), intent(in) :: u(:, :, :)            !! (n_occ, n_vir, n_states) unit norm
+      integer, intent(in) :: basis_kind(:), basis_vector(:)   !! (n_basis)
+      integer, intent(in) :: ns                     !! Singlets in the basis
+      complex(dp), intent(in) :: vectors(:, :)      !! (n_basis, n_basis) the levels
+      real(dp), intent(in) :: w(:)                  !! (n_basis) Hartree, ascending
+      type(spin_orbit_states_t), intent(inout) :: so
+
+      real(dp), allocatable :: d_mo(:, :, :), pv(:, :, :, :), po(:, :, :, :), gd(:, :)
+      real(dp), allocatable :: dmat(:, :, :), mu2(:), t1_weight(:), rate(:), de(:)
+      complex(dp), allocatable :: row(:), moment(:)
+      logical, allocatable :: taken(:)
+      integer :: n_mo, n_vir, n_states, n_basis, st, comp, p, q, k, t1, first
+
+      n_mo = size(orbitals, 2)
+      n_vir = n_mo - n_occ
+      n_states = size(u, 3)
+      n_basis = size(w)
+
+      allocate (d_mo(n_mo, n_mo, N_COMP))
+      do comp = 1, N_COMP
+         d_mo(:, :, comp) = -matmul(transpose(orbitals), matmul(dipole_ao(:, :, comp), orbitals))
+      end do
+      allocate (pv(n_occ, n_vir, N_COMP, n_states), po(n_occ, n_vir, N_COMP, n_states), &
+                gd(N_COMP, n_states))
+      do st = 1, n_states
+         do comp = 1, N_COMP
+            pv(:, :, comp, st) = matmul(u(:, :, st), transpose(d_mo(n_occ + 1:, n_occ + 1:, comp)))
+            po(:, :, comp, st) = matmul(transpose(d_mo(1:n_occ, 1:n_occ, comp)), u(:, :, st))
+            gd(comp, st) = sum(u(:, :, st)*d_mo(1:n_occ, n_occ + 1:, comp))
+         end do
+      end do
+
+      allocate (dmat(n_basis, n_basis, N_COMP))
+      dmat = 0.0_dp
+      do q = 2, n_basis
+         dmat(1, q, :) = spin_free_ground(basis_kind(q))*gd(:, basis_vector(q))
+         dmat(q, 1, :) = dmat(1, q, :)
+         do p = 2, n_basis
+            do comp = 1, N_COMP
+               dmat(p, q, comp) = spin_free_element(basis_kind(p), basis_kind(q), &
+                                                    u(:, :, basis_vector(p)), &
+                                                    pv(:, :, comp, basis_vector(q)), &
+                                                    po(:, :, comp, basis_vector(q)))
+            end do
+         end do
+      end do
+
+      ! `<1|mu_c|K>` for every level K, summed over components as |mu|^2.
+      allocate (mu2(n_basis), row(n_basis), moment(n_basis))
+      mu2 = 0.0_dp
+      do comp = 1, N_COMP
+         row = matmul(conjg(vectors(:, 1)), cmplx(dmat(:, :, comp), 0.0_dp, kind=dp))
+         moment = matmul(row, vectors)
+         mu2 = mu2 + abs(moment)**2
+      end do
+      call average_degenerate(w, mu2)
+
+      allocate (de(n_basis))
+      de = w - w(1)
+      so%level_oscillator_strength = 2.0_dp/3.0_dp*de*mu2
+      so%level_oscillator_strength(1) = 0.0_dp
+      rate = 4.0_dp/3.0_dp*FINE_STRUCTURE**3*de**3*mu2/AU_TIME_S
+
+      ! The lowest triplet's three components, and the levels they went to.
+      t1 = minloc(excitations(so%triplet_states), dim=1)
+      so%lowest_triplet = so%triplet_states(t1)
+      first = 1 + ns + 3*(t1 - 1) + 1
+      allocate (t1_weight(n_basis))
+      do k = 1, n_basis
+         t1_weight(k) = sum(abs(vectors(first:first + 2, k))**2)
+      end do
+      call average_degenerate(w, t1_weight)
+      allocate (taken(n_basis))
+      taken = .false.
+      do k = 1, N_SUBLEVELS
+         taken(maxloc(t1_weight, dim=1, mask=.not. taken)) = .true.
+      end do
+      so%phosphorescence_levels = pack([(k, k=1, n_basis)], taken)
+      so%phosphorescence_triplet_weight = t1_weight(so%phosphorescence_levels)
+      so%phosphorescence_rates = rate(so%phosphorescence_levels)
+      if (sum(so%phosphorescence_rates) > 0.0_dp) then
+         so%phosphorescence_lifetime = real(N_SUBLEVELS, dp)/sum(so%phosphorescence_rates)
+      end if
+   end subroutine phosphorescence
+
+   pure function spin_free_ground(kind) result(factor)
+      !! `<0|O|V> / sum_jb X_jb o_jb` for a spin-free `O`
+      integer, intent(in) :: kind
+      real(dp) :: factor
+
+      integer :: n, c
+      integer :: occ_spin(2), vir_spin(2)
+      real(dp) :: coef(2)
+
+      call channels(kind, n, occ_spin, vir_spin, coef)
+      factor = 0.0_dp
+      do c = 1, n
+         if (occ_spin(c) == vir_spin(c)) factor = factor + coef(c)
+      end do
+   end function spin_free_ground
+
+   pure function spin_free_element(kind_p, kind_q, u_p, pv_q, po_q) result(element)
+      !! `<P|O|Q>` between two excited basis states for a spin-free `O`,
+      !! without `<0|O|0>`
+      integer, intent(in) :: kind_p, kind_q
+      real(dp), intent(in) :: u_p(:, :)    !! (n_occ, n_vir) the bra's amplitudes
+      real(dp), intent(in) :: pv_q(:, :)   !! (n_occ, n_vir) `X_q O_vv^T`
+      real(dp), intent(in) :: po_q(:, :)   !! (n_occ, n_vir) `O_oo^T X_q`
+      real(dp) :: element
+
+      integer :: n_p, n_q, cp, cq
+      integer :: occ_p(2), vir_p(2), occ_q(2), vir_q(2)
+      real(dp) :: coef_p(2), coef_q(2)
+      real(dp) :: overlap
+
+      call channels(kind_p, n_p, occ_p, vir_p, coef_p)
+      call channels(kind_q, n_q, occ_q, vir_q, coef_q)
+      overlap = 0.0_dp
+      do cp = 1, n_p
+         do cq = 1, n_q
+            if (occ_p(cp) == occ_q(cq) .and. vir_p(cp) == vir_q(cq)) then
+               overlap = overlap + coef_p(cp)*coef_q(cq)
+            end if
+         end do
+      end do
+      element = 0.0_dp
+      if (overlap /= 0.0_dp) element = overlap*(sum(u_p*pv_q) - sum(u_p*po_q))
+   end function spin_free_element
 
    pure function spin_matrices() result(s)
       !! `s_x`, `s_y`, `s_z` of one electron, rows and columns alpha then beta

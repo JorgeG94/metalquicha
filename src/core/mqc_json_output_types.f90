@@ -122,6 +122,12 @@ module mqc_json_output_types
       real(dp), allocatable :: soc_singlet_triplet(:, :)  !! (n_singlets, n_triplets) Hartree
       real(dp), allocatable :: soc_level_energies(:)    !! (n_levels) Hartree, from the spin-free ground state
       real(dp), allocatable :: soc_level_singlet_weight(:)  !! (n_levels) 0 to 1
+      real(dp), allocatable :: soc_level_oscillator_strength(:)  !! (n_levels) from the lowest level
+      integer :: soc_lowest_triplet = 0                 !! 1-based root number; 0 when not computed
+      integer, allocatable :: soc_phosphorescence_levels(:)  !! (3) 1-based level numbers
+      real(dp), allocatable :: soc_phosphorescence_weight(:)  !! (3) 0 to 1
+      real(dp), allocatable :: soc_phosphorescence_rates(:)   !! (3) s^-1
+      real(dp) :: soc_phosphorescence_lifetime = 0.0_dp      !! s; 0 when no rate is
       character(len=16) :: spin_orbit_operator = ""
          !! `keywords.excited_states.spin_orbit`: which operator coupled them
       character(len=16) :: excited_method = ""
@@ -631,6 +637,12 @@ contains
       if (allocated(this%soc_level_singlet_weight)) then
          deallocate (this%soc_level_singlet_weight)
       end if
+      if (allocated(this%soc_level_oscillator_strength)) then
+         deallocate (this%soc_level_oscillator_strength)
+      end if
+      if (allocated(this%soc_phosphorescence_levels)) deallocate (this%soc_phosphorescence_levels)
+      if (allocated(this%soc_phosphorescence_weight)) deallocate (this%soc_phosphorescence_weight)
+      if (allocated(this%soc_phosphorescence_rates)) deallocate (this%soc_phosphorescence_rates)
       if (allocated(this%mcscf_state_energies)) deallocate (this%mcscf_state_energies)
       if (allocated(this%mcscf_state_spins)) deallocate (this%mcscf_state_spins)
       if (allocated(this%mcscf_state_weights)) deallocate (this%mcscf_state_weights)
@@ -689,6 +701,8 @@ contains
       this%excited_method = ""
       this%excited_spin = ""
       this%spin_orbit_operator = ""
+      this%soc_lowest_triplet = 0
+      this%soc_phosphorescence_lifetime = 0.0_dp
       this%has_mcscf_states = .false.
       this%fragment_count = 0
       this%max_level = 0

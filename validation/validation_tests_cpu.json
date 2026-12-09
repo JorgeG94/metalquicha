@@ -9021,6 +9021,44 @@
                         0.404898871686
                     ],
                     "tolerance": 5e-09
+                },
+                "excited_states.spin_orbit.levels[*].oscillator_strength": {
+                    "value": [
+                        0.0,
+                        1.395899964454e-08,
+                        3.399171396208e-07,
+                        6.590212704739e-07,
+                        6.260972723761e-30,
+                        8.059424052823e-06,
+                        1.608926445336e-06,
+                        2.113610310787e-28,
+                        0.007647894119502,
+                        1.546612769152e-06,
+                        1.768101506573e-06,
+                        3.028061204032e-29,
+                        0.261952025169
+                    ],
+                    "tolerance": 1e-07
+                },
+                "excited_states.spin_orbit.phosphorescence.sublevels[*].level": {
+                    "value": [
+                        2,
+                        3,
+                        4
+                    ],
+                    "tolerance": 0.5
+                },
+                "excited_states.spin_orbit.phosphorescence.sublevels[*].radiative_rate_s1": {
+                    "value": [
+                        21.2138069285,
+                        516.5834912138,
+                        1001.558436108
+                    ],
+                    "tolerance": 0.001002
+                },
+                "excited_states.spin_orbit.phosphorescence.average_lifetime_s": {
+                    "value": 0.001948867265215,
+                    "tolerance": 1.949e-09
                 }
             },
             "type": "unfragmented"
@@ -9101,6 +9139,44 @@
                         0.404901210463
                     ],
                     "tolerance": 5e-09
+                },
+                "excited_states.spin_orbit.levels[*].oscillator_strength": {
+                    "value": [
+                        0.0,
+                        1.97456104664e-08,
+                        5.318490778767e-07,
+                        9.938701353037e-07,
+                        4.239589351665e-30,
+                        1.239449984508e-05,
+                        2.475044525916e-06,
+                        2.083951612275e-28,
+                        0.007647132112365,
+                        2.35569478183e-06,
+                        2.729282152132e-06,
+                        2.375460996794e-27,
+                        0.2619463113177
+                    ],
+                    "tolerance": 1e-07
+                },
+                "excited_states.spin_orbit.phosphorescence.sublevels[*].level": {
+                    "value": [
+                        2,
+                        3,
+                        4
+                    ],
+                    "tolerance": 0.5
+                },
+                "excited_states.spin_orbit.phosphorescence.sublevels[*].radiative_rate_s1": {
+                    "value": [
+                        30.00762384649,
+                        808.2665371655,
+                        1510.464954998
+                    ],
+                    "tolerance": 0.00151
+                },
+                "excited_states.spin_orbit.phosphorescence.average_lifetime_s": {
+                    "value": 0.001277281065211,
+                    "tolerance": 1.277e-09
                 }
             },
             "type": "unfragmented"
@@ -9181,6 +9257,44 @@
                         0.404899368952
                     ],
                     "tolerance": 5e-09
+                },
+                "excited_states.spin_orbit.levels[*].oscillator_strength": {
+                    "value": [
+                        0.0,
+                        1.428947992014e-08,
+                        3.772714350022e-07,
+                        7.215410653299e-07,
+                        3.82357958634e-30,
+                        8.962442035926e-06,
+                        1.783841570011e-06,
+                        2.155907641963e-28,
+                        0.007647722772442,
+                        1.696048950464e-06,
+                        1.981158882268e-06,
+                        4.024441094427e-29,
+                        0.2619508487823
+                    ],
+                    "tolerance": 1e-07
+                },
+                "excited_states.spin_orbit.phosphorescence.sublevels[*].level": {
+                    "value": [
+                        2,
+                        3,
+                        4
+                    ],
+                    "tolerance": 0.5
+                },
+                "excited_states.spin_orbit.phosphorescence.sublevels[*].radiative_rate_s1": {
+                    "value": [
+                        21.71600228396,
+                        573.3516407312,
+                        1096.576530226
+                    ],
+                    "tolerance": 0.001097
+                },
+                "excited_states.spin_orbit.phosphorescence.average_lifetime_s": {
+                    "value": 0.00177342259528,
+                    "tolerance": 1.773e-09
                 }
             },
             "type": "unfragmented"
@@ -9261,6 +9375,44 @@
                         0.360943952708
                     ],
                     "tolerance": 1e-07
+                },
+                "excited_states.spin_orbit.levels[*].oscillator_strength": {
+                    "value": [
+                        0.0,
+                        4.152171816281e-07,
+                        9.723157148572e-08,
+                        9.663175626609e-07,
+                        7.38405217443e-29,
+                        8.639910968822e-06,
+                        2.148751793609e-06,
+                        5.393311150945e-29,
+                        0.00760386594257,
+                        3.862762060094e-06,
+                        5.692984604931e-07,
+                        1.050137762188e-27,
+                        0.1724459767632
+                    ],
+                    "tolerance": 1e-07
+                },
+                "excited_states.spin_orbit.phosphorescence.sublevels[*].level": {
+                    "value": [
+                        2,
+                        3,
+                        4
+                    ],
+                    "tolerance": 0.5
+                },
+                "excited_states.spin_orbit.phosphorescence.sublevels[*].radiative_rate_s1": {
+                    "value": [
+                        585.1195263721,
+                        137.020141895,
+                        1361.753400049
+                    ],
+                    "tolerance": 0.001362
+                },
+                "excited_states.spin_orbit.phosphorescence.average_lifetime_s": {
+                    "value": 0.001439613215098,
+                    "tolerance": 1.44e-09
                 }
             },
             "type": "unfragmented",
@@ -9342,6 +9494,44 @@
                         0.434499562968
                     ],
                     "tolerance": 5e-09
+                },
+                "excited_states.spin_orbit.levels[*].oscillator_strength": {
+                    "value": [
+                        0.0,
+                        1.960395369332e-05,
+                        4.070403608607e-05,
+                        1.574520244698e-05,
+                        1.470488102749e-22,
+                        2.847075441933e-05,
+                        8.617019619985e-06,
+                        3.597933825348e-24,
+                        2.865181463227e-06,
+                        3.270876191903e-05,
+                        1.894299584226e-25,
+                        0.1795173593352,
+                        0.65993900221
+                    ],
+                    "tolerance": 1e-07
+                },
+                "excited_states.spin_orbit.phosphorescence.sublevels[*].level": {
+                    "value": [
+                        2,
+                        3,
+                        4
+                    ],
+                    "tolerance": 0.5
+                },
+                "excited_states.spin_orbit.phosphorescence.sublevels[*].radiative_rate_s1": {
+                    "value": [
+                        33404.90685068,
+                        69396.04893095,
+                        26850.33481672
+                    ],
+                    "tolerance": 0.0694
+                },
+                "excited_states.spin_orbit.phosphorescence.average_lifetime_s": {
+                    "value": 2.313899064294e-05,
+                    "tolerance": 2.314e-11
                 }
             },
             "type": "unfragmented"

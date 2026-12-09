@@ -19,6 +19,11 @@ module test_mqc_czt_spin_orbit
    !! summed over the triplet's components and the levels, both independent
    !! of the phase either code gives a state. The reference's own closed
    !! formula agrees with a brute-force sum over Slater determinants to 2e-19.
+   !! Given the dipole integrals the same call reports phosphorescence: each
+   !! level's oscillator strength from the lowest, and the lowest triplet's
+   !! sublevel rates. The reference's dipole matrix agrees with the
+   !! determinant sum to 2e-15, and with the coupling switched off its
+   !! singlet strengths are PySCF's own `oscillator_strength` to 5e-16.
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
    use mqc_error, only: error_t
@@ -29,6 +34,7 @@ module test_mqc_czt_spin_orbit
    use mqc_czt_tddft, only: response_excitations
    use mqc_czt_spin_orbit, only: spin_orbit_operator, SO_ONE_ELECTRON, SO_KOSEKI, SO_SOMF
    use mqc_czt_soc_tda, only: spin_orbit_states_t, spin_orbit_states
+   use mqc_czt_multipole, only: multipole_matrices
    implicit none
    private
    public :: collect_mqc_czt_spin_orbit
@@ -49,6 +55,10 @@ module test_mqc_czt_spin_orbit
       !! Of a weight that runs from 1e-6 to one.
    real(dp), parameter :: ZERO_COUPLING = 1.0e-6_dp
       !! cm^-1. A coupling symmetry forbids is zero to rounding in both codes.
+   real(dp), parameter :: STRENGTH_TOL = 1.0e-9_dp
+      !! Of strengths up to 0.4; an amplitude good to 1e-8 of its norm.
+   real(dp), parameter :: RATE_TOL = 1.0e-6_dp
+      !! Relative, of rates from 2.5e3 to 1.5e4 s^-1 and the lifetime.
 
 contains
 
@@ -209,6 +219,16 @@ contains
                              0.40744426862715_dp, 0.4074474830446251_dp, &
                              0.4074492632070703_dp, 0.4565700071785676_dp, &
                              0.5621098728095433_dp]
+      real(dp), parameter :: strengths_ref(13) = [ &
+                             0.0_dp, 7.87093696929226e-07_dp, 4.7582161653997425e-06_dp, &
+                             1.0889121807708832e-06_dp, 5.982038062866391e-29_dp, &
+                             1.7008820281010556e-06_dp, 2.123526468052729e-06_dp, &
+                             6.5324549752719285e-28_dp, 1.5195042291845844e-06_dp, &
+                             1.721475568481395e-07_dp, 1.344552180444492e-29_dp, &
+                             0.04696744326555048_dp, 0.4000757486276443_dp]
+      real(dp), parameter :: rates_ref(3) = [2522.31200041326_dp, 15248.15751380839_dp, &
+                                             3489.547955310218_dp]
+      real(dp), parameter :: lifetime_ref = 0.000141109949900058_dp
       real(dp), parameter :: weights_ref(13) = [ &
                              0.9999832468972387_dp, 1.5210649061912781e-05_dp, &
                              5.477333496258797e-06_dp, 1.0136346858066521e-05_dp, &
@@ -221,8 +241,8 @@ contains
       type(czt_molecule_t) :: mol
       type(rhf_result_t) :: scf
       type(error_t) :: err
-      type(spin_orbit_states_t) :: so
-      real(dp), allocatable :: omega(:), x(:, :), y(:, :), hso(:, :, :)
+      type(spin_orbit_states_t) :: so, so_dipole
+      real(dp), allocatable :: omega(:), x(:, :), y(:, :), hso(:, :, :), dipole(:, :, :)
       integer, allocatable :: spins(:)
       integer :: m, t
 
@@ -276,6 +296,34 @@ contains
       if (allocated(error)) return
       call check(error, maxval(abs(so%level_singlet_weight - weights_ref)) < WEIGHT_TOL, &
                  "singlet weights of the levels")
+      if (allocated(error)) return
+      call check(error,.not. allocated(so%level_oscillator_strength), &
+                 "strengths reported without the dipole integrals")
+      if (allocated(error)) return
+
+      ! Phosphorescence: the same state interaction, given the dipole.
+      call multipole_matrices(mol, [0.0_dp, 0.0_dp, 0.0_dp], 1, dipole, err)
+      call spin_orbit_states(hso, scf%orbitals, scf%n_occupied, omega, spins, x, so_dipole, &
+                             err, dipole_ao=dipole)
+      call check(error,.not. err%has_error(), "spin_orbit_states with the dipole: "// &
+                 err%get_message())
+      if (allocated(error)) return
+      call check(error, all(so_dipole%level_energies == so%level_energies), &
+                 "the dipole changed the levels")
+      if (allocated(error)) return
+      call check(error, maxval(abs(so_dipole%level_oscillator_strength - strengths_ref)) &
+                 < STRENGTH_TOL, "oscillator strengths of the levels")
+      if (allocated(error)) return
+      call check(error, so_dipole%lowest_triplet, 1, "which root is the lowest triplet")
+      if (allocated(error)) return
+      call check(error, all(so_dipole%phosphorescence_levels == [2, 3, 4]), &
+                 "the levels the lowest triplet went to")
+      if (allocated(error)) return
+      call check(error, maxval(abs(so_dipole%phosphorescence_rates - rates_ref)/rates_ref) &
+                 < RATE_TOL, "sublevel radiative rates")
+      if (allocated(error)) return
+      call check(error, so_dipole%phosphorescence_lifetime, lifetime_ref, &
+                 "average radiative lifetime", rel=.true., thr=RATE_TOL)
    end subroutine test_states
 
 end module test_mqc_czt_spin_orbit

@@ -312,6 +312,18 @@ module mqc_result_types
       real(dp), allocatable :: soc_level_singlet_weight(:)
          !! (1 + n_singlets + 3 n_triplets) each level's ground and singlet
          !! weight, 0 to 1
+      real(dp), allocatable :: soc_level_oscillator_strength(:)
+         !! (1 + n_singlets + 3 n_triplets) length gauge, from the lowest level
+      integer :: soc_lowest_triplet = 0
+         !! Where the lowest triplet sits among the roots, 1-based
+      integer, allocatable :: soc_phosphorescence_levels(:)
+         !! (3) the levels the lowest triplet's components went to, ascending
+      real(dp), allocatable :: soc_phosphorescence_weight(:)
+         !! (3) the lowest triplet's weight in each, 0 to 1
+      real(dp), allocatable :: soc_phosphorescence_rates(:)
+         !! (3) radiative rate of each to the lowest level, s^-1
+      real(dp) :: soc_phosphorescence_lifetime = 0.0_dp
+         !! Seconds, the three sublevels equally populated; 0 when no rate is
 
       ! State-averaged CASSCF, when `keywords.mcscf.n_states` asked for more
       ! than one. `energy%scf` is `E_SA = sum_J w_J E_J`, the quantity the
@@ -659,6 +671,14 @@ contains
       if (allocated(this%soc_level_singlet_weight)) then
          deallocate (this%soc_level_singlet_weight)
       end if
+      if (allocated(this%soc_level_oscillator_strength)) then
+         deallocate (this%soc_level_oscillator_strength)
+      end if
+      if (allocated(this%soc_phosphorescence_levels)) deallocate (this%soc_phosphorescence_levels)
+      if (allocated(this%soc_phosphorescence_weight)) deallocate (this%soc_phosphorescence_weight)
+      if (allocated(this%soc_phosphorescence_rates)) deallocate (this%soc_phosphorescence_rates)
+      this%soc_lowest_triplet = 0
+      this%soc_phosphorescence_lifetime = 0.0_dp
       if (allocated(this%mcscf_state_energies)) deallocate (this%mcscf_state_energies)
       if (allocated(this%mcscf_state_spins)) deallocate (this%mcscf_state_spins)
       if (allocated(this%mcscf_state_weights)) deallocate (this%mcscf_state_weights)
@@ -878,6 +898,14 @@ contains
       call send(comm, result%soc_singlet_triplet, dest, tag)
       call send(comm, result%soc_level_energies, dest, tag)
       call send(comm, result%soc_level_singlet_weight, dest, tag)
+      call send(comm, allocated(result%soc_level_oscillator_strength), dest, tag)
+      if (.not. allocated(result%soc_level_oscillator_strength)) return
+      call send(comm, result%soc_level_oscillator_strength, dest, tag)
+      call send(comm, result%soc_lowest_triplet, dest, tag)
+      call send(comm, result%soc_phosphorescence_levels, dest, tag)
+      call send(comm, result%soc_phosphorescence_weight, dest, tag)
+      call send(comm, result%soc_phosphorescence_rates, dest, tag)
+      call send(comm, result%soc_phosphorescence_lifetime, dest, tag)
    end subroutine send_spin_orbit
 
    subroutine send_polarizability_derivatives(result, comm, dest, tag)
@@ -1066,6 +1094,14 @@ contains
       call recv(comm, result%soc_singlet_triplet, source, tag, status)
       call recv(comm, result%soc_level_energies, source, tag, status)
       call recv(comm, result%soc_level_singlet_weight, source, tag, status)
+      call recv(comm, present, source, tag, status)
+      if (.not. present) return
+      call recv(comm, result%soc_level_oscillator_strength, source, tag, status)
+      call recv(comm, result%soc_lowest_triplet, source, tag, status)
+      call recv(comm, result%soc_phosphorescence_levels, source, tag, status)
+      call recv(comm, result%soc_phosphorescence_weight, source, tag, status)
+      call recv(comm, result%soc_phosphorescence_rates, source, tag, status)
+      call recv(comm, result%soc_phosphorescence_lifetime, source, tag, status)
    end subroutine recv_spin_orbit
 
    subroutine result_send(result, comm, dest, tag)

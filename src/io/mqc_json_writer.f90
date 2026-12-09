@@ -1188,13 +1188,22 @@ contains
       !! eigenstates of the spin-free energies plus the coupling, ascending:
       !! `energy_hartree` is measured from the spin-free ground state, so the
       !! first is the ground state's own shift, and `excitation_energy_ev`
-      !! from the lowest level.
+      !! from the lowest level. `oscillator_strength` is from the lowest
+      !! level, length gauge.
+      !!
+      !! `phosphorescence` names the lowest triplet among the roots and the
+      !! three levels its components went to, ascending. Each sublevel has its
+      !! Einstein coefficient in vacuum, `radiative_rate_s1`, and its inverse
+      !! when that is not zero; `average_rate_s1` is their mean and
+      !! `average_lifetime_s` its inverse, the lifetime with the three
+      !! sublevels equally populated.
       type(json_core), intent(inout) :: json
       type(json_value), pointer, intent(in) :: parent
       type(json_output_data_t), intent(in) :: data
 
-      type(json_value), pointer :: section, arr, row, entry
-      integer :: i, m
+      type(json_value), pointer :: section, arr, row, entry, phos
+      integer :: i, m, k
+      real(dp) :: rate
 
       if (.not. allocated(data%soc_level_energies)) return
       call json%create_object(section, "spin_orbit")
@@ -1222,7 +1231,35 @@ contains
          call json%add(entry, "excitation_energy_ev", &
                        (data%soc_level_energies(i) - data%soc_level_energies(1))*HARTREE_TO_EV)
          call json%add(entry, "singlet_weight", data%soc_level_singlet_weight(i))
+         if (allocated(data%soc_level_oscillator_strength)) then
+            call json%add(entry, "oscillator_strength", data%soc_level_oscillator_strength(i))
+         end if
       end do
+
+      if (.not. allocated(data%soc_level_oscillator_strength)) return
+      call json%create_object(phos, "phosphorescence")
+      call json%add(section, phos)
+      call json%add(phos, "lowest_triplet", data%soc_lowest_triplet)
+      call json%create_array(arr, "sublevels")
+      call json%add(phos, arr)
+      do k = 1, size(data%soc_phosphorescence_levels)
+         i = data%soc_phosphorescence_levels(k)
+         rate = data%soc_phosphorescence_rates(k)
+         call json%create_object(entry, "")
+         call json%add(arr, entry)
+         call json%add(entry, "level", i)
+         call json%add(entry, "excitation_energy_ev", &
+                       (data%soc_level_energies(i) - data%soc_level_energies(1))*HARTREE_TO_EV)
+         call json%add(entry, "triplet_weight", data%soc_phosphorescence_weight(k))
+         call json%add(entry, "oscillator_strength", data%soc_level_oscillator_strength(i))
+         call json%add(entry, "radiative_rate_s1", rate)
+         if (rate > 0.0_dp) call json%add(entry, "radiative_lifetime_s", 1.0_dp/rate)
+      end do
+      call json%add(phos, "average_rate_s1", sum(data%soc_phosphorescence_rates) &
+                    /real(size(data%soc_phosphorescence_rates), dp))
+      if (data%soc_phosphorescence_lifetime > 0.0_dp) then
+         call json%add(phos, "average_lifetime_s", data%soc_phosphorescence_lifetime)
+      end if
    end subroutine write_spin_orbit_section
 
    subroutine write_mcscf_states_section(json, parent, data)

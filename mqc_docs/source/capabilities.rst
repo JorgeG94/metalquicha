@@ -686,7 +686,9 @@ is not a derivative order, so the driver does not change.
 - **Spin-orbit coupling** (``"spin_orbit": "somf"``, ``"one_electron"`` or
   ``"koseki"``) between the ground state and TDA singlets and triplets of a
   closed shell: couplings in cm\ :sup:`-1` and the spin-orbit-mixed levels,
-  over the non-relativistic or the sf-X2C-1e Hamiltonian
+  over the non-relativistic or the sf-X2C-1e Hamiltonian, with each level's
+  oscillator strength and the lowest triplet's phosphorescence: sublevel
+  radiative rates and the average lifetime
 - See :doc:`excited_states`
 
 Properties

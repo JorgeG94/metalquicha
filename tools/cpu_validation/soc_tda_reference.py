@@ -32,6 +32,18 @@ even-tempered p basis, against alpha^2 Z^4/32 = 29.58353 exactly.
 Couplings are reported as `sqrt(sum_M |<S|H_SO|T,M>|^2)` and levels as the
 eigenvalues of the spin-free energies plus the coupling, both independent of
 the phase each code gives its states.
+
+Phosphorescence: the dipole operator, spin-free, is written in the same basis
+by the same two routes (`compact` and `brute` take any one-electron operator
+as a list of spin-matrix, orbital-matrix pairs), rotated into the levels, and
+taken between the lowest level and every other. `<0|mu|0>` is left out of
+both, which shifts the matrix by a multiple of the identity and leaves every
+transition moment between two different levels unchanged. With the
+spin-orbit operator set to zero every singlet level's oscillator strength is
+PySCF's own `oscillator_strength(gauge="length")`; `--brute` checks that too.
+The radiative rate of a level is the Einstein coefficient in vacuum,
+`A = (4/3) alpha^3 dE^3 |mu|^2` in atomic units, and the lifetime of the
+lowest triplet in the high-temperature limit `3 / sum_M A_M`.
 """
 import sys
 from pathlib import Path
@@ -43,6 +55,8 @@ import gen_cpu_validation as g  # noqa: E402
 
 FINE_STRUCTURE = 7.2973525693e-3
 HARTREE_TO_CM1 = 219474.6313632
+AU_TIME_S = 2.4188843265857e-17
+DEGENERATE_LEVELS = 1e-10
 SOMF_EXCHANGE = 1.5
 KOSEKI_MAX_Z = 18
 
@@ -80,6 +94,7 @@ def so_operator(mol, dm, kind):
 
 
 SPIN = np.array([[[0, .5], [.5, 0]], [[0, -.5j], [.5j, 0]], [[.5, 0], [0, -.5]]])
+UNIT = np.eye(2)
 R2 = 1 / np.sqrt(2)
 CHANNELS = {"S": [(0, 0, R2), (1, 1, R2)], "T0": [(0, 0, R2), (1, 1, -R2)],
             "T+": [(1, 0, 1.0)], "T-": [(0, 1, 1.0)]}
@@ -95,38 +110,50 @@ def basis_states(singlets, triplets):
     return out
 
 
-def compact(a_mo, nocc, states):
-    """The coupling matrix by the closed formula."""
-    aoo, avv, aov = a_mo[:, :nocc, :nocc], a_mo[:, nocc:, nocc:], a_mo[:, :nocc, nocc:]
+def so_terms(a_mo):
+    """The spin-orbit operator as (spin matrix, orbital matrix) pairs."""
+    return [(SPIN[k], 1j * a_mo[k]) for k in range(3)]
+
+
+def compact(terms, nocc, states):
+    """The operator's matrix by the closed formula.
+
+    `terms` is the operator as `sum_k S_k (x) M_k` over spin and orbitals;
+    `<0|O|0>` is left out (zero for the spin-orbit operator, a constant shift
+    for a spin-free one).
+    """
     n = len(states)
     h = np.zeros((n, n), complex)
     for q, (tq, v) in enumerate(states):
         if tq == "G":
             continue
-        gv = [np.sum(v * aov[k]) for k in range(3)]
-        h[0, q] = sum(c * sum(SPIN[k][so, sv] * 1j * gv[k] for k in range(3))
+        h[0, q] = sum(c * sum(sk[so, sv] * np.sum(v * mk[:nocc, nocc:]) for sk, mk in terms)
                       for so, sv, c in CHANNELS[tq])
         h[q, 0] = np.conj(h[0, q])
         for p, (tp, u) in enumerate(states):
             if tp == "G":
                 continue
-            tv = [np.sum(u * (v @ avv[k].T)) for k in range(3)]
-            to = [np.sum(u * (aoo[k].T @ v)) for k in range(3)]
             val = 0
-            for so, sv, c in CHANNELS[tp]:
-                for so2, sv2, c2 in CHANNELS[tq]:
-                    if so == so2:
-                        val += c * c2 * sum(SPIN[k][sv, sv2] * 1j * tv[k] for k in range(3))
-                    if sv == sv2:
-                        val -= c * c2 * sum(SPIN[k][so2, so] * 1j * to[k] for k in range(3))
+            for sk, mk in terms:
+                tv = np.sum(u * (v @ mk[nocc:, nocc:].T))
+                to = np.sum(u * (mk[:nocc, :nocc].T @ v))
+                for so, sv, c in CHANNELS[tp]:
+                    for so2, sv2, c2 in CHANNELS[tq]:
+                        if so == so2:
+                            val += c * c2 * sk[sv, sv2] * tv
+                        if sv == sv2:
+                            val -= c * c2 * sk[so2, so] * to
             h[p, q] = val
     return h
 
 
-def brute(a_mo, nocc, states):
-    """The coupling matrix over Slater determinants, by second quantisation."""
-    nmo = a_mo.shape[1]
-    op = sum(np.kron(SPIN[k], 1j * a_mo[k]) for k in range(3))   # spin-major spin orbitals
+def brute(terms, nocc, states):
+    """The operator's matrix over Slater determinants, by second quantisation.
+
+    `<0|O|0>` is subtracted from the diagonal, as `compact` leaves it out.
+    """
+    nmo = terms[0][1].shape[0]
+    op = sum(np.kron(sk, mk) for sk, mk in terms)   # spin-major spin orbitals
 
     def so(p, s):
         return s * nmo + p
@@ -165,7 +192,7 @@ def brute(a_mo, nocc, states):
                         v[index[d]] += s * c * x[i, a]
         vecs.append(v)
     vmat = np.array(vecs).T
-    return vmat.T @ od @ vmat
+    return vmat.T @ od @ vmat - od[0, 0] * np.eye(len(states))
 
 
 def couplings(h, ns, nt):
@@ -213,16 +240,29 @@ def run(mf, n_states, kind, xc="", brute_check=False):
     hso = so_operator(mol, mf.make_rdm1(), kind)
     c = mf.mo_coeff
     a_mo = np.einsum("pi,xpq,qj->xij", c, hso, c)
+    # The electronic dipole -r; its sign does not reach |mu|^2.
+    d_mo = -np.einsum("pi,xpq,qj->xij", c, mol.intor("int1e_r", 3), c)
     states = basis_states([r[2] for r in singlets], [r[2] for r in triplets])
-    h = compact(a_mo, nocc, states)
+    h = compact(so_terms(a_mo), nocc, states)
+    dip = [compact([(UNIT, d_mo[k])], nocc, states).real for k in range(3)]
     if brute_check:
-        hb = brute(a_mo, nocc, states)
-        print(f"compact vs brute: {np.abs(h - hb).max():.3e}", file=sys.stderr)
+        hb = brute(so_terms(a_mo), nocc, states)
+        print(f"compact vs brute, H_SO: {np.abs(h - hb).max():.3e}", file=sys.stderr)
+        db = max(np.abs(dip[k] - brute([(UNIT, d_mo[k])], nocc, states)).max() for k in range(3))
+        print(f"compact vs brute, dipole: {db:.3e}", file=sys.stderr)
     ns, nt = len(singlets), len(triplets)
     energies = [0.0] + [r[0] for r in singlets] + [r[0] for t in triplets for r in (t, t, t)]
-    full = h + np.diag(energies)
-    w, v = np.linalg.eigh(full)
-    weight = np.sum(np.abs(v[:1 + ns, :])**2, axis=0)
+
+    # Switched off, the levels are the spin-free states and their strengths
+    # must be PySCF's own: this pins the dipole's normalisation and phase-free
+    # assembly to an independent code path.
+    off = levels_and_strengths(np.diag(energies).astype(complex), dip, ns, nt)
+    pyscf_f = sorted(r[3] for r in singlets)
+    ours_f = sorted(f for f, wt in zip(off["strengths"], off["singlet_weights"]) if wt > 0.5)
+    mismatch = np.abs(np.array(ours_f[-len(pyscf_f):]) - np.array(pyscf_f)).max()
+    print(f"spin-free strengths vs PySCF: {mismatch:.3e}", file=sys.stderr)
+
+    on = levels_and_strengths(h + np.diag(energies), dip, ns, nt)
     ground, st = couplings(h, ns, nt)
     return {
         "energy": float(mf.e_tot),
@@ -231,9 +271,54 @@ def run(mf, n_states, kind, xc="", brute_check=False):
         "strengths": [r[3] for r in roots],
         "ground_triplet_cm1": (ground * HARTREE_TO_CM1).tolist(),
         "singlet_triplet_cm1": (st * HARTREE_TO_CM1).tolist(),
-        "levels_hartree": w.tolist(),
-        "singlet_weights": weight.tolist(),
+        "levels_hartree": on["levels"],
+        "singlet_weights": on["singlet_weights"],
+        "level_strengths": on["strengths"],
+        "phosphorescence": on["phosphorescence"],
+        "spin_free_strength_mismatch": float(mismatch),
         "nao": mol.nao,
+    }
+
+
+def average_degenerate(w, x):
+    """Each value replaced by its mean over the levels degenerate with it."""
+    x = np.array(x, float)
+    first = 0
+    while first < len(w):
+        last = first
+        while last + 1 < len(w) and w[last + 1] - w[first] <= DEGENERATE_LEVELS:
+            last += 1
+        x[first:last + 1] = x[first:last + 1].mean()
+        first = last + 1
+    return x
+
+
+def levels_and_strengths(full, dip, ns, nt):
+    """Levels, singlet weights, oscillator strengths from the lowest level,
+    and the lowest triplet's three sublevels with their radiative rates."""
+    w, v = np.linalg.eigh(full)
+    weight = average_degenerate(w, np.sum(np.abs(v[:1 + ns, :])**2, axis=0))
+    mu = np.array([v[:, 0].conj() @ dip[k] @ v for k in range(3)])
+    mu2 = average_degenerate(w, np.sum(np.abs(mu)**2, axis=0))
+    de = w - w[0]
+    f = 2.0 / 3.0 * de * mu2
+    f[0] = 0.0
+    rate = 4.0 / 3.0 * FINE_STRUCTURE**3 * de**3 * mu2 / AU_TIME_S
+    # The lowest triplet is the first in the basis: triplets are in spectrum order.
+    t1 = average_degenerate(w, np.sum(np.abs(v[1 + ns:1 + ns + 3, :])**2, axis=0))
+    pick = sorted(np.argsort(-t1, kind="stable")[:3])
+    total = float(sum(rate[k] for k in pick))
+    return {
+        "levels": w.tolist(),
+        "singlet_weights": weight.tolist(),
+        "strengths": f.tolist(),
+        "phosphorescence": {
+            "levels": [int(k) + 1 for k in pick],
+            "triplet_weights": [float(t1[k]) for k in pick],
+            "strengths": [float(f[k]) for k in pick],
+            "rates_s1": [float(rate[k]) for k in pick],
+            "average_lifetime_s": 3.0 / total if total > 0 else None,
+        },
     }
 
 
