@@ -47,6 +47,8 @@ contains
                                test_ghosted_pcm_refused), &
                   new_unittest("missing_build_is_reported", test_missing_build), &
                   new_unittest("agrees_with_the_cpu_path", test_matches_cpu), &
+                  new_unittest("wiberg_lowdin_agrees_with_the_cpu_path", &
+                               test_wiberg_lowdin_matches_cpu), &
                   new_unittest("agrees_on_general_contraction", test_general_contraction), &
                   new_unittest("agrees_on_spherical_shells", test_spherical_matches_cpu), &
                   new_unittest("gradient_agrees_with_the_cpu_path", test_gradient_matches_cpu), &
@@ -347,6 +349,43 @@ contains
       call check(error, abs(terco_result%energy%scf - cpu_result%energy%scf) < 1.0e-8_dp, &
                  "terco and the CPU path disagree on water/6-31G Hartree-Fock")
    end subroutine test_matches_cpu
+
+   subroutine test_wiberg_lowdin_matches_cpu(error)
+      !! 'wiberg_lowdin' bond orders from terco's density are the CPU path's
+      !!
+      !! **Only runs where terco is linked.** The driver once handled 'mayer'
+      !! alone and answered any other scheme with a warning and no orders, so
+      !! the check is first that there are orders at all, then that they
+      !! agree. Both densities are converged to 1e-8; the orders are quadratic
+      !! in them, so 1e-6 is a bound with room, not a fit.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: terco_result, cpu_result
+
+      if (.not. terco_backend_available()) return
+
+      call water(fragment)
+      settings%basis_set = "6-31g"
+      settings%energy_tol = 1.0e-10_dp
+      settings%density_tol = 1.0e-8_dp
+      settings%bond_order_scheme = "wiberg_lowdin"
+
+      call run_terco_scf(settings, fragment, terco_result)
+      call check(error, terco_result%has_bond_orders, &
+                 "terco returned no 'wiberg_lowdin' bond orders for water/6-31G")
+      if (allocated(error)) return
+      call check(error, trim(terco_result%bond_order_scheme) == "wiberg_lowdin", &
+                 "terco labelled its bond orders '"//trim(terco_result%bond_order_scheme)//"'")
+      if (allocated(error)) return
+
+      call run_czt_hf(settings, fragment, cpu_result)
+      call check(error, cpu_result%has_bond_orders, &
+                 "the CPU path returned no 'wiberg_lowdin' bond orders for water/6-31G")
+      if (allocated(error)) return
+      call check(error, maxval(abs(terco_result%bond_orders - cpu_result%bond_orders)) &
+                 < 1.0e-6_dp, "terco and the CPU path disagree on the Wiberg indices of water")
+   end subroutine test_wiberg_lowdin_matches_cpu
 
    subroutine test_general_contraction(error)
       !! cc-pVDZ, whose s space is one shell carrying three contracted functions

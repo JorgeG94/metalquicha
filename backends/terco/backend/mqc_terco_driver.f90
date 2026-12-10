@@ -35,7 +35,7 @@ module mqc_terco_driver
    use mqc_czt_atomic_guess, only: parse_guess_name, build_atomic_guess
    use mqc_czt_rhf, only: SCF_GUESS_CORE, SCF_GUESS_GWH, SCF_GUESS_SAC, SCF_GUESS_SAD, &
                           SCF_GUESS_SAP, SCF_GUESS_MINAO
-   use mqc_czt_bond_orders, only: mayer_bond_orders, mayer_bond_orders_open_shell, &
+   use mqc_czt_bond_orders, only: scheme_bond_orders, bond_order_heading, &
                                   mayer_valences, print_mayer_report
    use mqc_czt_fukui, only: fukui_result_t, fukui_from_states, print_fukui_report
    use mqc_scf_common, only: build_density_spin
@@ -1158,26 +1158,22 @@ contains
 
       if (allocated(settings%bond_order_scheme)) then
          call analysis_error%clear()
-         select case (trim(settings%bond_order_scheme))
-         case ("mayer")
-            call session%mol%overlap(s_ao)
-            if (open_shell) then
-               call mayer_bond_orders_open_shell(session%mol, state%density(:, :, 1), &
-                                                 state%density(:, :, 2), s_ao, orders, &
-                                                 analysis_error)
-            else
-               call mayer_bond_orders(session%mol, total, s_ao, orders, analysis_error)
-            end if
-         case default
-            call analysis_error%set(ERROR_VALIDATION, "unknown bond order scheme '"// &
-                                    trim(settings%bond_order_scheme)//"'; expected 'mayer'.")
-         end select
+         call session%mol%overlap(s_ao)
+         if (open_shell) then
+            call scheme_bond_orders(session%mol, settings%bond_order_scheme, &
+                                    state%density(:, :, 1), s_ao, orders, analysis_error, &
+                                    density_beta=state%density(:, :, 2))
+         else
+            call scheme_bond_orders(session%mol, settings%bond_order_scheme, total, s_ao, &
+                                    orders, analysis_error)
+         end if
          if (analysis_error%has_error()) then
             call logger%warning("  bond orders could not be computed: "// &
                                 analysis_error%get_message())
          else
             call mayer_valences(orders, valences)
-            call print_mayer_report(orders, valences, session%symbols)
+            call print_mayer_report(orders, valences, session%symbols, &
+                                    scheme=bond_order_heading(settings%bond_order_scheme))
             call move_alloc(orders, result%bond_orders)
             call move_alloc(valences, result%bond_order_valences)
             result%bond_order_scheme = trim(settings%bond_order_scheme)
