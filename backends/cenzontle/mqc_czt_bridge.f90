@@ -1168,9 +1168,8 @@ contains
    end subroutine run_czt_efmo
    subroutine run_czt_hf(settings, fragment, result, want_gradient, want_hessian)
       !! Closed-shell HF for one fragment, on the CPU
-      use mqc_czt_bond_orders, only: mayer_bond_orders, mayer_bond_orders_open_shell, &
-                                     mayer_valences, print_mayer_report, &
-                                     wiberg_bond_orders, wiberg_bond_orders_open_shell
+      use mqc_czt_bond_orders, only: mayer_valences, print_mayer_report, &
+                                     scheme_bond_orders, bond_order_heading
       use mqc_czt_iao, only: build_iao, iao_charges, ibo_localize, ibo_populations, &
                              print_ibo_report
       use mqc_czt_natural_orbitals, only: natural_occupation_summary_t, &
@@ -2710,28 +2709,14 @@ contains
             real(dp), allocatable :: orders(:, :), valences(:), s_bond(:, :)
 
             call analysis_error%clear()
-            select case (trim(settings%bond_order_scheme))
-            case ("mayer")
-               call mol%overlap(s_bond)
-               if (allocated(scf%density_beta)) then
-                  call mayer_bond_orders_open_shell(mol, scf%density, scf%density_beta, &
-                                                    s_bond, orders, analysis_error)
-               else
-                  call mayer_bond_orders(mol, scf%density, s_bond, orders, analysis_error)
-               end if
-            case ("wiberg_lowdin")
-               call mol%overlap(s_bond)
-               if (allocated(scf%density_beta)) then
-                  call wiberg_bond_orders_open_shell(mol, scf%density, scf%density_beta, &
-                                                     s_bond, orders, analysis_error)
-               else
-                  call wiberg_bond_orders(mol, scf%density, s_bond, orders, analysis_error)
-               end if
-            case default
-               call analysis_error%set(ERROR_VALIDATION, "unknown bond order scheme '"// &
-                                       trim(settings%bond_order_scheme)// &
-                                       "'; expected 'mayer' or 'wiberg_lowdin'.")
-            end select
+            call mol%overlap(s_bond)
+            if (allocated(scf%density_beta)) then
+               call scheme_bond_orders(mol, settings%bond_order_scheme, scf%density, s_bond, &
+                                       orders, analysis_error, density_beta=scf%density_beta)
+            else
+               call scheme_bond_orders(mol, settings%bond_order_scheme, scf%density, s_bond, &
+                                       orders, analysis_error)
+            end if
 
             if (analysis_error%has_error()) then
                call logger%warning("  bond orders could not be computed: "// &
@@ -4280,18 +4265,9 @@ contains
          real(dp), allocatable :: orders(:, :), valences(:), s_bond(:, :)
          type(error_t) :: bo_error
 
-         select case (trim(settings%bond_order_scheme))
-         case ("mayer")
-            call mol%overlap(s_bond)
-            call mayer_bond_orders(mol, total_density, s_bond, orders, bo_error)
-         case ("wiberg_lowdin")
-            call mol%overlap(s_bond)
-            call wiberg_bond_orders(mol, total_density, s_bond, orders, bo_error)
-         case default
-            call bo_error%set(ERROR_VALIDATION, "unknown bond order scheme '"// &
-                              trim(settings%bond_order_scheme)// &
-                              "'; expected 'mayer' or 'wiberg_lowdin'.")
-         end select
+         call mol%overlap(s_bond)
+         call scheme_bond_orders(mol, settings%bond_order_scheme, total_density, s_bond, &
+                                 orders, bo_error)
          if (bo_error%has_error()) then
             call logger%warning("  bond orders could not be computed: "// &
                                 bo_error%get_message())
@@ -4305,19 +4281,6 @@ contains
          result%bond_order_scheme = trim(settings%bond_order_scheme)
          result%has_bond_orders = .true.
       end subroutine report_relaxed_bond_orders
-
-      function bond_order_heading(scheme) result(heading)
-         !! The scheme's name as the report prints it
-         character(len=*), intent(in) :: scheme
-         character(len=:), allocatable :: heading
-
-         select case (trim(scheme))
-         case ("wiberg_lowdin")
-            heading = "Wiberg (Lowdin basis)"
-         case default
-            heading = "Mayer"
-         end select
-      end function bond_order_heading
 
       subroutine publish_dipole(total_density)
          !! The dipole moment of a total density, in atomic units, origin at zero
