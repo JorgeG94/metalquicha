@@ -188,6 +188,9 @@ MOLECULES = {
     "teh2": _mol("TeH2", "Te", bent_ah2("Te", "H", 1.6580, 90.25)),
     "hbr": _mol("HBr", "Br", diatomic("Br", "H", 1.4145)),
     "hi": _mol("HI", "I", diatomic("I", "H", 1.6090)),
+    # Three parallel HBr 3.8 A apart, for a many-body expansion over X2C.
+    "hbr3": _mol("(HBr)3", "Br", [atom for k in range(3) for atom in
+                                  [("Br", 3.8*k, 0.0, 0.0), ("H", 3.8*k, 0.0, 1.4145)]]),
     "i2": _mol("I2", "I", diatomic("I", "I", 2.6663)),
     # Strontium rather than xenon for the bare-atom case. Both are closed shell
     # over a 28-electron core; Sr is 23 basis functions where Xe is 50, because
@@ -4692,10 +4695,63 @@ X2C_GRADIENT_CASES = [
     ("ch3i", "sto-3g", "", "", 1),
 ]
 
+#: A many-body expansion over X2C: (molecule, basis, fragments, level). Three
+#: fragments at level 2, not two at level 2: with two, the expansion telescopes
+#: to the dimer's energy and a monomer that lost X2C would not show. Here the
+#: monomers enter with coefficient -1 and the dimers with +1, so each kind of
+#: fragment has to carry the relativistic core Hamiltonian.
+X2C_MBE_CASES = [
+    ("hbr3", "cc-pvdz", [[0, 1], [2, 3], [4, 5]], 2),
+]
+#: Tolerance on the MBE(2) X2C total. Each monomer agrees with PySCF to 1e-12,
+#: but a 5195 Eh dimer converged to scf tolerance 1e-12 lands within 1.4e-10
+#: to 7.3e-10 of PySCF's. PySCF's own two symmetry-equivalent dimers differ
+#: by 1.9e-10, and ours by 4e-10. Three dimers summed gave 1.4e-9, so the
+#: 1e-8 every other fragmented entry carries covers it.
+X2C_MBE_TOLERANCE = 1.0e-8
+
+
+def x2c_mbe_reference(atoms, basis, fragments, level):
+    """MBE(2) total from PySCF sf-X2C-1e RHF on every monomer and dimer."""
+    from itertools import combinations
+    assert level == 2
+    n = len(fragments)
+    monomers = [pyscf_x2c([atoms[i] for i in f], basis, "hf", "", "", 0)[0]
+                for f in fragments]
+    dimers = [pyscf_x2c([atoms[i] for i in fragments[a] + fragments[b]], basis,
+                        "hf", "", "", 0)[0]
+              for a, b in combinations(range(n), 2)]
+    return sum(dimers) - (n - 2)*sum(monomers)
+
 
 def x2c_entries(written, dry_run):
     """Write the sf-X2C-1e decks and return their manifest entries."""
     entries = []
+    for name, basis, fragments, level in X2C_MBE_CASES:
+        mol = MOLECULES[name]
+        energy = x2c_mbe_reference(mol.atoms, basis, fragments, level)
+        deck = deck_for(f"{CPU_MQC}/x2c",
+                        f"cpu_{name}_{normalize_basis_name(basis)}_x2c_hf_mbe{level}")
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            d = deck_json(xyz_for(mol), basis, relativistic="sfx2c1e")
+            d["molecules"][0]["fragments"] = fragments
+            d["molecules"][0]["fragment_charges"] = [0]*len(fragments)
+            d["molecules"][0]["fragment_multiplicities"] = [1]*len(fragments)
+            d["keywords"]["fragmentation"] = {
+                "method": "mbe", "level": level, "embedding": "none",
+            }
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        entries.append({
+            "name": f"sf-X2C-1e HF MBE({level}) {mol.label} {basis} (CPU)",
+            "input": deck,
+            "expected_energy": round(energy, 12),
+            "tolerance": X2C_MBE_TOLERANCE,
+            "type": "fragmented",
+            "reference_note": "PySCF sf-X2C-1e RHF on each monomer and dimer, "
+                              "summed as MBE(2): the dimers minus the monomers.",
+        })
+        print(f"{mol.label:6s} {basis:12s} x2c MBE({level}) E={energy:.12f}", flush=True)
     for name, basis, method, functional, aux, frozen in X2C_CASES:
         mol = MOLECULES[name]
         energy, nao = pyscf_x2c(mol.atoms, basis, method, functional, aux, frozen)
@@ -5336,7 +5392,7 @@ def main():
         return 0
 
     if args.only_x2c:
-        for name in {c[0] for c in X2C_CASES + X2C_GRADIENT_CASES}:
+        for name in {c[0] for c in X2C_CASES + X2C_GRADIENT_CASES + X2C_MBE_CASES}:
             mol = MOLECULES[name]
             if mol.xyz:
                 mol.atoms = read_xyz(INPUTS / mol.xyz)
