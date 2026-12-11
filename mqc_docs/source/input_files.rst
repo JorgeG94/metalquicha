@@ -472,16 +472,20 @@ potential already stands in for a relativistic core. Refused by name as well:
 - gradients and Hessians, NMR shieldings and couplings, polarizabilities,
   Raman, excited states, the bonding analysis and Hirshfeld charges, none of
   which is built or validated with it;
-- xTB, MCSCF, SAPT, EFP, MakeFP, FMO and EFMO, which build their own molecules
-  and would run non-relativistic, and the F12 methods;
-- the GPU backends.
+- xTB in any spelling, MCSCF, SAPT, EFP, MakeFP, NEO, and the FMO, EFMO and
+  EE-MBE fragment solvers, which build their own molecules and would run
+  non-relativistic, and the F12 methods;
+- the GPU backends, when named. ``"backend": "auto"`` on a GPU build runs an
+  X2C deck on the CPU backend, which carries it.
 
 References are PySCF's ``.sfx2c1e()`` on this repository's basis files, with
 PySCF's speed of light set to the same value: seven cases under
 ``validation/inputs/cpu/mqc/x2c/``, Hartree-Fock, density-fitted
 Hartree-Fock, PBE, B3LYP, MP2 and CCSD(T) on HBr in cc-pVDZ to
 :math:`4\times10^{-11}` hartree, and Hartree-Fock on HI in STO-3G, 132 hartree
-below its non-relativistic energy, to :math:`5\times10^{-10}`.
+below its non-relativistic energy, to :math:`5\times10^{-10}`. An eighth is a
+many-body expansion: three HBr at MBE(2), against PySCF's monomer and dimer
+energies summed, so a fragment of either kind that lost X2C would show.
 
 Kohn-Sham DFT, on the CPU through libfint and libxc:
 

@@ -8827,6 +8827,14 @@
             "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_ccsdt_f9.json",
             "expected_energy": -2597.78164601526,
             "type": "unfragmented"
+        },
+        {
+            "name": "sf-X2C-1e HF MBE(2) (HBr)3 cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr3_cc-pvdz_x2c_hf_mbe2.json",
+            "expected_energy": -7792.874465479446,
+            "tolerance": 1e-08,
+            "type": "fragmented",
+            "reference_note": "PySCF sf-X2C-1e RHF on each monomer and dimer, summed as MBE(2): the dimers minus the monomers."
         }
-]
+    ]
 }

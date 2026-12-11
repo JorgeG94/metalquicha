@@ -1035,6 +1035,26 @@ contains
       end do
    end function lowered
 
+   function is_semiempirical(method) result(yes)
+      !! Whether `model.method` names an xTB method, in any spelling the method
+      !! parser accepts ("gfn2", "GFN2-xTB", "xtb-gfn2", ...)
+      use mqc_method_types, only: parse_method_string, method_type_from_string, &
+                                  METHOD_TYPE_GFN1, METHOD_TYPE_GFN2
+      character(len=*), intent(in) :: method
+      logical :: yes
+
+      select case (lowered(trim(adjustl(method))))
+      case ("gfn0", "xtb")
+         ! Names the parser does not resolve to a method, but that mean xTB.
+         yes = .true.
+      case default
+         ! Both, because each misses a spelling the other takes: the parser
+         ! reads "gfn1-xtb" as "xtb", and the table has no "xtb-gfn1".
+         yes = any(parse_method_string(method) == [METHOD_TYPE_GFN1, METHOD_TYPE_GFN2]) .or. &
+               any(method_type_from_string(method) == [METHOD_TYPE_GFN1, METHOD_TYPE_GFN2])
+      end select
+   end function is_semiempirical
+
    subroutine check_fukui_scf_object(core, root, error)
       !! Validate `properties.fukui.scf`, one level deeper than the helpers go
       !!
@@ -1183,12 +1203,14 @@ contains
       if (.not. found .or. .not. associated(entry)) return
       call core%get(model, "method", method)
 
-      select case (lowered(trim(adjustl(method))))
-      case ("gfn1", "gfn2", "gfn0", "xtb")
+      if (is_semiempirical(method)) then
          call error%set(ERROR_VALIDATION, "model.ecp is set, but '"//trim(method)// &
                         "' is a semiempirical method with its own parameterised "// &
                         "core -- there is no all-electron basis for a potential to "// &
                         "replace. Remove model.ecp, or choose an ab initio method.")
+         return
+      end if
+      select case (lowered(trim(adjustl(method))))
       case ("casscf", "casci", "ormas", "ormas-scf", "ormasscf")
          call error%set(ERROR_VALIDATION, "model.ecp is set, but the MCSCF path does "// &
                         "not carry an effective core potential yet: it would be "// &
@@ -1251,18 +1273,22 @@ contains
       !! and DFT builder makes, so it reaches that SCF and every correlated
       !! method built on it, and a many-body expansion, whose fragments go
       !! through the same builder. The paths that build their own molecules --
-      !! MCSCF, SAPT, EFP, MakeFP, FMO and EFMO -- would run non-relativistic
-      !! without saying so, and are refused here, as are the semiempirical
-      !! methods, which have no core Hamiltonian of this kind. What the
+      !! MCSCF, SAPT, EFP, MakeFP, NEO, and the FMO, EFMO and EE-MBE fragment
+      !! solvers -- would run non-relativistic without saying so, and are
+      !! refused here, as are the semiempirical methods, which have no core
+      !! Hamiltonian of this kind. What the
       !! cenzontle backend refuses nearer the calculation (derivatives, response
       !! properties) and the GPU backends refuse in their own drivers.
+      use mqc_fragmentation_method, only: parse_fragmentation_method, FRAG_METHOD_MBE, &
+                                          FRAG_METHOD_GMBE
       type(json_core), intent(inout) :: core
       type(json_value), pointer, intent(in) :: root
       type(error_t), intent(inout) :: error
 
       type(json_value), pointer :: model, entry
       character(len=:), allocatable :: text, name, method, driver, frag_method, ecp
-      logical :: found
+      logical :: found, known
+      integer :: frag_kind
 
       if (error%has_error()) return
       call core%get(root, "model", model, found)
@@ -1321,12 +1347,14 @@ contains
       call core%get(model, "method", entry, found)
       if (found .and. associated(entry)) then
          call core%get(model, "method", method)
-         select case (lowered(trim(adjustl(method))))
-         case ("gfn1", "gfn2", "gfn0", "xtb")
+         if (is_semiempirical(method)) then
             call error%set(ERROR_VALIDATION, "model.relativistic is set, but '"// &
                            trim(method)//"' is a semiempirical method with no "// &
                            "all-electron core Hamiltonian to make relativistic. Remove "// &
                            "model.relativistic, or choose an ab initio method.")
+            return
+         end if
+         select case (lowered(trim(adjustl(method))))
          case ("mcscf", "casscf", "casci", "ormas", "ormas-scf", "ormasscf", &
                "sapt0", "sapt", "sapt2", "efp", "efp2")
             call error%set(ERROR_VALIDATION, "model.relativistic is set, but '"// &
@@ -1362,18 +1390,30 @@ contains
          end select
       end if
 
+      call core%get(root, "keywords.neo", entry, found)
+      if (found .and. associated(entry)) then
+         call error%set(ERROR_VALIDATION, "model.relativistic is set, but keywords.neo "// &
+                        "builds its own electronic and nuclear molecule and does not "// &
+                        "carry the relativistic core Hamiltonian: it would run "// &
+                        "non-relativistic without saying so. Remove one of the two.")
+         return
+      end if
+
       call core%get(root, "keywords.fragmentation.method", entry, found)
       if (found .and. associated(entry)) then
          call core%get(root, "keywords.fragmentation.method", frag_method)
-         select case (lowered(trim(adjustl(frag_method))))
-         case ("fmo", "efmo")
+         ! Decided on the parsed method, not the spelling, so every name the
+         ! fragmentation reader accepts is covered. Only MBE and GMBE send their
+         ! fragments through the builder that applies X2C; FMO, EFMO and EE-MBE
+         ! solve them in `mqc_czt_fmo`. An unknown name is refused elsewhere.
+         call parse_fragmentation_method(frag_method, frag_kind, known)
+         if (known .and. frag_kind /= FRAG_METHOD_MBE .and. frag_kind /= FRAG_METHOD_GMBE) then
             call error%set(ERROR_VALIDATION, "model.relativistic is set, but "// &
                            "fragmentation method '"//trim(frag_method)//"' does not "// &
                            "carry the relativistic core Hamiltonian: its fragments "// &
                            "would run non-relativistic without saying so. A many-body "// &
                            "expansion (MBE, GMBE) does carry it.")
-         case default
-         end select
+         end if
       end if
    end subroutine check_relativistic
 

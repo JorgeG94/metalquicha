@@ -1240,6 +1240,8 @@ class MBE:
         aux_basis=None,
         density_fitting=False,
         functional=None,
+        relativistic=None,
+        ecp=None,
         driver="Energy",
         cutoffs=None,
         unchecked=False,
@@ -1269,6 +1271,12 @@ class MBE:
         self.aux_basis = aux_basis
         self.density_fitting = density_fitting
         self.functional = functional
+        # Both change the Hamiltonian, so they are named here beside `basis`
+        # and `functional`. `relativistic` is "sfx2c1e" or None; `ecp` names an
+        # effective core potential such as "def2-ecp". The deck refuses the two
+        # together, and either on a path that would drop it.
+        self.relativistic = relativistic
+        self.ecp = ecp
         if str(driver).strip().lower() not in DRIVERS:
             raise ValueError(
                 f"unknown driver {driver!r}. Choose one of "
@@ -1335,6 +1343,10 @@ class MBE:
             model["aux_basis"] = self.aux_basis
         if self.functional:
             model["functional"] = self.functional
+        if self.relativistic:
+            model["relativistic"] = self.relativistic
+        if self.ecp:
+            model["ecp"] = self.ecp
 
         scf = {}
         if self.allow_crap_scf:

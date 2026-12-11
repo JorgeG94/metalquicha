@@ -26,6 +26,10 @@ module test_mqc_czt_x2c
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_x2c, only: apply_sfx2c1e
    use mqc_czt_rhf, only: run_czt_rhf, rhf_result_t
+   use mqc_czt_bridge, only: run_czt_hf
+   use mqc_cuest_iface, only: cuest_scf_settings_t
+   use mqc_physical_fragment, only: physical_fragment_t
+   use mqc_result_types, only: calculation_result_t
    implicit none
    private
    public :: collect_mqc_czt_x2c
@@ -46,7 +50,11 @@ contains
                   new_unittest("hi_sto3g_core_hamiltonian_matches_pyscf", test_hi_matrix), &
                   new_unittest("hbr_ccpvdz_rhf_energy_matches_pyscf", test_hbr_energy), &
                   new_unittest("hi_sto3g_rhf_energy_matches_pyscf", test_hi_energy), &
-                  new_unittest("an_ecp_is_refused", test_ecp_refused) &
+                  new_unittest("hbr_ccpvdz_cartesian_rhf_energy_matches_pyscf", &
+                               test_hbr_cartesian_energy), &
+                  new_unittest("an_ecp_is_refused", test_ecp_refused), &
+                  new_unittest("the_bridge_refuses_what_x2c_does_not_carry", &
+                               test_bridge_refusals) &
                   ]
    end subroutine collect_mqc_czt_x2c
 
@@ -167,6 +175,37 @@ contains
       call check_energy(error, mol, 54, -6983.129188285821_dp)
    end subroutine test_hi_energy
 
+   subroutine test_hbr_cartesian_energy(error)
+      !! HBr in Cartesian cc-pVDZ: bromine's d shells become six functions, so
+      !! the primitive integrals and the decontraction take the Cartesian
+      !! branch
+      !!
+      !! Reference: the same PySCF run with `mol.cart = True`, 34 functions.
+      !! Not HI in Cartesian STO-3G: there a d shell's r^2 component nearly
+      !! repeats iodine's s primitives (smallest decontracted overlap
+      !! eigenvalue 7e-13), and the X2C energy then depends at 1e-4 hartree on
+      !! how that mode is projected out -- PySCF's own number moves 3e-6 under
+      !! 1e-15 noise in its integrals. HBr's smallest is 7e-5.
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+      type(error_t) :: err
+      real(dp) :: c(3, 2)
+      character(len=2) :: symbols(2)
+
+      c = 0.0_dp
+      c(3, 2) = 2.672_dp
+      symbols = [character(len=2) :: "H", "Br"]
+      call build_czt_molecule([1, 35], symbols, c, "cc-pvdz", mol, err, force_cartesian=.true.)
+      call check(error,.not. err%has_error(), "building the Cartesian molecule")
+      if (allocated(error)) return
+      call check(error, mol%nao, 34, "number of Cartesian functions")
+      if (allocated(error)) return
+      call apply_sfx2c1e(mol, err)
+      call check(error,.not. err%has_error(), "apply_sfx2c1e: "//err%get_message())
+      if (allocated(error)) return
+      call check_energy(error, mol, 36, -2597.9345906685676_dp)
+   end subroutine test_hbr_cartesian_energy
+
    subroutine test_ecp_refused(error)
       type(error_type), allocatable, intent(out) :: error
       type(czt_molecule_t) :: mol
@@ -186,6 +225,65 @@ contains
       call check(error, index(err%get_message(), "effective core potential") > 0, &
                  "the refusal names the ECP: "//err%get_message())
    end subroutine test_ecp_refused
+
+   subroutine test_bridge_refusals(error)
+      !! What would come back non-relativistic beside an X2C energy is refused
+      !! by name in the bridge, before the SCF runs
+      !!
+      !! These are the refusals that keep a property computed from
+      !! non-relativistic operators out of an X2C run. The schema cannot make
+      !! them: it does not know which driver will ask for what.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+
+      fragment%n_atoms = 2
+      fragment%charge = 0
+      fragment%multiplicity = 1
+      fragment%nelec = 36
+      fragment%n_caps = 0
+      allocate (fragment%element_numbers(2), fragment%coordinates(3, 2))
+      fragment%element_numbers = [1, 35]
+      fragment%coordinates = 0.0_dp
+      fragment%coordinates(3, 2) = 2.672_dp
+      settings%basis_set = "sto-3g"
+      settings%relativistic = "sfx2c1e"
+
+      call run_czt_hf(settings, fragment, result, want_gradient=.true.)
+      call expect_refusal("an analytic gradient")
+      if (allocated(error)) return
+
+      settings%nmr_shielding = .true.
+      call run_czt_hf(settings, fragment, result)
+      call expect_refusal("NMR properties")
+      if (allocated(error)) return
+      settings%nmr_shielding = .false.
+
+      settings%polarizability = .true.
+      call run_czt_hf(settings, fragment, result)
+      call expect_refusal("polarizability")
+      if (allocated(error)) return
+      settings%polarizability = .false.
+
+      settings%charges_scheme = "hirshfeld"
+      call run_czt_hf(settings, fragment, result)
+      call expect_refusal("Hirshfeld")
+
+   contains
+
+      subroutine expect_refusal(what)
+         character(len=*), intent(in) :: what
+
+         call check(error, result%has_error, what//" with X2C was not refused")
+         if (allocated(error)) return
+         call check(error, index(result%error%get_message(), "sfx2c1e") > 0 .and. &
+                    index(result%error%get_message(), what) > 0, &
+                    "the refusal does not name "//what//": "//result%error%get_message())
+         call result%destroy()
+      end subroutine expect_refusal
+   end subroutine test_bridge_refusals
 
 end module test_mqc_czt_x2c
 
