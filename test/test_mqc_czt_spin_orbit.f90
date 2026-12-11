@@ -61,6 +61,7 @@ contains
                   new_unittest("somf_operator_matches_pyscf", test_somf), &
                   new_unittest("koseki_is_the_bare_operator_for_hydrogen", test_koseki_hydrogen), &
                   new_unittest("koseki_is_refused_above_argon", test_koseki_refused), &
+                  new_unittest("an_ecp_is_refused_for_every_operator", test_ecp_refused), &
                   new_unittest("tda_couplings_and_levels_match_pyscf", test_states) &
                   ]
    end subroutine collect_mqc_czt_spin_orbit
@@ -182,6 +183,38 @@ contains
       call check(error, index(err%get_message(), "argon") > 0, &
                  "the refusal does not say where the fit ends: "//err%get_message())
    end subroutine test_koseki_refused
+
+   subroutine test_ecp_refused(error)
+      !! An effective core potential is refused for every operator, by name
+      !!
+      !! The potential's own spin-orbit term is not implemented, and the
+      !! one-electron term would see only the reduced core charge. HI in
+      !! def2-SVP with def2-ECP on iodine.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(error_t) :: err
+      real(dp), allocatable :: hso(:, :, :)
+      real(dp) :: coords(3, 2)
+      integer :: k
+      integer, parameter :: kinds(3) = [SO_ONE_ELECTRON, SO_KOSEKI, SO_SOMF]
+
+      coords = 0.0_dp
+      coords(3, 2) = 3.04_dp
+      call build_czt_molecule([1, 53], ["H ", "I "], coords, "def2-svp", mol, err, &
+                              ecp_name="def2-ecp")
+      call check(error,.not. err%has_error(), "building HI with an ECP: "//err%get_message())
+      if (allocated(error)) return
+      do k = 1, size(kinds)
+         call err%clear()
+         call spin_orbit_operator(mol, kinds(k), hso, err)
+         call check(error, err%has_error(), "a spin-orbit operator with an ECP was built")
+         if (allocated(error)) return
+         call check(error, index(err%get_message(), "effective core potential") > 0, &
+                    "the refusal does not name the ECP: "//err%get_message())
+         if (allocated(error)) return
+      end do
+   end subroutine test_ecp_refused
 
    subroutine test_states(error)
       type(error_type), allocatable, intent(out) :: error
