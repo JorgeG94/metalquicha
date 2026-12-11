@@ -148,7 +148,8 @@ is GAMESS. The work is threaded with OpenMP throughout.
   one-electron X2C core Hamiltonian, all-electron. Energies from Hartree-Fock,
   Kohn-Sham, MP2 and coupled cluster, alone or in a many-body expansion;
   analytic gradients for Hartree-Fock and Kohn-Sham, restricted and
-  unrestricted; TDA and RPA excited states.
+  unrestricted, and their Hessian by central differences of that gradient;
+  TDA and RPA excited states.
 - **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling.
   The same- and opposite-spin components are kept separately. ``freeze_core``
   is on by default. An open shell runs over an unrestricted reference, exact
@@ -397,12 +398,15 @@ What has a gradient on the CPU backend, at a glance:
        backend refuse a potential, as does an automatically counted frozen
        core
    * - Scalar relativity (sf-X2C-1e)
-     - no
+     - yes
      - ``model.relativistic: "sfx2c1e"``. Energies from Hartree-Fock,
        Kohn-Sham, MP2 and coupled cluster, all-electron only. Analytic
-       gradients for Hartree-Fock and Kohn-Sham, and excited states (the
-       transition moments are not transformed to the X2C picture). Correlated
-       gradients, Hessians and response properties are refused, as are an
+       gradients for Hartree-Fock and Kohn-Sham, restricted and unrestricted;
+       their Hessian by central differences of that gradient (the analytic
+       Hessian needs the second derivative of the X2C core Hamiltonian, which
+       is not built); and excited states (the transition moments are not
+       transformed to the X2C picture). Correlated gradients and Hessians, the
+       double hybrids' gradient and response properties are refused, as are an
        ECP and the paths that build their own molecules (MCSCF, SAPT, FMO,
        EFMO, EFP)
    * - Kohn-Sham: range-separated hybrid

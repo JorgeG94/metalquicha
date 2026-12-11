@@ -9345,6 +9345,72 @@
                 }
             },
             "type": "unfragmented"
+        },
+        {
+            "name": "sf-X2C-1e HF MBE(2) (HBr)3 cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr3_cc-pvdz_x2c_hf_mbe2.json",
+            "expected_energy": -7792.874465479446,
+            "tolerance": 1e-08,
+            "type": "fragmented",
+            "reference_note": "PySCF sf-X2C-1e RHF on each monomer and dimer, summed as MBE(2): the dimers minus the monomers."
+        },
+        {
+            "name": "sf-X2C-1e HF Hessian HBr cc-pvdz, differenced gradients (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_hf_hess.json",
+            "expected_energy": -2597.626989272077,
+            "expected_hessian": [
+                [
+                    0.001534197431,
+                    1.65e-10,
+                    -6.32e-10,
+                    -0.001534197784,
+                    -1.65e-10,
+                    5.12e-10
+                ],
+                [
+                    1.65e-10,
+                    0.001534198156,
+                    -1.12e-10,
+                    -3.1e-11,
+                    -0.001534197842,
+                    -6.53e-10
+                ],
+                [
+                    -6.32e-10,
+                    -1.12e-10,
+                    0.288887040437,
+                    6.49e-10,
+                    1.15e-10,
+                    -0.288887040243
+                ],
+                [
+                    -0.001534197784,
+                    -3.1e-11,
+                    6.49e-10,
+                    0.001534198137,
+                    3.1e-11,
+                    -5.26e-10
+                ],
+                [
+                    -1.65e-10,
+                    -0.001534197842,
+                    1.15e-10,
+                    3.1e-11,
+                    0.001534197529,
+                    6.5e-10
+                ],
+                [
+                    5.12e-10,
+                    -6.53e-10,
+                    -0.288887040243,
+                    -5.26e-10,
+                    6.5e-10,
+                    0.288887040051
+                ]
+            ],
+            "hessian_tolerance": 1e-06,
+            "type": "unfragmented",
+            "reference_note": "central differences of PySCF's analytic sf-X2C-1e gradient at 0.005 bohr, the step the semi-numerical Hessian takes, symmetrised."
         }
 ]
 }
