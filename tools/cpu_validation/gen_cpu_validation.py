@@ -2866,8 +2866,20 @@ EXCITED_CASES = [
 ]
 
 
+#: The same spectra over the sf-X2C-1e reference, in the same tuple shape. The
+#: response sees the core Hamiltonian only through the orbitals and their
+#: energies, so these hold the paths the X2C refusal used to cover: RPA on a
+#: closed shell, and TDA on an unrestricted one. TeH2+ rather than a radical
+#: with a degenerate singly-occupied pair, for the reason given for OH above.
+#: Closed-shell TDA is held by the spin-orbit cases.
+X2C_EXCITED_CASES = [
+    ("hbr", "cc-pvdz", "", "rpa", "singlet", 4, 0, 1),
+    ("teh2", "sto-3g", "", "tda", "unrestricted", 4, 1, 2),
+]
+
+
 def pyscf_tddft(atoms, basis, method, spin, n_states, functional="",
-                charge=0, multiplicity=1, level=EXCITED_GRID_LEVEL):
+                charge=0, multiplicity=1, level=EXCITED_GRID_LEVEL, x2c=False):
     """Reference spectrum: excitation energies, strengths and spin labels.
 
     Returns `(energy, omegas, strengths, spins, nao)` with the roots ascending
@@ -2903,6 +2915,21 @@ def pyscf_tddft(atoms, basis, method, spin, n_states, functional="",
     first six. Padding and filtering makes the reference the physical spectrum
     either way, which is what the deck reports.
     """
+    from pyscf import lib
+
+    saved_light_speed = lib.param.LIGHT_SPEED
+    if x2c:
+        lib.param.LIGHT_SPEED = X2C_LIGHT_SPEED
+    try:
+        return _pyscf_tddft(atoms, basis, method, spin, n_states, functional,
+                            charge, multiplicity, level, x2c)
+    finally:
+        lib.param.LIGHT_SPEED = saved_light_speed
+
+
+def _pyscf_tddft(atoms, basis, method, spin, n_states, functional, charge,
+                 multiplicity, level, x2c):
+    """`pyscf_tddft` with the speed of light already set."""
     from pyscf import dft, gto, scf, tdscf
 
     mol = gto.Mole()
@@ -2927,6 +2954,8 @@ def pyscf_tddft(atoms, basis, method, spin, n_states, functional="",
         mf = (scf.UHF if unrestricted else scf.RHF)(mol)
         mf.conv_tol = 1e-15
         mf.conv_tol_grad = 1e-11
+    if x2c:
+        mf = mf.sfx2c1e()
     mf.max_cycle = 300
     energy = mf.kernel()
     assert mf.converged, f"the {basis} reference for a spectrum did not converge"
@@ -2997,12 +3026,13 @@ def excited_entries(written, dry_run):
     still sees what this produced.
     """
     entries = []
+    cases = [(c, False) for c in EXCITED_CASES] + [(c, True) for c in X2C_EXCITED_CASES]
     for (name, basis, functional, method, spin, n_states, charge,
-         multiplicity) in EXCITED_CASES:
+         multiplicity), x2c in cases:
         mol = MOLECULES[name]
         energy, omegas, strengths, spins, nao = pyscf_tddft(
             mol.atoms, basis, method, spin, n_states, functional=functional,
-            charge=charge, multiplicity=multiplicity)
+            charge=charge, multiplicity=multiplicity, x2c=x2c)
         tag = normalize_basis_name(basis)
         if functional:
             tag += "_" + functional.replace("-", "")
@@ -3012,6 +3042,8 @@ def excited_entries(written, dry_run):
         if charge:
             tag += "_cation"
         tag += f"_{method}_{spin}"
+        if x2c:
+            tag += "_x2c"
         deck = deck_for(f"{CPU_MQC}/tddft", f"cpu_{name}_{tag}")
         written.add(str((VALIDATION / deck).relative_to(INPUTS)))
         if not dry_run:
@@ -3019,7 +3051,8 @@ def excited_entries(written, dry_run):
                           method="dft" if functional else "hf",
                           charge=charge, multiplicity=multiplicity,
                           scf_extra=EXCITED_SCF,
-                          excited_states=excited_block(method, spin, n_states))
+                          excited_states=excited_block(method, spin, n_states),
+                          relativistic="sfx2c1e" if x2c else "")
             if functional:
                 d["model"]["functional"] = functional
                 d["keywords"]["dft"] = {"grid_level": EXCITED_GRID_LEVEL}
@@ -3028,6 +3061,8 @@ def excited_entries(written, dry_run):
         if multiplicity > 1:
             theory = ("U" + theory) if functional else "UHF"
         label = mol.label + ("+" if charge else "")
+        if x2c:
+            theory = "sf-X2C-1e " + theory
         entry = {
             "name": f"{theory} {method.upper()} {spin} {label} {basis} (CPU)",
             "input": deck,
@@ -4677,6 +4712,139 @@ def _pyscf_x2c(atoms, basis, method, functional, aux, frozen):
     return float(energy), mol.nao
 
 
+# Spin-orbit coupling of TDA roots: (molecule, basis, functional, operator,
+# n_states per spin, sf-X2C-1e). H2S for the three operators, since sulfur is
+# inside Koseki's fit; B3LYP for a Kohn-Sham reference, whose mean field is
+# built from its density like Hartree-Fock's; TeH2 under sf-X2C-1e for a heavy
+# atom, which is also what validates TDA on the X2C Hamiltonian at all.
+#
+# No linear molecule: its Pi roots come in degenerate pairs, and how each code
+# orients a pair is arbitrary. The levels and the sum of a coupling over the
+# pair do not depend on it, but each coupling does -- HBr matches its levels
+# to 5e-9 hartree and differs by 7 cm^-1 in a singlet-triplet element.
+SOC_CASES = [
+    ("h2s", "cc-pvdz", "", "somf", 3, False),
+    ("h2s", "cc-pvdz", "", "one_electron", 3, False),
+    ("h2s", "cc-pvdz", "", "koseki", 3, False),
+    ("h2s", "cc-pvdz", "b3lyp", "somf", 3, False),
+    ("teh2", "sto-3g", "", "somf", 3, True),
+]
+
+#: A spin-orbit coupling against the reference's, in cm^-1. Measured at most
+#: 2.3e-6 over every case, on couplings up to 760 -- the rounding of the six
+#: decimals pinned -- with the roots converged to a 1e-8 residual.
+SOC_COUPLING_TOLERANCE = 1.0e-4
+
+#: A spin-orbit level against the reference's, in Hartree: the excitation
+#: tolerances above, since a level is a root moved by at most the coupling.
+#: Measured 3e-11 for Hartree-Fock and 3e-10 for B3LYP.
+SOC_LEVEL_TOLERANCE_HF = 5.0e-9
+SOC_LEVEL_TOLERANCE = 1.0e-7
+
+#: A level's singlet weight against the reference's, dimensionless, averaged
+#: over a degenerate set on both sides: the unit test's bound.
+SOC_WEIGHT_TOLERANCE = 1.0e-7
+
+
+def pyscf_soc(atoms, basis, functional, operator, n_states, x2c):
+    """Spin-orbit couplings and levels of TDA roots, through `soc_tda_reference`."""
+    from pyscf import dft, gto, lib, scf
+    import soc_tda_reference
+
+    mol = gto.Mole()
+    mol.atom = [(s, (x, y, z)) for s, x, y, z in atoms]
+    mol.unit = "Angstrom"
+    symbols = {a[0] for a in atoms}
+    mol.basis = {s: bse_to_pyscf(basis, s) for s in symbols}
+    mol.cart = molecule_form(basis, symbols) == CARTESIAN
+    mol.verbose = 0
+    mol.build()
+    if functional:
+        mf = dft.RKS(mol)
+        mf.xc = functional
+        mf.grids.level = EXCITED_GRID_LEVEL
+        mf.conv_tol = 1e-13
+        mf.conv_tol_grad = 1e-9
+    else:
+        mf = scf.RHF(mol)
+        mf.conv_tol = 1e-15
+        mf.conv_tol_grad = 1e-11
+    if x2c:
+        mf = mf.sfx2c1e()
+    mf.max_cycle = 300
+    light_speed = lib.param.LIGHT_SPEED
+    lib.param.LIGHT_SPEED = X2C_LIGHT_SPEED
+    try:
+        mf.kernel()
+        assert mf.converged, "the reference for a spin-orbit case did not converge"
+        return soc_tda_reference.run(mf, n_states, operator)
+    finally:
+        lib.param.LIGHT_SPEED = light_speed
+
+
+def soc_entries(written, dry_run):
+    """Write the spin-orbit TDA decks and return their manifest entries."""
+    entries = []
+    for name, basis, functional, operator, n_states, x2c in SOC_CASES:
+        mol = MOLECULES[name]
+        ref = pyscf_soc(mol.atoms, basis, functional, operator, n_states, x2c)
+        tag = normalize_basis_name(basis)
+        if functional:
+            tag += "_" + functional.replace("-", "")
+        if x2c:
+            tag += "_x2c"
+        tag += "_" + operator
+        deck = deck_for(f"{CPU_MQC}/soc", f"cpu_{name}_{tag}")
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            block = excited_block("tda", "both", n_states)
+            block["spin_orbit"] = operator
+            d = deck_json(xyz_for(mol), basis, method="dft" if functional else "hf",
+                          scf_extra=EXCITED_SCF, excited_states=block,
+                          relativistic="sfx2c1e" if x2c else "")
+            if functional:
+                d["model"]["functional"] = functional
+                d["keywords"]["dft"] = {"grid_level": EXCITED_GRID_LEVEL}
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        theory = functional.upper() if functional else "RHF"
+        if x2c:
+            theory = "sf-X2C-1e " + theory
+        level_tol = SOC_LEVEL_TOLERANCE if functional else SOC_LEVEL_TOLERANCE_HF
+        entry = {
+            "name": f"{theory} TDA spin-orbit ({operator}) {mol.label} {basis} (CPU)",
+            "input": deck,
+            "expected_energy": round(ref["energy"], 12),
+            "expected_excitation_energies": [round(w, 12) for w in ref["excitations"]],
+            "expected_oscillator_strengths": [round(f, 12) for f in ref["strengths"]],
+            "expected_state_spins": ref["spins"],
+            "excitation_tolerance": (EXCITATION_TOLERANCE if functional
+                                     else EXCITATION_TOLERANCE_HF),
+            "oscillator_tolerance": OSCILLATOR_TOLERANCE,
+            "expected_output": {
+                "excited_states.spin_orbit.ground_triplet_cm1": {
+                    "value": [round(v, 6) for v in ref["ground_triplet_cm1"]],
+                    "tolerance": SOC_COUPLING_TOLERANCE},
+                "excited_states.spin_orbit.singlet_triplet_cm1": {
+                    "value": [[round(v, 6) for v in row] for row in ref["singlet_triplet_cm1"]],
+                    "tolerance": SOC_COUPLING_TOLERANCE},
+                "excited_states.spin_orbit.levels[*].energy_hartree": {
+                    "value": [round(v, 12) for v in ref["levels_hartree"]],
+                    "tolerance": level_tol},
+                "excited_states.spin_orbit.levels[*].singlet_weight": {
+                    "value": [round(v, 12) for v in ref["singlet_weights"]],
+                    "tolerance": SOC_WEIGHT_TOLERANCE},
+            },
+            "type": "unfragmented",
+        }
+        if functional:
+            entry["requires"] = "libxc"
+        entries.append(entry)
+        print(f"{mol.label:6s} {basis:12s} {theory:16s} soc {operator:12s} "
+              f"S0-T={ref['ground_triplet_cm1'][0]:.4f} cm-1 nao={ref['nao']:4d}",
+              flush=True)
+    return entries
+
+
 # sf-X2C-1e gradients: (molecule, basis, auxiliary, functional, multiplicity).
 # The derivative of the decoupling is the same code whatever the reference,
 # so the cases are chosen for what surrounds it: Hartree-Fock, a pure and a
@@ -5300,6 +5468,10 @@ def main():
                     help="write only the fitted-correlation Hessian decks and "
                          "splice their entries into the existing manifest, "
                          "leaving every other entry and deck untouched")
+    ap.add_argument("--only-soc", action="store_true",
+                    help="write only the spin-orbit TDA decks and print their "
+                         "manifest entries, leaving every other entry and deck "
+                         "untouched")
     ap.add_argument("--only-x2c", action="store_true",
                     help="write only the sf-X2C-1e decks and splice their "
                          "entries into the existing manifest, leaving every "
@@ -5451,6 +5623,20 @@ def main():
                              if t["input"] not in new_inputs] + entries
         MANIFEST.write_text(json.dumps(manifest, indent=4) + "\n")
         print(f"\nspliced {len(entries)} entries into {MANIFEST}")
+        return 0
+
+    if args.only_soc:
+        # The entries are printed rather than spliced: rewriting the manifest
+        # through `json.dumps` reflows every compact entry in it.
+        for name in {c[0] for c in SOC_CASES}:
+            mol = MOLECULES[name]
+            if mol.xyz:
+                mol.atoms = read_xyz(INPUTS / mol.xyz)
+            else:
+                mol.xyz = f"sample_inputs/{name}.xyz"
+                if not args.dry_run:
+                    write_xyz(INPUTS / mol.xyz, mol)
+        print(json.dumps(soc_entries(set(), args.dry_run), indent=4))
         return 0
 
     if args.only_x2c:
@@ -6715,6 +6901,7 @@ def main():
     tests.extend(ri_ccsd_gradient_entries(written, args.dry_run))
     tests.extend(ecp_gradient_entries(written, args.dry_run))
     tests.extend(x2c_entries(written, args.dry_run))
+    tests.extend(soc_entries(written, args.dry_run))
 
     manifest = {"description": DESCRIPTION, "tolerance": TOLERANCE, "tests": tests}
     if args.dry_run:

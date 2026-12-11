@@ -6,7 +6,7 @@ module mqc_json_writer
    use mqc_json_output_types, only: json_output_data_t, ordered_rows_for_level, &
                                     OUTPUT_MODE_UNFRAGMENTED, OUTPUT_MODE_MBE, OUTPUT_MODE_GMBE_PIE
    use mqc_io_helpers, only: get_output_json_filename, get_basename
-   use mqc_physical_constants, only: HARTREE_TO_EV, HARTREE_TO_KCALMOL
+   use mqc_physical_constants, only: HARTREE_TO_EV, HARTREE_TO_KCALMOL, HARTREE_TO_CM1
    use mqc_physical_constants, only: HARTREE_TO_CALMOL, R_CALMOLK, AU_TO_DEBYE, CAL_TO_J
    use mqc_program_limits, only: JSON_REAL_FORMAT
    use mqc_mbe_io, only: get_frag_level_name
@@ -1174,7 +1174,56 @@ contains
             call json%add(entry, "spin_square", data%excited_spin_square(i))
          end if
       end do
+      call write_spin_orbit_section(json, section, data)
    end subroutine write_excited_states_section
+
+   subroutine write_spin_orbit_section(json, parent, data)
+      !! The spin-orbit coupling of the roots, when it was asked for
+      !!
+      !! `singlet_states` and `triplet_states` are the numbers of those roots
+      !! in `states`. A coupling is `sqrt(sum_M |<S|H_SO|T,M>|^2)` over the
+      !! triplet's three components, in cm^-1, the form that does not depend
+      !! on the phase given to each state: `ground_triplet_cm1` one per
+      !! triplet, `singlet_triplet_cm1` one row per singlet. `levels` are the
+      !! eigenstates of the spin-free energies plus the coupling, ascending:
+      !! `energy_hartree` is measured from the spin-free ground state, so the
+      !! first is the ground state's own shift, and `excitation_energy_ev`
+      !! from the lowest level.
+      type(json_core), intent(inout) :: json
+      type(json_value), pointer, intent(in) :: parent
+      type(json_output_data_t), intent(in) :: data
+
+      type(json_value), pointer :: section, arr, row, entry
+      integer :: i, m
+
+      if (.not. allocated(data%soc_level_energies)) return
+      call json%create_object(section, "spin_orbit")
+      call json%add(parent, section)
+      call json%add(section, "operator", trim(data%spin_orbit_operator))
+      call json%add(section, "singlet_states", data%soc_singlet_states)
+      call json%add(section, "triplet_states", data%soc_triplet_states)
+      call json%add(section, "ground_triplet_cm1", data%soc_ground_triplet*HARTREE_TO_CM1)
+      call json%create_array(arr, "singlet_triplet_cm1")
+      call json%add(section, arr)
+      do m = 1, size(data%soc_singlet_triplet, 1)
+         call json%create_array(row, "")
+         call json%add(arr, row)
+         do i = 1, size(data%soc_singlet_triplet, 2)
+            call json%add(row, "", data%soc_singlet_triplet(m, i)*HARTREE_TO_CM1)
+         end do
+      end do
+      call json%create_array(arr, "levels")
+      call json%add(section, arr)
+      do i = 1, size(data%soc_level_energies)
+         call json%create_object(entry, "")
+         call json%add(arr, entry)
+         call json%add(entry, "level", i)
+         call json%add(entry, "energy_hartree", data%soc_level_energies(i))
+         call json%add(entry, "excitation_energy_ev", &
+                       (data%soc_level_energies(i) - data%soc_level_energies(1))*HARTREE_TO_EV)
+         call json%add(entry, "singlet_weight", data%soc_level_singlet_weight(i))
+      end do
+   end subroutine write_spin_orbit_section
 
    subroutine write_mcscf_states_section(json, parent, data)
       !! State-averaged CASSCF: every root, its `<S^2>`, its weight and,

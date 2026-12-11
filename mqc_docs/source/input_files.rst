@@ -468,11 +468,11 @@ It needs an all-electron basis: with ``ecp`` it is refused, because the
 potential already stands in for a relativistic core. Refused by name as well:
 
 - the two-component ``x2c`` with spin-orbit coupling, ``dkh`` and ``zora``,
-  which are not implemented;
+  which are not implemented (spin-orbit coupling between excited states is
+  ``keywords.excited_states.spin_orbit``, on top of ``sfx2c1e``);
 - correlated gradients and Hessians (MP2, coupled cluster, the double
-  hybrids), NMR shieldings and couplings, polarizabilities, Raman, excited
-  states, the bonding analysis and Hirshfeld charges, none of which is built
-  or validated with it;
+  hybrids), NMR shieldings and couplings, polarizabilities, Raman, the bonding
+  analysis and Hirshfeld charges, none of which is built or validated with it;
 - xTB in any spelling, MCSCF, SAPT, EFP, MakeFP, NEO, and the FMO, EFMO and
   EE-MBE fragment solvers, which build their own molecules and would run
   non-relativistic, and the F12 methods;
@@ -487,6 +487,13 @@ Hartree-Fock, PBE, B3LYP, MP2 and CCSD(T) on HBr in cc-pVDZ to
 below its non-relativistic energy, to :math:`5\times10^{-10}`. An eighth is a
 many-body expansion: three HBr at MBE(2), against PySCF's monomer and dimer
 energies summed, so a fragment of either kind that lost X2C would show.
+
+Excited states run on the X2C orbitals; their transition moments are the
+non-relativistic operators, as in PySCF. Three cases pin the spectra against
+PySCF's ``.sfx2c1e()`` response: closed-shell TDA through the TeH\ :sub:`2`
+spin-orbit case, RPA singlets of HBr in cc-pVDZ, and unrestricted TDA of
+TeH\ :sub:`2`\ :sup:`+` in STO-3G. Spin-flip TDA has no reference over X2C
+and is refused by name.
 
 Analytic gradients are implemented for Hartree-Fock and Kohn-Sham,
 restricted and unrestricted: the derivative of the decoupling follows PySCF's
@@ -1854,6 +1861,13 @@ reference:
 - ``batch`` (default: 12): trial vectors contracted against one pass over the
   integrals -- the same trade-off ``keywords.hessian.response_batch`` makes, on
   a different solve.
+- ``spin_orbit`` (default: ``"none"``): couple the ground state and the roots
+  through a spin-orbit operator and report the couplings and the mixed
+  levels. ``"somf"`` is the spin-orbit mean field and the one to use;
+  ``"one_electron"`` is the bare Breit-Pauli term and ``"koseki"`` that term
+  over Koseki's effective charges (hydrogen to argon only). Needs ``"method":
+  "tda"`` and ``"spin": "both"`` over a closed shell, and an all-electron
+  basis; see :doc:`excited_states`.
 
 Each root comes back with its excitation energy, its spin, the excited
 state's own total energy, its transition dipole and oscillator strength in

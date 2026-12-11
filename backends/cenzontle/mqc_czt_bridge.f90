@@ -12,7 +12,7 @@ module mqc_czt_bridge
    use pic_logger, only: logger => global_logger
    use mqc_string_utils, only: int_to_text
    use pic_types, only: dp
-   use mqc_physical_constants, only: HARTREE_TO_EV
+   use mqc_physical_constants, only: HARTREE_TO_EV, HARTREE_TO_CM1
    use pic_timer, only: timer_type
    use mqc_timing, only: timing_report_t
    use mqc_physical_fragment, only: physical_fragment_t
@@ -32,6 +32,8 @@ module mqc_czt_bridge
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, &
                                 angular_form_name
    use mqc_czt_x2c, only: apply_sfx2c1e
+   use mqc_czt_spin_orbit, only: spin_orbit_operator, spin_orbit_kind, spin_orbit_decline
+   use mqc_czt_soc_tda, only: spin_orbit_states_t, spin_orbit_states
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf, run_czt_uhf, &
                           SCF_GUESS_GWH, SCF_GUESS_SAC, SCF_GUESS_SAD, SCF_GUESS_PROJ, &
                           SCF_GUESS_MINAO
@@ -1704,8 +1706,11 @@ contains
             else if (settings%polarizability .or. settings%raman) then
                what = "the polarizability or Raman activities (not validated with "// &
                       "the X2C Hamiltonian)"
-            else if (settings%excited%enabled) then
-               what = "excited states (not validated with the X2C Hamiltonian)"
+            else if (settings%excited%enabled .and. &
+                     trim(settings%excited%method) == "sf-tda") then
+               ! TDA and RPA, restricted and unrestricted, hold PySCF references
+               ! over X2C; spin-flip TDA has none yet.
+               what = "spin-flip TDA (not validated with the X2C Hamiltonian)"
             else if (trim(settings%bonding_analysis) /= "none" .or. &
                      settings%bonding_energy) then
                what = "the bonding analysis (it partitions the non-relativistic "// &
@@ -1979,6 +1984,9 @@ contains
 
             decline = excited_decline_reason(settings, unrestricted, kohn_sham, xc, &
                                              fragment%n_caps)
+            if (len_trim(decline) == 0 .and. trim(settings%excited%spin_orbit) /= "none") then
+               decline = spin_orbit_decline(mol, spin_orbit_kind(settings%excited%spin_orbit))
+            end if
             if (len_trim(decline) > 0) then
                call result%error%set(ERROR_VALIDATION, "keywords.excited_states asked "// &
                                      "for "//int_to_text(settings%excited%n_states)// &
@@ -2572,6 +2580,42 @@ contains
                   end do
                end if
                call props%destroy()
+
+               ! Spin-orbit coupling of the roots just found, through the
+               ! reference's own density for the mean field. What could be
+               ! refused was refused before the SCF; a failure here is the
+               ! run's, since the deck asked for the couplings by name.
+               if (trim(settings%excited%spin_orbit) /= "none") then
+                  block
+                     real(dp), allocatable :: hso(:, :, :)
+                     type(spin_orbit_states_t) :: so
+                     type(error_t) :: so_error
+
+                     call spin_orbit_operator(mol, &
+                                              spin_orbit_kind(settings%excited%spin_orbit), &
+                                              hso, so_error, density=scf%density)
+                     call spin_orbit_states(hso, scf%orbitals, scf%n_occupied, &
+                                            spectrum%excitations, spectrum%state_spin, &
+                                            spectrum%x_amplitudes, so, so_error)
+                     if (so_error%has_error()) then
+                        call result%error%set(ERROR_VALIDATION, "spin-orbit coupling of "// &
+                                              "the excited states failed: "// &
+                                              so_error%get_message())
+                        result%has_error = .true.
+                        if (kohn_sham) call xc%destroy()
+                        call aux%destroy()
+                        call mol%destroy()
+                        return
+                     end if
+                     call log_spin_orbit(trim(settings%excited%spin_orbit), so)
+                     call move_alloc(so%singlet_states, result%soc_singlet_states)
+                     call move_alloc(so%triplet_states, result%soc_triplet_states)
+                     call move_alloc(so%ground_triplet, result%soc_ground_triplet)
+                     call move_alloc(so%singlet_triplet, result%soc_singlet_triplet)
+                     call move_alloc(so%level_energies, result%soc_level_energies)
+                     call move_alloc(so%level_singlet_weight, result%soc_level_singlet_weight)
+                  end block
+               end if
             end if
          end block
       end if
@@ -4600,6 +4644,21 @@ contains
       else if (n_caps > 0) then
          reason = "hydrogen caps on the fragment, whose response has nowhere to be "// &
                   "redistributed to"
+      else if (trim(settings%excited%spin_orbit) /= "none" .and. unrestricted) then
+         reason = "keywords.excited_states.spin_orbit over an open-shell reference: the "// &
+                  "state interaction is written for the singlets and triplets of a "// &
+                  "closed shell"
+      else if (trim(settings%excited%spin_orbit) /= "none" .and. &
+               trim(settings%excited%method) /= "tda") then
+         reason = "keywords.excited_states.spin_orbit with method '"// &
+                  trim(settings%excited%method)//"': the coupled states are built from "// &
+                  "TDA amplitudes, and an RPA root's de-excitation part would be dropped. "// &
+                  "Use method 'tda'"
+      else if (trim(settings%excited%spin_orbit) /= "none" .and. &
+               trim(settings%excited%spin) /= "both") then
+         reason = "keywords.excited_states.spin_orbit with spin '"// &
+                  trim(settings%excited%spin)//"': spin-orbit coupling acts between "// &
+                  "singlets and triplets, so both have to be solved for. Set spin to 'both'"
       else if (trim(settings%excited%method) == "sf-tda" .and. settings%excited%spin_set) then
          reason = "keywords.excited_states.spin = '"//trim(settings%excited%spin)// &
                   "' with method 'sf-tda', whose roots are not chosen by spin: each "// &
@@ -4649,6 +4708,40 @@ contains
       ! CAM-B3LYP spectrum it produces is checked against a table in
       ! `test_mqc_czt_tddft`.
    end function excited_decline_reason
+
+   subroutine log_spin_orbit(operator, so)
+      !! The couplings in cm^-1 and the spin-orbit levels in eV
+      character(len=*), intent(in) :: operator   !! The deck's word for it
+      type(spin_orbit_states_t), intent(in) :: so
+
+      character(len=MAX_LINE_LENGTH) :: line
+      integer :: m, t, level
+
+      call logger%info("  Spin-orbit coupling ("//operator//"), |<S|H_SO|T>| summed over "// &
+                       "M_S, cm^-1; states numbered as above")
+      do t = 1, size(so%triplet_states)
+         write (line, "(a,i4,a,f14.4)") "    S0 - state", so%triplet_states(t), ":", &
+            so%ground_triplet(t)*HARTREE_TO_CM1
+         call logger%info(trim(line))
+      end do
+      do m = 1, size(so%singlet_states)
+         do t = 1, size(so%triplet_states)
+            write (line, "(a,i4,a,i4,a,f14.4)") "    state", so%singlet_states(m), &
+               " - state", so%triplet_states(t), ":", so%singlet_triplet(m, t)*HARTREE_TO_CM1
+            call logger%info(trim(line))
+         end do
+      end do
+      call logger%info("  Spin-orbit levels: energy from the lowest, eV, and singlet weight")
+      do level = 1, size(so%level_energies)
+         write (line, "(i8,f14.6,f12.6)") level, &
+            (so%level_energies(level) - so%level_energies(1))*HARTREE_TO_EV, &
+            so%level_singlet_weight(level)
+         call logger%info(trim(line))
+      end do
+      write (line, "(a,es14.6,a)") "  ground-state spin-orbit shift ", &
+         so%level_energies(1)*HARTREE_TO_CM1, " cm^-1"
+      call logger%info(trim(line))
+   end subroutine log_spin_orbit
 
    subroutine print_spin_flip_report(reference_energy, excitations, spin_square, &
                                      amplitudes, n_vir_b, n_occ_b)
