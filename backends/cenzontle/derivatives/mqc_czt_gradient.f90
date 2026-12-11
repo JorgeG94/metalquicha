@@ -208,10 +208,17 @@ contains
       ! the bra sits on is minus that.
       call one_electron_deriv(mol, s1, DERIV_OVLP)
       s1 = -s1
-      call one_electron_deriv(mol, kin, DERIV_KIN)
-      call one_electron_deriv(mol, h1, DERIV_NUC)
-      h1 = -(kin + h1)
-      deallocate (kin)
+      ! Under sf-X2C-1e the whole core Hamiltonian derivative comes from the
+      ! decoupling (below), so the non-relativistic dT + dV is not built.
+      relativistic = allocated(mol%relativistic_hcore)
+      if (relativistic) then
+         allocate (h1(nao, nao, 3), source=0.0_dp)
+      else
+         call one_electron_deriv(mol, kin, DERIV_KIN)
+         call one_electron_deriv(mol, h1, DERIV_NUC)
+         h1 = -(kin + h1)
+         deallocate (kin)
+      end if
 
       ! The fitted two-electron gradient does not factor into a `vhf` matrix
       ! the way the exact one does -- it contracts three- and two-centre
@@ -280,13 +287,11 @@ contains
       !
       ! Under sf-X2C-1e the core Hamiltonian is not T + V, and its whole
       ! derivative -- both parts -- comes from the decoupling instead, so the
-      ! two non-relativistic terms are left out and the per-atom loop keeps
-      ! only the overlap's.
-      relativistic = allocated(mol%relativistic_hcore)
+      ! two non-relativistic terms are left out (`h1` was left zero above) and
+      ! the per-atom loop keeps only the overlap's.
       if (relativistic) then
          call sfx2c1e_hcore_gradient(mol, total_density, gradient, error)
          if (error%has_error()) return
-         h1 = 0.0_dp
       else
          call hellmann_feynman_gradient(mol, total_density, gradient)
       end if

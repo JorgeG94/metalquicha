@@ -4724,6 +4724,44 @@ def x2c_mbe_reference(atoms, basis, fragments, level):
     return sum(dimers) - (n - 2)*sum(monomers)
 
 
+#: An sf-X2C-1e Hessian: (molecule, basis). The analytic Hessian declines under
+#: X2C (it needs the second derivative of the X2C core Hamiltonian), so the
+#: run differences the analytic gradient. PySCF has no X2C Hessian either, so
+#: the reference is the same construction on its side: central differences of
+#: PySCF's analytic sf-X2C-1e gradient at the step metalquicha takes,
+#: `DEFAULT_DISPLACEMENT` in `mqc_calculation_defaults.f90`. Both then carry
+#: the same O(h^2) truncation, and what is compared is the gradients.
+X2C_HESSIAN_CASES = [
+    ("hbr", "cc-pvdz"),
+]
+X2C_HESSIAN_STEP = 0.005  # bohr
+#: Measured against the reference below: the two gradients agree to about
+#: 1e-9 at each displaced point, divided by the 0.01 bohr between the pair.
+X2C_HESSIAN_TOLERANCE = 1.0e-6
+
+
+def pyscf_x2c_fd_hessian(atoms, basis, step=X2C_HESSIAN_STEP):
+    """Energy and Hessian by central differences of PySCF's X2C gradient."""
+    from pyscf import lib
+    energy, _, nao = pyscf_gradient(atoms, basis, tight=True, x2c=True)
+    n = len(atoms)
+    hessian = [[0.0]*(3*n) for _ in range(3*n)]
+    for a in range(n):
+        for k in range(3):
+            grads = []
+            for sign in (1, -1):
+                moved = [list(atom) for atom in atoms]
+                moved[a][1 + k] += sign*step*lib.param.BOHR
+                grads.append(pyscf_gradient([tuple(m) for m in moved], basis,
+                                            tight=True, x2c=True)[1])
+            row = 3*a + k
+            for b in range(n):
+                for m in range(3):
+                    hessian[row][3*b + m] = (grads[0][b][m] - grads[1][b][m])/(2*step)
+    sym = [[0.5*(hessian[i][j] + hessian[j][i]) for j in range(3*n)] for i in range(3*n)]
+    return energy, sym, nao
+
+
 def x2c_entries(written, dry_run):
     """Write the sf-X2C-1e decks and return their manifest entries."""
     entries = []
@@ -4831,6 +4869,30 @@ def x2c_entries(written, dry_run):
         entries.append(entry)
         print(f"{mol.label:6s} {basis:12s} x2c {theory:10s} gradient mult={mult} "
               f"nao={nao:4d} E={energy:.12f}", flush=True)
+
+    for name, basis in X2C_HESSIAN_CASES:
+        mol = MOLECULES[name]
+        energy, hessian, nao = pyscf_x2c_fd_hessian(mol.atoms, basis)
+        deck = deck_for(f"{CPU_MQC}/x2c",
+                        f"cpu_{name}_{normalize_basis_name(basis)}_x2c_hf_hess")
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            d = deck_json(xyz_for(mol), basis, relativistic="sfx2c1e")
+            d["driver"] = "Hessian"
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        entries.append({
+            "name": f"sf-X2C-1e HF Hessian {mol.label} {basis}, differenced gradients (CPU)",
+            "input": deck,
+            "expected_energy": round(energy, 12),
+            "expected_hessian": [[round(c, 12) for c in row] for row in hessian],
+            "hessian_tolerance": X2C_HESSIAN_TOLERANCE,
+            "type": "unfragmented",
+            "reference_note": "central differences of PySCF's analytic sf-X2C-1e "
+                              "gradient at 0.005 bohr, the step the semi-numerical "
+                              "Hessian takes, symmetrised.",
+        })
+        print(f"{mol.label:6s} {basis:12s} x2c HF Hessian nao={nao:4d} E={energy:.12f}",
+              flush=True)
     return entries
 
 
@@ -5392,7 +5454,8 @@ def main():
         return 0
 
     if args.only_x2c:
-        for name in {c[0] for c in X2C_CASES + X2C_GRADIENT_CASES + X2C_MBE_CASES}:
+        for name in {c[0] for c in X2C_CASES + X2C_GRADIENT_CASES + X2C_MBE_CASES
+                                   + X2C_HESSIAN_CASES}:
             mol = MOLECULES[name]
             if mol.xyz:
                 mol.atoms = read_xyz(INPUTS / mol.xyz)

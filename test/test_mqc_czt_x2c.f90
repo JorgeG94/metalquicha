@@ -26,7 +26,7 @@ module test_mqc_czt_x2c
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_x2c, only: apply_sfx2c1e, sfx2c1e_core_hamiltonian, sfx2c1e_hcore_gradient
    use mqc_czt_rhf, only: run_czt_rhf, rhf_result_t
-   use mqc_czt_bridge, only: run_czt_hf
+   use mqc_czt_bridge, only: run_czt_hf, xc_available
    use mqc_cuest_iface, only: cuest_scf_settings_t
    use mqc_physical_fragment, only: physical_fragment_t
    use mqc_result_types, only: calculation_result_t
@@ -287,6 +287,9 @@ contains
    contains
 
       function trace_at(atom, direction, step) result(tr)
+         !! tr(D h) at a displaced geometry; NaN if building it failed, so the
+         !! comparison fails with its message rather than the test crashing
+         use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
          integer, intent(in) :: atom, direction
          real(dp), intent(in) :: step
          real(dp) :: tr
@@ -298,8 +301,11 @@ contains
 
          c = coords
          c(direction, atom) = c(direction, atom) + step
+         tr = ieee_value(tr, ieee_quiet_nan)
          call build_three(c, moved, e)
+         if (e%has_error()) return
          call sfx2c1e_core_hamiltonian(moved, h, e)
+         if (e%has_error()) return
          tr = sum(density*h)
       end function trace_at
 
@@ -341,9 +347,27 @@ contains
       settings%basis_set = "sto-3g"
       settings%relativistic = "sfx2c1e"
 
+      ! Hartree-Fock and DFT gradients are implemented; a correlated one is
+      ! not, and neither is a correlated Hessian, which has no gradient to
+      ! difference.
+      settings%run_mp2 = .true.
       call run_czt_hf(settings, fragment, result, want_gradient=.true.)
-      call expect_refusal("an analytic gradient")
+      call expect_refusal("a correlated gradient")
       if (allocated(error)) return
+      call run_czt_hf(settings, fragment, result, want_hessian=.true.)
+      call expect_refusal("a correlated gradient or Hessian")
+      if (allocated(error)) return
+      settings%run_mp2 = .false.
+
+      ! A double hybrid's PT2 term would differentiate the non-relativistic
+      ! core Hamiltonian; refused before the SCF.
+      if (xc_available()) then
+         settings%functional = "b2plyp"
+         call run_czt_hf(settings, fragment, result, want_gradient=.true.)
+         call expect_refusal("a double hybrid gradient")
+         if (allocated(error)) return
+         settings%functional = ""
+      end if
 
       settings%nmr_shielding = .true.
       call run_czt_hf(settings, fragment, result)

@@ -506,6 +506,7 @@ contains
       real(dp), allocatable :: s_nesc0_vbas(:, :), wr0_sqrt(:), wr0_inv(:), vr0(:, :)
       real(dp), allocatable :: r0(:, :), c_fw0(:, :), h0_fw_half(:, :), dp_mat(:, :)
       real(dp), allocatable :: h1(:, :), m1(:, :), h1mo(:, :), s1mo(:, :), c1(:, :)
+      real(dp), allocatable :: c0_elec(:, :)  !! The electronic solutions, `c0(:, n+1:2n)`
       real(dp), allocatable :: c1_ao(:, :), tmp(:, :), x1(:, :), s_nesc1(:, :), r1(:, :)
       real(dp), allocatable :: c_fw1(:, :), hfw1(:, :), t1cc(:, :), s1cc(:, :)
       real(dp) :: c, z, gap
@@ -643,7 +644,8 @@ contains
       call pic_gemm(work, contraction, dp_mat, transb="T")
 
       ! ---- one perturbation per atom and direction ------------------------
-      allocate (h1(n2, n2), m1(n2, n2), h1mo(n2, n2), s1mo(n2, n2), c1(n2, n))
+      allocate (h1(n2, n2), m1(n2, n2), h1mo(n2, n), s1mo(n2, n), c1(n2, n))
+      c0_elec = c0(:, n + 1:n2)
       allocate (c1_ao(n2, n), tmp(n, n), x1(n, n), s_nesc1(n, n), r1(n, n))
       allocate (c_fw1(n2, n), hfw1(n, n), t1cc(n, n), s1cc(n, n))
       deallocate (work)
@@ -685,9 +687,11 @@ contains
             m1(1:n, 1:n) = s1cc
             m1(n + 1:n2, n + 1:n2) = t1cc*(0.5_dp/c**2)
 
-            ! First-order change of the electronic solutions.
-            call sandwich(c0, h1, h1mo)
-            call sandwich(c0, m1, s1mo)
+            ! First-order change of the electronic solutions. Only the
+            ! columns of the electronic solutions are read, so only those are
+            ! transformed: c0^T (h1 c0_elec), half the work of c0^T h1 c0.
+            call half_sandwich(c0, h1, c0_elec, h1mo)
+            call half_sandwich(c0, m1, c0_elec, s1mo)
             do j = 1, n
                k = n + j
                do i = 1, n2
@@ -695,7 +699,7 @@ contains
                   if (abs(gap) < DEGENERATE_THRESHOLD) then
                      c1(i, j) = 0.0_dp
                   else
-                     c1(i, j) = -(h1mo(i, k) - s1mo(i, k)*e0(k))/gap
+                     c1(i, j) = -(h1mo(i, j) - s1mo(i, j)*e0(k))/gap
                   end if
                end do
             end do
@@ -808,6 +812,18 @@ contains
       call pic_gemm(a, u, au)
       call pic_gemm(u, au, out, transa="T")
    end subroutine sandwich
+
+   subroutine half_sandwich(u, a, v, out)
+      !! out = u^T a v
+      real(dp), intent(in) :: u(:, :), a(:, :), v(:, :)
+      real(dp), intent(out) :: out(:, :)
+
+      real(dp), allocatable :: av(:, :)
+
+      allocate (av(size(a, 1), size(v, 2)))
+      call pic_gemm(a, v, av)
+      call pic_gemm(u, av, out, transa="T")
+   end subroutine half_sandwich
 
    subroutine back_sandwich(u, a)
       !! a = u a u^T, in place
