@@ -39,6 +39,8 @@ module mqc_czt_x2c
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
    use pic_lapack_interfaces, only: pic_syev
+   use pic_logger, only: logger => global_logger
+   use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_physical_constants, only: FINE_STRUCTURE
    use mqc_czt_integrals, only: czt_molecule_t, shell_dim
@@ -166,6 +168,16 @@ contains
          return
       end if
       k = count(d > METRIC_THRESHOLD)
+      ! A dropped mode is a near linear dependency in the decontracted basis --
+      ! a Cartesian d shell's r^2 component repeating an s primitive, say. The
+      ! energy is then sensitive at 1e-4 hartree to how it is dropped, and no
+      ! two codes agree to better than that, so the run says so.
+      if (k < n2) then
+         call logger%warning("sf-X2C-1e: "//to_char(n2 - k)//" near linear "// &
+                             "dependenc(ies) in the decontracted basis were projected "// &
+                             "out; the X2C energy is ill-conditioned to about 1e-4 "// &
+                             "hartree. A spherical basis usually avoids it.")
+      end if
       allocate (x(n2, k))
       j = 0
       do i = 1, n2

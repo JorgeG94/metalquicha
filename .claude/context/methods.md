@@ -63,7 +63,14 @@ refused. `atom_subset` builds fresh molecules, so the SAD guess and the
 projection guesses are non-relativistic, which only costs SCF iterations.
 `run_czt_hf` is the only caller of `apply_sfx2c1e`; the schema
 (`check_relativistic`) refuses every path that builds its own molecules, on the
-same list as the ECP one, and a new such path belongs there too.
+same list as the ECP one, and a new such path belongs there too. **Decide on
+the parsed value, not the spelling**: the first version matched `"fmo",
+"efmo"` and let EE-MBE (which also solves fragments in `mqc_czt_fmo`) through,
+matched `"gfn2"` and let `"xtb-gfn2"` through, and never looked at
+`keywords.neo`; all three ran non-relativistic without a word. The fragment
+check now goes through `parse_fragmentation_method` and allows MBE and GMBE
+only, and `is_semiempirical` asks both method parsers, because each misses a
+spelling the other takes.
 
 The construction is PySCF's `x2c._x2c1e_get_hcore` with `xuncontract=True`,
 step for step, through its metric-inverse-root fallback because pic has no
