@@ -63,7 +63,14 @@ refused. `atom_subset` builds fresh molecules, so the SAD guess and the
 projection guesses are non-relativistic, which only costs SCF iterations.
 `run_czt_hf` is the only caller of `apply_sfx2c1e`; the schema
 (`check_relativistic`) refuses every path that builds its own molecules, on the
-same list as the ECP one, and a new such path belongs there too.
+same list as the ECP one, and a new such path belongs there too. **Decide on
+the parsed value, not the spelling**: the first version matched `"fmo",
+"efmo"` and let EE-MBE (which also solves fragments in `mqc_czt_fmo`) through,
+matched `"gfn2"` and let `"xtb-gfn2"` through, and never looked at
+`keywords.neo`; all three ran non-relativistic without a word. The fragment
+check now goes through `parse_fragmentation_method` and allows MBE and GMBE
+only, and `is_semiempirical` asks both method parsers, because each misses a
+spelling the other takes.
 
 The construction is PySCF's `x2c._x2c1e_get_hcore` with `xuncontract=True`,
 step for step, through its metric-inverse-root fallback because pic has no
@@ -89,8 +96,11 @@ B3LYP, UHF and CH3I gradients within 2e-10 of PySCF. **A DF reference is not
 in the suite** because the non-relativistic DF-HF gradient of HBr is already
 2.2e-8 from PySCF (with nothing relativistic in it), past the 1e-8 bound.
 
-TDA and RPA excited states run on X2C orbitals unchanged; the TeH2 spin-orbit
-deck pins its spectrum and strengths against PySCF's `.sfx2c1e()` TDA. The
+TDA and RPA excited states run on X2C orbitals unchanged. PySCF's `.sfx2c1e()`
+response pins closed-shell TDA (the TeH2 spin-orbit deck), RPA singlets (HBr)
+and unrestricted TDA (TeH2+); spin-flip TDA has no X2C reference and the
+bridge refuses it by name. Lifting a refusal for one response method lifts it
+for all of them, so add a reference per method, not per Hamiltonian. The
 transition moments, like the spin-orbit operator, are the non-relativistic
 operators (no picture change), as in PySCF.
 

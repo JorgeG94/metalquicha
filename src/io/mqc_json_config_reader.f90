@@ -1720,6 +1720,16 @@ contains
             return
          end select
          deallocate (text)
+         ! The coupling is between excited states, and with no roots asked for
+         ! the excited-state block does not run at all: the deck would finish
+         ! without its couplings and without a word.
+         if (config%excited_spin_orbit /= "none" .and. config%excited_n_states == 0) then
+            call error%set(ERROR_VALIDATION, "keywords.excited_states.spin_orbit '"// &
+                           trim(config%excited_spin_orbit)//"' couples excited states, and "// &
+                           "keywords.excited_states.n_states asks for none. Set "// &
+                           "n_states to the number of singlets and triplets to couple.")
+            return
+         end if
       end if
 
       call optional_real(json, "keywords.excited_states.tolerance", config%excited_tolerance)

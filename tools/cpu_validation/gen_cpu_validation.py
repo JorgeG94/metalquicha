@@ -188,6 +188,9 @@ MOLECULES = {
     "teh2": _mol("TeH2", "Te", bent_ah2("Te", "H", 1.6580, 90.25)),
     "hbr": _mol("HBr", "Br", diatomic("Br", "H", 1.4145)),
     "hi": _mol("HI", "I", diatomic("I", "H", 1.6090)),
+    # Three parallel HBr 3.8 A apart, for a many-body expansion over X2C.
+    "hbr3": _mol("(HBr)3", "Br", [atom for k in range(3) for atom in
+                                  [("Br", 3.8*k, 0.0, 0.0), ("H", 3.8*k, 0.0, 1.4145)]]),
     "i2": _mol("I2", "I", diatomic("I", "I", 2.6663)),
     # Strontium rather than xenon for the bare-atom case. Both are closed shell
     # over a 28-electron core; Sr is 23 basis functions where Xe is 50, because
@@ -2863,8 +2866,20 @@ EXCITED_CASES = [
 ]
 
 
+#: The same spectra over the sf-X2C-1e reference, in the same tuple shape. The
+#: response sees the core Hamiltonian only through the orbitals and their
+#: energies, so these hold the paths the X2C refusal used to cover: RPA on a
+#: closed shell, and TDA on an unrestricted one. TeH2+ rather than a radical
+#: with a degenerate singly-occupied pair, for the reason given for OH above.
+#: Closed-shell TDA is held by the spin-orbit cases.
+X2C_EXCITED_CASES = [
+    ("hbr", "cc-pvdz", "", "rpa", "singlet", 4, 0, 1),
+    ("teh2", "sto-3g", "", "tda", "unrestricted", 4, 1, 2),
+]
+
+
 def pyscf_tddft(atoms, basis, method, spin, n_states, functional="",
-                charge=0, multiplicity=1, level=EXCITED_GRID_LEVEL):
+                charge=0, multiplicity=1, level=EXCITED_GRID_LEVEL, x2c=False):
     """Reference spectrum: excitation energies, strengths and spin labels.
 
     Returns `(energy, omegas, strengths, spins, nao)` with the roots ascending
@@ -2900,6 +2915,21 @@ def pyscf_tddft(atoms, basis, method, spin, n_states, functional="",
     first six. Padding and filtering makes the reference the physical spectrum
     either way, which is what the deck reports.
     """
+    from pyscf import lib
+
+    saved_light_speed = lib.param.LIGHT_SPEED
+    if x2c:
+        lib.param.LIGHT_SPEED = X2C_LIGHT_SPEED
+    try:
+        return _pyscf_tddft(atoms, basis, method, spin, n_states, functional,
+                            charge, multiplicity, level, x2c)
+    finally:
+        lib.param.LIGHT_SPEED = saved_light_speed
+
+
+def _pyscf_tddft(atoms, basis, method, spin, n_states, functional, charge,
+                 multiplicity, level, x2c):
+    """`pyscf_tddft` with the speed of light already set."""
     from pyscf import dft, gto, scf, tdscf
 
     mol = gto.Mole()
@@ -2924,6 +2954,8 @@ def pyscf_tddft(atoms, basis, method, spin, n_states, functional="",
         mf = (scf.UHF if unrestricted else scf.RHF)(mol)
         mf.conv_tol = 1e-15
         mf.conv_tol_grad = 1e-11
+    if x2c:
+        mf = mf.sfx2c1e()
     mf.max_cycle = 300
     energy = mf.kernel()
     assert mf.converged, f"the {basis} reference for a spectrum did not converge"
@@ -2994,12 +3026,13 @@ def excited_entries(written, dry_run):
     still sees what this produced.
     """
     entries = []
+    cases = [(c, False) for c in EXCITED_CASES] + [(c, True) for c in X2C_EXCITED_CASES]
     for (name, basis, functional, method, spin, n_states, charge,
-         multiplicity) in EXCITED_CASES:
+         multiplicity), x2c in cases:
         mol = MOLECULES[name]
         energy, omegas, strengths, spins, nao = pyscf_tddft(
             mol.atoms, basis, method, spin, n_states, functional=functional,
-            charge=charge, multiplicity=multiplicity)
+            charge=charge, multiplicity=multiplicity, x2c=x2c)
         tag = normalize_basis_name(basis)
         if functional:
             tag += "_" + functional.replace("-", "")
@@ -3009,6 +3042,8 @@ def excited_entries(written, dry_run):
         if charge:
             tag += "_cation"
         tag += f"_{method}_{spin}"
+        if x2c:
+            tag += "_x2c"
         deck = deck_for(f"{CPU_MQC}/tddft", f"cpu_{name}_{tag}")
         written.add(str((VALIDATION / deck).relative_to(INPUTS)))
         if not dry_run:
@@ -3016,7 +3051,8 @@ def excited_entries(written, dry_run):
                           method="dft" if functional else "hf",
                           charge=charge, multiplicity=multiplicity,
                           scf_extra=EXCITED_SCF,
-                          excited_states=excited_block(method, spin, n_states))
+                          excited_states=excited_block(method, spin, n_states),
+                          relativistic="sfx2c1e" if x2c else "")
             if functional:
                 d["model"]["functional"] = functional
                 d["keywords"]["dft"] = {"grid_level": EXCITED_GRID_LEVEL}
@@ -3025,6 +3061,8 @@ def excited_entries(written, dry_run):
         if multiplicity > 1:
             theory = ("U" + theory) if functional else "UHF"
         label = mol.label + ("+" if charge else "")
+        if x2c:
+            theory = "sf-X2C-1e " + theory
         entry = {
             "name": f"{theory} {method.upper()} {spin} {label} {basis} (CPU)",
             "input": deck,
@@ -4715,6 +4753,10 @@ SOC_STRENGTH_TOLERANCE = OSCILLATOR_TOLERANCE
 #: can see, so the rates are what pins them.
 SOC_RATE_RELATIVE_TOLERANCE = 1.0e-6
 
+#: A level's singlet weight against the reference's, dimensionless, averaged
+#: over a degenerate set on both sides: the unit test's bound.
+SOC_WEIGHT_TOLERANCE = 1.0e-7
+
 
 def pyscf_soc(atoms, basis, functional, operator, n_states, x2c):
     """Spin-orbit couplings and levels of TDA roots, through `soc_tda_reference`."""
@@ -4814,6 +4856,9 @@ def soc_entries(written, dry_run):
                 "excited_states.spin_orbit.phosphorescence.average_lifetime_s": {
                     "value": float(f"{phos['average_lifetime_s']:.12e}"),
                     "tolerance": float(f"{SOC_RATE_RELATIVE_TOLERANCE * phos['average_lifetime_s']:.3e}")},
+                "excited_states.spin_orbit.levels[*].singlet_weight": {
+                    "value": [round(v, 12) for v in ref["singlet_weights"]],
+                    "tolerance": SOC_WEIGHT_TOLERANCE},
             },
             "type": "unfragmented",
         }
@@ -4844,10 +4889,101 @@ X2C_GRADIENT_CASES = [
     ("ch3i", "sto-3g", "", "", 1),
 ]
 
+#: A many-body expansion over X2C: (molecule, basis, fragments, level). Three
+#: fragments at level 2, not two at level 2: with two, the expansion telescopes
+#: to the dimer's energy and a monomer that lost X2C would not show. Here the
+#: monomers enter with coefficient -1 and the dimers with +1, so each kind of
+#: fragment has to carry the relativistic core Hamiltonian.
+X2C_MBE_CASES = [
+    ("hbr3", "cc-pvdz", [[0, 1], [2, 3], [4, 5]], 2),
+]
+#: Tolerance on the MBE(2) X2C total. Each monomer agrees with PySCF to 1e-12,
+#: but a 5195 Eh dimer converged to scf tolerance 1e-12 lands within 1.4e-10
+#: to 7.3e-10 of PySCF's. PySCF's own two symmetry-equivalent dimers differ
+#: by 1.9e-10, and ours by 4e-10. Three dimers summed gave 1.4e-9, so the
+#: 1e-8 every other fragmented entry carries covers it.
+X2C_MBE_TOLERANCE = 1.0e-8
+
+
+def x2c_mbe_reference(atoms, basis, fragments, level):
+    """MBE(2) total from PySCF sf-X2C-1e RHF on every monomer and dimer."""
+    from itertools import combinations
+    assert level == 2
+    n = len(fragments)
+    monomers = [pyscf_x2c([atoms[i] for i in f], basis, "hf", "", "", 0)[0]
+                for f in fragments]
+    dimers = [pyscf_x2c([atoms[i] for i in fragments[a] + fragments[b]], basis,
+                        "hf", "", "", 0)[0]
+              for a, b in combinations(range(n), 2)]
+    return sum(dimers) - (n - 2)*sum(monomers)
+
+
+#: An sf-X2C-1e Hessian: (molecule, basis). The analytic Hessian declines under
+#: X2C (it needs the second derivative of the X2C core Hamiltonian), so the
+#: run differences the analytic gradient. PySCF has no X2C Hessian either, so
+#: the reference is the same construction on its side: central differences of
+#: PySCF's analytic sf-X2C-1e gradient at the step metalquicha takes,
+#: `DEFAULT_DISPLACEMENT` in `mqc_calculation_defaults.f90`. Both then carry
+#: the same O(h^2) truncation, and what is compared is the gradients.
+X2C_HESSIAN_CASES = [
+    ("hbr", "cc-pvdz"),
+]
+X2C_HESSIAN_STEP = 0.005  # bohr
+#: Measured against the reference below: the two gradients agree to about
+#: 1e-9 at each displaced point, divided by the 0.01 bohr between the pair.
+X2C_HESSIAN_TOLERANCE = 1.0e-6
+
+
+def pyscf_x2c_fd_hessian(atoms, basis, step=X2C_HESSIAN_STEP):
+    """Energy and Hessian by central differences of PySCF's X2C gradient."""
+    from pyscf import lib
+    energy, _, nao = pyscf_gradient(atoms, basis, tight=True, x2c=True)
+    n = len(atoms)
+    hessian = [[0.0]*(3*n) for _ in range(3*n)]
+    for a in range(n):
+        for k in range(3):
+            grads = []
+            for sign in (1, -1):
+                moved = [list(atom) for atom in atoms]
+                moved[a][1 + k] += sign*step*lib.param.BOHR
+                grads.append(pyscf_gradient([tuple(m) for m in moved], basis,
+                                            tight=True, x2c=True)[1])
+            row = 3*a + k
+            for b in range(n):
+                for m in range(3):
+                    hessian[row][3*b + m] = (grads[0][b][m] - grads[1][b][m])/(2*step)
+    sym = [[0.5*(hessian[i][j] + hessian[j][i]) for j in range(3*n)] for i in range(3*n)]
+    return energy, sym, nao
+
 
 def x2c_entries(written, dry_run):
     """Write the sf-X2C-1e decks and return their manifest entries."""
     entries = []
+    for name, basis, fragments, level in X2C_MBE_CASES:
+        mol = MOLECULES[name]
+        energy = x2c_mbe_reference(mol.atoms, basis, fragments, level)
+        deck = deck_for(f"{CPU_MQC}/x2c",
+                        f"cpu_{name}_{normalize_basis_name(basis)}_x2c_hf_mbe{level}")
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            d = deck_json(xyz_for(mol), basis, relativistic="sfx2c1e")
+            d["molecules"][0]["fragments"] = fragments
+            d["molecules"][0]["fragment_charges"] = [0]*len(fragments)
+            d["molecules"][0]["fragment_multiplicities"] = [1]*len(fragments)
+            d["keywords"]["fragmentation"] = {
+                "method": "mbe", "level": level, "embedding": "none",
+            }
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        entries.append({
+            "name": f"sf-X2C-1e HF MBE({level}) {mol.label} {basis} (CPU)",
+            "input": deck,
+            "expected_energy": round(energy, 12),
+            "tolerance": X2C_MBE_TOLERANCE,
+            "type": "fragmented",
+            "reference_note": "PySCF sf-X2C-1e RHF on each monomer and dimer, "
+                              "summed as MBE(2): the dimers minus the monomers.",
+        })
+        print(f"{mol.label:6s} {basis:12s} x2c MBE({level}) E={energy:.12f}", flush=True)
     for name, basis, method, functional, aux, frozen in X2C_CASES:
         mol = MOLECULES[name]
         energy, nao = pyscf_x2c(mol.atoms, basis, method, functional, aux, frozen)
@@ -4927,6 +5063,30 @@ def x2c_entries(written, dry_run):
         entries.append(entry)
         print(f"{mol.label:6s} {basis:12s} x2c {theory:10s} gradient mult={mult} "
               f"nao={nao:4d} E={energy:.12f}", flush=True)
+
+    for name, basis in X2C_HESSIAN_CASES:
+        mol = MOLECULES[name]
+        energy, hessian, nao = pyscf_x2c_fd_hessian(mol.atoms, basis)
+        deck = deck_for(f"{CPU_MQC}/x2c",
+                        f"cpu_{name}_{normalize_basis_name(basis)}_x2c_hf_hess")
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            d = deck_json(xyz_for(mol), basis, relativistic="sfx2c1e")
+            d["driver"] = "Hessian"
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        entries.append({
+            "name": f"sf-X2C-1e HF Hessian {mol.label} {basis}, differenced gradients (CPU)",
+            "input": deck,
+            "expected_energy": round(energy, 12),
+            "expected_hessian": [[round(c, 12) for c in row] for row in hessian],
+            "hessian_tolerance": X2C_HESSIAN_TOLERANCE,
+            "type": "unfragmented",
+            "reference_note": "central differences of PySCF's analytic sf-X2C-1e "
+                              "gradient at 0.005 bohr, the step the semi-numerical "
+                              "Hessian takes, symmetrised.",
+        })
+        print(f"{mol.label:6s} {basis:12s} x2c HF Hessian nao={nao:4d} E={energy:.12f}",
+              flush=True)
     return entries
 
 
@@ -5506,7 +5666,8 @@ def main():
         return 0
 
     if args.only_x2c:
-        for name in {c[0] for c in X2C_CASES + X2C_GRADIENT_CASES}:
+        for name in {c[0] for c in X2C_CASES + X2C_GRADIENT_CASES + X2C_MBE_CASES
+                                   + X2C_HESSIAN_CASES}:
             mol = MOLECULES[name]
             if mol.xyz:
                 mol.atoms = read_xyz(INPUTS / mol.xyz)

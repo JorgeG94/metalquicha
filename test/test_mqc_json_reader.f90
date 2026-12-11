@@ -1232,6 +1232,63 @@ contains
       call read_deck(config, parse_error)
       call check(error, index(parse_error%get_message(), "relativistic") > 0, &
                  "X2C with FMO should be refused by name: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+
+      ! Every other path that builds its own molecules, and every spelling of
+      ! one, is refused by name: these ran non-relativistic without a word.
+      call expect_x2c_refused('"method": "HF", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                              "Energy", '"fragmentation": {"method": "EE-MBE", "level": 2}', &
+                              "EE-MBE")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "HF", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                              "Energy", '"fragmentation": {"method": "eembe", "level": 2}', &
+                              "eembe")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "HF", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                              "Energy", '"fragmentation": {"method": "EFMO", "level": 2}', &
+                              "EFMO")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "HF", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                              "Energy", '"neo": {"quantum_nuclei": ["H"]}', "NEO")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "xtb-gfn2", "relativistic": "sfx2c1e"', "Energy", "", &
+                              "xtb-gfn2")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "GFN1-xTB", "relativistic": "sfx2c1e"', "Energy", "", &
+                              "GFN1-xTB")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "casscf", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                              "Energy", "", "CASSCF")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "sapt0", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                              "Energy", "", "SAPT0")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "HF", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                              "MakeFP", "", "MakeFP")
+      if (allocated(error)) return
+
+      ! A many-body expansion does carry it.
+      call write_deck('"method": "HF", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                      "Energy", '"fragmentation": {"method": "mbe", "level": 2}', "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), &
+                 "X2C with MBE should be read: "//parse_error%get_message())
+
+   contains
+
+      subroutine expect_x2c_refused(model, driver, keywords, label)
+         character(len=*), intent(in) :: model, driver, keywords, label
+
+         call parse_error%clear()
+         call write_deck(model, driver, keywords, "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error, index(parse_error%get_message(), "relativistic") > 0, &
+                    "X2C with "//label//" should be refused by name: "// &
+                    parse_error%get_message())
+         call parse_error%clear()
+      end subroutine expect_x2c_refused
    end subroutine test_relativistic
 
    subroutine test_fmo_scf_keywords(error)
@@ -2271,6 +2328,18 @@ contains
       call check(error, parse_error%has_error(), &
                  "an unknown excited_states.spin_orbit was accepted")
       if (allocated(error)) return
+
+      ! A coupling between excited states with no excited states asked for:
+      ! the block would not run, and the deck would finish without couplings.
+      call parse_error%clear()
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
+                      '"excited_states": {"spin_orbit": "somf"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, index(parse_error%get_message(), "n_states") > 0, &
+                 "spin_orbit without n_states should be refused by name: "// &
+                 parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
 
       ! Spin-flip is a third method. Its roots are not chosen by spin, so
       ! the unset `spin` must not keep the word that means a closed shell's

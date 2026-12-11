@@ -1692,18 +1692,25 @@ contains
             character(len=:), allocatable :: what
 
             what = ""
-            if (do_gradient .and. (settings%run_mp2 .or. settings%run_cc)) then
-               what = "a correlated gradient (the X2C core Hamiltonian derivative "// &
-                      "is built for Hartree-Fock and DFT only so far)"
-            else if (do_hessian) then
-               what = "a Hessian (the derivative of the X2C core Hamiltonian is "// &
-                      "not built)"
+            ! A Hessian of Hartree-Fock or DFT is not refused: the analytic one
+            ! declines below (it needs the second derivative of the X2C core
+            ! Hamiltonian, which is not built) and the caller differences the
+            ! analytic gradient, which is. A correlated one has no gradient to
+            ! difference, so it is refused here with the gradient.
+            if ((do_gradient .or. do_hessian) .and. (settings%run_mp2 .or. settings%run_cc)) then
+               what = "a correlated gradient or Hessian (the X2C core Hamiltonian "// &
+                      "derivative is built for Hartree-Fock and DFT only so far)"
             else if (settings%nmr_shielding .or. settings%spin_spin_coupling) then
                what = "NMR properties (the magnetic operators are not transformed "// &
                       "to the X2C picture)"
             else if (settings%polarizability .or. settings%raman) then
                what = "the polarizability or Raman activities (not validated with "// &
                       "the X2C Hamiltonian)"
+            else if (settings%excited%enabled .and. &
+                     trim(settings%excited%method) == "sf-tda") then
+               ! TDA and RPA, restricted and unrestricted, hold PySCF references
+               ! over X2C; spin-flip TDA has none yet.
+               what = "spin-flip TDA (not validated with the X2C Hamiltonian)"
             else if (trim(settings%bonding_analysis) /= "none" .or. &
                      settings%bonding_energy) then
                what = "the bonding analysis (it partitions the non-relativistic "// &
@@ -1898,6 +1905,21 @@ contains
                                   "with a double hybrid: the perturbative term would "// &
                                   "run on a reference converged with a different "// &
                                   "exchange. Set keywords.scf.exchange to 'exact'.")
+            result%has_error = .true.
+            if (kohn_sham) call xc%destroy()
+            call mol%destroy()
+            return
+         end if
+         ! A double hybrid's gradient is the Kohn-Sham part plus its PT2 term's,
+         ! and the PT2 term's is differentiated with the non-relativistic
+         ! dT + dV. Its Hessian is differenced from that gradient. Refused here,
+         ! before the SCF, rather than after it has converged.
+         if ((do_gradient .or. do_hessian) .and. xc%pt2_fraction /= 0.0_dp .and. &
+             trim(settings%relativistic) == "sfx2c1e") then
+            call result%error%set(ERROR_VALIDATION, "a double hybrid gradient with "// &
+                                  "model.relativistic 'sfx2c1e' is not implemented: "// &
+                                  "its MP2 term would differentiate the "// &
+                                  "non-relativistic core Hamiltonian.")
             result%has_error = .true.
             if (kohn_sham) call xc%destroy()
             call mol%destroy()
@@ -2949,16 +2971,6 @@ contains
          ! combination that cannot be assembled, rather than the whole
          ! functional: unchecked, this returns the hybrid's gradient against
          ! the double hybrid's energy, right in shape and wrong by a third.
-         if (kohn_sham .and. xc%pt2_fraction /= 0.0_dp .and. &
-             allocated(mol%relativistic_hcore)) then
-            call result%error%set(ERROR_VALIDATION, "a double hybrid gradient with "// &
-                                  "model.relativistic 'sfx2c1e' is not implemented: "// &
-                                  "its MP2 term would differentiate the "// &
-                                  "non-relativistic core Hamiltonian.")
-            result%has_error = .true.
-            call mol%destroy()
-            return
-         end if
          if (kohn_sham .and. xc%pt2_fraction /= 0.0_dp) then
             if (unrestricted) then
                call result%error%set(ERROR_VALIDATION, "a double hybrid gradient over "// &
@@ -3147,6 +3159,15 @@ contains
       ! the overlap's near-null space was projected out they do not, and the
       ! matrix that comes back is converged, symmetric and wrong: 0.13
       ! hartree/bohr^2 on HCN in cc-pVDZ with four functions removed.
+      ! The analytic Hessian differentiates the core Hamiltonian twice, and
+      ! the X2C one's second derivative is not built. Its gradient is, so the
+      ! caller differences that instead.
+      if (do_hessian .and. allocated(mol%relativistic_hcore) &
+          .and. .not. allocated(hessian_fallback) &
+          .and. settings%hessian_method == HESSIAN_METHOD_ANALYTIC) then
+         hessian_fallback = "model.relativistic 'sfx2c1e': the second derivative of "// &
+                            "the X2C core Hamiltonian is not built"
+      end if
       full_rank = .true.
       if (allocated(scf%orbitals)) full_rank = size(scf%orbitals, 2) == mol%nao
       if (do_hessian .and. .not. full_rank .and. .not. allocated(hessian_fallback) &
@@ -3156,6 +3177,7 @@ contains
       end if
       df_analytic = .false.
       if (do_hessian .and. settings%density_fitting .and. full_rank &
+          .and. .not. allocated(mol%relativistic_hcore) &
           .and. .not. (kohn_sham .and. xc%range_separated) &
           .and. (dh_analytic .or. .not. (kohn_sham .and. xc%pt2_fraction /= 0.0_dp)) &
           .and. .not. unrestricted .and. .not. settings%run_mp2 &
@@ -3182,6 +3204,7 @@ contains
          end block
       end if
       if (do_hessian .and. settings%hessian_method == HESSIAN_METHOD_ANALYTIC &
+          .and. .not. allocated(mol%relativistic_hcore) &
           .and. .not. unrestricted .and. mol%necpbas == 0 .and. full_rank &
           .and. (.not. settings%density_fitting .or. df_analytic) &
           .and. .not. settings%run_mp2 &
