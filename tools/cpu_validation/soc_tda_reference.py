@@ -43,7 +43,8 @@ spin-orbit operator set to zero every singlet level's oscillator strength is
 PySCF's own `oscillator_strength(gauge="length")`; `--brute` checks that too.
 The radiative rate of a level is the Einstein coefficient in vacuum,
 `A = (4/3) alpha^3 dE^3 |mu|^2` in atomic units, and the lifetime of the
-lowest triplet in the high-temperature limit `3 / sum_M A_M`.
+lowest triplet in the high-temperature limit `3g / sum_M A_M`, where g is its
+spatial degeneracy (two for a 3-Pi, whose partners spin-orbit mixes).
 """
 import sys
 from pathlib import Path
@@ -203,6 +204,12 @@ def couplings(h, ns, nt):
     return ground, st
 
 
+#: The closed-formula matrix elements against the determinant expansion,
+#: Hartree or atomic units of dipole. Measured 2e-15: they are the same sums
+#: taken in a different order.
+BRUTE_TOLERANCE = 1.0e-12
+
+
 def run(mf, n_states, kind, xc="", brute_check=False):
     """Everything a deck pins, from a converged closed-shell reference.
 
@@ -245,24 +252,29 @@ def run(mf, n_states, kind, xc="", brute_check=False):
     states = basis_states([r[2] for r in singlets], [r[2] for r in triplets])
     h = compact(so_terms(a_mo), nocc, states)
     dip = [compact([(UNIT, d_mo[k])], nocc, states).real for k in range(3)]
+    brute_mismatch = None
     if brute_check:
         hb = brute(so_terms(a_mo), nocc, states)
         print(f"compact vs brute, H_SO: {np.abs(h - hb).max():.3e}", file=sys.stderr)
         db = max(np.abs(dip[k] - brute([(UNIT, d_mo[k])], nocc, states)).max() for k in range(3))
         print(f"compact vs brute, dipole: {db:.3e}", file=sys.stderr)
+        brute_mismatch = float(max(np.abs(h - hb).max(), db))
+        assert brute_mismatch < BRUTE_TOLERANCE, \
+            f"the closed formula disagrees with the determinants by {brute_mismatch:.3e}"
     ns, nt = len(singlets), len(triplets)
     energies = [0.0] + [r[0] for r in singlets] + [r[0] for t in triplets for r in (t, t, t)]
 
     # Switched off, the levels are the spin-free states and their strengths
     # must be PySCF's own: this pins the dipole's normalisation and phase-free
     # assembly to an independent code path.
-    off = levels_and_strengths(np.diag(energies).astype(complex), dip, ns, nt)
+    t_energies = [r[0] for r in triplets]
+    off = levels_and_strengths(np.diag(energies).astype(complex), dip, ns, t_energies)
     pyscf_f = sorted(r[3] for r in singlets)
     ours_f = sorted(f for f, wt in zip(off["strengths"], off["singlet_weights"]) if wt > 0.5)
     mismatch = np.abs(np.array(ours_f[-len(pyscf_f):]) - np.array(pyscf_f)).max()
     print(f"spin-free strengths vs PySCF: {mismatch:.3e}", file=sys.stderr)
 
-    on = levels_and_strengths(h + np.diag(energies), dip, ns, nt)
+    on = levels_and_strengths(h + np.diag(energies), dip, ns, t_energies)
     ground, st = couplings(h, ns, nt)
     return {
         "energy": float(mf.e_tot),
@@ -276,6 +288,7 @@ def run(mf, n_states, kind, xc="", brute_check=False):
         "level_strengths": on["strengths"],
         "phosphorescence": on["phosphorescence"],
         "spin_free_strength_mismatch": float(mismatch),
+        "brute_mismatch": brute_mismatch,
         "nao": mol.nao,
     }
 
@@ -293,9 +306,18 @@ def average_degenerate(w, x):
     return x
 
 
-def levels_and_strengths(full, dip, ns, nt):
+#: Hartree; `DEGENERATE_ROOTS` in `mqc_czt_soc_tda.f90`. Triplet roots this
+#: close to the lowest are one spatially degenerate manifold with it.
+DEGENERATE_ROOTS = 1.0e-8
+
+
+def levels_and_strengths(full, dip, ns, triplet_energies):
     """Levels, singlet weights, oscillator strengths from the lowest level,
-    and the lowest triplet's three sublevels with their radiative rates."""
+    and the lowest triplet's 3g sublevels with their radiative rates.
+
+    g is the lowest triplet's spatial degeneracy: every triplet root within
+    `DEGENERATE_ROOTS` of the lowest counts, since spin-orbit mixes partners.
+    """
     w, v = np.linalg.eigh(full)
     weight = average_degenerate(w, np.sum(np.abs(v[:1 + ns, :])**2, axis=0))
     mu = np.array([v[:, 0].conj() @ dip[k] @ v for k in range(3)])
@@ -304,9 +326,11 @@ def levels_and_strengths(full, dip, ns, nt):
     f = 2.0 / 3.0 * de * mu2
     f[0] = 0.0
     rate = 4.0 / 3.0 * FINE_STRUCTURE**3 * de**3 * mu2 / AU_TIME_S
-    # The lowest triplet is the first in the basis: triplets are in spectrum order.
-    t1 = average_degenerate(w, np.sum(np.abs(v[1 + ns:1 + ns + 3, :])**2, axis=0))
-    pick = sorted(np.argsort(-t1, kind="stable")[:3])
+    # The lowest triplet is the first in the basis: triplets are in spectrum
+    # order, so its degenerate partners follow it.
+    g = sum(1 for e in triplet_energies if e - triplet_energies[0] <= DEGENERATE_ROOTS)
+    t1 = average_degenerate(w, np.sum(np.abs(v[1 + ns:1 + ns + 3 * g, :])**2, axis=0))
+    pick = sorted(np.argsort(-t1, kind="stable")[:3 * g])
     total = float(sum(rate[k] for k in pick))
     return {
         "levels": w.tolist(),
@@ -317,7 +341,7 @@ def levels_and_strengths(full, dip, ns, nt):
             "triplet_weights": [float(t1[k]) for k in pick],
             "strengths": [float(f[k]) for k in pick],
             "rates_s1": [float(rate[k]) for k in pick],
-            "average_lifetime_s": 3.0 / total if total > 0 else None,
+            "average_lifetime_s": 3.0 * g / total if total > 0 else None,
         },
     }
 

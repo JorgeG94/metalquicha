@@ -4758,7 +4758,7 @@ SOC_RATE_RELATIVE_TOLERANCE = 1.0e-6
 SOC_WEIGHT_TOLERANCE = 1.0e-7
 
 
-def pyscf_soc(atoms, basis, functional, operator, n_states, x2c):
+def pyscf_soc(atoms, basis, functional, operator, n_states, x2c, brute=False):
     """Spin-orbit couplings and levels of TDA roots, through `soc_tda_reference`."""
     from pyscf import dft, gto, lib, scf
     import soc_tda_reference
@@ -4789,7 +4789,7 @@ def pyscf_soc(atoms, basis, functional, operator, n_states, x2c):
     try:
         mf.kernel()
         assert mf.converged, "the reference for a spin-orbit case did not converge"
-        return soc_tda_reference.run(mf, n_states, operator)
+        return soc_tda_reference.run(mf, n_states, operator, brute_check=brute)
     finally:
         lib.param.LIGHT_SPEED = light_speed
 
@@ -4799,7 +4799,10 @@ def soc_entries(written, dry_run):
     entries = []
     for name, basis, functional, operator, n_states, x2c in SOC_CASES:
         mol = MOLECULES[name]
-        ref = pyscf_soc(mol.atoms, basis, functional, operator, n_states, x2c)
+        # The determinant expansion is checked, and asserted inside `run`, on
+        # the minimal basis only, where it costs seconds.
+        ref = pyscf_soc(mol.atoms, basis, functional, operator, n_states, x2c,
+                        brute=basis == "sto-3g")
         tag = normalize_basis_name(basis)
         if functional:
             tag += "_" + functional.replace("-", "")

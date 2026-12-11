@@ -50,6 +50,10 @@ module mqc_czt_soc_tda
    real(dp), parameter :: DEGENERATE_LEVELS = 1.0e-10_dp
       !! Hartree. Levels closer than this share one averaged singlet weight,
       !! since the eigenvectors within a degenerate set are not unique.
+   real(dp), parameter :: DEGENERATE_ROOTS = 1.0e-8_dp
+      !! Hartree. Spin-free triplet roots this close to the lowest are one
+      !! spatially degenerate manifold with it (a 3-Pi, a 3-E): the solver's
+      !! roots converge far tighter than this, and a real splitting is far wider.
 
    type :: spin_orbit_states_t
       !! What a spin-orbit state interaction reports
@@ -73,15 +77,19 @@ module mqc_czt_soc_tda
          !! zero for the lowest itself. Allocated only when the dipole
          !! integrals were given, as is everything below.
       integer :: lowest_triplet = 0
-         !! Where the lowest triplet sits in the spin-free spectrum, 1-based
+         !! Where the lowest triplet sits in the spin-free spectrum, 1-based;
+         !! the first of them when it is spatially degenerate
       integer, allocatable :: phosphorescence_levels(:)
-         !! (3) the levels with the most lowest-triplet character, ascending
+         !! (3g) the levels with the most lowest-triplet character, ascending,
+         !! for a lowest triplet of spatial degeneracy g (1 unless it is a
+         !! 3-Pi or 3-E, whose g partner roots are counted together)
       real(dp), allocatable :: phosphorescence_triplet_weight(:)
-         !! (3) the lowest triplet's weight in each of those levels, 0 to 1
+         !! (3g) the lowest triplet manifold's weight in each of those levels,
+         !! 0 to 1
       real(dp), allocatable :: phosphorescence_rates(:)
-         !! (3) radiative rate of each to the lowest level, s^-1, in vacuum
+         !! (3g) radiative rate of each to the lowest level, s^-1, in vacuum
       real(dp) :: phosphorescence_lifetime = 0.0_dp
-         !! Seconds, `3 / sum(phosphorescence_rates)`: the three sublevels
+         !! Seconds, `3g / sum(phosphorescence_rates)`: the 3g sublevels
          !! equally populated, the high-temperature limit. Zero when every
          !! rate is.
    end type spin_orbit_states_t
@@ -247,7 +255,7 @@ contains
       real(dp), allocatable :: dmat(:, :, :), mu2(:), t1_weight(:), rate(:), de(:)
       complex(dp), allocatable :: row(:), moment(:)
       logical, allocatable :: taken(:)
-      integer :: n_mo, n_vir, n_states, n_basis, st, comp, p, q, k, t1, first
+      integer :: n_mo, n_vir, n_states, n_basis, st, comp, p, q, k, t, t1, first, n_sub
 
       n_mo = size(orbitals, 2)
       n_vir = n_mo - n_occ
@@ -299,25 +307,36 @@ contains
       so%level_oscillator_strength(1) = 0.0_dp
       rate = 4.0_dp/3.0_dp*FINE_STRUCTURE**3*de**3*mu2/AU_TIME_S
 
-      ! The lowest triplet's three components, and the levels they went to.
+      ! The lowest triplet's components, and the levels they went to. A
+      ! spatially degenerate one is g roots of one manifold: spin-orbit mixes
+      ! the partners, so its 3g sublevels share their triplet character
+      ! between all g roots, and keeping three of them would pick half a
+      ! 3-Pi by rounding.
       t1 = minloc(excitations(so%triplet_states), dim=1)
       so%lowest_triplet = so%triplet_states(t1)
-      first = 1 + ns + 3*(t1 - 1) + 1
       allocate (t1_weight(n_basis))
-      do k = 1, n_basis
-         t1_weight(k) = sum(abs(vectors(first:first + 2, k))**2)
+      t1_weight = 0.0_dp
+      n_sub = 0
+      do t = 1, size(so%triplet_states)
+         if (excitations(so%triplet_states(t)) - excitations(so%lowest_triplet) &
+             > DEGENERATE_ROOTS) cycle
+         first = 1 + ns + 3*(t - 1) + 1
+         do k = 1, n_basis
+            t1_weight(k) = t1_weight(k) + sum(abs(vectors(first:first + 2, k))**2)
+         end do
+         n_sub = n_sub + N_SUBLEVELS
       end do
       call average_degenerate(w, t1_weight)
       allocate (taken(n_basis))
       taken = .false.
-      do k = 1, N_SUBLEVELS
+      do k = 1, n_sub
          taken(maxloc(t1_weight, dim=1, mask=.not. taken)) = .true.
       end do
       so%phosphorescence_levels = pack([(k, k=1, n_basis)], taken)
       so%phosphorescence_triplet_weight = t1_weight(so%phosphorescence_levels)
       so%phosphorescence_rates = rate(so%phosphorescence_levels)
       if (sum(so%phosphorescence_rates) > 0.0_dp) then
-         so%phosphorescence_lifetime = real(N_SUBLEVELS, dp)/sum(so%phosphorescence_rates)
+         so%phosphorescence_lifetime = real(n_sub, dp)/sum(so%phosphorescence_rates)
       end if
    end subroutine phosphorescence
 

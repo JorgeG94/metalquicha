@@ -1192,11 +1192,11 @@ contains
       !! level, length gauge.
       !!
       !! `phosphorescence` names the lowest triplet among the roots and the
-      !! three levels its components went to, ascending. Each sublevel has its
-      !! Einstein coefficient in vacuum, `radiative_rate_s1`, and its inverse
-      !! when that is not zero; `average_rate_s1` is their mean and
-      !! `average_lifetime_s` its inverse, the lifetime with the three
-      !! sublevels equally populated.
+      !! 3g levels its components went to, ascending, for a lowest triplet of
+      !! spatial degeneracy g (two for a 3-Pi). Each sublevel has its Einstein
+      !! coefficient in vacuum, `radiative_rate_s1`, and its inverse when that
+      !! is not zero; `average_rate_s1` is their mean and `average_lifetime_s`
+      !! its inverse, the lifetime with the 3g sublevels equally populated.
       type(json_core), intent(inout) :: json
       type(json_value), pointer, intent(in) :: parent
       type(json_output_data_t), intent(in) :: data

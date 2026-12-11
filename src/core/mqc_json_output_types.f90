@@ -124,9 +124,9 @@ module mqc_json_output_types
       real(dp), allocatable :: soc_level_singlet_weight(:)  !! (n_levels) 0 to 1
       real(dp), allocatable :: soc_level_oscillator_strength(:)  !! (n_levels) from the lowest level
       integer :: soc_lowest_triplet = 0                 !! 1-based root number; 0 when not computed
-      integer, allocatable :: soc_phosphorescence_levels(:)  !! (3) 1-based level numbers
-      real(dp), allocatable :: soc_phosphorescence_weight(:)  !! (3) 0 to 1
-      real(dp), allocatable :: soc_phosphorescence_rates(:)   !! (3) s^-1
+      integer, allocatable :: soc_phosphorescence_levels(:)  !! (3g) 1-based level numbers
+      real(dp), allocatable :: soc_phosphorescence_weight(:)  !! (3g) 0 to 1
+      real(dp), allocatable :: soc_phosphorescence_rates(:)   !! (3g) s^-1
       real(dp) :: soc_phosphorescence_lifetime = 0.0_dp      !! s; 0 when no rate is
       character(len=16) :: spin_orbit_operator = ""
          !! `keywords.excited_states.spin_orbit`: which operator coupled them

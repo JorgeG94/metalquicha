@@ -457,10 +457,14 @@ The output gains ``excited_states.spin_orbit``:
   lowest level -- the spin-orbit-corrected absorption spectrum, in which a
   triplet level borrows intensity from the singlets it mixes with.
 - ``phosphorescence``: the lowest triplet, ``lowest_triplet`` (its number in
-  ``states``), and the three levels its components went to, ``sublevels``,
-  each with ``triplet_weight``, ``oscillator_strength``, its Einstein
-  coefficient in vacuum ``radiative_rate_s1`` and, where that is not zero,
-  ``radiative_lifetime_s``. ``average_rate_s1`` is the mean of the three, and
+  ``states``), and the levels its components went to, ``sublevels``, each with
+  ``triplet_weight``, ``oscillator_strength``, its Einstein coefficient in
+  vacuum ``radiative_rate_s1`` and, where that is not zero,
+  ``radiative_lifetime_s``. There are three, or :math:`3g` for a lowest
+  triplet of spatial degeneracy :math:`g` -- the six of a :math:`^3\Pi`,
+  whose two partners spin-orbit mixes, so they are counted as one manifold
+  (roots within :math:`10^{-8}` hartree). ``average_rate_s1`` is the mean of
+  them all, and
   ``average_lifetime_s`` its inverse: the lifetime with the sublevels equally
   populated, the limit when they thermalise faster than they emit and lie
   closer together than :math:`k_B T`.

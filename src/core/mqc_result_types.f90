@@ -317,13 +317,14 @@ module mqc_result_types
       integer :: soc_lowest_triplet = 0
          !! Where the lowest triplet sits among the roots, 1-based
       integer, allocatable :: soc_phosphorescence_levels(:)
-         !! (3) the levels the lowest triplet's components went to, ascending
+         !! (3g) the levels the lowest triplet's components went to, ascending,
+         !! for a lowest triplet of spatial degeneracy g
       real(dp), allocatable :: soc_phosphorescence_weight(:)
-         !! (3) the lowest triplet's weight in each, 0 to 1
+         !! (3g) the lowest triplet manifold's weight in each, 0 to 1
       real(dp), allocatable :: soc_phosphorescence_rates(:)
-         !! (3) radiative rate of each to the lowest level, s^-1
+         !! (3g) radiative rate of each to the lowest level, s^-1
       real(dp) :: soc_phosphorescence_lifetime = 0.0_dp
-         !! Seconds, the three sublevels equally populated; 0 when no rate is
+         !! Seconds, the 3g sublevels equally populated; 0 when no rate is
 
       ! State-averaged CASSCF, when `keywords.mcscf.n_states` asked for more
       ! than one. `energy%scf` is `E_SA = sum_J w_J E_J`, the quantity the
