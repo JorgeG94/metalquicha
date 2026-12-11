@@ -146,8 +146,9 @@ is GAMESS. The work is threaded with OpenMP throughout.
   differences of the gradient.
 - **Scalar relativity**: ``model.relativistic: "sfx2c1e"``, the spin-free
   one-electron X2C core Hamiltonian, all-electron. Energies from Hartree-Fock,
-  Kohn-Sham, MP2 and coupled cluster, alone or in a many-body expansion; no
-  gradients yet.
+  Kohn-Sham, MP2 and coupled cluster, alone or in a many-body expansion;
+  analytic gradients for Hartree-Fock and Kohn-Sham, restricted and
+  unrestricted, and their Hessian by central differences of that gradient.
 - **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling.
   The same- and opposite-spin components are kept separately. ``freeze_core``
   is on by default. An open shell runs over an unrestricted reference, exact
@@ -396,10 +397,14 @@ What has a gradient on the CPU backend, at a glance:
        backend refuse a potential, as does an automatically counted frozen
        core
    * - Scalar relativity (sf-X2C-1e)
-     - no
+     - yes
      - ``model.relativistic: "sfx2c1e"``. Energies from Hartree-Fock,
-       Kohn-Sham, MP2 and coupled cluster, all-electron only. Gradients,
-       Hessians, response properties and excited states are refused, as are an
+       Kohn-Sham, MP2 and coupled cluster, all-electron only. Analytic
+       gradients for Hartree-Fock and Kohn-Sham, restricted and unrestricted;
+       their Hessian by central differences of that gradient (the analytic
+       Hessian needs the second derivative of the X2C core Hamiltonian, which
+       is not built). Correlated gradients and Hessians, the double hybrids'
+       gradient, response properties and excited states are refused, as are an
        ECP and the paths that build their own molecules (MCSCF, SAPT, FMO,
        EFMO, EFP)
    * - Kohn-Sham: range-separated hybrid
@@ -1000,10 +1005,11 @@ for one gets an error naming what is missing, not a number from a formula that
 does not apply.
 
 1. **Relativistic Hamiltonians**: scalar relativity only, through
-   ``model.relativistic: "sfx2c1e"``, and for energies only. There is no
-   spin-orbit coupling operator, no two-component X2C, and no ZORA or DKH;
-   each is refused by name. The derivatives of the X2C Hamiltonian, and
-   property operators in its picture, are not built
+   ``model.relativistic: "sfx2c1e"``: energies, and gradients for
+   Hartree-Fock and Kohn-Sham. There is no spin-orbit coupling operator, no
+   two-component X2C, and no ZORA or DKH; each is refused by name. The second
+   derivative of the X2C Hamiltonian, and property operators in its picture,
+   are not built
 2. **Open-shell correlation**: unrestricted MP2 has one gradient, RI-MP2 over
    an exact reference (``czt_uri_mp2_gradient``), which is also what a Hessian
    of it differences. It matches differences of PySCF's fitted unrestricted

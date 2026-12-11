@@ -8829,12 +8829,187 @@
             "type": "unfragmented"
         },
         {
+            "name": "sf-X2C-1e HF gradient HBr cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_hf_grad.json",
+            "expected_energy": -2597.626989272114,
+            "expected_gradient": [
+                [
+                    1e-12,
+                    -7e-12,
+                    -0.004099593923
+                ],
+                [
+                    -1e-12,
+                    7e-12,
+                    0.004099593923
+                ]
+            ],
+            "gradient_tolerance": 1e-08,
+            "check_translation": true,
+            "type": "unfragmented"
+        },
+        {
+            "name": "sf-X2C-1e PBE gradient HBr cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_pbe_grad.json",
+            "expected_energy": -2598.990711408393,
+            "expected_gradient": [
+                [
+                    2e-12,
+                    -7e-12,
+                    0.010600798662
+                ],
+                [
+                    -2e-12,
+                    7e-12,
+                    -0.010600798662
+                ]
+            ],
+            "gradient_tolerance": 1e-07,
+            "check_translation": true,
+            "type": "unfragmented",
+            "requires": "libxc"
+        },
+        {
+            "name": "sf-X2C-1e B3LYP gradient HBr cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_b3lyp_grad.json",
+            "expected_energy": -2599.412230074217,
+            "expected_gradient": [
+                [
+                    2e-12,
+                    -7e-12,
+                    0.007369286784
+                ],
+                [
+                    -2e-12,
+                    7e-12,
+                    -0.007369286784
+                ]
+            ],
+            "gradient_tolerance": 1e-07,
+            "check_translation": true,
+            "type": "unfragmented",
+            "requires": "libxc"
+        },
+        {
+            "name": "sf-X2C-1e UHF gradient HBr sto-3g (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_sto-3g_x2c_uhf_grad.json",
+            "expected_energy": -2569.327378340522,
+            "expected_gradient": [
+                [
+                    -1e-12,
+                    1e-12,
+                    0.322993563532
+                ],
+                [
+                    1e-12,
+                    -1e-12,
+                    -0.322993563532
+                ]
+            ],
+            "gradient_tolerance": 1e-08,
+            "check_translation": true,
+            "type": "unfragmented"
+        },
+        {
+            "name": "sf-X2C-1e HF gradient CH3I sto-3g (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_ch3i_sto-3g_x2c_hf_grad.json",
+            "expected_energy": -7021.724268743785,
+            "expected_gradient": [
+                [
+                    -0.009382264018,
+                    0.006270832525,
+                    -0.008772721677
+                ],
+                [
+                    0.00767485345,
+                    -0.000267355114,
+                    0.004489858504
+                ],
+                [
+                    -0.001570870721,
+                    0.002780753582,
+                    -0.007767402073
+                ],
+                [
+                    -0.002553295781,
+                    -0.00498987061,
+                    -0.001147654281
+                ],
+                [
+                    0.00583157707,
+                    -0.003794360383,
+                    0.013197919527
+                ]
+            ],
+            "gradient_tolerance": 1e-08,
+            "check_translation": true,
+            "type": "unfragmented"
+        },
+        {
             "name": "sf-X2C-1e HF MBE(2) (HBr)3 cc-pvdz (CPU)",
             "input": "inputs/cpu/mqc/x2c/cpu_hbr3_cc-pvdz_x2c_hf_mbe2.json",
             "expected_energy": -7792.874465479446,
             "tolerance": 1e-08,
             "type": "fragmented",
             "reference_note": "PySCF sf-X2C-1e RHF on each monomer and dimer, summed as MBE(2): the dimers minus the monomers."
+        },
+        {
+            "name": "sf-X2C-1e HF Hessian HBr cc-pvdz, differenced gradients (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_hf_hess.json",
+            "expected_energy": -2597.626989272077,
+            "expected_hessian": [
+                [
+                    0.001534197431,
+                    1.65e-10,
+                    -6.32e-10,
+                    -0.001534197784,
+                    -1.65e-10,
+                    5.12e-10
+                ],
+                [
+                    1.65e-10,
+                    0.001534198156,
+                    -1.12e-10,
+                    -3.1e-11,
+                    -0.001534197842,
+                    -6.53e-10
+                ],
+                [
+                    -6.32e-10,
+                    -1.12e-10,
+                    0.288887040437,
+                    6.49e-10,
+                    1.15e-10,
+                    -0.288887040243
+                ],
+                [
+                    -0.001534197784,
+                    -3.1e-11,
+                    6.49e-10,
+                    0.001534198137,
+                    3.1e-11,
+                    -5.26e-10
+                ],
+                [
+                    -1.65e-10,
+                    -0.001534197842,
+                    1.15e-10,
+                    3.1e-11,
+                    0.001534197529,
+                    6.5e-10
+                ],
+                [
+                    5.12e-10,
+                    -6.53e-10,
+                    -0.288887040243,
+                    -5.26e-10,
+                    6.5e-10,
+                    0.288887040051
+                ]
+            ],
+            "hessian_tolerance": 1e-06,
+            "type": "unfragmented",
+            "reference_note": "central differences of PySCF's analytic sf-X2C-1e gradient at 0.005 bohr, the step the semi-numerical Hessian takes, symmetrised."
         }
     ]
 }

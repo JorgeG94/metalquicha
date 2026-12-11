@@ -469,9 +469,10 @@ potential already stands in for a relativistic core. Refused by name as well:
 
 - the two-component ``x2c`` with spin-orbit coupling, ``dkh`` and ``zora``,
   which are not implemented;
-- gradients and Hessians, NMR shieldings and couplings, polarizabilities,
-  Raman, excited states, the bonding analysis and Hirshfeld charges, none of
-  which is built or validated with it;
+- correlated gradients and Hessians (MP2, coupled cluster, the double
+  hybrids), NMR shieldings and couplings, polarizabilities, Raman, excited
+  states, the bonding analysis and Hirshfeld charges, none of which is built
+  or validated with it;
 - xTB in any spelling, MCSCF, SAPT, EFP, MakeFP, NEO, and the FMO, EFMO and
   EE-MBE fragment solvers, which build their own molecules and would run
   non-relativistic, and the F12 methods;
@@ -486,6 +487,22 @@ Hartree-Fock, PBE, B3LYP, MP2 and CCSD(T) on HBr in cc-pVDZ to
 below its non-relativistic energy, to :math:`5\times10^{-10}`. An eighth is a
 many-body expansion: three HBr at MBE(2), against PySCF's monomer and dimer
 energies summed, so a fragment of either kind that lost X2C would show.
+
+Analytic gradients are implemented for Hartree-Fock and Kohn-Sham,
+restricted and unrestricted: the derivative of the decoupling follows PySCF's
+``sfx2c1e_grad`` (Cheng and Gauss, *J. Chem. Phys.* **135**, 084114 (2011)).
+Five more cases hold them -- Hartree-Fock, PBE and B3LYP on HBr, an
+unrestricted triplet HBr in STO-3G, and methyl iodide in STO-3G -- each to
+:math:`2\times10^{-10}` hartree/bohr of PySCF's, with the functionals' grid
+response included on both sides. A density-fitted reference is not yet among
+them: on HBr its non-relativistic gradient is already :math:`2\times10^{-8}`
+from PySCF's.
+
+A Hessian of Hartree-Fock or Kohn-Sham is taken by central differences of that
+gradient: the analytic Hessian declines under X2C, with the reason in the log,
+because it needs the second derivative of the X2C core Hamiltonian. The case
+for it is Hartree-Fock HBr in cc-pVDZ, against central differences of PySCF's
+analytic X2C gradient at the same step.
 
 Kohn-Sham DFT, on the CPU through libfint and libxc:
 
