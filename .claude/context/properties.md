@@ -60,6 +60,21 @@ a singlet-triplet coupling by 7 cm^-1. Our spherical shells come in the basis
 file's order, not PySCF's s-first order, so element indices in a unit test are
 ours, not PySCF's.
 
+**Phosphorescence rides on the same basis**: the dipole is spin-free, so it is
+the same one-body formula with the spin factor the identity (S-T0 cancels,
+T+/T- are diagonal), rotated into the levels with `pic_heev`'s vectors and
+taken from level 1. `<0|mu|0>` is left out of the matrix -- a multiple of the
+identity, invisible to any moment between orthogonal levels -- which also makes
+it origin-free. The independent check that matters is the reference with the
+coupling **switched off**: the singlet levels' strengths must be PySCF's own
+`td.oscillator_strength()` (1e-15), which pins normalisation (|X|^2 = 1/2 there,
+1 here) and the sqrt(2) of the singlet's ground element. Validation's runner has
+absolute tolerances only, so the rates and lifetime are pinned at 1e-6 times
+the largest rate or the lifetime; the sublevel strengths (1e-7..1e-5) are below
+the strength tolerance, so it is the rates that pin them. The lowest triplet's
+sublevels are picked by weight on its three components, averaged over
+degenerate levels like everything else.
+
 ## NMR shieldings
 
 NMR shieldings are `properties.nmr` on an energy deck: the shielding tensor

@@ -453,13 +453,44 @@ The output gains ``excited_states.spin_orbit``:
   from the spin-free ground state, so the first is the ground state's own
   (negative) shift; ``excitation_energy_ev`` is from the lowest level;
   ``singlet_weight`` is how much of the level is the ground state and the
-  singlets.
+  singlets; ``oscillator_strength`` is the level's, length gauge, from the
+  lowest level -- the spin-orbit-corrected absorption spectrum, in which a
+  triplet level borrows intensity from the singlets it mixes with.
+- ``phosphorescence``: the lowest triplet, ``lowest_triplet`` (its number in
+  ``states``), and the levels its components went to, ``sublevels``, each with
+  ``triplet_weight``, ``oscillator_strength``, its Einstein coefficient in
+  vacuum ``radiative_rate_s1`` and, where that is not zero,
+  ``radiative_lifetime_s``. There are three, or :math:`3g` for a lowest
+  triplet of spatial degeneracy :math:`g` -- the six of a :math:`^3\Pi`,
+  whose two partners spin-orbit mixes, so they are counted as one manifold
+  (roots within :math:`10^{-8}` hartree). ``average_rate_s1`` is the mean of
+  them all, and
+  ``average_lifetime_s`` its inverse: the lifetime with the sublevels equally
+  populated, the limit when they thermalise faster than they emit and lie
+  closer together than :math:`k_B T`.
+
+The transition moment of a level is the dipole, spin-free, between it and
+the lowest level, both written over the basis above:
+
+.. math::
+
+   f_K = \tfrac{2}{3}\,\Delta E_K\,|\langle 1|\boldsymbol{\mu}|K\rangle|^2,
+   \qquad
+   A_K = \tfrac{4}{3}\,\alpha^3\,\Delta E_K^3\,|\langle 1|\boldsymbol{\mu}|K\rangle|^2
+
+in atomic units, converted to s\ :sup:`-1`. The dipole is the
+non-relativistic one also over sf-X2C-1e, with no picture change, as for the
+spin-free strengths. The rates are radiative only and in vacuum: no
+refractive index, no non-radiative decay, no vibronic (Herzberg-Teller)
+intensity, and the geometry is the ground state's, so a lifetime is the
+vertical, Franck-Condon one and the measured one is usually shorter.
 
 **Degenerate roots.** A coupling to one member of a degenerate pair -- a
 :math:`\Pi` state of a linear molecule, an :math:`E` state of a symmetric
 top -- depends on how the solver happened to orient the pair, and so do
 the weights within it; only the sum over the pair, and the levels, are
-determined. HBr's levels agree with the reference to 5e-9 hartree while one
+determined. Weights, strengths and rates are averaged over each set of
+levels degenerate to 1e-10 hartree, which makes them determined too. HBr's levels agree with the reference to 5e-9 hartree while one
 singlet-triplet coupling differs by 7 cm\ :sup:`-1`, for this reason.
 
 Only the roots that were asked for take part, so a level is as converged in
@@ -478,6 +509,14 @@ program matches it to 2.3e-6 cm\ :sup:`-1` in the couplings and 3e-10
 hartree in the levels, for all three operators on H\ :sub:`2`\ S, B3LYP, and
 TeH\ :sub:`2` over sf-X2C-1e.
 
+The reference's dipole matrix is checked against the determinants in the same
+way (2e-15), and with the coupling switched off its singlet levels' strengths
+are PySCF's own ``oscillator_strength`` to 1e-15, which ties the assembly to an
+independent code path. The program matches it to 3e-10 in the levels'
+strengths for Hartree-Fock and 6e-9 for B3LYP, and to 1.4e-8 relative in the
+sublevel rates and the lifetime: about 1.9 ms for H\ :sub:`2`\ S in cc-pVDZ
+and 23 microseconds for TeH\ :sub:`2`.
+
 What is not here
 ================
 
@@ -488,8 +527,10 @@ exists -- the coupled-perturbed solver, the second kernel derivative, the
 non-symmetric Fock builds -- but the assembly does not.
 
 **Spin-orbit coupling beyond TDA state interaction.** No RPA roots, no open
-shell, no spin-orbit ECPs, no transition moments or phosphorescence lifetimes
-between the spin-orbit levels, and no variational two-component reference.
+shell, no spin-orbit ECPs, and no variational two-component reference.
+Transition moments are from the lowest level only, so no excited-state
+absorption between spin-orbit levels, and no zero-field splitting of a triplet
+ground state.
 
 **Magnetic dipoles, two-photon quantities, and state averaging.** None of
 these are implemented and no keyword accepts them.
