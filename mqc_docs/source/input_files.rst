@@ -489,8 +489,11 @@ many-body expansion: three HBr at MBE(2), against PySCF's monomer and dimer
 energies summed, so a fragment of either kind that lost X2C would show.
 
 Excited states run on the X2C orbitals; their transition moments are the
-non-relativistic operators, as in PySCF, against whose TDA the TeH\ :sub:`2`
-spin-orbit case pins the spectrum.
+non-relativistic operators, as in PySCF. Three cases pin the spectra against
+PySCF's ``.sfx2c1e()`` response: closed-shell TDA through the TeH\ :sub:`2`
+spin-orbit case, RPA singlets of HBr in cc-pVDZ, and unrestricted TDA of
+TeH\ :sub:`2`\ :sup:`+` in STO-3G. Spin-flip TDA has no reference over X2C
+and is refused by name.
 
 Analytic gradients are implemented for Hartree-Fock and Kohn-Sham,
 restricted and unrestricted: the derivative of the decoupling follows PySCF's

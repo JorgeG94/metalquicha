@@ -1706,6 +1706,11 @@ contains
             else if (settings%polarizability .or. settings%raman) then
                what = "the polarizability or Raman activities (not validated with "// &
                       "the X2C Hamiltonian)"
+            else if (settings%excited%enabled .and. &
+                     trim(settings%excited%method) == "sf-tda") then
+               ! TDA and RPA, restricted and unrestricted, hold PySCF references
+               ! over X2C; spin-flip TDA has none yet.
+               what = "spin-flip TDA (not validated with the X2C Hamiltonian)"
             else if (trim(settings%bonding_analysis) /= "none" .or. &
                      settings%bonding_energy) then
                what = "the bonding analysis (it partitions the non-relativistic "// &

@@ -2329,6 +2329,18 @@ contains
                  "an unknown excited_states.spin_orbit was accepted")
       if (allocated(error)) return
 
+      ! A coupling between excited states with no excited states asked for:
+      ! the block would not run, and the deck would finish without couplings.
+      call parse_error%clear()
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
+                      '"excited_states": {"spin_orbit": "somf"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, index(parse_error%get_message(), "n_states") > 0, &
+                 "spin_orbit without n_states should be refused by name: "// &
+                 parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+
       ! Spin-flip is a third method. Its roots are not chosen by spin, so
       ! the unset `spin` must not keep the word that means a closed shell's
       ! singlets: it is what the log and the output section print.

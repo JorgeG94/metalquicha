@@ -149,7 +149,7 @@ is GAMESS. The work is threaded with OpenMP throughout.
   Kohn-Sham, MP2 and coupled cluster, alone or in a many-body expansion;
   analytic gradients for Hartree-Fock and Kohn-Sham, restricted and
   unrestricted, and their Hessian by central differences of that gradient;
-  TDA and RPA excited states.
+  TDA and RPA excited states, restricted and unrestricted (not spin-flip).
 - **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling.
   The same- and opposite-spin components are kept separately. ``freeze_core``
   is on by default. An open shell runs over an unrestricted reference, exact

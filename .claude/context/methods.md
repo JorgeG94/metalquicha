@@ -96,8 +96,11 @@ B3LYP, UHF and CH3I gradients within 2e-10 of PySCF. **A DF reference is not
 in the suite** because the non-relativistic DF-HF gradient of HBr is already
 2.2e-8 from PySCF (with nothing relativistic in it), past the 1e-8 bound.
 
-TDA and RPA excited states run on X2C orbitals unchanged; the TeH2 spin-orbit
-deck pins its spectrum and strengths against PySCF's `.sfx2c1e()` TDA. The
+TDA and RPA excited states run on X2C orbitals unchanged. PySCF's `.sfx2c1e()`
+response pins closed-shell TDA (the TeH2 spin-orbit deck), RPA singlets (HBr)
+and unrestricted TDA (TeH2+); spin-flip TDA has no X2C reference and the
+bridge refuses it by name. Lifting a refusal for one response method lifts it
+for all of them, so add a reference per method, not per Hamiltonian. The
 transition moments, like the spin-orbit operator, are the non-relativistic
 operators (no picture change), as in PySCF.
 

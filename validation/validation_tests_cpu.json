@@ -9021,6 +9021,24 @@
                         0.404898871686
                     ],
                     "tolerance": 5e-09
+                },
+                "excited_states.spin_orbit.levels[*].singlet_weight": {
+                    "value": [
+                        0.999979982901,
+                        1.8034773e-05,
+                        1.1885495e-05,
+                        0.0,
+                        0.013181436656,
+                        2.1509209e-05,
+                        0.0,
+                        0.986657371035,
+                        0.999896173316,
+                        1.7875179e-05,
+                        8.5791911e-05,
+                        0.000161192309,
+                        0.999968747217
+                    ],
+                    "tolerance": 1e-07
                 }
             },
             "type": "unfragmented"
@@ -9101,6 +9119,24 @@
                         0.404901210463
                     ],
                     "tolerance": 5e-09
+                },
+                "excited_states.spin_orbit.levels[*].singlet_weight": {
+                    "value": [
+                        0.999969359867,
+                        2.7121104e-05,
+                        1.8237077e-05,
+                        0.0,
+                        0.019517002718,
+                        3.3209191e-05,
+                        0.0,
+                        0.980233009967,
+                        0.999839765295,
+                        2.7401896e-05,
+                        0.000133113601,
+                        0.000249987315,
+                        0.999951791969
+                    ],
+                    "tolerance": 1e-07
                 }
             },
             "type": "unfragmented"
@@ -9181,6 +9217,24 @@
                         0.404899368952
                     ],
                     "tolerance": 5e-09
+                },
+                "excited_states.spin_orbit.levels[*].singlet_weight": {
+                    "value": [
+                        0.999977860497,
+                        1.9551175e-05,
+                        1.3170315e-05,
+                        0.0,
+                        0.014248486791,
+                        2.4031313e-05,
+                        0.0,
+                        0.985570716523,
+                        0.999883649298,
+                        1.9746058e-05,
+                        9.6799527e-05,
+                        0.000180796686,
+                        0.999965191818
+                    ],
+                    "tolerance": 1e-07
                 }
             },
             "type": "unfragmented"
@@ -9259,6 +9313,24 @@
                         0.29452917101,
                         0.294530810617,
                         0.360943952708
+                    ],
+                    "tolerance": 1e-07
+                },
+                "excited_states.spin_orbit.levels[*].singlet_weight": {
+                    "value": [
+                        0.999976066238,
+                        1.4395718e-05,
+                        4.9093481e-05,
+                        0.0,
+                        0.000937837075,
+                        2.8807274e-05,
+                        0.0,
+                        0.998956334811,
+                        0.999947123116,
+                        5.1523409e-05,
+                        3.783403e-06,
+                        0.000105828114,
+                        0.999929207361
                     ],
                     "tolerance": 1e-07
                 }
@@ -9342,6 +9414,24 @@
                         0.434499562968
                     ],
                     "tolerance": 5e-09
+                },
+                "excited_states.spin_orbit.levels[*].singlet_weight": {
+                    "value": [
+                        0.999735575122,
+                        8.326125e-05,
+                        0.000115942247,
+                        0.000214945484,
+                        0.995669416308,
+                        2.0762164e-05,
+                        4.9479394e-05,
+                        0.003803303831,
+                        1.2888985e-05,
+                        0.000233741222,
+                        0.000527279861,
+                        0.999662235364,
+                        0.999871168769
+                    ],
+                    "tolerance": 1e-07
                 }
             },
             "type": "unfragmented"
@@ -9411,6 +9501,58 @@
             "hessian_tolerance": 1e-06,
             "type": "unfragmented",
             "reference_note": "central differences of PySCF's analytic sf-X2C-1e gradient at 0.005 bohr, the step the semi-numerical Hessian takes, symmetrised."
+        },
+        {
+            "name": "sf-X2C-1e RHF RPA singlet HBr cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/tddft/cpu_hbr_cc-pvdz_rpa_singlet_x2c.json",
+            "expected_energy": -2597.626989272076,
+            "expected_excitation_energies": [
+                0.273922499777,
+                0.27392249978,
+                0.459203939528,
+                0.596132831542
+            ],
+            "expected_oscillator_strengths": [
+                0.001877368355,
+                0.001877368354,
+                0.79942947336,
+                0.145544910608
+            ],
+            "expected_state_spins": [
+                "singlet",
+                "singlet",
+                "singlet",
+                "singlet"
+            ],
+            "excitation_tolerance": 5e-09,
+            "oscillator_tolerance": 1e-07,
+            "type": "unfragmented"
+        },
+        {
+            "name": "sf-X2C-1e UHF TDA unrestricted TeH2+ sto-3g (CPU)",
+            "input": "inputs/cpu/mqc/tddft/cpu_teh2_sto-3g_cation_tda_unrestricted_x2c.json",
+            "expected_energy": -6670.202841104984,
+            "expected_excitation_energies": [
+                0.103968392766,
+                0.246033010615,
+                0.302968185536,
+                0.33591934839
+            ],
+            "expected_oscillator_strengths": [
+                0.038951452396,
+                0.0,
+                0.005544814363,
+                0.0
+            ],
+            "expected_state_spins": [
+                "unrestricted",
+                "unrestricted",
+                "unrestricted",
+                "unrestricted"
+            ],
+            "excitation_tolerance": 5e-09,
+            "oscillator_tolerance": 1e-07,
+            "type": "unfragmented"
         }
-]
+    ]
 }

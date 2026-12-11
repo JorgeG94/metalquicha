@@ -222,7 +222,7 @@ def run(mf, n_states, kind, xc="", brute_check=False):
     energies = [0.0] + [r[0] for r in singlets] + [r[0] for t in triplets for r in (t, t, t)]
     full = h + np.diag(energies)
     w, v = np.linalg.eigh(full)
-    weight = np.sum(np.abs(v[:1 + ns, :])**2, axis=0)
+    weight = average_degenerate(w, np.sum(np.abs(v[:1 + ns, :])**2, axis=0))
     ground, st = couplings(h, ns, nt)
     return {
         "energy": float(mf.e_tot),
@@ -235,6 +235,29 @@ def run(mf, n_states, kind, xc="", brute_check=False):
         "singlet_weights": weight.tolist(),
         "nao": mol.nao,
     }
+
+
+#: Hartree; `DEGENERATE_LEVELS` in `mqc_czt_soc_tda.f90`. Levels closer than
+#: this share one averaged singlet weight: within a degenerate set the
+#: eigenvectors, and so each level's weight, are not unique.
+DEGENERATE_LEVELS = 1.0e-10
+
+
+def average_degenerate(w, weight):
+    """Each weight replaced by its mean over the levels degenerate with it.
+
+    The same grouping as the Fortran: a set runs from its first level to the
+    last within `DEGENERATE_LEVELS` of that first one, `w` ascending.
+    """
+    weight = np.array(weight, dtype=float)
+    first = 0
+    while first < len(w):
+        last = first
+        while last + 1 < len(w) and w[last + 1] - w[first] <= DEGENERATE_LEVELS:
+            last += 1
+        weight[first:last + 1] = weight[first:last + 1].mean()
+        first = last + 1
+    return weight
 
 
 def main(argv):
