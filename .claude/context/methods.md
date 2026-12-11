@@ -50,6 +50,38 @@ belongs on that list until it does too.
 `ecp_on_atom` right for the first three atoms only, which every molecule with
 its heavy atom first passes.
 
+## Scalar relativity (sf-X2C-1e)
+
+**It is a stored core Hamiltonian and nothing else.** `apply_sfx2c1e`
+(`mqc_czt_x2c`) puts the matrix on `mol%relativistic_hcore`, and
+`molecule_core_hamiltonian` returns it whenever it is allocated, so every
+consumer of `core_hamiltonian` -- SCF, MP2, CC, the SCF inside an MBE fragment --
+is relativistic with no change of its own. `molecule_kinetic` stays
+non-relativistic; anything that splits `core - T` into a potential (the RHF
+energy breakdown, the bonding analysis) is wrong under X2C, so it is skipped or
+refused. `atom_subset` builds fresh molecules, so the SAD guess and the
+projection guesses are non-relativistic, which only costs SCF iterations.
+`run_czt_hf` is the only caller of `apply_sfx2c1e`; the schema
+(`check_relativistic`) refuses every path that builds its own molecules, on the
+same list as the ECP one, and a new such path belongs there too. **Decide on
+the parsed value, not the spelling**: the first version matched `"fmo",
+"efmo"` and let EE-MBE (which also solves fragments in `mqc_czt_fmo`) through,
+matched `"gfn2"` and let `"xtb-gfn2"` through, and never looked at
+`keywords.neo`; all three ran non-relativistic without a word. The fragment
+check now goes through `parse_fragmentation_method` and allows MBE and GMBE
+only, and `is_semiempirical` asks both method parsers, because each misses a
+spelling the other takes.
+
+The construction is PySCF's `x2c._x2c1e_get_hcore` with `xuncontract=True`,
+step for step, through its metric-inverse-root fallback because pic has no
+`sygv`. **The speed of light is the one surprise**: PySCF's
+`lib.param.LIGHT_SPEED` is 137.03599967994, not CODATA 2018's 1/alpha, which is
+4.4e-9 relatively and moves HI/STO-3G by 9.6e-7 Eh; a reference must set
+`lib.param.LIGHT_SPEED = 1/7.2973525693e-3` (`gen_cpu_validation.py` does).
+With that, HBr/cc-pVDZ agrees to 4e-11 from HF through CCSD(T), and HI/STO-3G
+to 5e-10. W = <p.Vp> is libfint's `libcint_1e_pnucp_*`, exported for this in
+JorgeG94/libfint#28 and first released in libfint v0.10.0.
+
 ## Method by method
 
 The methods:

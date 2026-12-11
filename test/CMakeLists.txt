@@ -640,6 +640,11 @@ if(MQC_ENABLE_CZT)
   addtest(mqc_czt_charges)
   target_link_libraries(test_mqc_czt_charges PRIVATE ${MQC_INTEGRALS_LIBS})
 
+  # The spin-free X2C core Hamiltonian and an RHF on top of it, against PySCF on
+  # two hydrogen halides; and its refusal of an effective core potential.
+  addtest(mqc_czt_x2c)
+  target_link_libraries(test_mqc_czt_x2c PRIVATE ${MQC_INTEGRALS_LIBS})
+
   # Mayer bond orders, against PySCF and numpy over the same density and
   # overlap. Unlike a population charge these have a reference, so the numbers
   # themselves are pinned -- including the open-shell case, where the formula is

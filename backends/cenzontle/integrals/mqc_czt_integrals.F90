@@ -312,6 +312,12 @@ module mqc_czt_integrals
          !! `charges` and `atm(CHARGE_OF)` already have this subtracted; this
          !! is kept so the electron count can be reduced by the same amount,
          !! which is the fragment's job rather than the molecule's.
+
+      ! ---- scalar relativity ---------------------------------------------
+      real(dp), allocatable :: relativistic_hcore(:, :)
+         !! (nao, nao), hartree. The sf-X2C-1e core Hamiltonian, set by
+         !! `mqc_czt_x2c:apply_sfx2c1e`; while allocated, `core_hamiltonian`
+         !! returns it in place of T + V. `kinetic` stays non-relativistic.
    contains
       procedure :: build => molecule_build
       procedure :: overlap => molecule_overlap
@@ -1602,6 +1608,11 @@ contains
 
       real(dp), allocatable :: v(:, :)
 
+      if (allocated(this%relativistic_hcore)) then
+         ! No ECP term: `apply_sfx2c1e` refuses a molecule that has one.
+         h = this%relativistic_hcore
+         return
+      end if
       call one_electron(this, h, 2)   ! kinetic
       call one_electron(this, v, 3)   ! nuclear attraction
       h = h + v
@@ -3562,6 +3573,7 @@ contains
       if (allocated(this%coords)) deallocate (this%coords)
       if (allocated(this%bas_with_ecp)) deallocate (this%bas_with_ecp)
       if (allocated(this%core_electrons)) deallocate (this%core_electrons)
+      if (allocated(this%relativistic_hcore)) deallocate (this%relativistic_hcore)
       this%natm = 0
       this%nbas = 0
       this%necpbas = 0

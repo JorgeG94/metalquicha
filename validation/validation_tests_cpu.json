@@ -8783,6 +8783,58 @@
             "gradient_tolerance": 1e-07,
             "check_translation": true,
             "requires": "libxc"
+        },
+        {
+            "name": "sf-X2C-1e HF HBr cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_hf.json",
+            "expected_energy": -2597.626989272115,
+            "type": "unfragmented"
+        },
+        {
+            "name": "sf-X2C-1e HF HI sto-3g (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hi_sto-3g_x2c_hf.json",
+            "expected_energy": -6983.129184565149,
+            "type": "unfragmented"
+        },
+        {
+            "name": "sf-X2C-1e DF-HF HBr cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_dfhf.json",
+            "expected_energy": -2597.626949318059,
+            "type": "unfragmented"
+        },
+        {
+            "name": "sf-X2C-1e PBE HBr cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_pbe.json",
+            "expected_energy": -2598.990711408394,
+            "type": "unfragmented",
+            "requires": "libxc"
+        },
+        {
+            "name": "sf-X2C-1e B3LYP HBr cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_b3lyp.json",
+            "expected_energy": -2599.412230074215,
+            "type": "unfragmented",
+            "requires": "libxc"
+        },
+        {
+            "name": "sf-X2C-1e MP2 frozen 0 HBr cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_mp2_f0.json",
+            "expected_energy": -2597.772760987999,
+            "type": "unfragmented"
+        },
+        {
+            "name": "sf-X2C-1e CCSD(T) frozen 9 HBr cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_ccsdt_f9.json",
+            "expected_energy": -2597.78164601526,
+            "type": "unfragmented"
+        },
+        {
+            "name": "sf-X2C-1e HF MBE(2) (HBr)3 cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr3_cc-pvdz_x2c_hf_mbe2.json",
+            "expected_energy": -7792.874465479446,
+            "tolerance": 1e-08,
+            "type": "fragmented",
+            "reference_note": "PySCF sf-X2C-1e RHF on each monomer and dimer, summed as MBE(2): the dimers minus the monomers."
         }
     ]
 }

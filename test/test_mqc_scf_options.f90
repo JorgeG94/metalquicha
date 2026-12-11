@@ -55,6 +55,7 @@ contains
 
       options%basis_set = "cc-pvdz"
       options%ecp_set = "def2-ecp"
+      options%relativistic = "sfx2c1e"
       options%aux_basis_set = "cc-pvdz-jkfit"
       options%aux_basis_named = .true.
       options%cartesian = .true.
@@ -111,6 +112,8 @@ contains
       call check(error, settings%basis_set == options%basis_set, "basis_set")
       if (allocated(error)) return
       call check(error, settings%ecp_set == options%ecp_set, "ecp_set")
+      if (allocated(error)) return
+      call check(error, settings%relativistic == options%relativistic, "relativistic")
       if (allocated(error)) return
       call check(error, settings%aux_basis_set == options%aux_basis_set, "aux_basis_set")
       if (allocated(error)) return
