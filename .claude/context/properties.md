@@ -60,6 +60,12 @@ a singlet-triplet coupling by 7 cm^-1. Our spherical shells come in the basis
 file's order, not PySCF's s-first order, so element indices in a unit test are
 ours, not PySCF's.
 
+The SOMF pass is the expensive part: on bromobenzene/cc-pVDZ it costs about
+what the whole SCF does. It uses both of `p1vxp1`'s symmetries (one quartet in
+four) and is **not Schwarz-screened on purpose**: cc-pVDZ's shells are
+generally contracted, few and wide, and only 3% of bromobenzene's quartets fall
+below 1e-11 even by their exact largest element.
+
 ## NMR shieldings
 
 NMR shieldings are `properties.nmr` on an energy deck: the shielding tensor
