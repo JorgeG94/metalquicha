@@ -71,6 +71,17 @@ The runner deletes every `output_*.json` in `validation/` before it starts.
 Those are working outputs rather than references, but do not leave anything you
 want under that name.
 
+**A check of "the same number by two routes" needs one thread.** Under an
+OpenMP team the Fock build's reductions sum in a different order each run, so
+an SCF energy moves by a few ulps: about 1e-13 per fragment on 228 Eh, never
+the same twice. `check_fmo` compares point charges ignored against no
+embedding, and the default cutoff against point charges everywhere, at 1e-12.
+On one thread both agree to exactly zero; on four they drifted 1e-13 to
+6e-13, and a CI runner drew 1.05e-12 on a PR that touched no FMO code. The
+fix was `ENVIRONMENT OMP_NUM_THREADS=1` on that test
+(`backends/cenzontle/validation.cmake`), not a wider bound. A test whose
+comparison is exact by construction should set the same property.
+
 ## Running under MPI
 
 - With `run_validation.py --mpi`, unfragmented tests still use `np=1` while fragmented tests use several ranks. To test a parallel Hessian on an unfragmented system, mark the test `"type": "fragmented"`: its displacements are distributed across ranks.
