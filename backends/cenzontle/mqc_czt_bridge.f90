@@ -2587,16 +2587,20 @@ contains
                ! run's, since the deck asked for the couplings by name.
                if (trim(settings%excited%spin_orbit) /= "none") then
                   block
-                     real(dp), allocatable :: hso(:, :, :)
+                     real(dp), allocatable :: hso(:, :, :), dip_ao(:, :, :)
                      type(spin_orbit_states_t) :: so
                      type(error_t) :: so_error
 
                      call spin_orbit_operator(mol, &
                                               spin_orbit_kind(settings%excited%spin_orbit), &
                                               hso, so_error, density=scf%density)
+                     ! The non-relativistic dipole also under X2C: no picture
+                     ! change, as for the spin-free oscillator strengths.
+                     call multipole_matrices(mol, [0.0_dp, 0.0_dp, 0.0_dp], 1, dip_ao, so_error)
                      call spin_orbit_states(hso, scf%orbitals, scf%n_occupied, &
                                             spectrum%excitations, spectrum%state_spin, &
-                                            spectrum%x_amplitudes, so, so_error)
+                                            spectrum%x_amplitudes, so, so_error, &
+                                            dipole_ao=dip_ao)
                      if (so_error%has_error()) then
                         call result%error%set(ERROR_VALIDATION, "spin-orbit coupling of "// &
                                               "the excited states failed: "// &
@@ -2614,6 +2618,14 @@ contains
                      call move_alloc(so%singlet_triplet, result%soc_singlet_triplet)
                      call move_alloc(so%level_energies, result%soc_level_energies)
                      call move_alloc(so%level_singlet_weight, result%soc_level_singlet_weight)
+                     call move_alloc(so%level_oscillator_strength, &
+                                     result%soc_level_oscillator_strength)
+                     result%soc_lowest_triplet = so%lowest_triplet
+                     call move_alloc(so%phosphorescence_levels, result%soc_phosphorescence_levels)
+                     call move_alloc(so%phosphorescence_triplet_weight, &
+                                     result%soc_phosphorescence_weight)
+                     call move_alloc(so%phosphorescence_rates, result%soc_phosphorescence_rates)
+                     result%soc_phosphorescence_lifetime = so%phosphorescence_lifetime
                   end block
                end if
             end if
@@ -4731,16 +4743,38 @@ contains
             call logger%info(trim(line))
          end do
       end do
-      call logger%info("  Spin-orbit levels: energy from the lowest, eV, and singlet weight")
+      if (allocated(so%level_oscillator_strength)) then
+         call logger%info("  Spin-orbit levels: energy from the lowest, eV, singlet weight, "// &
+                          "oscillator strength")
+      else
+         call logger%info("  Spin-orbit levels: energy from the lowest, eV, and singlet weight")
+      end if
       do level = 1, size(so%level_energies)
          write (line, "(i8,f14.6,f12.6)") level, &
             (so%level_energies(level) - so%level_energies(1))*HARTREE_TO_EV, &
             so%level_singlet_weight(level)
+         if (allocated(so%level_oscillator_strength)) then
+            write (line, "(a,es14.4)") trim(line), so%level_oscillator_strength(level)
+         end if
          call logger%info(trim(line))
       end do
       write (line, "(a,es14.6,a)") "  ground-state spin-orbit shift ", &
          so%level_energies(1)*HARTREE_TO_CM1, " cm^-1"
       call logger%info(trim(line))
+      if (.not. allocated(so%phosphorescence_levels)) return
+      write (line, "(a,i0,a)") "  Phosphorescence of state ", so%lowest_triplet, &
+         ": level, triplet weight, radiative rate s^-1"
+      call logger%info(trim(line))
+      do m = 1, size(so%phosphorescence_levels)
+         write (line, "(i8,f12.6,es14.4)") so%phosphorescence_levels(m), &
+            so%phosphorescence_triplet_weight(m), so%phosphorescence_rates(m)
+         call logger%info(trim(line))
+      end do
+      if (so%phosphorescence_lifetime > 0.0_dp) then
+         write (line, "(a,es14.4,a)") "  radiative lifetime, sublevels equally populated", &
+            so%phosphorescence_lifetime, " s"
+         call logger%info(trim(line))
+      end if
    end subroutine log_spin_orbit
 
    subroutine print_spin_flip_report(reference_energy, excitations, spin_square, &

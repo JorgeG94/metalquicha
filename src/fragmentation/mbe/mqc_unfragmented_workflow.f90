@@ -313,6 +313,14 @@ contains
                               json_data%soc_singlet_triplet = result%soc_singlet_triplet
                               json_data%soc_level_energies = result%soc_level_energies
                               json_data%soc_level_singlet_weight = result%soc_level_singlet_weight
+                              if (allocated(result%soc_level_oscillator_strength)) then
+                                 json_data%soc_level_oscillator_strength = result%soc_level_oscillator_strength
+                                 json_data%soc_lowest_triplet = result%soc_lowest_triplet
+                                 json_data%soc_phosphorescence_levels = result%soc_phosphorescence_levels
+                                 json_data%soc_phosphorescence_weight = result%soc_phosphorescence_weight
+                                 json_data%soc_phosphorescence_rates = result%soc_phosphorescence_rates
+                                 json_data%soc_phosphorescence_lifetime = result%soc_phosphorescence_lifetime
+                              end if
                               json_data%spin_orbit_operator = config%method_config%excited%spin_orbit
                            end if
                            json_data%has_excited_states = .true.
@@ -618,6 +626,14 @@ contains
                   json_data%soc_singlet_triplet = result%soc_singlet_triplet
                   json_data%soc_level_energies = result%soc_level_energies
                   json_data%soc_level_singlet_weight = result%soc_level_singlet_weight
+                  if (allocated(result%soc_level_oscillator_strength)) then
+                     json_data%soc_level_oscillator_strength = result%soc_level_oscillator_strength
+                     json_data%soc_lowest_triplet = result%soc_lowest_triplet
+                     json_data%soc_phosphorescence_levels = result%soc_phosphorescence_levels
+                     json_data%soc_phosphorescence_weight = result%soc_phosphorescence_weight
+                     json_data%soc_phosphorescence_rates = result%soc_phosphorescence_rates
+                     json_data%soc_phosphorescence_lifetime = result%soc_phosphorescence_lifetime
+                  end if
                   json_data%spin_orbit_operator = config%method_config%excited%spin_orbit
                end if
                json_data%has_excited_states = .true.

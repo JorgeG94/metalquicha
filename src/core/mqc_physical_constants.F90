@@ -113,6 +113,9 @@ module mqc_physical_constants
    real(dp), parameter, public :: H_SI = 6.62607015e-34_dp
    !! Planck constant in J*s (CODATA 2018, exact)
 
+   real(dp), parameter, public :: AU_TIME_S = 2.4188843265857e-17_dp
+   !! The atomic unit of time, `hbar/E_h`, in seconds (CODATA 2018)
+
    real(dp), parameter, public :: C_CM_S = 2.99792458e10_dp
    !! Speed of light in cm/s
 

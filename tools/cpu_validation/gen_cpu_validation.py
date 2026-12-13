@@ -4741,12 +4741,24 @@ SOC_COUPLING_TOLERANCE = 1.0e-4
 SOC_LEVEL_TOLERANCE_HF = 5.0e-9
 SOC_LEVEL_TOLERANCE = 1.0e-7
 
+#: A spin-orbit level's oscillator strength from the lowest level: the
+#: suite's spin-free tolerance. Measured at most 3e-10 for Hartree-Fock and
+#: 6e-9 for B3LYP, on strengths up to 0.66.
+SOC_STRENGTH_TOLERANCE = OSCILLATOR_TOLERANCE
+
+#: The lowest triplet's sublevel rates and average lifetime, relative: the
+#: tolerance pinned is this times the largest rate, or times the lifetime.
+#: Measured at most 1.4e-8 (B3LYP) and 5e-10 to 3e-9 for Hartree-Fock; the
+#: sublevel strengths are 1e-7 to 1e-5, below what the strength tolerance
+#: can see, so the rates are what pins them.
+SOC_RATE_RELATIVE_TOLERANCE = 1.0e-6
+
 #: A level's singlet weight against the reference's, dimensionless, averaged
 #: over a degenerate set on both sides: the unit test's bound.
 SOC_WEIGHT_TOLERANCE = 1.0e-7
 
 
-def pyscf_soc(atoms, basis, functional, operator, n_states, x2c):
+def pyscf_soc(atoms, basis, functional, operator, n_states, x2c, brute=False):
     """Spin-orbit couplings and levels of TDA roots, through `soc_tda_reference`."""
     from pyscf import dft, gto, lib, scf
     import soc_tda_reference
@@ -4777,7 +4789,7 @@ def pyscf_soc(atoms, basis, functional, operator, n_states, x2c):
     try:
         mf.kernel()
         assert mf.converged, "the reference for a spin-orbit case did not converge"
-        return soc_tda_reference.run(mf, n_states, operator)
+        return soc_tda_reference.run(mf, n_states, operator, brute_check=brute)
     finally:
         lib.param.LIGHT_SPEED = light_speed
 
@@ -4787,7 +4799,10 @@ def soc_entries(written, dry_run):
     entries = []
     for name, basis, functional, operator, n_states, x2c in SOC_CASES:
         mol = MOLECULES[name]
-        ref = pyscf_soc(mol.atoms, basis, functional, operator, n_states, x2c)
+        # The determinant expansion is checked, and asserted inside `run`, on
+        # the minimal basis only, where it costs seconds.
+        ref = pyscf_soc(mol.atoms, basis, functional, operator, n_states, x2c,
+                        brute=basis == "sto-3g")
         tag = normalize_basis_name(basis)
         if functional:
             tag += "_" + functional.replace("-", "")
@@ -4810,6 +4825,9 @@ def soc_entries(written, dry_run):
         if x2c:
             theory = "sf-X2C-1e " + theory
         level_tol = SOC_LEVEL_TOLERANCE if functional else SOC_LEVEL_TOLERANCE_HF
+        assert ref["spin_free_strength_mismatch"] < 1e-12, \
+            "the reference's spin-free strengths are not PySCF's"
+        phos = ref["phosphorescence"]
         entry = {
             "name": f"{theory} TDA spin-orbit ({operator}) {mol.label} {basis} (CPU)",
             "input": deck,
@@ -4830,6 +4848,17 @@ def soc_entries(written, dry_run):
                 "excited_states.spin_orbit.levels[*].energy_hartree": {
                     "value": [round(v, 12) for v in ref["levels_hartree"]],
                     "tolerance": level_tol},
+                "excited_states.spin_orbit.levels[*].oscillator_strength": {
+                    "value": [float(f"{f:.12e}") for f in ref["level_strengths"]],
+                    "tolerance": SOC_STRENGTH_TOLERANCE},
+                "excited_states.spin_orbit.phosphorescence.sublevels[*].level": {
+                    "value": phos["levels"], "tolerance": 0.5},
+                "excited_states.spin_orbit.phosphorescence.sublevels[*].radiative_rate_s1": {
+                    "value": [float(f"{k:.12e}") for k in phos["rates_s1"]],
+                    "tolerance": float(f"{SOC_RATE_RELATIVE_TOLERANCE * max(phos['rates_s1']):.3e}")},
+                "excited_states.spin_orbit.phosphorescence.average_lifetime_s": {
+                    "value": float(f"{phos['average_lifetime_s']:.12e}"),
+                    "tolerance": float(f"{SOC_RATE_RELATIVE_TOLERANCE * phos['average_lifetime_s']:.3e}")},
                 "excited_states.spin_orbit.levels[*].singlet_weight": {
                     "value": [round(v, 12) for v in ref["singlet_weights"]],
                     "tolerance": SOC_WEIGHT_TOLERANCE},
