@@ -656,6 +656,11 @@ quietly answered with Mulliken, because the two schemes disagree by design.
 the CPU backend's spherical-atom SCF, MBIS integrates on the CPU backend's grid,
 and the GPU backend refuses both by name.
 
+**Bond orders, Mayer and Wiberg in Lowdin's basis, are computed by one routine**
+on the CPU backend and on terco: terco converges the density on the device and
+hands it to the same code, so both schemes come from either backend and cannot
+drift apart. cuEST refuses ``properties.bond_orders`` by name.
+
 .. note::
 
    The GPU charge path is compiled and unit-tested but has not been run against
