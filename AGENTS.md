@@ -60,8 +60,11 @@ cd validation && python3 run_validation.py --manifest validation_tests_cpu.json 
   build without tblite *skips* most of the default manifest: read the
   "Total tests" line, not the colour.
 - Coverage is the build type `Coverage-mqc`, not `Coverage`.
-- **ctest and the validation runner both run one thread.** A parallel region
-  is exercised only by a test that sets its own thread count.
+- **The validation runner runs one thread; plain `ctest` does not.** The
+  runner and the `coverage` target set `OMP_NUM_THREADS=1`, but a bare
+  `ctest`, which is what CI's build jobs call, gives each test every core. A
+  check that compares two routes to the bit has to pin its own thread count
+  (`.claude/context/validation.md`).
 - When timing anything, set `OPENBLAS_NUM_THREADS=1`: the code calls the BLAS
   from inside its own threads (`.claude/context/performance.md`).
 
