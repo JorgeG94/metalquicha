@@ -33,7 +33,7 @@ module mqc_czt_bond_orders
    !! `mqc_czt_quao`'s `population_bond_order` is the same sum.
    use pic_types, only: dp
    use pic_logger, only: logger => global_logger
-   use mqc_error, only: error_t
+   use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_czt_integrals, only: czt_molecule_t
    use mqc_czt_charges, only: ao_to_atom
    use mqc_population_analysis, only: mayer_atomic_bond_orders, &
@@ -49,6 +49,8 @@ module mqc_czt_bond_orders
    public :: wiberg_bond_orders_open_shell
    public :: mayer_valences
    public :: print_mayer_report
+   public :: scheme_bond_orders
+   public :: bond_order_heading
 
    ! Pairs weaker than this are not printed. Not a cutoff on the numbers --
    ! the JSON carries the whole matrix -- only on the table, which is
@@ -135,6 +137,52 @@ contains
                                                identity_overlap(size(lowdin_a, 1)), &
                                                orders, error)
    end subroutine wiberg_bond_orders_open_shell
+
+   subroutine scheme_bond_orders(mol, scheme, density, overlap, orders, error, density_beta)
+      !! The bond orders `properties.bond_orders.scheme` names, 'mayer' or
+      !! 'wiberg_lowdin'
+      !!
+      !! Without `density_beta`, `density` is the closed-shell total density.
+      !! With it, `density` is the alpha density and the open-shell formula of
+      !! the scheme is used. Any other scheme is refused in `error` by name.
+      type(czt_molecule_t), intent(in) :: mol
+      character(len=*), intent(in) :: scheme
+      real(dp), intent(in) :: density(:, :), overlap(:, :)
+      real(dp), allocatable, intent(out) :: orders(:, :)
+      type(error_t), intent(inout) :: error
+      real(dp), intent(in), optional :: density_beta(:, :)
+
+      select case (trim(scheme))
+      case ("mayer")
+         if (present(density_beta)) then
+            call mayer_bond_orders_open_shell(mol, density, density_beta, overlap, orders, error)
+         else
+            call mayer_bond_orders(mol, density, overlap, orders, error)
+         end if
+      case ("wiberg_lowdin")
+         if (present(density_beta)) then
+            call wiberg_bond_orders_open_shell(mol, density, density_beta, overlap, orders, error)
+         else
+            call wiberg_bond_orders(mol, density, overlap, orders, error)
+         end if
+      case default
+         call error%set(ERROR_VALIDATION, "unknown bond order scheme '"//trim(scheme)// &
+                        "'; expected 'mayer' or 'wiberg_lowdin'.")
+      end select
+   end subroutine scheme_bond_orders
+
+   function bond_order_heading(scheme) result(heading)
+      !! The scheme's name as `print_mayer_report` prints it
+      character(len=*), intent(in) :: scheme
+      character(len=:), allocatable :: heading
+
+      select case (trim(scheme))
+      case ("wiberg_lowdin")
+         heading = "Wiberg (Lowdin basis)"
+      case default
+         heading = "Mayer"
+      end select
+   end function bond_order_heading
 
    subroutine mayer_valences(orders, valences)
       !! V_A = sum_{B /= A} B_AB

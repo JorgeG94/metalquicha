@@ -75,6 +75,9 @@ module mqc_czt_quao_report
    integer, parameter :: WIDTH_PARTNERS = 12   !! The bonded-to list, plus a lead space
    integer, parameter :: WIDTH_TYPE = 8        !! The orbital type, plus a lead space
 
+   real(dp), parameter :: ATOM_PAIR_REPORT_THRESHOLD = 0.10_dp
+      !! The weakest atom-pair bond index the report lists, the Mayer report's
+      !! cut. Not a cut on the numbers: the output carries the whole matrix.
    integer, parameter :: QUAO_MAX_L = 3
       !! s, p, d, f. The accurate atomic minimal basis has nothing higher, since it holds free-atom occupied shells only.
 
@@ -569,7 +572,7 @@ contains
 
       integer, allocatable :: pair_i(:), pair_j(:), order(:), kept(:)
       logical, allocatable :: bond(:)
-      integer :: n, np, i, j, k, row, pass, side, orb, iatom, jatom
+      integer :: n, np, i, j, k, row, pass, side, orb
 
       n = quao%n_quao
       call ranked_pairs(interference, n, pair_i, pair_j, order, np)
@@ -625,25 +628,51 @@ contains
          rows%kinetic_bond_order(row) = kinetic_bond_order(i, j)
       end do
 
-      allocate (rows%atom_bond_index(n_atoms, n_atoms), &
-                rows%atom_kinetic_bond_order(n_atoms, n_atoms))
-      rows%atom_bond_index = 0.0_dp
-      rows%atom_kinetic_bond_order = 0.0_dp
-      do j = 1, n
-         jatom = quao%atom_of(j)
-         do i = 1, n
-            iatom = quao%atom_of(i)
-            if (iatom == jatom) cycle
-            rows%atom_bond_index(iatom, jatom) = rows%atom_bond_index(iatom, jatom) + &
-                                                 quao%population_bond_order(i, j)**2
-            rows%atom_kinetic_bond_order(iatom, jatom) = &
-               rows%atom_kinetic_bond_order(iatom, jatom) + kinetic_bond_order(i, j)
-         end do
-      end do
+      call atom_pair_sums(quao, n_atoms, rows%atom_bond_index, kinetic_bond_order, &
+                          rows%atom_kinetic_bond_order)
       rows%threshold = threshold
       rows%orientation_stalled = quao%orientation_stalled
       deallocate (pair_i, pair_j, order, bond, kept)
    end subroutine build_quao_rows
+
+   subroutine atom_pair_sums(quao, n_atoms, bond_index, kinetic_bond_order, atom_kinetic)
+      !! The orbital-pair quantities summed over the orbitals of each pair of atoms
+      !!
+      !! `bond_index(A, B)` is the sum of squared bond orders between the
+      !! quasi-atomic orbitals of A and those of B, the Wiberg-style index in
+      !! this orthonormal basis. `atom_kinetic(A, B)` is the sum of the kinetic
+      !! bond orders, in kcal/mol, and is formed only when `kinetic_bond_order`
+      !! is given. Both are (n_atoms, n_atoms), symmetric, with a zero diagonal,
+      !! and cover every orbital pair whatever its size.
+      type(quao_result_t), intent(in) :: quao
+      integer, intent(in) :: n_atoms
+      real(dp), allocatable, intent(out) :: bond_index(:, :)
+      real(dp), intent(in), optional :: kinetic_bond_order(:, :)
+         !! (n_quao, n_quao), kcal/mol
+      real(dp), allocatable, intent(out), optional :: atom_kinetic(:, :)
+
+      integer :: i, j, iatom, jatom
+      logical :: with_kinetic
+
+      with_kinetic = present(kinetic_bond_order) .and. present(atom_kinetic)
+      allocate (bond_index(n_atoms, n_atoms))
+      bond_index = 0.0_dp
+      if (with_kinetic) then
+         allocate (atom_kinetic(n_atoms, n_atoms))
+         atom_kinetic = 0.0_dp
+      end if
+      do j = 1, quao%n_quao
+         jatom = quao%atom_of(j)
+         do i = 1, quao%n_quao
+            iatom = quao%atom_of(i)
+            if (iatom == jatom) cycle
+            bond_index(iatom, jatom) = bond_index(iatom, jatom) + &
+                                       quao%population_bond_order(i, j)**2
+            if (with_kinetic) atom_kinetic(iatom, jatom) = atom_kinetic(iatom, jatom) + &
+                                                           kinetic_bond_order(i, j)
+         end do
+      end do
+   end subroutine atom_pair_sums
 
    subroutine ranked_pairs(interference, n, pair_i, pair_j, order, np)
       !! Orbital pairs above `TOL_PRINT`, and their order strongest first
@@ -680,11 +709,13 @@ contains
       !!
       !! **Not GAMESS's layout**, which is one row per orbital pair with every
       !! column duplicated under an `I` and a `J` heading. The same information
-      !! is regrouped into three blocks. **Bonds** are pairs where both ends are
+      !! is regrouped into four blocks. **Bonds** are pairs where both ends are
       !! bonding orbitals pointing at each other -- the covalent skeleton, one
       !! row per bond. **Delocalization** is everything else above threshold,
-      !! where a lone pair donates into a bond. **Orbitals** is the per-orbital
-      !! table, with the hybridisation folded in.
+      !! where a lone pair donates into a bond. **Atom pairs** sums both over
+      !! the orbitals of each pair of atoms: the bond index, the kinetic bond
+      !! order and each atom's valence. **Orbitals** is the per-orbital table,
+      !! with the hybridisation folded in.
       !!
       !! Both interaction blocks are sorted on the kinetic bond order rather
       !! than the bond order: a bond order is a population and says how much
@@ -711,6 +742,7 @@ contains
          !! a threshold on; the `TOL_PRINT` hartree floor is then all there is.
 
       real(dp), allocatable :: occupation(:)
+      real(dp), allocatable :: atom_index(:, :), atom_kinetic(:, :)
       integer, allocatable :: pair_i(:), pair_j(:), order(:)
       character(len=160) :: line
       character(len=24) :: left, right
@@ -812,6 +844,49 @@ contains
       end do
       write (line, "(a,f12.6,a)") "     interatomic total ", total, " hartree"
       call logger%info(trim(line))
+
+      ! ---- the same, summed over the orbitals of each pair of atoms ----------
+      ! The table a Wiberg or Mayer analysis prints, and the one to compare
+      ! with: an orbital pair above is one bond's worth only when each atom
+      ! brings one orbital to it, which a multiple bond or a hypervalent centre
+      ! does not.
+      call atom_pair_sums(quao, size(element_symbols), atom_index, kinetic_bond_order, &
+                          atom_kinetic)
+      call logger%info("")
+      call logger%info("  atom pairs")
+      write (line, "(a,f4.2,a)") "    pairs with a bond index of at least ", &
+         ATOM_PAIR_REPORT_THRESHOLD, ":"
+      call logger%info(trim(line))
+      if (allocated(atom_kinetic)) then
+         call logger%info("     pair              bond index    kcal/mol")
+      else
+         call logger%info("     pair              bond index")
+      end if
+      printed = 0
+      do i = 1, size(element_symbols)
+         do j = i + 1, size(element_symbols)
+            if (atom_index(i, j) < ATOM_PAIR_REPORT_THRESHOLD) cycle
+            printed = printed + 1
+            write (left, "(a,i0)") trim(adjustl(element_symbols(i)))//" ", i
+            write (right, "(a,i0)") trim(adjustl(element_symbols(j)))//" ", j
+            field_a = trim(left)//" - "//trim(right)
+            if (allocated(atom_kinetic)) then
+               write (line, "(4x,a18,f12.4,f12.2)") field_a, atom_index(i, j), atom_kinetic(i, j)
+            else
+               write (line, "(4x,a18,f12.4)") field_a, atom_index(i, j)
+            end if
+            call logger%info(trim(line))
+         end do
+      end do
+      if (printed == 0) call logger%info("    (none above threshold)")
+      call logger%info("")
+      call logger%info("     atom              valence")
+      do i = 1, size(element_symbols)
+         write (left, "(a,i0)") trim(adjustl(element_symbols(i)))//" ", i
+         field_a = left
+         write (line, "(4x,a18,f12.4)") field_a, sum(atom_index(i, :))
+         call logger%info(trim(line))
+      end do
 
       ! ---- one row per orbital ----------------------------------------------
       call logger%info("")

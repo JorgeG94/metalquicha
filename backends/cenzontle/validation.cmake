@@ -85,7 +85,21 @@ mqc_add_validation_program(sweep_fmo LIBRARIES ${MQC_INTEGRALS_LIBS})
 
 if(MQC_ENABLE_TESTING)
   # The physics, on one rank.
+  #
+  # And on one thread. Several checks compare the same energy reached by two
+  # routes -- point charges ignored against no embedding at all, the default
+  # cutoff against point charges everywhere -- at 1e-12 Hartree. On one thread
+  # both routes do the same arithmetic in the same order and agree to the bit.
+  # Under a thread team the Fock build's reductions sum in a different order
+  # each run, so each fragment's SCF moves by a few ulps of its energy: the
+  # three-water case measured 1e-13 to 6e-13 over five runs on four threads, and
+  # a CI runner drew 1.05e-12. Pinning the team keeps the checks exact rather
+  # than widening them over thread-order noise. A plain `ctest` would otherwise
+  # give this program every core; the coverage target already pins its whole run
+  # the same way (cmake/MqcInstall.cmake).
   add_test(NAME ${project_name}/mqc_czt_fmo COMMAND $<TARGET_FILE:check_fmo>)
+  set_tests_properties(${project_name}/mqc_czt_fmo
+                       PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
 
   # The embedding is local, which is what lets the cutoff exist.
   add_test(NAME ${project_name}/mqc_czt_fmo_locality

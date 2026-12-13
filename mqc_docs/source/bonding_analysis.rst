@@ -62,10 +62,10 @@ found rather than assumed, and the delocalization block is where a lone pair
 donates into a bond -- chemically a different phenomenon from a covalent bond,
 so it is a different table.
 
-Three tables follow: **bonds**, where both orbitals are bonding and point at
-each other; **delocalization**, everything else above the threshold; and
-**orbitals**, one row per quasi-atomic orbital with its occupation and its
-s/p/d composition.
+Four tables follow: **bonds**, where both orbitals are bonding and point at
+each other; **delocalization**, everything else above the threshold; **atom
+pairs**, the bond index of each pair of atoms (below); and **orbitals**, one row
+per quasi-atomic orbital with its occupation and its s/p/d composition.
 
 Two numbers per interaction, and they are not interchangeable. The **bond
 order** is a population and says how much density two orbitals share. The
@@ -88,18 +88,37 @@ those orders over every pair of orbitals on two atoms gives one number per atom
 pair, the **bond index**: Wiberg's bond order, taken in the quasi-atomic basis
 rather than Lowdin's. It is the number to read when the question is "how bonded
 are these two atoms" rather than "which orbitals bond them". For water in 6-31G
-the O--H index is 0.934, against 0.927 for ``"scheme": "wiberg_lowdin"`` and
-0.799 for Mayer.
+the O--H index is 0.871, against 0.927 for ``"scheme": "wiberg_lowdin"`` and
+0.799 for Mayer. It is not the 0.934 in the bonds table: that is the order of
+the one sigma pair, and the index is a sum of squares, 0.934\ :sup:`2` plus the
+small contributions of every other pair of orbitals on the two atoms.
 
-It is written to the JSON output whole, with the kinetic bond order summed over
-the same orbital pairs beside it:
+The log lists it under **atom pairs**, every pair whose index reaches 0.10 with
+the kinetic bond order summed over the same orbital pairs, then each atom's
+valence, the sum of its row:
+
+.. code-block:: text
+
+     atom pairs
+       pairs with a bond index of at least 0.10:
+        pair              bond index    kcal/mol
+       O 1 - H 2               0.8714      -48.77
+       O 1 - H 3               0.8714      -48.77
+
+        atom              valence
+       O 1                     1.7428
+       H 2                     0.8714
+       H 3                     0.8714
+
+The JSON output carries both matrices whole, so the cut a bond is read off at is
+the reader's:
 
 .. code-block:: json
 
    "quao_bond_index": {
      "analysis": "gms_quao",
-     "matrix": [[0.0, 0.9335, 0.9335], ...],
-     "kinetic_bond_order_kcal_mol": [[0.0, -48.76, -48.76], ...]
+     "matrix": [[0.0, 0.8714, 0.8714], ...],
+     "kinetic_bond_order_kcal_mol": [[0.0, -48.77, -48.77], ...]
    }
 
 Symmetric, zero on the diagonal, atoms in deck order. On a fragmented
@@ -727,8 +746,8 @@ Limits
 - Hydrogen through xenon. Past that the free-atom minimal basis this projects
   onto would need a relativistic treatment that does not exist here, and the
   analysis refuses rather than using a basis that does not describe the atom.
-- The tables are printed, and only the atom-pair bond index (above) is written
-  to the JSON output, except under ``driver: "InteractionEnergy"``. There the
+- The tables are printed, and of them only the atom-pair bond index and kinetic
+  bond order (above) are written to the JSON output, except under ``driver: "InteractionEnergy"``. There the
   bonding between the reference fragment and the rest of each term is written
   instead; see :doc:`interaction_energy`.
 - Over fragments, only a many-body expansion of disjoint fragments assembles

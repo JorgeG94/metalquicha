@@ -23,7 +23,8 @@ module test_mqc_mayer_bond_orders
    use mqc_czt_charges, only: ao_to_atom, lowdin_charges, mulliken_charges
    use mqc_czt_bond_orders, only: mayer_bond_orders, mayer_bond_orders_open_shell, &
                                   mayer_valences, wiberg_bond_orders, &
-                                  wiberg_bond_orders_open_shell
+                                  wiberg_bond_orders_open_shell, scheme_bond_orders, &
+                                  bond_order_heading
    use mqc_population_analysis, only: mayer_atomic_bond_orders, &
                                       mayer_atomic_bond_orders_open_shell, &
                                       mayer_atomic_valences, lowdin_density, &
@@ -65,7 +66,9 @@ contains
                                test_lowdin_charges), &
                   new_unittest("wiberg_open_shell_reduces_to_closed_shell", &
                                test_wiberg_equal_spins), &
-                  new_unittest("wiberg_is_not_mayer", test_wiberg_is_not_mayer) &
+                  new_unittest("wiberg_is_not_mayer", test_wiberg_is_not_mayer), &
+                  new_unittest("scheme_names_its_own_orders", test_scheme_dispatch), &
+                  new_unittest("unknown_scheme_is_refused_by_name", test_scheme_refused) &
                   ]
    end subroutine collect_mqc_mayer_bond_orders_tests
 
@@ -279,6 +282,98 @@ contains
       call check(error, wiberg(2, 3) < 0.1_dp, "H-H must come out unbonded")
       call mol%destroy()
    end subroutine test_wiberg_is_not_mayer
+
+   subroutine test_scheme_dispatch(error)
+      !! `scheme_bond_orders` hands each scheme to its own routine
+      !!
+      !! It is what both backends call: the terco driver once knew only
+      !! 'mayer', accepted 'wiberg_lowdin' from the schema and returned no
+      !! orders. Equality to the direct call, closed and open shell, is the
+      !! whole contract, so the tolerance is rounding.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: s(:, :), direct(:, :), dispatched(:, :)
+
+      call water(mol, err, "6-31g")
+      call check(error,.not. err%has_error(), "water must build")
+      if (allocated(error)) return
+      call mol%overlap(s)
+      call run_czt_rhf(mol, 10, 100, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err, in_core=.true.)
+      call check(error,.not. err%has_error(), "RHF: "//err%get_full_trace())
+      if (allocated(error)) return
+
+      call wiberg_bond_orders(mol, scf%density, s, direct, err)
+      call scheme_bond_orders(mol, "wiberg_lowdin", scf%density, s, dispatched, err)
+      call check(error,.not. err%has_error(), "wiberg_lowdin: "//err%get_full_trace())
+      if (allocated(error)) return
+      call check(error, maxval(abs(dispatched - direct)) < 1.0e-14_dp, &
+                 "'wiberg_lowdin' must give the closed-shell Wiberg index")
+      if (allocated(error)) return
+
+      call wiberg_bond_orders_open_shell(mol, 0.5_dp*scf%density, 0.5_dp*scf%density, s, &
+                                         direct, err)
+      call scheme_bond_orders(mol, "wiberg_lowdin", 0.5_dp*scf%density, s, dispatched, err, &
+                              density_beta=0.5_dp*scf%density)
+      call check(error,.not. err%has_error(), "open-shell wiberg_lowdin: "//err%get_full_trace())
+      if (allocated(error)) return
+      call check(error, maxval(abs(dispatched - direct)) < 1.0e-14_dp, &
+                 "'wiberg_lowdin' with a beta density must give the open-shell Wiberg index")
+      if (allocated(error)) return
+
+      call mayer_bond_orders(mol, scf%density, s, direct, err)
+      call scheme_bond_orders(mol, "mayer", scf%density, s, dispatched, err)
+      call check(error,.not. err%has_error(), "mayer: "//err%get_full_trace())
+      if (allocated(error)) return
+      call check(error, maxval(abs(dispatched - direct)) < 1.0e-14_dp, &
+                 "'mayer' must give the closed-shell Mayer orders")
+      if (allocated(error)) return
+
+      call mayer_bond_orders_open_shell(mol, 0.5_dp*scf%density, 0.5_dp*scf%density, s, &
+                                        direct, err)
+      call scheme_bond_orders(mol, "mayer", 0.5_dp*scf%density, s, dispatched, err, &
+                              density_beta=0.5_dp*scf%density)
+      call check(error,.not. err%has_error(), "open-shell mayer: "//err%get_full_trace())
+      if (allocated(error)) return
+      call check(error, maxval(abs(dispatched - direct)) < 1.0e-14_dp, &
+                 "'mayer' with a beta density must give the open-shell Mayer orders")
+      if (allocated(error)) return
+
+      call check(error, bond_order_heading("wiberg_lowdin") == "Wiberg (Lowdin basis)" .and. &
+                 bond_order_heading("mayer") == "Mayer", &
+                 "the report heading must name the scheme that was computed")
+      call mol%destroy()
+   end subroutine test_scheme_dispatch
+
+   subroutine test_scheme_refused(error)
+      !! A scheme with no routine is an error that names it, and no orders
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(error_t) :: err
+      real(dp), allocatable :: s(:, :), orders(:, :), density(:, :)
+
+      call water(mol, err, "sto-3g")
+      call check(error,.not. err%has_error(), "water must build")
+      if (allocated(error)) return
+      call mol%overlap(s)
+      ! The density is never read: the scheme is refused before it is used.
+      allocate (density, mold=s)
+      density = 0.0_dp
+
+      call scheme_bond_orders(mol, "wiberg", density, s, orders, err)
+      call check(error, err%has_error(), "the bare 'wiberg' must be refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "'wiberg'") > 0 .and. &
+                 index(err%get_message(), "wiberg_lowdin") > 0, &
+                 "the refusal must name the scheme and the one to ask for: "// &
+                 err%get_message())
+      if (allocated(error)) return
+      call check(error,.not. allocated(orders), "a refused scheme must return no orders")
+      call mol%destroy()
+   end subroutine test_scheme_refused
 
    subroutine test_water(error)
       !! Water, STO-3G, against PySCF
