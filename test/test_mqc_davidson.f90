@@ -144,6 +144,8 @@ contains
                   new_unittest("several_roots_match_dense", test_several_roots), &
                   new_unittest("eigenvectors_are_eigenvectors", test_vectors), &
                   new_unittest("subspace_collapse", test_collapse), &
+                  new_unittest("wide_collapse", test_wide_collapse), &
+                  new_unittest("tracked_roots_are_not_waited_for", test_tracked_roots), &
                   new_unittest("guess_is_used", test_guess), &
                   new_unittest("dependent_guess_is_replaced", test_dependent_guess), &
                   new_unittest("guess_scale_is_not_dependence", test_guess_scale), &
@@ -383,6 +385,98 @@ contains
       call alpha%destroy()
       call beta%destroy()
    end subroutine test_collapse
+
+   subroutine test_wide_collapse(error)
+      !! Keeping more Ritz vectors than roots at a collapse
+      !!
+      !! `collapse_to` overwrites the basis with combinations of itself, the
+      !! one place in the solver that has to go through a temporary. Run with
+      !! a subspace cap small enough that it collapses many times, the roots
+      !! must still be the dense spectrum's; and the product count must differ
+      !! from a narrow collapse, or the wide path was never taken.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      type(dense_operator_t) :: narrow_op, wide_op
+      real(dp), allocatable :: diagonal(:), exact(:)
+      real(dp), allocatable :: narrow_values(:), narrow_vectors(:, :), narrow_residuals(:)
+      real(dp), allocatable :: wide_values(:), wide_vectors(:, :), wide_residuals(:)
+      integer :: narrow_iterations, narrow_products, wide_iterations, wide_products
+      logical :: narrow_converged, wide_converged
+      integer :: i
+
+      call dense_model(narrow_op%matrix, diagonal)
+      call dense_model(wide_op%matrix, diagonal)
+      call dense_spectrum(wide_op%matrix, exact)
+
+      call davidson_flat(narrow_op, diagonal, 3, narrow_values, narrow_vectors, &
+                         narrow_residuals, narrow_iterations, narrow_products, &
+                         narrow_converged, err, tolerance=1.0e-9_dp, max_subspace=8)
+      call davidson_flat(wide_op, diagonal, 3, wide_values, wide_vectors, &
+                         wide_residuals, wide_iterations, wide_products, &
+                         wide_converged, err, tolerance=1.0e-9_dp, max_subspace=8, &
+                         collapse_to=5)
+      call check(error,.not. err%has_error(), "both solves should run")
+      if (allocated(error)) return
+      call check(error, narrow_converged .and. wide_converged, "and both converge")
+      if (allocated(error)) return
+
+      do i = 1, 3
+         call check(error, wide_values(i), exact(i), &
+                    "a wide collapse must still find the dense spectrum", thr=1.0e-10_dp)
+         if (allocated(error)) return
+      end do
+      call check(error, maxval(wide_residuals) < 1.0e-9_dp, &
+                 "with residuals under the tolerance")
+      if (allocated(error)) return
+      call check(error, wide_products /= narrow_products, &
+                 "keeping five Ritz vectors rather than three should change the "// &
+                 "path, otherwise collapse_to was never read")
+   end subroutine test_wide_collapse
+
+   subroutine test_tracked_roots(error)
+      !! Roots past `n_converge` are carried, not converged
+      !!
+      !! Five roots tracked and three required: the three must be the dense
+      !! spectrum's to the tolerance, and the solve must not cost more than
+      !! one that waits for all five.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      type(dense_operator_t) :: all_op, some_op
+      real(dp), allocatable :: diagonal(:), exact(:)
+      real(dp), allocatable :: all_values(:), all_vectors(:, :), all_residuals(:)
+      real(dp), allocatable :: some_values(:), some_vectors(:, :), some_residuals(:)
+      integer :: all_iterations, all_products, some_iterations, some_products
+      logical :: all_converged, some_converged
+      integer :: i
+
+      call dense_model(all_op%matrix, diagonal)
+      call dense_model(some_op%matrix, diagonal)
+      call dense_spectrum(some_op%matrix, exact)
+
+      call davidson_flat(all_op, diagonal, 5, all_values, all_vectors, all_residuals, &
+                         all_iterations, all_products, all_converged, err, &
+                         tolerance=1.0e-9_dp)
+      call davidson_flat(some_op, diagonal, 5, some_values, some_vectors, some_residuals, &
+                         some_iterations, some_products, some_converged, err, &
+                         tolerance=1.0e-9_dp, n_converge=3)
+      call check(error,.not. err%has_error(), "both solves should run")
+      if (allocated(error)) return
+      call check(error, all_converged .and. some_converged, "and both converge")
+      if (allocated(error)) return
+      call check(error, size(some_values), 5, "every tracked root comes back")
+      if (allocated(error)) return
+
+      do i = 1, 3
+         call check(error, some_values(i), exact(i), &
+                    "the required roots are the dense spectrum's", thr=1.0e-10_dp)
+         if (allocated(error)) return
+         call check(error, some_residuals(i) < 1.0e-9_dp, &
+                    "and converged to the tolerance")
+         if (allocated(error)) return
+      end do
+      call check(error, some_products <= all_products, &
+                 "not waiting for two roots should not cost more than waiting")
+   end subroutine test_tracked_roots
 
    subroutine test_guess(error)
       !! A supplied starting vector reaches the same answer

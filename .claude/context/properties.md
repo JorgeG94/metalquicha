@@ -17,6 +17,17 @@ separately. meta-GGA, VV10, density fitting, PCM, capped fragments, a
 correlated reference and cuEST are refused by name rather than approximated.
 See `mqc_docs/source/excited_states.rst`.
 
+**A Davidson can converge cleanly onto the wrong roots.** Every root it returns
+is a true, converged eigenpair; a missing lower one leaves no trace in the
+output. Two ways in, both met on real molecules: a guess too narrow to reach a
+root (F2, which is why `GUESS_PER_ROOT` is 4), and a collapse that throws a
+root away with the rest of the subspace because its Ritz value had not yet
+come down past the last root solved for (bromobenzene/cc-pVDZ: a 0.2878
+hartree singlet came back by rounding noise fifteen iterations late, and was
+never found at all once the collapse kept ten vectors but still solved for
+five). The TDA and Casida routes therefore track `ROOT_PADDING` roots past the
+ones they converge. The paired RPA solver does not yet.
+
 **Spin-flip is `keywords.excited_states.method: "sf-tda"`**, in its own
 module, `mqc_czt_sf_tda`: collinear spin-flip TDA out of a high-spin
 unrestricted reference (`molecular_multiplicity` 3 or more), alpha-occupied to

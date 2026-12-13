@@ -243,7 +243,8 @@ contains
    subroutine davidson_flat(operator, diagonal, n_roots, values, vectors, residuals, &
                             iterations_taken, sigma_products, converged, error, &
                             tolerance, max_iterations, max_subspace, guess, verbose, &
-                            energy_offset, label, value_label, singlet_na)
+                            energy_offset, label, value_label, singlet_na, collapse_to, &
+                            n_converge)
       !! The `n_roots` lowest eigenpairs of anything that can multiply a vector
       !!
       !! The method itself, over a flat vector. Everything that knows what a
@@ -298,6 +299,16 @@ contains
          !! Forwarded from `davidson_lowest`'s `symmetrize_singlet`; present
          !! only for the CI operator, never the orbital-rotation Hessian, which
          !! has no alpha/beta strings to swap.
+      integer, intent(in), optional :: collapse_to
+         !! Ritz vectors kept when the subspace is collapsed, lowest first.
+         !! Defaults to `n_roots`; raised to at least that, and held to
+         !! `max_subspace - n_roots` so a collapse always leaves room for an
+         !! iteration's expansion.
+      integer, intent(in), optional :: n_converge
+         !! How many of the lowest roots have to converge for the solve to
+         !! end; the rest are tracked -- expanded with their own corrections
+         !! and kept through a collapse -- but not waited for. Defaults to
+         !! `n_roots`. `converged` and the printed residual are over these.
 
       real(dp), allocatable :: basis(:, :), sigma(:, :), small(:, :), small_values(:)
       character(len=128) :: line, header, name_of_value
@@ -305,9 +316,10 @@ contains
       real(dp) :: shift
       logical :: loud
       real(dp), allocatable :: ritz(:, :), hritz(:, :), residual(:), correction(:)
+      real(dp), allocatable :: kept(:, :)
       real(dp) :: tol, norm, denominator, overlap
       integer :: ndet, nsub, nmax, nstart, iterations, iroot, i, j, info, added
-      integer :: iteration, pass
+      integer :: iteration, pass, keep, nc
       logical, allocatable :: root_converged(:)
 
       if (error%has_error()) return
@@ -315,6 +327,8 @@ contains
       iterations_taken = 0
       sigma_products = 0
       converged = .false.
+      nc = n_roots
+      if (present(n_converge)) nc = max(1, min(n_converge, n_roots))
 
       tol = DEFAULT_TOLERANCE
       if (present(tolerance)) tol = tolerance
@@ -407,7 +421,7 @@ contains
          if (loud) then
             call system_clock(tick)
             write (line, "(i8,f23.12,es12.3,i11,i10,f10.2,a)") &
-               iteration, values(1) + shift, maxval(residuals), nsub, sigma_products, &
+               iteration, values(1) + shift, maxval(residuals(1:nc)), nsub, sigma_products, &
                real(tick - last, dp)/real(rate, dp), " s"
             call logger%info(trim(line))
             ! Redirected output is block buffered, so without this the rows sit
@@ -416,7 +430,7 @@ contains
             last = tick
          end if
 
-         if (all(root_converged)) then
+         if (all(root_converged(1:nc))) then
             converged = .true.
             vectors = ritz
             deallocate (small, small_values)
@@ -426,9 +440,23 @@ contains
          ! Collapse before growing, so the expansion vectors below are added to
          ! a fresh subspace rather than discarded by it.
          if (nsub + count(.not. root_converged) > nmax) then
-            basis(:, 1:n_roots) = ritz
-            sigma(:, 1:n_roots) = hritz
-            nsub = n_roots
+            keep = n_roots
+            if (present(collapse_to)) keep = min(max(collapse_to, n_roots), nmax - n_roots)
+            if (keep > n_roots) then
+               ! Through a temporary: the new columns are combinations of the
+               ! old ones they overwrite.
+               allocate (kept(ndet, keep))
+               call pic_gemm(basis(:, 1:nsub), small(:, 1:keep), kept)
+               basis(:, 1:keep) = kept
+               call pic_gemm(sigma(:, 1:nsub), small(:, 1:keep), kept)
+               sigma(:, 1:keep) = kept
+               deallocate (kept)
+            else
+               keep = n_roots
+               basis(:, 1:n_roots) = ritz
+               sigma(:, 1:n_roots) = hritz
+            end if
+            nsub = keep
          end if
 
          added = 0
@@ -482,7 +510,7 @@ contains
          ! make it, which for a full space is exactly converged.
          if (added == 0) then
             vectors = ritz
-            converged = all(root_converged)
+            converged = all(root_converged(1:nc))
             exit
          end if
 

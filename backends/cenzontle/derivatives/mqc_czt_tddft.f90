@@ -192,6 +192,29 @@ module mqc_czt_tddft
       !! covers a degeneracy no point group produces and stops a pathological
       !! case from turning a five-root request into a fifty-root solve.
 
+   integer, parameter :: ROOT_PADDING = 3
+      !! Roots the Davidson routes track past the ones they converge: each is
+      !! expanded with its own correction and kept through every collapse,
+      !! but the solve ends when the converged ones are, and none is reported.
+      !!
+      !! A wide guess is not enough on its own: the subspace is collapsed onto
+      !! the Ritz vectors of the roots being solved for, and a root whose
+      !! Ritz value starts above the last of them is thrown away with the
+      !! rest of the subspace. Bromobenzene/cc-pVDZ asked for five singlets
+      !! has a state at 0.2878 hartree built on 36 -> 41, 42 and 44. The
+      !! guess holds 36 -> 41, but the first subspace puts that state above
+      !! the fifth root; the collapse at iteration four discards it, and the
+      !! solver spends ten iterations converging 0.2993 and 0.3017 as roots
+      !! four and five before rounding noise brings the state back, after
+      !! which it costs fifteen more. Kept in the collapse, but still not
+      !! solved for, it is never found at all. Three tracked roots give it a
+      !! seat from the second iteration.
+
+   integer, parameter :: COLLAPSE_PER_ROOT = 2
+      !! Ritz vectors kept per root solved for when the Davidson subspace is
+      !! collapsed, rather than one: the next-lowest directions the subspace
+      !! has found survive the restart instead of being rebuilt.
+
    integer, parameter :: GUESS_PER_ROOT = 4
       !! Starting unit vectors per root converged.
       !!
@@ -1121,7 +1144,7 @@ contains
       real(dp), allocatable :: xpy(:, :), xmy(:, :), all_x(:, :), all_y(:, :)
       real(dp), allocatable :: guess(:, :)
       character(len=:), allocatable :: manifold
-      integer :: n_ov, n_solve, n_guess, iterations, products, n_found, k, keep, why
+      integer :: n_ov, n_solve, n_track, n_guess, iterations, products, n_found, k, keep, why
       integer :: cap
       logical :: converged
 
@@ -1142,7 +1165,11 @@ contains
       ! do not ask for more roots. The paired route needs nothing here --
       ! `rpa_solve` builds a start of the same width out of its own copy of
       ! these rules.
-      cap = davidson_subspace(subspace, n_solve, n_guess, n_ov)
+      ! TODO(mqc): the paired route is still given n_solve alone; `rpa_solve`
+      ! collapses onto its own roots and can lose one the way `ROOT_PADDING`
+      ! describes for the Davidson routes.
+      n_track = min(n_solve + ROOT_PADDING, n_ov)
+      cap = davidson_subspace(subspace, n_track, n_guess, n_ov)
       n_guess = min(n_guess, cap)
 
       ! Each route takes the core, works, and hands it back. `move_alloc`
@@ -1184,13 +1211,15 @@ contains
             ! part, the way `dEps` is the diagonal of `A`.
             allocate (guess(n_ov, n_guess))
             call fill_guess(diagonal, n_guess, guess)
-            call davidson_flat(casida, diagonal*diagonal, n_solve, raw, vectors, &
+            call davidson_flat(casida, diagonal*diagonal, n_track, raw, vectors, &
                                residuals, iterations, products, converged, error, &
                                tolerance=tol, max_iterations=max_iter, &
                                max_subspace=cap, guess=guess, &
+                               collapse_to=COLLAPSE_PER_ROOT*n_track, n_converge=n_solve, &
                                verbose=verbose, label=manifold//" Casida iterations", &
                                value_label="omega^2")
             deallocate (guess)
+            call untrack(n_solve, raw, vectors)
             if (.not. error%has_error()) then
                call casida_amplitudes(raw, vectors, diagonal, all_x, all_y)
                ! A negative `w^2` is the instability arriving as an imaginary
@@ -1204,12 +1233,14 @@ contains
          call move_alloc(core, tda%core)
          allocate (guess(n_ov, n_guess))
          call fill_guess(diagonal, n_guess, guess)
-         call davidson_flat(tda, diagonal, n_solve, raw, vectors, residuals, &
+         call davidson_flat(tda, diagonal, n_track, raw, vectors, residuals, &
                             iterations, products, converged, error, tolerance=tol, &
                             max_iterations=max_iter, max_subspace=cap, guess=guess, &
+                            collapse_to=COLLAPSE_PER_ROOT*n_track, n_converge=n_solve, &
                             verbose=verbose, label=manifold//" TDA iterations", &
                             value_label="excitation")
          deallocate (guess)
+         call untrack(n_solve, raw, vectors)
          if (.not. error%has_error()) then
             ! The Davidson returns unit eigenvectors; the closed-shell
             ! convention is `|X|^2 = 1/2`, and scaling here rather than at
@@ -1559,6 +1590,19 @@ contains
          end if
       end do
    end subroutine merge_manifolds
+
+   subroutine untrack(n_solve, values, vectors)
+      !! Drop the `ROOT_PADDING` roots a Davidson route tracked but did not
+      !! converge, leaving the `n_solve` it did
+      integer, intent(in) :: n_solve
+      real(dp), allocatable, intent(inout) :: values(:)
+      real(dp), allocatable, intent(inout) :: vectors(:, :)
+
+      if (.not. allocated(values) .or. .not. allocated(vectors)) return
+      if (size(values) <= n_solve) return
+      values = values(1:n_solve)
+      vectors = vectors(:, 1:n_solve)
+   end subroutine untrack
 
    function davidson_subspace(requested, n_solve, n_guess, n_ov) result(subspace)
       !! The Davidson's subspace cap, with a deck's unset zero resolved
@@ -2297,7 +2341,7 @@ contains
       character(len=MAX_LINE_LENGTH) :: line
       character(len=16) :: route
       real(dp) :: tol
-      integer :: n_ov, n_solve, n_guess, cap, subspace, iterations, products
+      integer :: n_ov, n_solve, n_track, n_guess, cap, subspace, iterations, products
       integer :: n_found, k, keep
       integer :: dropped, n_products, occ_a, vir_a, occ_b, vir_b
       logical :: converged
@@ -2356,7 +2400,8 @@ contains
 
       n_solve = roots_to_solve(diagonal, n_states)
       n_guess = guess_count(diagonal, n_solve)
-      cap = davidson_subspace(subspace, n_solve, n_guess, n_ov)
+      n_track = min(n_solve + ROOT_PADDING, n_ov)
+      cap = davidson_subspace(subspace, n_track, n_guess, n_ov)
       n_guess = min(n_guess, cap)
       allocate (all_x(n_ov, n_solve), all_y(n_ov, n_solve))
 
@@ -2390,12 +2435,14 @@ contains
          ! start of the same width itself.
          allocate (guess(n_ov, n_guess))
          call fill_guess(diagonal, n_guess, guess)
-         call davidson_flat(tda, diagonal, n_solve, raw, vectors, residuals, &
+         call davidson_flat(tda, diagonal, n_track, raw, vectors, residuals, &
                             iterations, products, converged, error, tolerance=tol, &
                             max_iterations=max_iter, max_subspace=cap, guess=guess, &
+                            collapse_to=COLLAPSE_PER_ROOT*n_track, n_converge=n_solve, &
                             verbose=verbose, label="unrestricted TDA iterations", &
                             value_label="excitation")
          deallocate (guess)
+         call untrack(n_solve, raw, vectors)
          n_products = tda%core%n_products
          call tda%core%destroy()
          if (error%has_error()) return
