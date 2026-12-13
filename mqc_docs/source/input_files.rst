@@ -446,6 +446,71 @@ checked at the integral rather than through an SCF -- ytterbium is 81 basis
 functions with a g shell, and too slow to sit in this suite. See
 ``test/test_mqc_ecp_matrix.f90``.
 
+Scalar relativity
+^^^^^^^^^^^^^^^^^
+
+``relativistic`` selects the one-electron Hamiltonian. ``"none"`` is the
+default; ``"sfx2c1e"`` is the spin-free, one-electron exact two-component
+Hamiltonian (sf-X2C-1e), which decouples the electronic and positronic
+solutions of the one-electron Dirac equation exactly in the decontracted basis
+and keeps the scalar part.
+
+.. code-block:: json
+
+   "model": { "method": "hf", "basis": "cc-pvdz", "relativistic": "sfx2c1e" }
+
+Only the core Hamiltonian changes, so Hartree-Fock, Kohn-Sham, density-fitted
+references, MP2 and coupled cluster all take it, and so does a many-body
+expansion, whose fragments are built the same way. The speed of light is
+:math:`1/\alpha` from CODATA 2018.
+
+It needs an all-electron basis: with ``ecp`` it is refused, because the
+potential already stands in for a relativistic core. Refused by name as well:
+
+- the two-component ``x2c`` with spin-orbit coupling, ``dkh`` and ``zora``,
+  which are not implemented (spin-orbit coupling between excited states is
+  ``keywords.excited_states.spin_orbit``, on top of ``sfx2c1e``);
+- correlated gradients and Hessians (MP2, coupled cluster, the double
+  hybrids), NMR shieldings and couplings, polarizabilities, Raman, the bonding
+  analysis and Hirshfeld charges, none of which is built or validated with it;
+- xTB in any spelling, MCSCF, SAPT, EFP, MakeFP, NEO, and the FMO, EFMO and
+  EE-MBE fragment solvers, which build their own molecules and would run
+  non-relativistic, and the F12 methods;
+- the GPU backends, when named. ``"backend": "auto"`` on a GPU build runs an
+  X2C deck on the CPU backend, which carries it.
+
+References are PySCF's ``.sfx2c1e()`` on this repository's basis files, with
+PySCF's speed of light set to the same value: seven cases under
+``validation/inputs/cpu/mqc/x2c/``, Hartree-Fock, density-fitted
+Hartree-Fock, PBE, B3LYP, MP2 and CCSD(T) on HBr in cc-pVDZ to
+:math:`4\times10^{-11}` hartree, and Hartree-Fock on HI in STO-3G, 132 hartree
+below its non-relativistic energy, to :math:`5\times10^{-10}`. An eighth is a
+many-body expansion: three HBr at MBE(2), against PySCF's monomer and dimer
+energies summed, so a fragment of either kind that lost X2C would show.
+
+Excited states run on the X2C orbitals; their transition moments are the
+non-relativistic operators, as in PySCF. Three cases pin the spectra against
+PySCF's ``.sfx2c1e()`` response: closed-shell TDA through the TeH\ :sub:`2`
+spin-orbit case, RPA singlets of HBr in cc-pVDZ, and unrestricted TDA of
+TeH\ :sub:`2`\ :sup:`+` in STO-3G. Spin-flip TDA has no reference over X2C
+and is refused by name.
+
+Analytic gradients are implemented for Hartree-Fock and Kohn-Sham,
+restricted and unrestricted: the derivative of the decoupling follows PySCF's
+``sfx2c1e_grad`` (Cheng and Gauss, *J. Chem. Phys.* **135**, 084114 (2011)).
+Five more cases hold them -- Hartree-Fock, PBE and B3LYP on HBr, an
+unrestricted triplet HBr in STO-3G, and methyl iodide in STO-3G -- each to
+:math:`2\times10^{-10}` hartree/bohr of PySCF's, with the functionals' grid
+response included on both sides. A density-fitted reference is not yet among
+them: on HBr its non-relativistic gradient is already :math:`2\times10^{-8}`
+from PySCF's.
+
+A Hessian of Hartree-Fock or Kohn-Sham is taken by central differences of that
+gradient: the analytic Hessian declines under X2C, with the reason in the log,
+because it needs the second derivative of the X2C core Hamiltonian. The case
+for it is Hartree-Fock HBr in cc-pVDZ, against central differences of PySCF's
+analytic X2C gradient at the same step.
+
 Kohn-Sham DFT, on the CPU through libfint and libxc:
 
 - ``DFT`` (also ``KS``, ``Kohn-Sham``) selects the method; **which** functional is
@@ -1796,6 +1861,13 @@ reference:
 - ``batch`` (default: 12): trial vectors contracted against one pass over the
   integrals -- the same trade-off ``keywords.hessian.response_batch`` makes, on
   a different solve.
+- ``spin_orbit`` (default: ``"none"``): couple the ground state and the roots
+  through a spin-orbit operator and report the couplings and the mixed
+  levels. ``"somf"`` is the spin-orbit mean field and the one to use;
+  ``"one_electron"`` is the bare Breit-Pauli term and ``"koseki"`` that term
+  over Koseki's effective charges (hydrogen to argon only). Needs ``"method":
+  "tda"`` and ``"spin": "both"`` over a closed shell, and an all-electron
+  basis; see :doc:`excited_states`.
 
 Each root comes back with its excitation energy, its spin, the excited
 state's own total energy, its transition dipole and oscillator strength in

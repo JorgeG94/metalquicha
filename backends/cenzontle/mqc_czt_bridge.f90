@@ -12,7 +12,7 @@ module mqc_czt_bridge
    use pic_logger, only: logger => global_logger
    use mqc_string_utils, only: int_to_text
    use pic_types, only: dp
-   use mqc_physical_constants, only: HARTREE_TO_EV
+   use mqc_physical_constants, only: HARTREE_TO_EV, HARTREE_TO_CM1
    use pic_timer, only: timer_type
    use mqc_timing, only: timing_report_t
    use mqc_physical_fragment, only: physical_fragment_t
@@ -31,6 +31,9 @@ module mqc_czt_bridge
    use mqc_czt_ecp, only: ecp_refuses_auto_frozen_core
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, &
                                 angular_form_name
+   use mqc_czt_x2c, only: apply_sfx2c1e
+   use mqc_czt_spin_orbit, only: spin_orbit_operator, spin_orbit_kind, spin_orbit_decline
+   use mqc_czt_soc_tda, only: spin_orbit_states_t, spin_orbit_states
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf, run_czt_uhf, &
                           SCF_GUESS_GWH, SCF_GUESS_SAC, SCF_GUESS_SAD, SCF_GUESS_PROJ, &
                           SCF_GUESS_MINAO
@@ -1679,6 +1682,55 @@ contains
             return
          end if
       end if
+      ! sf-X2C-1e changes the core Hamiltonian and nothing else, which the SCF
+      ! and the correlated energies built on it take as they are. What needs
+      ! the Hamiltonian's derivative, or a property operator transformed to
+      ! the same picture, would run and return a non-relativistic answer.
+      if (trim(settings%relativistic) == "sfx2c1e") then
+         block
+            character(len=:), allocatable :: what
+
+            what = ""
+            ! A Hessian of Hartree-Fock or DFT is not refused: the analytic one
+            ! declines below (it needs the second derivative of the X2C core
+            ! Hamiltonian, which is not built) and the caller differences the
+            ! analytic gradient, which is. A correlated one has no gradient to
+            ! difference, so it is refused here with the gradient.
+            if ((do_gradient .or. do_hessian) .and. (settings%run_mp2 .or. settings%run_cc)) then
+               what = "a correlated gradient or Hessian (the X2C core Hamiltonian "// &
+                      "derivative is built for Hartree-Fock and DFT only so far)"
+            else if (settings%nmr_shielding .or. settings%spin_spin_coupling) then
+               what = "NMR properties (the magnetic operators are not transformed "// &
+                      "to the X2C picture)"
+            else if (settings%polarizability .or. settings%raman) then
+               what = "the polarizability or Raman activities (not validated with "// &
+                      "the X2C Hamiltonian)"
+            else if (settings%excited%enabled .and. &
+                     trim(settings%excited%method) == "sf-tda") then
+               ! TDA and RPA, restricted and unrestricted, hold PySCF references
+               ! over X2C; spin-flip TDA has none yet.
+               what = "spin-flip TDA (not validated with the X2C Hamiltonian)"
+            else if (trim(settings%bonding_analysis) /= "none" .or. &
+                     settings%bonding_energy) then
+               what = "the bonding analysis (it partitions the non-relativistic "// &
+                      "kinetic energy)"
+            else if (allocated(settings%charges_scheme)) then
+               if (trim(settings%charges_scheme) == "hirshfeld") then
+                  what = "Hirshfeld charges (the free-atom densities are "// &
+                         "non-relativistic)"
+               end if
+            end if
+            if (len(what) > 0) then
+               call result%error%set(ERROR_VALIDATION, "model.relativistic 'sfx2c1e' "// &
+                                     "gives energies from Hartree-Fock, DFT and the "// &
+                                     "correlated methods on them; "//what// &
+                                     " is not implemented with it.")
+               result%has_error = .true.
+               return
+            end if
+         end block
+      end if
+
       allocate (symbols(fragment%n_atoms))
       do iatom = 1, fragment%n_atoms
          symbols(iatom) = element_number_to_symbol(fragment%element_numbers(iatom))
@@ -1697,6 +1749,18 @@ contains
          call result%error%set(ERROR_VALIDATION, error%get_message())
          result%has_error = .true.
          return
+      end if
+      if (trim(settings%relativistic) == "sfx2c1e") then
+         ! From here on `mol%core_hamiltonian` is the X2C one, for the SCF and
+         ! for every correlated method that reads it.
+         call apply_sfx2c1e(mol, error)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+         call logger%info("Scalar relativity: spin-free X2C-1e core Hamiltonian")
       end if
 
       ! The electrons the SCF actually solves for: an ECP replaced the core, and
@@ -1845,6 +1909,21 @@ contains
             call mol%destroy()
             return
          end if
+         ! A double hybrid's gradient is the Kohn-Sham part plus its PT2 term's,
+         ! and the PT2 term's is differentiated with the non-relativistic
+         ! dT + dV. Its Hessian is differenced from that gradient. Refused here,
+         ! before the SCF, rather than after it has converged.
+         if ((do_gradient .or. do_hessian) .and. xc%pt2_fraction /= 0.0_dp .and. &
+             trim(settings%relativistic) == "sfx2c1e") then
+            call result%error%set(ERROR_VALIDATION, "a double hybrid gradient with "// &
+                                  "model.relativistic 'sfx2c1e' is not implemented: "// &
+                                  "its MP2 term would differentiate the "// &
+                                  "non-relativistic core Hamiltonian.")
+            result%has_error = .true.
+            if (kohn_sham) call xc%destroy()
+            call mol%destroy()
+            return
+         end if
          ! Nothing in the perturbative term reads the fit, so this would run;
          ! it is refused because no number from it has been checked.
          if (rohf .and. xc%pt2_fraction /= 0.0_dp) then
@@ -1904,6 +1983,9 @@ contains
 
             decline = excited_decline_reason(settings, unrestricted, kohn_sham, xc, &
                                              fragment%n_caps)
+            if (len_trim(decline) == 0 .and. trim(settings%excited%spin_orbit) /= "none") then
+               decline = spin_orbit_decline(mol, spin_orbit_kind(settings%excited%spin_orbit))
+            end if
             if (len_trim(decline) > 0) then
                call result%error%set(ERROR_VALIDATION, "keywords.excited_states asked "// &
                                      "for "//int_to_text(settings%excited%n_states)// &
@@ -2497,6 +2579,54 @@ contains
                   end do
                end if
                call props%destroy()
+
+               ! Spin-orbit coupling of the roots just found, through the
+               ! reference's own density for the mean field. What could be
+               ! refused was refused before the SCF; a failure here is the
+               ! run's, since the deck asked for the couplings by name.
+               if (trim(settings%excited%spin_orbit) /= "none") then
+                  block
+                     real(dp), allocatable :: hso(:, :, :), dip_ao(:, :, :)
+                     type(spin_orbit_states_t) :: so
+                     type(error_t) :: so_error
+
+                     call spin_orbit_operator(mol, &
+                                              spin_orbit_kind(settings%excited%spin_orbit), &
+                                              hso, so_error, density=scf%density)
+                     ! The non-relativistic dipole also under X2C: no picture
+                     ! change, as for the spin-free oscillator strengths.
+                     call multipole_matrices(mol, [0.0_dp, 0.0_dp, 0.0_dp], 1, dip_ao, so_error)
+                     call spin_orbit_states(hso, scf%orbitals, scf%n_occupied, &
+                                            spectrum%excitations, spectrum%state_spin, &
+                                            spectrum%x_amplitudes, so, so_error, &
+                                            dipole_ao=dip_ao)
+                     if (so_error%has_error()) then
+                        call result%error%set(ERROR_VALIDATION, "spin-orbit coupling of "// &
+                                              "the excited states failed: "// &
+                                              so_error%get_message())
+                        result%has_error = .true.
+                        if (kohn_sham) call xc%destroy()
+                        call aux%destroy()
+                        call mol%destroy()
+                        return
+                     end if
+                     call log_spin_orbit(trim(settings%excited%spin_orbit), so)
+                     call move_alloc(so%singlet_states, result%soc_singlet_states)
+                     call move_alloc(so%triplet_states, result%soc_triplet_states)
+                     call move_alloc(so%ground_triplet, result%soc_ground_triplet)
+                     call move_alloc(so%singlet_triplet, result%soc_singlet_triplet)
+                     call move_alloc(so%level_energies, result%soc_level_energies)
+                     call move_alloc(so%level_singlet_weight, result%soc_level_singlet_weight)
+                     call move_alloc(so%level_oscillator_strength, &
+                                     result%soc_level_oscillator_strength)
+                     result%soc_lowest_triplet = so%lowest_triplet
+                     call move_alloc(so%phosphorescence_levels, result%soc_phosphorescence_levels)
+                     call move_alloc(so%phosphorescence_triplet_weight, &
+                                     result%soc_phosphorescence_weight)
+                     call move_alloc(so%phosphorescence_rates, result%soc_phosphorescence_rates)
+                     result%soc_phosphorescence_lifetime = so%phosphorescence_lifetime
+                  end block
+               end if
             end if
          end block
       end if
@@ -3014,6 +3144,15 @@ contains
       ! the overlap's near-null space was projected out they do not, and the
       ! matrix that comes back is converged, symmetric and wrong: 0.13
       ! hartree/bohr^2 on HCN in cc-pVDZ with four functions removed.
+      ! The analytic Hessian differentiates the core Hamiltonian twice, and
+      ! the X2C one's second derivative is not built. Its gradient is, so the
+      ! caller differences that instead.
+      if (do_hessian .and. allocated(mol%relativistic_hcore) &
+          .and. .not. allocated(hessian_fallback) &
+          .and. settings%hessian_method == HESSIAN_METHOD_ANALYTIC) then
+         hessian_fallback = "model.relativistic 'sfx2c1e': the second derivative of "// &
+                            "the X2C core Hamiltonian is not built"
+      end if
       full_rank = .true.
       if (allocated(scf%orbitals)) full_rank = size(scf%orbitals, 2) == mol%nao
       if (do_hessian .and. .not. full_rank .and. .not. allocated(hessian_fallback) &
@@ -3023,6 +3162,7 @@ contains
       end if
       df_analytic = .false.
       if (do_hessian .and. settings%density_fitting .and. full_rank &
+          .and. .not. allocated(mol%relativistic_hcore) &
           .and. .not. (kohn_sham .and. xc%range_separated) &
           .and. (dh_analytic .or. .not. (kohn_sham .and. xc%pt2_fraction /= 0.0_dp)) &
           .and. .not. unrestricted .and. .not. settings%run_mp2 &
@@ -3049,6 +3189,7 @@ contains
          end block
       end if
       if (do_hessian .and. settings%hessian_method == HESSIAN_METHOD_ANALYTIC &
+          .and. .not. allocated(mol%relativistic_hcore) &
           .and. .not. unrestricted .and. mol%necpbas == 0 .and. full_rank &
           .and. (.not. settings%density_fitting .or. df_analytic) &
           .and. .not. settings%run_mp2 &
@@ -4478,6 +4619,21 @@ contains
       else if (n_caps > 0) then
          reason = "hydrogen caps on the fragment, whose response has nowhere to be "// &
                   "redistributed to"
+      else if (trim(settings%excited%spin_orbit) /= "none" .and. unrestricted) then
+         reason = "keywords.excited_states.spin_orbit over an open-shell reference: the "// &
+                  "state interaction is written for the singlets and triplets of a "// &
+                  "closed shell"
+      else if (trim(settings%excited%spin_orbit) /= "none" .and. &
+               trim(settings%excited%method) /= "tda") then
+         reason = "keywords.excited_states.spin_orbit with method '"// &
+                  trim(settings%excited%method)//"': the coupled states are built from "// &
+                  "TDA amplitudes, and an RPA root's de-excitation part would be dropped. "// &
+                  "Use method 'tda'"
+      else if (trim(settings%excited%spin_orbit) /= "none" .and. &
+               trim(settings%excited%spin) /= "both") then
+         reason = "keywords.excited_states.spin_orbit with spin '"// &
+                  trim(settings%excited%spin)//"': spin-orbit coupling acts between "// &
+                  "singlets and triplets, so both have to be solved for. Set spin to 'both'"
       else if (trim(settings%excited%method) == "sf-tda" .and. settings%excited%spin_set) then
          reason = "keywords.excited_states.spin = '"//trim(settings%excited%spin)// &
                   "' with method 'sf-tda', whose roots are not chosen by spin: each "// &
@@ -4527,6 +4683,62 @@ contains
       ! CAM-B3LYP spectrum it produces is checked against a table in
       ! `test_mqc_czt_tddft`.
    end function excited_decline_reason
+
+   subroutine log_spin_orbit(operator, so)
+      !! The couplings in cm^-1 and the spin-orbit levels in eV
+      character(len=*), intent(in) :: operator   !! The deck's word for it
+      type(spin_orbit_states_t), intent(in) :: so
+
+      character(len=MAX_LINE_LENGTH) :: line
+      integer :: m, t, level
+
+      call logger%info("  Spin-orbit coupling ("//operator//"), |<S|H_SO|T>| summed over "// &
+                       "M_S, cm^-1; states numbered as above")
+      do t = 1, size(so%triplet_states)
+         write (line, "(a,i4,a,f14.4)") "    S0 - state", so%triplet_states(t), ":", &
+            so%ground_triplet(t)*HARTREE_TO_CM1
+         call logger%info(trim(line))
+      end do
+      do m = 1, size(so%singlet_states)
+         do t = 1, size(so%triplet_states)
+            write (line, "(a,i4,a,i4,a,f14.4)") "    state", so%singlet_states(m), &
+               " - state", so%triplet_states(t), ":", so%singlet_triplet(m, t)*HARTREE_TO_CM1
+            call logger%info(trim(line))
+         end do
+      end do
+      if (allocated(so%level_oscillator_strength)) then
+         call logger%info("  Spin-orbit levels: energy from the lowest, eV, singlet weight, "// &
+                          "oscillator strength")
+      else
+         call logger%info("  Spin-orbit levels: energy from the lowest, eV, and singlet weight")
+      end if
+      do level = 1, size(so%level_energies)
+         write (line, "(i8,f14.6,f12.6)") level, &
+            (so%level_energies(level) - so%level_energies(1))*HARTREE_TO_EV, &
+            so%level_singlet_weight(level)
+         if (allocated(so%level_oscillator_strength)) then
+            write (line, "(a,es14.4)") trim(line), so%level_oscillator_strength(level)
+         end if
+         call logger%info(trim(line))
+      end do
+      write (line, "(a,es14.6,a)") "  ground-state spin-orbit shift ", &
+         so%level_energies(1)*HARTREE_TO_CM1, " cm^-1"
+      call logger%info(trim(line))
+      if (.not. allocated(so%phosphorescence_levels)) return
+      write (line, "(a,i0,a)") "  Phosphorescence of state ", so%lowest_triplet, &
+         ": level, triplet weight, radiative rate s^-1"
+      call logger%info(trim(line))
+      do m = 1, size(so%phosphorescence_levels)
+         write (line, "(i8,f12.6,es14.4)") so%phosphorescence_levels(m), &
+            so%phosphorescence_triplet_weight(m), so%phosphorescence_rates(m)
+         call logger%info(trim(line))
+      end do
+      if (so%phosphorescence_lifetime > 0.0_dp) then
+         write (line, "(a,es14.4,a)") "  radiative lifetime, sublevels equally populated", &
+            so%phosphorescence_lifetime, " s"
+         call logger%info(trim(line))
+      end if
+   end subroutine log_spin_orbit
 
    subroutine print_spin_flip_report(reference_energy, excitations, spin_square, &
                                      amplitudes, n_vir_b, n_occ_b)

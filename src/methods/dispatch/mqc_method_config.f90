@@ -442,6 +442,9 @@ module mqc_method_config
          !! Whether `spin` came from the deck rather than from the default
          !! above. A backend whose reference has no spin-adapted manifolds
          !! refuses an explicit request and answers a silent one.
+      character(len=16) :: spin_orbit = "none"
+         !! "none", "somf", "one_electron" or "koseki": the operator the roots
+         !! are coupled through, if any.
       real(dp) :: tolerance = DEFAULT_EXCITED_TOL
          !! Residual at which a root is accepted.
       integer :: max_iter = DEFAULT_EXCITED_MAX_ITER
@@ -477,6 +480,9 @@ module mqc_method_config
          !! Orbital basis set name
       character(len=32) :: ecp_set = ""
          !! Effective core potential set, empty for an all-electron run
+      character(len=16) :: relativistic = "none"
+         !! `model.relativistic`: "none", or "sfx2c1e" for the spin-free
+         !! one-electron X2C core Hamiltonian
       character(len=32) :: aux_basis_set = "def2-universal-jkfit"
          !! Auxiliary (JKFIT) basis for the density-fitted J and K
       logical :: aux_basis_named = .false.
@@ -742,6 +748,8 @@ module mqc_method_config
          !! Basis set name (HF, DFT, MCSCF)
       character(len=32) :: ecp_set = ""
          !! Effective core potential set, empty for an all-electron run
+      character(len=16) :: relativistic = "none"
+         !! `model.relativistic`: "none" or "sfx2c1e"
       logical :: use_spherical = .true.
          !! Spherical vs Cartesian basis functions
       character(len=16) :: backend = "auto"
@@ -967,6 +975,7 @@ contains
       this%excited%method = "rpa"
       this%excited%spin = "singlet"
       this%excited%spin_set = .false.
+      this%excited%spin_orbit = "none"
       this%excited%tolerance = DEFAULT_EXCITED_TOL
       this%excited%max_iter = DEFAULT_EXCITED_MAX_ITER
       this%excited%max_subspace = 0

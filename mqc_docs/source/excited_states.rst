@@ -388,6 +388,135 @@ methylene: 7e-10 hartree or better for Hartree-Fock, BHHLYP, CAM-B3LYP, wB97X,
 TPSSh and PBE. The :math:`\langle S^2\rangle` formula was checked against the
 state written out over Slater determinants.
 
+Spin-orbit coupling
+===================
+
+``"spin_orbit"`` in the block couples the ground state and the roots through
+the Breit-Pauli spin-orbit operator, and diagonalises the spin-free energies
+together with the coupling:
+
+.. code-block:: json
+
+   "excited_states": {"n_states": 3, "method": "tda", "spin": "both",
+                      "spin_orbit": "somf"}
+
+It needs ``"method": "tda"`` and ``"spin": "both"`` over a closed-shell
+reference, Hartree-Fock or Kohn-Sham, and works over the sf-X2C-1e
+Hamiltonian (``model.relativistic``), which is what a heavy atom wants
+underneath it. Anything else is refused before the SCF.
+
+The operator
+------------
+
+``somf`` (the one to use)
+   The spin-orbit mean field (Hess et al.; Neese 2005): the one-electron
+   Breit-Pauli term plus the two-electron spin-same-orbit and
+   spin-other-orbit terms averaged over the reference density,
+   :math:`J - \tfrac{3}{2}(K + K')` of the :math:`(\mathbf{p}\times V\mathbf{p}|\,)`
+   integrals. Costs one pass over those integrals, :math:`N^4/2` of them,
+   unscreened.
+
+``one_electron``
+   The bare one-electron term,
+   :math:`\frac{\alpha^2}{2}\sum_A Z_A\,\mathbf{l}_A\cdot\mathbf{s}/r_A^3`.
+   Nothing screens the nuclei, so it overestimates: by 24% on H\ :sub:`2`\ S.
+
+``koseki``
+   The one-electron term over Koseki's fitted effective nuclear charges,
+   which stand in for the screening. Fitted for hydrogen to argon, and
+   refused above it.
+
+An effective core potential is refused with all three: its own spin-orbit
+term is not implemented. Over X2C the operator is the non-relativistic one,
+not transformed to the X2C picture, as in most programs that do this.
+
+The states and what is reported
+-------------------------------
+
+Each TDA root is written as the singly excited configurations it is made of:
+a singlet, and the three components :math:`M_S = +1, 0, -1` of a triplet,
+all sharing the root's spatial amplitudes. The operator's matrix over the
+ground state and those states is exact for that one-body operator between
+those configurations; the closed formula the program evaluates is checked
+against the same states written out over Slater determinants.
+
+The output gains ``excited_states.spin_orbit``:
+
+- ``singlet_states`` and ``triplet_states``: the numbers, in ``states``, of
+  the roots of each spin.
+- ``ground_triplet_cm1`` and ``singlet_triplet_cm1`` (one row per singlet):
+  the couplings :math:`\sqrt{\sum_M |\langle S|H_{SO}|T,M\rangle|^2}`, in
+  cm\ :sup:`-1`. Summed over the triplet's components because that is the
+  part that does not depend on the phase a program gives each state.
+- ``levels``: the eigenstates of the spin-free energies plus the coupling,
+  ascending, :math:`1 + n_S + 3 n_T` of them. ``energy_hartree`` is measured
+  from the spin-free ground state, so the first is the ground state's own
+  (negative) shift; ``excitation_energy_ev`` is from the lowest level;
+  ``singlet_weight`` is how much of the level is the ground state and the
+  singlets; ``oscillator_strength`` is the level's, length gauge, from the
+  lowest level -- the spin-orbit-corrected absorption spectrum, in which a
+  triplet level borrows intensity from the singlets it mixes with.
+- ``phosphorescence``: the lowest triplet, ``lowest_triplet`` (its number in
+  ``states``), and the levels its components went to, ``sublevels``, each with
+  ``triplet_weight``, ``oscillator_strength``, its Einstein coefficient in
+  vacuum ``radiative_rate_s1`` and, where that is not zero,
+  ``radiative_lifetime_s``. There are three, or :math:`3g` for a lowest
+  triplet of spatial degeneracy :math:`g` -- the six of a :math:`^3\Pi`,
+  whose two partners spin-orbit mixes, so they are counted as one manifold
+  (roots within :math:`10^{-8}` hartree). ``average_rate_s1`` is the mean of
+  them all, and
+  ``average_lifetime_s`` its inverse: the lifetime with the sublevels equally
+  populated, the limit when they thermalise faster than they emit and lie
+  closer together than :math:`k_B T`.
+
+The transition moment of a level is the dipole, spin-free, between it and
+the lowest level, both written over the basis above:
+
+.. math::
+
+   f_K = \tfrac{2}{3}\,\Delta E_K\,|\langle 1|\boldsymbol{\mu}|K\rangle|^2,
+   \qquad
+   A_K = \tfrac{4}{3}\,\alpha^3\,\Delta E_K^3\,|\langle 1|\boldsymbol{\mu}|K\rangle|^2
+
+in atomic units, converted to s\ :sup:`-1`. The dipole is the
+non-relativistic one also over sf-X2C-1e, with no picture change, as for the
+spin-free strengths. The rates are radiative only and in vacuum: no
+refractive index, no non-radiative decay, no vibronic (Herzberg-Teller)
+intensity, and the geometry is the ground state's, so a lifetime is the
+vertical, Franck-Condon one and the measured one is usually shorter.
+
+**Degenerate roots.** A coupling to one member of a degenerate pair -- a
+:math:`\Pi` state of a linear molecule, an :math:`E` state of a symmetric
+top -- depends on how the solver happened to orient the pair, and so do
+the weights within it; only the sum over the pair, and the levels, are
+determined. Weights, strengths and rates are averaged over each set of
+levels degenerate to 1e-10 hartree, which makes them determined too. HBr's levels agree with the reference to 5e-9 hartree while one
+singlet-triplet coupling differs by 7 cm\ :sup:`-1`, for this reason.
+
+Only the roots that were asked for take part, so a level is as converged in
+the number of roots as the spectrum is: ask for a few more than the states
+of interest.
+
+How it is checked
+-----------------
+
+``tools/cpu_validation/soc_tda_reference.py`` builds the same quantities
+from PySCF's integrals and a dense TDA diagonalisation, and checks its own
+formula against the brute-force sum over determinants (2e-19). Its
+one-electron operator gives the Li\ :sup:`2+` 2p fine-structure splitting
+as 29.58350 cm\ :sup:`-1` against :math:`\alpha^2 Z^4/32 = 29.58353`. The
+program matches it to 2.3e-6 cm\ :sup:`-1` in the couplings and 3e-10
+hartree in the levels, for all three operators on H\ :sub:`2`\ S, B3LYP, and
+TeH\ :sub:`2` over sf-X2C-1e.
+
+The reference's dipole matrix is checked against the determinants in the same
+way (2e-15), and with the coupling switched off its singlet levels' strengths
+are PySCF's own ``oscillator_strength`` to 1e-15, which ties the assembly to an
+independent code path. The program matches it to 3e-10 in the levels'
+strengths for Hartree-Fock and 6e-9 for B3LYP, and to 1.4e-8 relative in the
+sublevel rates and the lifetime: about 1.9 ms for H\ :sub:`2`\ S in cc-pVDZ
+and 23 microseconds for TeH\ :sub:`2`.
+
 What is not here
 ================
 
@@ -397,8 +526,14 @@ together with ``keywords.excited_states``. The Z-vector machinery it would need 
 exists -- the coupled-perturbed solver, the second kernel derivative, the
 non-symmetric Fock builds -- but the assembly does not.
 
-**Spin-orbit coupling, magnetic dipoles, two-photon quantities, and state
-averaging.** None of these are implemented and no keyword accepts them.
+**Spin-orbit coupling beyond TDA state interaction.** No RPA roots, no open
+shell, no spin-orbit ECPs, and no variational two-component reference.
+Transition moments are from the lowest level only, so no excited-state
+absorption between spin-orbit levels, and no zero-field splitting of a triplet
+ground state.
+
+**Magnetic dipoles, two-photon quantities, and state averaging.** None of
+these are implemented and no keyword accepts them.
 
 References
 ==========
@@ -412,3 +547,10 @@ orbitals.
 
 Casida, in *Recent Advances in Density Functional Methods*, Part I (1995), for
 the response eigenproblem itself.
+
+Hess, Marian, Wahlgren and Gropen, *Chem. Phys. Lett.* **251**, 365 (1996),
+for the spin-orbit mean field; Neese, *J. Chem. Phys.* **122**, 034107 (2005),
+for the form used here.
+
+Koseki, Schmidt and Gordon, *J. Phys. Chem.* **96**, 10768 (1992), for the
+effective nuclear charges.

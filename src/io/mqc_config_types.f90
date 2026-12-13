@@ -211,6 +211,9 @@ module mqc_config_types
          !! same as an empty one: a deck that names a set gets it applied to
          !! whichever atoms the file covers, and a deck that names none gets
          !! an all-electron calculation.
+      character(len=:), allocatable :: relativistic
+         !! `model.relativistic`, lowered. Unallocated means "none". The schema
+         !! has already refused every value but "none" and "sfx2c1e".
       character(len=:), allocatable :: aux_basis
       logical :: cartesian = .false.
          !! Read the basis in Cartesian form whatever its file declares.
@@ -598,6 +601,11 @@ module mqc_config_types
          !! an unrestricted reference has to tell a deck that asked for a
          !! spin-adapted manifold -- whose roots it cannot produce -- from one
          !! that asked for nothing and gets the spectrum it does have.
+      character(len=16) :: excited_spin_orbit = "none"
+         !! `keywords.excited_states.spin_orbit`: "none", or the operator the
+         !! roots are coupled through -- "somf" (the spin-orbit mean field),
+         !! "one_electron" (the bare Breit-Pauli term) or "koseki" (that term
+         !! over Koseki's effective charges). Needs TDA roots of both spins.
       real(dp) :: excited_tolerance = DEFAULT_EXCITED_TOL
          !! Residual at which the eigensolver accepts a root. Refused below
          !! `MIN_EXCITED_TOL`; see that constant for why.

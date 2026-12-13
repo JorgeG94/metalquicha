@@ -144,6 +144,12 @@ is GAMESS. The work is threaded with OpenMP throughout.
 - **Effective core potentials**: ``model.ecp``, given in a file separate from
   the basis. Energies and analytic gradients; a Hessian is taken by
   differences of the gradient.
+- **Scalar relativity**: ``model.relativistic: "sfx2c1e"``, the spin-free
+  one-electron X2C core Hamiltonian, all-electron. Energies from Hartree-Fock,
+  Kohn-Sham, MP2 and coupled cluster, alone or in a many-body expansion;
+  analytic gradients for Hartree-Fock and Kohn-Sham, restricted and
+  unrestricted, and their Hessian by central differences of that gradient;
+  TDA and RPA excited states, restricted and unrestricted (not spin-flip).
 - **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling.
   The same- and opposite-spin components are kept separately. ``freeze_core``
   is on by default. An open shell runs over an unrestricted reference, exact
@@ -391,6 +397,18 @@ What has a gradient on the CPU backend, at a glance:
        gradients. MCSCF, SAPT, FMO, xTB and the GPU
        backend refuse a potential, as does an automatically counted frozen
        core
+   * - Scalar relativity (sf-X2C-1e)
+     - yes
+     - ``model.relativistic: "sfx2c1e"``. Energies from Hartree-Fock,
+       Kohn-Sham, MP2 and coupled cluster, all-electron only. Analytic
+       gradients for Hartree-Fock and Kohn-Sham, restricted and unrestricted;
+       their Hessian by central differences of that gradient (the analytic
+       Hessian needs the second derivative of the X2C core Hamiltonian, which
+       is not built); and excited states (the transition moments are not
+       transformed to the X2C picture). Correlated gradients and Hessians, the
+       double hybrids' gradient and response properties are refused, as are an
+       ECP and the paths that build their own molecules (MCSCF, SAPT, FMO,
+       EFMO, EFP)
    * - Kohn-Sham: range-separated hybrid
      - yes
      - **Needs an auxiliary basis.** The exact-ERI path builds no second
@@ -669,6 +687,12 @@ is not a derivative order, so the driver does not change.
   singlet-triplet gaps. Collinear, so exact exchange is the only coupling;
   each state comes with its :math:`\langle S^2\rangle`. No transition
   moments
+- **Spin-orbit coupling** (``"spin_orbit": "somf"``, ``"one_electron"`` or
+  ``"koseki"``) between the ground state and TDA singlets and triplets of a
+  closed shell: couplings in cm\ :sup:`-1` and the spin-orbit-mixed levels,
+  over the non-relativistic or the sf-X2C-1e Hamiltonian, with each level's
+  oscillator strength and the lowest triplet's phosphorescence: sublevel
+  radiative rates and the average lifetime
 - See :doc:`excited_states`
 
 Properties
@@ -988,12 +1012,13 @@ Each of these is a refusal by name unless it says otherwise. A deck that asks
 for one gets an error naming what is missing, not a number from a formula that
 does not apply.
 
-1. **Relativistic Hamiltonians**: none -- no ZORA, DKH or X2C, and no spin-orbit
-   coupling operator. An effective core potential is the nearest thing
-   available and is a real one: a set fitted to a relativistic reference
-   carries much of the effect for the valence, which is why ECPs are used on
-   heavy elements as much for that as for the cost. It is not a relativistic
-   Hamiltonian and does not become one
+1. **Relativistic Hamiltonians**: scalar relativity only, through
+   ``model.relativistic: "sfx2c1e"``: energies, and gradients for
+   Hartree-Fock and Kohn-Sham. Spin-orbit coupling exists only as a state
+   interaction between TDA roots (:doc:`excited_states`); there is no
+   two-component X2C, and no ZORA or DKH; each is refused by name. The second
+   derivative of the X2C Hamiltonian, and property operators in its picture,
+   are not built
 2. **Open-shell correlation**: unrestricted MP2 has one gradient, RI-MP2 over
    an exact reference (``czt_uri_mp2_gradient``), which is also what a Hessian
    of it differences. It matches differences of PySCF's fitted unrestricted

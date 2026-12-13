@@ -9,6 +9,7 @@ target_sources(
           mqc_czt_rpa_solver.f90
           mqc_czt_tddft.f90
           mqc_czt_tddft_properties.f90
+          mqc_czt_soc_tda.f90
           mqc_czt_sf_tda.f90
           mqc_czt_raman.f90
           mqc_czt_nmr.f90

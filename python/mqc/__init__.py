@@ -989,6 +989,15 @@ class Result:
         ``spin``, ``excitation_energy_hartree`` and
         ``excitation_energy_ev``, with ``oscillator_strength`` and
         ``transition_dipole`` beside them once the run computed any.
+
+        With ``keywords.excited_states.spin_orbit`` set, ``spin_orbit``
+        holds the coupling: ``operator``, ``ground_triplet_cm1`` (one per
+        triplet) and ``singlet_triplet_cm1`` (one row per singlet), each
+        summed over the triplet's three components, in cm^-1; and
+        ``levels``, the spin-orbit states ascending, each with
+        ``energy_hartree`` from the spin-free ground state,
+        ``excitation_energy_ev`` from the lowest level and
+        ``singlet_weight``, averaged over a degenerate set.
         """
         return self._section("excited_states")
 
@@ -1240,6 +1249,8 @@ class MBE:
         aux_basis=None,
         density_fitting=False,
         functional=None,
+        relativistic=None,
+        ecp=None,
         driver="Energy",
         cutoffs=None,
         unchecked=False,
@@ -1269,6 +1280,12 @@ class MBE:
         self.aux_basis = aux_basis
         self.density_fitting = density_fitting
         self.functional = functional
+        # Both change the Hamiltonian, so they are named here beside `basis`
+        # and `functional`. `relativistic` is "sfx2c1e" or None; `ecp` names an
+        # effective core potential such as "def2-ecp". The deck refuses the two
+        # together, and either on a path that would drop it.
+        self.relativistic = relativistic
+        self.ecp = ecp
         if str(driver).strip().lower() not in DRIVERS:
             raise ValueError(
                 f"unknown driver {driver!r}. Choose one of "
@@ -1335,6 +1352,10 @@ class MBE:
             model["aux_basis"] = self.aux_basis
         if self.functional:
             model["functional"] = self.functional
+        if self.relativistic:
+            model["relativistic"] = self.relativistic
+        if self.ecp:
+            model["ecp"] = self.ecp
 
         scf = {}
         if self.allow_crap_scf:

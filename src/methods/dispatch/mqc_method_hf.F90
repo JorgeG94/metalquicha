@@ -164,28 +164,35 @@ contains
          call run_czt_hf(settings, fragment, result, want_gradient, want_hessian)
       case default
 #ifdef MQC_WITH_CUEST
-         if (settings%cartesian) then
-            call result%error%set(ERROR_VALIDATION, "'model.cartesian' is on and this "// &
-                                  "build resolves 'auto' to the GPU backend, which "// &
-                                  "builds its AO shells spherical whatever the basis "// &
-                                  "says. Ask for backend 'libcint', or drop "// &
-                                  "'model.cartesian'.")
-            result%has_error = .true.
-            return
+         ! The GPU backend builds its own non-relativistic core Hamiltonian and
+         ! refuses model.relativistic; the CPU backend carries it. 'auto' named
+         ! no backend, so it resolves to the one that can run the deck.
+         if (trim(settings%relativistic) /= "none") then
+            call run_czt_hf(settings, fragment, result, want_gradient, want_hessian)
+         else
+            if (settings%cartesian) then
+               call result%error%set(ERROR_VALIDATION, "'model.cartesian' is on and this "// &
+                                     "build resolves 'auto' to the GPU backend, which "// &
+                                     "builds its AO shells spherical whatever the basis "// &
+                                     "says. Ask for backend 'libcint', or drop "// &
+                                     "'model.cartesian'.")
+               result%has_error = .true.
+               return
+            end if
+            ! The same refusal as the explicit request above. Asking for
+            ! excited states on a build that resolves 'auto' to the GPU would
+            ! otherwise reach `run_cuest_scf`, which knows nothing about the
+            ! block and would answer with a ground state and no complaint.
+            if (settings%excited%enabled) then
+               call result%error%set(ERROR_VALIDATION, "this build resolves 'auto' to the "// &
+                                     "GPU backend, which has no linear-response solver, "// &
+                                     "and keywords.excited_states asked for roots. Ask "// &
+                                     "for backend 'libcint', or drop the excited states.")
+               result%has_error = .true.
+               return
+            end if
+            call run_cuest_scf(settings, fragment, result, want_gradient)
          end if
-         ! The same refusal as the explicit request above. Asking for
-         ! excited states on a build that resolves 'auto' to the GPU would
-         ! otherwise reach `run_cuest_scf`, which knows nothing about the
-         ! block and would answer with a ground state and no complaint.
-         if (settings%excited%enabled) then
-            call result%error%set(ERROR_VALIDATION, "this build resolves 'auto' to the "// &
-                                  "GPU backend, which has no linear-response solver, "// &
-                                  "and keywords.excited_states asked for roots. Ask "// &
-                                  "for backend 'libcint', or drop the excited states.")
-            result%has_error = .true.
-            return
-         end if
-         call run_cuest_scf(settings, fragment, result, want_gradient)
 #else
          call run_czt_hf(settings, fragment, result, want_gradient, want_hessian)
 #endif

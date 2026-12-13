@@ -193,6 +193,8 @@ contains
       config%mcscf_optimize_orbitals = .not. method_is_casci(text)
       call optional_string(json, "model.basis", config%basis)
       call optional_string(json, "model.ecp", config%ecp)
+      call optional_string(json, "model.relativistic", config%relativistic)
+      if (allocated(config%relativistic)) config%relativistic = to_lower(trim(adjustl(config%relativistic)))
       call optional_string(json, "model.aux_basis", config%aux_basis)
       call optional_logical(json, "model.cartesian", config%cartesian)
       call optional_string(json, "model.functional", config%functional)
@@ -1705,6 +1707,29 @@ contains
       ! deck that set it is refused where the reference is known.
       if (trim(config%excited_method) == "sf-tda" .and. .not. config%excited_spin_set) then
          config%excited_spin = "spin-flip"
+      end if
+
+      call optional_string(json, "keywords.excited_states.spin_orbit", text)
+      if (allocated(text)) then
+         select case (to_lower(trim(adjustl(text))))
+         case ("none", "somf", "one_electron", "koseki")
+            config%excited_spin_orbit = to_lower(trim(adjustl(text)))
+         case default
+            call error%set(ERROR_VALIDATION, "unknown keywords.excited_states.spin_orbit '"// &
+                           trim(text)//"'. Accepted: none, somf, one_electron, koseki")
+            return
+         end select
+         deallocate (text)
+         ! The coupling is between excited states, and with no roots asked for
+         ! the excited-state block does not run at all: the deck would finish
+         ! without its couplings and without a word.
+         if (config%excited_spin_orbit /= "none" .and. config%excited_n_states == 0) then
+            call error%set(ERROR_VALIDATION, "keywords.excited_states.spin_orbit '"// &
+                           trim(config%excited_spin_orbit)//"' couples excited states, and "// &
+                           "keywords.excited_states.n_states asks for none. Set "// &
+                           "n_states to the number of singlets and triplets to couple.")
+            return
+         end if
       end if
 
       call optional_real(json, "keywords.excited_states.tolerance", config%excited_tolerance)

@@ -148,6 +148,8 @@ contains
                   new_unittest("fukui_scf_inherit_false_drops_the_seed", test_fukui_scf_no_inherit), &
                   new_unittest("fukui_scf_inherits_the_current_guess_spelling", &
                                test_fukui_scf_guess_spelling), &
+                  new_unittest("model_relativistic_is_read_and_refused_by_name", &
+                               test_relativistic), &
                   new_unittest("scf_maxiter_named_flag", test_maxiter_named), &
                   new_unittest("scf_convergence_metric", test_convergence_metric), &
                   new_unittest("restricted_open_keyword", test_restricted_open), &
@@ -1168,6 +1170,127 @@ contains
       call check(error,.not. parse_error%has_error(), parse_error%get_message())
    end subroutine test_df_without_aux
 
+   subroutine test_relativistic(error)
+      !! `model.relativistic`: read and lowered, and what is not implemented refused
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+      character(len=16), parameter :: refused(7) = [character(len=16) :: &
+                                                    "x2c", "dkh2", "zora", "bogus", "", &
+                                                    "SF-X2C-1E", "sfx2c"]
+      integer :: i
+
+      ! Absent: unallocated, which the adapter leaves as "none".
+      call write_deck('"method": "HF", "basis": "sto-3g"', "Energy", "", "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error,.not. allocated(config%relativistic), "absent means unset")
+      if (allocated(error)) return
+
+      ! Any case: stored lowered, the spelling the backend compares against.
+      call write_deck('"method": "HF", "basis": "sto-3g", "relativistic": "SFX2C1E"', &
+                      "Energy", "", "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, allocated(config%relativistic), "read")
+      if (allocated(error)) return
+      call check(error, config%relativistic == "sfx2c1e", "lowered: "//config%relativistic)
+      if (allocated(error)) return
+
+      ! The other Hamiltonians, a misspelling and an alias are refused.
+      do i = 1, size(refused)
+         call write_deck('"method": "HF", "basis": "sto-3g", "relativistic": "'// &
+                         trim(refused(i))//'"', "Energy", "", "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error, parse_error%has_error(), "'"//trim(refused(i))// &
+                    "' should be refused")
+         if (allocated(error)) return
+         call parse_error%clear()
+      end do
+
+      ! With an effective core potential, and on a path that builds its own
+      ! molecules, it would be dropped or doubled: refused.
+      call write_deck('"method": "HF", "basis": "def2-svp", "ecp": "def2-ecp", '// &
+                      '"relativistic": "sfx2c1e"', "Energy", "", "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, index(parse_error%get_message(), "relativistic") > 0, &
+                 "X2C with an ECP should be refused by name: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+      call write_deck('"method": "gfn2", "relativistic": "sfx2c1e"', "Energy", "", "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, index(parse_error%get_message(), "relativistic") > 0, &
+                 "X2C with xTB should be refused by name: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+      call write_deck('"method": "HF", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                      "Energy", '"fragmentation": {"method": "fmo", "level": 2}', "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, index(parse_error%get_message(), "relativistic") > 0, &
+                 "X2C with FMO should be refused by name: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+
+      ! Every other path that builds its own molecules, and every spelling of
+      ! one, is refused by name: these ran non-relativistic without a word.
+      call expect_x2c_refused('"method": "HF", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                              "Energy", '"fragmentation": {"method": "EE-MBE", "level": 2}', &
+                              "EE-MBE")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "HF", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                              "Energy", '"fragmentation": {"method": "eembe", "level": 2}', &
+                              "eembe")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "HF", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                              "Energy", '"fragmentation": {"method": "EFMO", "level": 2}', &
+                              "EFMO")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "HF", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                              "Energy", '"neo": {"quantum_nuclei": ["H"]}', "NEO")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "xtb-gfn2", "relativistic": "sfx2c1e"', "Energy", "", &
+                              "xtb-gfn2")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "GFN1-xTB", "relativistic": "sfx2c1e"', "Energy", "", &
+                              "GFN1-xTB")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "casscf", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                              "Energy", "", "CASSCF")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "sapt0", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                              "Energy", "", "SAPT0")
+      if (allocated(error)) return
+      call expect_x2c_refused('"method": "HF", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                              "MakeFP", "", "MakeFP")
+      if (allocated(error)) return
+
+      ! A many-body expansion does carry it.
+      call write_deck('"method": "HF", "basis": "sto-3g", "relativistic": "sfx2c1e"', &
+                      "Energy", '"fragmentation": {"method": "mbe", "level": 2}', "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), &
+                 "X2C with MBE should be read: "//parse_error%get_message())
+
+   contains
+
+      subroutine expect_x2c_refused(model, driver, keywords, label)
+         character(len=*), intent(in) :: model, driver, keywords, label
+
+         call parse_error%clear()
+         call write_deck(model, driver, keywords, "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error, index(parse_error%get_message(), "relativistic") > 0, &
+                    "X2C with "//label//" should be refused by name: "// &
+                    parse_error%get_message())
+         call parse_error%clear()
+      end subroutine expect_x2c_refused
+   end subroutine test_relativistic
+
    subroutine test_fmo_scf_keywords(error)
       !! FMO's inner per-fragment SCF controls reach the config from the deck
       type(error_type), allocatable, intent(out) :: error
@@ -2112,7 +2235,8 @@ contains
       call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
                       '"excited_states": {"n_states": 6, "method": "TDA", '// &
                       '"spin": "Both", "tolerance": 1.0e-7, "max_iter": 40, '// &
-                      '"max_subspace": 120, "batch": 5}', "", two_atoms())
+                      '"max_subspace": 120, "batch": 5, "spin_orbit": "SOMF"}', "", &
+                      two_atoms())
       call read_deck(config, parse_error)
       call check(error,.not. parse_error%has_error(), parse_error%get_message())
       if (allocated(error)) return
@@ -2135,6 +2259,9 @@ contains
       call check(error, config%excited_max_subspace, 120)
       if (allocated(error)) return
       call check(error, config%excited_batch, 5)
+      if (allocated(error)) return
+      call check(error, trim(config%excited_spin_orbit) == "somf", &
+                 "excited_states.spin_orbit must be stored lowercased")
       if (allocated(error)) return
 
       ! A key not named keeps its default rather than whatever the previous
@@ -2168,6 +2295,9 @@ contains
       if (allocated(error)) return
       call check(error, config%excited_batch, DEFAULT_RESPONSE_BATCH)
       if (allocated(error)) return
+      call check(error, trim(config%excited_spin_orbit) == "none", &
+                 "no spin-orbit coupling is the default")
+      if (allocated(error)) return
 
       ! The block absent entirely: off, which is what leaves every existing
       ! calculation unchanged.
@@ -2188,6 +2318,28 @@ contains
       call check(error, parse_error%has_error(), &
                  "an unknown excited_states.method was accepted")
       if (allocated(error)) return
+
+      ! An operator that does not exist is refused, not replaced by the
+      ! mean field: the three give couplings tens of percent apart.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
+                      '"excited_states": {"n_states": 3, "method": "tda", '// &
+                      '"spin": "both", "spin_orbit": "breit-pauli"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "an unknown excited_states.spin_orbit was accepted")
+      if (allocated(error)) return
+
+      ! A coupling between excited states with no excited states asked for:
+      ! the block would not run, and the deck would finish without couplings.
+      call parse_error%clear()
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
+                      '"excited_states": {"spin_orbit": "somf"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, index(parse_error%get_message(), "n_states") > 0, &
+                 "spin_orbit without n_states should be refused by name: "// &
+                 parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
 
       ! Spin-flip is a third method. Its roots are not chosen by spin, so
       ! the unset `spin` must not keep the word that means a closed shell's

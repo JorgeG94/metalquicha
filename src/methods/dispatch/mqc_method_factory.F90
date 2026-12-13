@@ -177,6 +177,7 @@ contains
 
       options%basis_set = config%basis_set
       options%ecp_set = config%ecp_set
+      options%relativistic = config%relativistic
       options%spherical = config%use_spherical
       options%verbose = config%verbose
       options%hessian_displacement = config%hessian_displacement

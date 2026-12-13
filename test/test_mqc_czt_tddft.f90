@@ -942,7 +942,9 @@ contains
                   new_unittest("cation_uks_b3lyp_tda_strengths_match_pyscf", &
                                test_cation_b3lyp_strengths), &
                   new_unittest("an_unrestricted_moment_carries_no_closed_shell_factor", &
-                               test_unrestricted_spin_sum) &
+                               test_unrestricted_spin_sum), &
+                  new_unittest("spin_orbit_refusals_name_their_cause", &
+                               test_spin_orbit_refusals) &
                   ]
    end subroutine collect_mqc_czt_tddft_tests
 
@@ -3905,6 +3907,61 @@ contains
       call props_u%destroy()
       deallocate (x_two, y_two)
    end subroutine test_unrestricted_spin_sum
+
+   subroutine test_spin_orbit_refusals(error)
+      !! Each request the spin-orbit layer cannot serve is refused by name,
+      !! before the SCF, with no spectrum reported
+      !!
+      !! An open-shell reference, RPA amplitudes and a single spin manifold
+      !! each would give couplings built from the wrong states; spin-flip TDA
+      !! over sf-X2C-1e has no reference. None of these may come back as a
+      !! spectrum.
+      type(error_type), allocatable, intent(out) :: error
+      type(physical_fragment_t) :: water, oh
+
+      call water_fragment(water)
+      call oh_fragment(oh)
+
+      call expect_refused(oh, "tda", "both", "somf", "none", "open-shell reference")
+      if (allocated(error)) return
+      call expect_refused(water, "rpa", "both", "somf", "none", "method 'rpa'")
+      if (allocated(error)) return
+      call expect_refused(water, "tda", "singlet", "somf", "none", "spin 'singlet'")
+      if (allocated(error)) return
+      call expect_refused(oh, "sf-tda", "", "none", "sfx2c1e", "spin-flip TDA")
+
+   contains
+
+      subroutine expect_refused(fragment, method, spin, operator, relativistic, what)
+         type(physical_fragment_t), intent(in) :: fragment
+         character(len=*), intent(in) :: method, spin, operator, relativistic, what
+
+         type(cuest_scf_settings_t) :: settings
+         type(calculation_result_t) :: result
+         character(len=:), allocatable :: message
+
+         settings%basis_set = "sto-3g"
+         settings%max_iter = 200
+         settings%relativistic = relativistic
+         settings%excited%enabled = .true.
+         settings%excited%n_states = 2
+         settings%excited%method = method
+         if (len(spin) > 0) then
+            settings%excited%spin = spin
+            settings%excited%spin_set = .true.
+         end if
+         settings%excited%spin_orbit = operator
+         call run_czt_hf(settings, fragment, result)
+         call check(error, result%has_error, what//" was not refused")
+         if (allocated(error)) return
+         message = result%error%get_message()
+         call check(error, index(message, what) > 0, &
+                    "the refusal does not name "//what//": "//message)
+         if (allocated(error)) return
+         call check(error,.not. result%has_excited_states, "a refused "//what// &
+                    " run still reported excited states")
+      end subroutine expect_refused
+   end subroutine test_spin_orbit_refusals
 
 end module test_mqc_czt_tddft
 

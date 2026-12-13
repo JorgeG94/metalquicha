@@ -274,6 +274,27 @@ contains
       result%state_spin = STATE_SPIN_SINGLET
       result%has_excited_states = .true.
 
+      ! The spin-orbit levels of those roots and the lowest triplet's
+      ! phosphorescence, one singlet and one triplet.
+      allocate (result%soc_singlet_states(1), result%soc_triplet_states(1))
+      result%soc_singlet_states = 2
+      result%soc_triplet_states = 1
+      allocate (result%soc_ground_triplet(1), result%soc_singlet_triplet(1, 1))
+      result%soc_ground_triplet = 1.0e-3_dp
+      result%soc_singlet_triplet = 5.0e-4_dp
+      allocate (result%soc_level_energies(5), result%soc_level_singlet_weight(5), &
+                result%soc_level_oscillator_strength(5))
+      result%soc_level_energies = 0.3_dp
+      result%soc_level_singlet_weight = 0.5_dp
+      result%soc_level_oscillator_strength = 1.0e-6_dp
+      result%soc_lowest_triplet = 1
+      allocate (result%soc_phosphorescence_levels(3), result%soc_phosphorescence_weight(3), &
+                result%soc_phosphorescence_rates(3))
+      result%soc_phosphorescence_levels = [2, 3, 4]
+      result%soc_phosphorescence_weight = 0.99_dp
+      result%soc_phosphorescence_rates = 1.0e3_dp
+      result%soc_phosphorescence_lifetime = 1.0e-3_dp
+
       ! The bonding-analysis rows, one of each kind, and their atom-pair sums.
       call result%quao_rows%unpack([QUAO_ROW_BOND, 3, 4, 1, 2, 3, 3, 1, 1, 2, 1], &
                                    [1.0_dp, 1.0_dp, 0.96_dp, -67.8_dp])
@@ -303,6 +324,10 @@ contains
       if (allocated(error)) return
       call check(error,.not. result%has_quao_rows .and. result%quao_rows%n == 0, &
                  "the bonding rows should be empty after destroy")
+      if (allocated(error)) return
+      call check(error, result%soc_lowest_triplet == 0 .and. &
+                 result%soc_phosphorescence_lifetime == 0.0_dp, &
+                 "the phosphorescence scalars should be reset after destroy")
       if (allocated(error)) return
 
       ! Check reset was called
@@ -393,6 +418,16 @@ contains
       call note(allocated(result%transition_dipole_origin), "transition_dipole_origin", want, name)
       call note(allocated(result%nto_leading_weight), "nto_leading_weight", want, name)
       call note(allocated(result%state_spin), "state_spin", want, name)
+      call note(allocated(result%soc_singlet_states), "soc_singlet_states", want, name)
+      call note(allocated(result%soc_triplet_states), "soc_triplet_states", want, name)
+      call note(allocated(result%soc_ground_triplet), "soc_ground_triplet", want, name)
+      call note(allocated(result%soc_singlet_triplet), "soc_singlet_triplet", want, name)
+      call note(allocated(result%soc_level_energies), "soc_level_energies", want, name)
+      call note(allocated(result%soc_level_singlet_weight), "soc_level_singlet_weight", want, name)
+      call note(allocated(result%soc_level_oscillator_strength), "soc_level_oscillator_strength", want, name)
+      call note(allocated(result%soc_phosphorescence_levels), "soc_phosphorescence_levels", want, name)
+      call note(allocated(result%soc_phosphorescence_weight), "soc_phosphorescence_weight", want, name)
+      call note(allocated(result%soc_phosphorescence_rates), "soc_phosphorescence_rates", want, name)
       call note(allocated(result%quao_rows%kind), "quao_rows%kind", want, name)
       call note(allocated(result%quao_rows%orbital), "quao_rows%orbital", want, name)
       call note(allocated(result%quao_rows%atom), "quao_rows%atom", want, name)

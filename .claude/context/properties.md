@@ -40,6 +40,41 @@ integrals; its `<S^2>` also by brute force over determinants) and pyscf-forge's
 `pyscf.sftda`, which agree to 1e-14 hartree. The new result array travels
 through both MPI sends and both receives after `nto_leading_weight`.
 
+**Spin-orbit coupling is `keywords.excited_states.spin_orbit`** (`somf`,
+`one_electron`, `koseki`): a state interaction over the ground state and TDA
+singlets and triplets of a closed shell. Two modules: `mqc_czt_spin_orbit`
+(integrals/) builds `hso` with `H_SO = sum_k i hso_k s_k`, `alpha^2/2` folded
+in, from libfint's `pnucxp`, `prinvxp` (Koseki) and `p1vxp1` (SOMF, contracted
+`J - 3/2 (K + K')` exactly as `pyscf.prop.zfs.uhf.make_soc2e`); the prefactor
+was checked on the Li2+ 2p splitting (29.5835 cm^-1, exact). `mqc_czt_soc_tda`
+evaluates the one-body matrix element over each state's spin channels and
+diagonalises the Hermitian matrix with `pic_heev` (pic-blas v0.4.0 on).
+PySCF has no such module (`prop.zfs` is experimental and does not run), so the
+reference is `tools/cpu_validation/soc_tda_reference.py`, whose formula is
+checked against Slater determinants (2e-19). It diagonalises TDA densely:
+**PySCF's Davidson flags H2S/cc-pVDZ roots unconverged at `conv_tol` 1e-10**
+while the energies have stopped. Only phase-free numbers are pinned (coupling
+summed over M_S, levels) -- and **not on a linear molecule**: a degenerate
+pair's orientation is arbitrary, so HBr matched its levels to 5e-9 and missed
+a singlet-triplet coupling by 7 cm^-1. Our spherical shells come in the basis
+file's order, not PySCF's s-first order, so element indices in a unit test are
+ours, not PySCF's.
+
+**Phosphorescence rides on the same basis**: the dipole is spin-free, so it is
+the same one-body formula with the spin factor the identity (S-T0 cancels,
+T+/T- are diagonal), rotated into the levels with `pic_heev`'s vectors and
+taken from level 1. `<0|mu|0>` is left out of the matrix -- a multiple of the
+identity, invisible to any moment between orthogonal levels -- which also makes
+it origin-free. The independent check that matters is the reference with the
+coupling **switched off**: the singlet levels' strengths must be PySCF's own
+`td.oscillator_strength()` (1e-15), which pins normalisation (|X|^2 = 1/2 there,
+1 here) and the sqrt(2) of the singlet's ground element. Validation's runner has
+absolute tolerances only, so the rates and lifetime are pinned at 1e-6 times
+the largest rate or the lifetime; the sublevel strengths (1e-7..1e-5) are below
+the strength tolerance, so it is the rates that pin them. The lowest triplet's
+sublevels are picked by weight on its three components, averaged over
+degenerate levels like everything else.
+
 ## NMR shieldings
 
 NMR shieldings are `properties.nmr` on an energy deck: the shielding tensor
