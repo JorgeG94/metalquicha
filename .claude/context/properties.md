@@ -86,6 +86,12 @@ the strength tolerance, so it is the rates that pin them. The lowest triplet's
 sublevels are picked by weight on its three components, averaged over
 degenerate levels like everything else.
 
+The SOMF pass is the expensive part: on bromobenzene/cc-pVDZ it costs about
+what the whole SCF does. It uses both of `p1vxp1`'s symmetries (one quartet in
+four) and is **not Schwarz-screened on purpose**: cc-pVDZ's shells are
+generally contracted, few and wide, and only 3% of bromobenzene's quartets fall
+below 1e-11 even by their exact largest element.
+
 ## NMR shieldings
 
 NMR shieldings are `properties.nmr` on an energy deck: the shielding tensor

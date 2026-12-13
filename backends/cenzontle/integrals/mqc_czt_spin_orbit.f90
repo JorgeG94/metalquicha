@@ -235,8 +235,8 @@ contains
       !! `vj(i, j) = sum_kl g(i,j,k,l) D(l,k)` and
       !! `vk(i, l) + vk(k, j) = sum g(i,j,k,l) (D(j,k) + D(l,i))`, which is
       !! the contraction `pyscf.prop.zfs.uhf.make_soc2e` writes. The integral
-      !! is antisymmetric in its first pair and symmetric in its second; only
-      !! the second symmetry is used.
+      !! is antisymmetric in its first pair and symmetric in its second, and
+      !! both are used: one quartet in four is computed.
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: density(:, :)   !! (n_ao, n_ao) spin-summed
       real(dp), allocatable, intent(out) :: vj(:, :, :)
@@ -244,15 +244,17 @@ contains
       real(dp), allocatable, intent(out) :: vk(:, :, :)
          !! (n_ao, n_ao, 3), the sum of both exchange-like terms
 
-      ! TODO(mqc): every quartet with k >= l is computed, unscreened and
-      ! without the antisymmetry in (i, j): N^4/2 integrals once per run. A
-      ! Schwarz bound and the (i, j) half would cut it fourfold before a large
-      ! molecule spends longer here than in the SCF.
+      ! No Schwarz screening: the shells of a generally contracted basis are
+      ! few and wide, and on bromobenzene/cc-pVDZ (31 shells) only 3% of the
+      ! quartets fall below 1e-11 even by their exact largest element, so a
+      ! bound -- which would need int2e_ipvip1ipvip2 -- could not buy more.
       real(dp), allocatable :: buf(:), vj_t(:, :, :), vk_t(:, :, :)
-      real(dp) :: val
+      integer, allocatable :: pair_i(:), pair_j(:)
+      real(dp) :: val, dlk, dkl
       integer :: n, mx, ish, jsh, ksh, lsh, di, dj, dk, dl, io, jo, ko, lo
-      integer :: i, j, k, l, comp, idx, ret
+      integer :: i, j, k, l, comp, idx, ret, pair, n_pairs
       integer :: shls(4)
+      logical :: mirror_ij, mirror_kl
 
       n = mol%nao
       allocate (vj(n, n, N_COMP), vk(n, n, N_COMP))
@@ -260,53 +262,76 @@ contains
       vk = 0.0_dp
       mx = largest_shell(mol)
 
+      ! One task per bra pair jsh <= ish, so the work divides finer than one
+      ! task per shell. Largest shells first, so the heavy atom's pairs do not
+      ! land last on one thread.
+      n_pairs = mol%nbas*(mol%nbas + 1)/2
+      allocate (pair_i(n_pairs), pair_j(n_pairs))
+      call bra_pairs_by_cost(mol, pair_i, pair_j)
+
       !$omp parallel default(none) &
-      !$omp    shared(mol, density, vj, vk, mx, n) &
-      !$omp    private(ish, jsh, ksh, lsh, di, dj, dk, dl, io, jo, ko, lo, i, j, k, l, &
-      !$omp            comp, idx, val, shls, buf, ret, vj_t, vk_t)
+      !$omp    shared(mol, density, vj, vk, mx, n, n_pairs, pair_i, pair_j) &
+      !$omp    private(pair, ish, jsh, ksh, lsh, di, dj, dk, dl, io, jo, ko, lo, i, j, k, &
+      !$omp            l, comp, idx, val, dlk, dkl, shls, buf, ret, vj_t, vk_t, mirror_ij, &
+      !$omp            mirror_kl)
       allocate (buf(N_COMP*mx**4), vj_t(n, n, N_COMP), vk_t(n, n, N_COMP))
       vj_t = 0.0_dp
       vk_t = 0.0_dp
       !$omp do schedule(dynamic)
-      do ish = 1, mol%nbas
+      do pair = 1, n_pairs
+         ish = pair_i(pair)
+         jsh = pair_j(pair)
+         mirror_ij = ish /= jsh
          di = shell_dim(mol%cartesian, ish - 1, mol%bas)
          io = mol%shell_offset(ish)
-         do jsh = 1, mol%nbas
-            dj = shell_dim(mol%cartesian, jsh - 1, mol%bas)
-            jo = mol%shell_offset(jsh)
-            do ksh = 1, mol%nbas
-               dk = shell_dim(mol%cartesian, ksh - 1, mol%bas)
-               ko = mol%shell_offset(ksh)
-               do lsh = 1, ksh
-                  dl = shell_dim(mol%cartesian, lsh - 1, mol%bas)
-                  lo = mol%shell_offset(lsh)
-                  shls = [ish - 1, jsh - 1, ksh - 1, lsh - 1]
-                  if (mol%cartesian) then
-                     ret = libcint_2e_p1vxp1_cart(buf, shls, mol%atm, mol%natm, &
-                                                  mol%bas, mol%nbas, mol%env)
-                  else
-                     ret = libcint_2e_p1vxp1_sph(buf, shls, mol%atm, mol%natm, &
-                                                 mol%bas, mol%nbas, mol%env)
-                  end if
-                  if (ret == 0) cycle
-                  idx = 0
-                  do comp = 1, N_COMP
-                     do l = lo + 1, lo + dl
-                        do k = ko + 1, ko + dk
-                           do j = jo + 1, jo + dj
-                              do i = io + 1, io + di
-                                 idx = idx + 1
-                                 val = buf(idx)
-                                 vj_t(i, j, comp) = vj_t(i, j, comp) + val*density(l, k)
-                                 vk_t(i, l, comp) = vk_t(i, l, comp) + val*density(j, k)
-                                 vk_t(k, j, comp) = vk_t(k, j, comp) + val*density(l, i)
-                                 ! The quartet (i j | l k) is the same number.
-                                 if (ksh /= lsh) then
-                                    vj_t(i, j, comp) = vj_t(i, j, comp) + val*density(k, l)
-                                    vk_t(i, k, comp) = vk_t(i, k, comp) + val*density(j, l)
-                                    vk_t(l, j, comp) = vk_t(l, j, comp) + val*density(k, i)
+         dj = shell_dim(mol%cartesian, jsh - 1, mol%bas)
+         jo = mol%shell_offset(jsh)
+         do ksh = 1, mol%nbas
+            dk = shell_dim(mol%cartesian, ksh - 1, mol%bas)
+            ko = mol%shell_offset(ksh)
+            do lsh = 1, ksh
+               mirror_kl = ksh /= lsh
+               dl = shell_dim(mol%cartesian, lsh - 1, mol%bas)
+               lo = mol%shell_offset(lsh)
+               shls = [ish - 1, jsh - 1, ksh - 1, lsh - 1]
+               if (mol%cartesian) then
+                  ret = libcint_2e_p1vxp1_cart(buf, shls, mol%atm, mol%natm, &
+                                               mol%bas, mol%nbas, mol%env)
+               else
+                  ret = libcint_2e_p1vxp1_sph(buf, shls, mol%atm, mol%natm, &
+                                              mol%bas, mol%nbas, mol%env)
+               end if
+               if (ret == 0) cycle
+               idx = 0
+               do comp = 1, N_COMP
+                  do l = lo + 1, lo + dl
+                     do k = ko + 1, ko + dk
+                        dlk = density(l, k)
+                        dkl = density(k, l)
+                        do j = jo + 1, jo + dj
+                           do i = io + 1, io + di
+                              idx = idx + 1
+                              val = buf(idx)
+                              vj_t(i, j, comp) = vj_t(i, j, comp) + val*dlk
+                              vk_t(i, l, comp) = vk_t(i, l, comp) + val*density(j, k)
+                              vk_t(k, j, comp) = vk_t(k, j, comp) + val*density(l, i)
+                              ! (i j | l k) is the same number.
+                              if (mirror_kl) then
+                                 vj_t(i, j, comp) = vj_t(i, j, comp) + val*dkl
+                                 vk_t(i, k, comp) = vk_t(i, k, comp) + val*density(j, l)
+                                 vk_t(l, j, comp) = vk_t(l, j, comp) + val*density(k, i)
+                              end if
+                              ! (j i | k l) and (j i | l k) are minus it.
+                              if (mirror_ij) then
+                                 vj_t(j, i, comp) = vj_t(j, i, comp) - val*dlk
+                                 vk_t(j, l, comp) = vk_t(j, l, comp) - val*density(i, k)
+                                 vk_t(k, i, comp) = vk_t(k, i, comp) - val*density(l, j)
+                                 if (mirror_kl) then
+                                    vj_t(j, i, comp) = vj_t(j, i, comp) - val*dkl
+                                    vk_t(j, k, comp) = vk_t(j, k, comp) - val*density(i, l)
+                                    vk_t(l, i, comp) = vk_t(l, i, comp) - val*density(k, j)
                                  end if
-                              end do
+                              end if
                            end do
                         end do
                      end do
@@ -323,6 +348,38 @@ contains
       deallocate (buf, vj_t, vk_t)
       !$omp end parallel
    end subroutine mean_field_term
+
+   subroutine bra_pairs_by_cost(mol, pair_i, pair_j)
+      !! Every shell pair `jsh <= ish`, largest product of shell sizes first
+      !!
+      !! `schedule(dynamic)` hands tasks out in order, so the most expensive
+      !! pairs go first and the cheap ones fill in behind them.
+      type(czt_molecule_t), intent(in) :: mol
+      integer, intent(out) :: pair_i(:), pair_j(:)   !! (nbas (nbas + 1) / 2)
+
+      integer, allocatable :: cost(:), order(:)
+      integer :: ish, jsh, pair, best, k
+
+      allocate (cost(size(pair_i)), order(size(pair_i)))
+      pair = 0
+      do ish = 1, mol%nbas
+         do jsh = 1, ish
+            pair = pair + 1
+            pair_i(pair) = ish
+            pair_j(pair) = jsh
+            cost(pair) = shell_dim(mol%cartesian, ish - 1, mol%bas)* &
+                         shell_dim(mol%cartesian, jsh - 1, mol%bas)
+         end do
+      end do
+      ! A selection sort: a few hundred pairs, once per run.
+      order = [(k, k=1, size(cost))]
+      do k = 1, size(cost) - 1
+         best = k - 1 + maxloc(cost(order(k:)), dim=1)
+         order([k, best]) = order([best, k])
+      end do
+      pair_i = pair_i(order)
+      pair_j = pair_j(order)
+   end subroutine bra_pairs_by_cost
 
    function largest_shell(mol) result(mx)
       !! The most functions any one shell of `mol` has
