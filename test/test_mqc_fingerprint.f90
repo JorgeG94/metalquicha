@@ -18,7 +18,8 @@ module test_mqc_fingerprint
    use mqc_fingerprint, only: calculation_fingerprint
    use mqc_physical_fragment, only: system_geometry_t, bond_t
    use mqc_method_config, only: method_config_t
-   use mqc_method_types, only: METHOD_TYPE_GFN2, METHOD_TYPE_DFT, METHOD_TYPE_HF
+   use mqc_method_types, only: METHOD_TYPE_GFN2, METHOD_TYPE_DFT, METHOD_TYPE_HF, &
+                               METHOD_TYPE_MP2, METHOD_TYPE_CCSD_T
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT
    use mqc_combinatorics, only: COUNTERPOISE_NONE, COUNTERPOISE_VMFC, COUNTERPOISE_SSFC
    implicit none
@@ -50,6 +51,10 @@ contains
                   new_unittest("root_count_moves_it", test_excited_roots), &
                   new_unittest("an_absent_excited_block_does_not", test_excited_absent), &
                   new_unittest("restricted_open_moves_it", test_restricted_open), &
+                  new_unittest("correlation_settings_move_it", test_correlation), &
+                  new_unittest("double_hybrid_correlation_moves_it", test_dh_correlation), &
+                  new_unittest("correlation_settings_do_not_move_hf", test_correlation_absent), &
+                  new_unittest("fitted_reference_moves_it", test_fitted_reference), &
                   new_unittest("a_fixed_calculation_keeps_its_hash", test_golden_hash), &
                   new_unittest("counterpoise_scheme_moves_it", test_counterpoise_scheme), &
                   new_unittest("counterpoise_level_moves_it", test_counterpoise_level), &
@@ -355,6 +360,108 @@ contains
       b%scf%restricted_open = .true.
       call differ(error, sys, sys, a, b, "asking for a restricted open-shell reference")
    end subroutine test_restricted_open
+
+   subroutine test_correlation(error)
+      !! MP2, frozen-core MP2, RI-MP2 and SCS-MP2 are four energies
+      !!
+      !! Every one of them shares the reference, the basis and the method type,
+      !! so nothing outside `keywords.correlation` tells them apart.
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: a, b
+
+      call water_dimer(sys)
+      call correlated(a, METHOD_TYPE_MP2)
+
+      call correlated(b, METHOD_TYPE_MP2)
+      b%corr%freeze_core = .false.
+      call differ(error, sys, sys, a, b, "correlating the core")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_MP2)
+      b%corr%n_frozen_core = 1
+      call differ(error, sys, sys, a, b, "naming the frozen core count")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_MP2)
+      b%corr%use_df = .not. a%corr%use_df
+      call differ(error, sys, sys, a, b, "fitting the correlation")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_MP2)
+      b%corr%use_scs = .true.
+      call differ(error, sys, sys, a, b, "scaling the spin components")
+      if (allocated(error)) return
+
+      call correlated(a, METHOD_TYPE_MP2)
+      a%corr%use_scs = .true.
+      a%corr%scs_os = 1.3_dp
+      call differ(error, sys, sys, a, b, "changing a spin-component factor")
+      if (allocated(error)) return
+
+      call correlated(a, METHOD_TYPE_CCSD_T)
+      call correlated(b, METHOD_TYPE_CCSD_T)
+      b%cc%include_triples = .not. a%cc%include_triples
+      call differ(error, sys, sys, a, b, "dropping the triples")
+   end subroutine test_correlation
+
+   subroutine test_dh_correlation(error)
+      !! A double hybrid's perturbative term reads the frozen core too
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: a, b
+
+      call water_dimer(sys)
+      call dft(a)
+      call dft(b)
+      a%dft%functional = "b2plyp"
+      b%dft%functional = "b2plyp"
+      b%corr%freeze_core = .false.
+      call differ(error, sys, sys, a, b, "correlating the core of a double hybrid")
+   end subroutine test_dh_correlation
+
+   subroutine test_correlation_absent(error)
+      !! `keywords.correlation` beside a method with no correlation step does nothing
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: a, b
+
+      call water_dimer(sys)
+      call dft(a)
+      call dft(b)
+      b%corr%freeze_core = .false.
+      b%corr%use_scs = .true.
+      call check(error, calculation_fingerprint(sys, a, CALC_TYPE_ENERGY) == &
+                 calculation_fingerprint(sys, b, CALC_TYPE_ENERGY), &
+                 "a hybrid functional has no correlation step for these to change")
+   end subroutine test_correlation_absent
+
+   subroutine test_fitted_reference(error)
+      !! An exact, a fitted and a chain-of-spheres reference are three energies
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: a, b
+
+      call water_dimer(sys)
+      call dft(a)
+      call dft(b)
+      b%scf%density_fitting = .true.
+      call differ(error, sys, sys, a, b, "fitting the reference")
+      if (allocated(error)) return
+      call dft(a)
+      a%scf%density_fitting = .true.
+      b%scf%cosx = .true.
+      call differ(error, sys, sys, a, b, "chain-of-spheres exchange")
+   end subroutine test_fitted_reference
+
+   subroutine correlated(config, method_type)
+      !! The DFT helper's settings under a correlated method type
+      type(method_config_t), intent(out) :: config
+      integer(int32), intent(in) :: method_type
+
+      call dft(config)
+      config%method_type = method_type
+   end subroutine correlated
 
    subroutine test_excited_absent(error)
       !! No excited states asked for hashes as it always did
