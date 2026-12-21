@@ -26,7 +26,7 @@ module test_mqc_czt_x2c
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_x2c, only: apply_sfx2c1e, sfx2c1e_core_hamiltonian, sfx2c1e_hcore_gradient
    use mqc_czt_rhf, only: run_czt_rhf, rhf_result_t
-   use mqc_czt_bridge, only: run_czt_hf, xc_available
+   use mqc_czt_bridge, only: run_czt_hf
    use mqc_cuest_iface, only: cuest_scf_settings_t
    use mqc_physical_fragment, only: physical_fragment_t
    use mqc_result_types, only: calculation_result_t
@@ -393,29 +393,6 @@ contains
       settings%basis_set = "sto-3g"
       settings%relativistic = "sfx2c1e"
 
-      ! Hartree-Fock, DFT and MP2 gradients are implemented; a coupled cluster
-      ! one has no reference over X2C, and neither does its Hessian.
-      settings%run_cc = .true.
-      settings%corr_density_fitting = .true.
-      call run_czt_hf(settings, fragment, result, want_gradient=.true.)
-      call expect_refusal("a coupled cluster gradient")
-      if (allocated(error)) return
-      call run_czt_hf(settings, fragment, result, want_hessian=.true.)
-      call expect_refusal("a coupled cluster gradient or Hessian")
-      if (allocated(error)) return
-      settings%run_cc = .false.
-      settings%corr_density_fitting = .false.
-
-      ! A double hybrid's gradient has no reference over X2C either; refused
-      ! before the SCF.
-      if (xc_available()) then
-         settings%functional = "b2plyp"
-         call run_czt_hf(settings, fragment, result, want_gradient=.true.)
-         call expect_refusal("a double hybrid gradient")
-         if (allocated(error)) return
-         settings%functional = ""
-      end if
-
       settings%nmr_shielding = .true.
       call run_czt_hf(settings, fragment, result)
       call expect_refusal("NMR properties")
@@ -431,6 +408,13 @@ contains
       settings%charges_scheme = "hirshfeld"
       call run_czt_hf(settings, fragment, result)
       call expect_refusal("Hirshfeld")
+      if (allocated(error)) return
+      deallocate (settings%charges_scheme)
+
+      ! The Fukui indices reach the same free atoms, by default.
+      settings%fukui_population = "hirshfeld"
+      call run_czt_hf(settings, fragment, result)
+      call expect_refusal("Fukui")
 
    contains
 

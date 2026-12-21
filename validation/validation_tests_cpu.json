@@ -9916,6 +9916,200 @@
             "hessian_tolerance": 1e-06,
             "type": "unfragmented",
             "reference_note": "central differences of PySCF's analytic sf-X2C-1e MP2 gradient at 0.005 bohr, the step the semi-numerical Hessian takes, symmetrised."
+        },
+        {
+            "name": "sf-X2C-1e RI-CCSD frozen 9 gradient HBr cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_riccsd_f9_grad.json",
+            "expected_energy": -2597.779456802082,
+            "expected_gradient": [
+                [
+                    -2e-12,
+                    -3e-12,
+                    0.002018926348
+                ],
+                [
+                    2e-12,
+                    3e-12,
+                    -0.002018926348
+                ]
+            ],
+            "gradient_tolerance": 1e-05,
+            "check_translation": true,
+            "type": "unfragmented"
+        },
+        {
+            "name": "sf-X2C-1e RI-CCSD(T) frozen 9 gradient HBr cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_riccsdt_f9_grad.json",
+            "expected_energy": -2597.781848908809,
+            "expected_gradient": [
+                [
+                    -2e-12,
+                    -3e-12,
+                    0.002571473821
+                ],
+                [
+                    2e-12,
+                    3e-12,
+                    -0.002571473821
+                ]
+            ],
+            "gradient_tolerance": 1e-05,
+            "check_translation": true,
+            "type": "unfragmented"
+        },
+        {
+            "name": "sf-X2C-1e DH B2PLYP gradient HBr cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_b2plyp_grad.json",
+            "expected_energy": -2598.954471544287,
+            "expected_gradient": [
+                [
+                    -2.8e-10,
+                    -5.3e-11,
+                    0.00352999422
+                ],
+                [
+                    -7.6e-11,
+                    -1e-12,
+                    -0.0035299939
+                ]
+            ],
+            "gradient_tolerance": 1e-07,
+            "check_translation": true,
+            "type": "unfragmented"
+        },
+        {
+            "name": "sf-X2C-1e DH B2PLYP with RI gradient HBr cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_b2plyp_ri_grad.json",
+            "expected_energy": -2598.954468604267,
+            "expected_gradient": [
+                [
+                    -2.81e-10,
+                    -5.3e-11,
+                    0.003523606734
+                ],
+                [
+                    -7.6e-11,
+                    -1e-12,
+                    -0.003523606413
+                ]
+            ],
+            "gradient_tolerance": 1e-05,
+            "check_translation": true,
+            "type": "unfragmented"
+        },
+        {
+            "name": "sf-X2C-1e RI-CCSD frozen 9 Hessian HBr cc-pvdz, differenced gradients (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_cc-pvdz_x2c_riccsd_f9_hess.json",
+            "expected_energy": -2597.779456802082,
+            "expected_hessian": [
+                [
+                    -0.000754804664,
+                    1.54e-10,
+                    -2.2e-11,
+                    0.000754803961,
+                    -1.54e-10,
+                    -9.2e-11
+                ],
+                [
+                    1.54e-10,
+                    -0.000754803744,
+                    -1.08e-10,
+                    -2.5e-11,
+                    0.000754804132,
+                    -6.27e-10
+                ],
+                [
+                    -2.2e-11,
+                    -1.08e-10,
+                    0.281753472747,
+                    2.2e-11,
+                    1.08e-10,
+                    -0.281753576912
+                ],
+                [
+                    0.000754803961,
+                    -2.5e-11,
+                    2.2e-11,
+                    -0.000754803259,
+                    2.5e-11,
+                    9.2e-11
+                ],
+                [
+                    -1.54e-10,
+                    0.000754804132,
+                    1.08e-10,
+                    2.5e-11,
+                    -0.00075480452,
+                    6.27e-10
+                ],
+                [
+                    -9.2e-11,
+                    -6.27e-10,
+                    -0.281753576912,
+                    9.2e-11,
+                    6.27e-10,
+                    0.281753681078
+                ]
+            ],
+            "hessian_tolerance": 1e-05,
+            "type": "unfragmented"
+        },
+        {
+            "name": "sf-X2C-1e DH B2PLYP Hessian HBr sto-3g, differenced gradients (CPU)",
+            "input": "inputs/cpu/mqc/x2c/cpu_hbr_sto-3g_x2c_b2plyp_hess.json",
+            "expected_energy": -2570.667035254293,
+            "expected_hessian": [
+                [
+                    -0.004275157884,
+                    9.924e-09,
+                    -2.223e-09,
+                    0.004275149404,
+                    -2.265e-09,
+                    2.07e-09
+                ],
+                [
+                    9.924e-09,
+                    -0.004275162363,
+                    -2.33e-09,
+                    -6.595e-09,
+                    0.004275162975,
+                    2.979e-09
+                ],
+                [
+                    -2.223e-09,
+                    -2.33e-09,
+                    0.339277265647,
+                    -3.233e-09,
+                    -8.09e-10,
+                    -0.33927727275
+                ],
+                [
+                    0.004275149404,
+                    -6.595e-09,
+                    -3.233e-09,
+                    -0.004275152852,
+                    1.09e-09,
+                    7.616e-09
+                ],
+                [
+                    -2.265e-09,
+                    0.004275162975,
+                    -8.09e-10,
+                    1.09e-09,
+                    -0.004275139098,
+                    -3.548e-09
+                ],
+                [
+                    2.07e-09,
+                    2.979e-09,
+                    -0.33927727275,
+                    7.616e-09,
+                    -3.548e-09,
+                    0.339277291391
+                ]
+            ],
+            "hessian_tolerance": 1e-06,
+            "type": "unfragmented"
         }
     ]
 }

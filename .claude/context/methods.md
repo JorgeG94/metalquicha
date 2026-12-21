@@ -96,9 +96,10 @@ integrals are contracted shell pair by shell pair. The matrix work is then
 O(n^3) whatever the atom count, and the coupling's degenerate denominators
 never arise: only the positronic rows contribute. It needs libfint's
 `ippnucp` and `ipprinvp`, exported for it in the same libfint PR. MP2
-gradients (conventional, RI, unrestricted RI) carry it. The RI-CCSD and
-double-hybrid ones run through the same assembly and are refused only for want
-of a reference. **An MPI run takes any Hessian as displaced gradients** without
+gradients (conventional, RI, unrestricted RI), RI-CCSD, RI-CCSD(T) and double
+hybrids carry it, each pinned on HBr. **A fitted route is 4e-7 to 1e-6 from its
+reference with or without X2C** (the program fits the Z-vector operator, the
+reference does not), so do not hold one to the exact-integral bound. **An MPI run takes any Hessian as displaced gradients** without
 telling the bridge, so a gradient allowed there allows its Hessian: pin both.
 **Do not difference X2C total energies for a reference**: rounding in a heavy
 atom's X2C energy scatters HBr's differenced gradient by 6e-9 to 4e-8 at any
@@ -107,6 +108,14 @@ analytic mean-field gradient. Measured: HF, PBE,
 B3LYP, UHF and CH3I gradients within 2e-10 of PySCF. **A DF reference is not
 in the suite** because the non-relativistic DF-HF gradient of HBr is already
 2.2e-8 from PySCF (with nothing relativistic in it), past the 1e-8 bound.
+
+**Properties: far from the nucleus is fine, at the nucleus is not.** The dipole
+carries no picture change, and against PySCF's `picture_change=True` that is
+9e-7 au on HBr and less on HI, CH3I and TeH2; ChElPG and PCM take the potential
+as far out. An electric field gradient, contact density or hyperfine coupling
+needs the transformed operator before it may be reported. The other trap is a
+non-relativistic *reference*: Hirshfeld's free atoms, refused for the charges
+and, since they are reached by a second road, for the Fukui indices.
 
 TDA and RPA excited states run on X2C orbitals unchanged. PySCF's `.sfx2c1e()`
 response pins closed-shell TDA (the TeH2 spin-orbit deck), RPA singlets (HBr)

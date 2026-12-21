@@ -2546,7 +2546,7 @@ def mqc_ri_mp2_gradient(atoms, basis, aux, frozen=0, ecp="", x2c=False):
     return float(energy), gradient.tolist(), mol.nao
 
 
-def mqc_ri_ccsd_gradient(atoms, basis, aux, frozen=0, triples=False, ecp=""):
+def mqc_ri_ccsd_gradient(atoms, basis, aux, frozen=0, triples=False, ecp="", x2c=False):
     """Reference RI-CCSD energy and analytic gradient, from `ri_ccsd_gradient.py`.
 
     Not a third party's, because there is none to ask -- see
@@ -2556,8 +2556,9 @@ def mqc_ri_ccsd_gradient(atoms, basis, aux, frozen=0, triples=False, ecp=""):
     from ri_ccsd_gradient import ri_ccsd_energy, ri_ccsd_gradient
 
     mol, auxmol = build(atoms, basis, aux, unit="Angstrom", ecp=ecp)
-    energy = ri_ccsd_energy(mol, auxmol._basis, frozen, triples)
-    gradient = ri_ccsd_gradient(mol, auxmol._basis, frozen, triples=triples)
+    with x2c_light_speed(x2c):
+        energy = ri_ccsd_energy(mol, auxmol._basis, frozen, triples, x2c=x2c)
+        gradient = ri_ccsd_gradient(mol, auxmol._basis, frozen, triples=triples, x2c=x2c)
     return float(energy), gradient.tolist(), mol.nao
 
 
@@ -4966,17 +4967,19 @@ X2C_HESSIAN_STEP = 0.005  # bohr
 X2C_HESSIAN_TOLERANCE = 1.0e-6
 
 
-def pyscf_x2c_fd_hessian(atoms, basis, step=X2C_HESSIAN_STEP, mp2_frozen=None):
+def pyscf_x2c_fd_hessian(atoms, basis, step=X2C_HESSIAN_STEP, mp2_frozen=None, run=None):
     """Energy and Hessian by central differences of PySCF's X2C gradient.
 
-    Hartree-Fock's, or MP2's with `mp2_frozen` core orbitals when that is given.
+    Hartree-Fock's, or MP2's with `mp2_frozen` core orbitals when that is given,
+    or whatever `run(atoms)` returns the energy, gradient and basis size of.
     """
     from pyscf import lib
 
-    def run(geometry):
-        if mp2_frozen is None:
-            return pyscf_gradient(geometry, basis, tight=True, x2c=True)
-        return pyscf_mp2_gradient(geometry, basis, mp2_frozen, x2c=True)
+    if run is None:
+        def run(geometry):
+            if mp2_frozen is None:
+                return pyscf_gradient(geometry, basis, tight=True, x2c=True)
+            return pyscf_mp2_gradient(geometry, basis, mp2_frozen, x2c=True)
 
     energy, _, nao = run(atoms)
     n = len(atoms)
@@ -5058,6 +5061,144 @@ def pyscf_x2c_uri_mp2_gradient(atoms, basis, aux, frozen, multiplicity, step=1.0
                     for h in (step, 0.5*step)]
                 gradient[iatom][comp] += (4.0*fine - coarse)/3.0
     return float(mf.e_tot + e_corr), gradient, mf.mol.nao
+
+
+#: sf-X2C-1e gradients of the other correlated methods: (molecule, basis,
+#: method or functional, auxiliary, frozen core). One per route through the
+#: bridge -- RI-CCSD, the triples on top of it, and a double hybrid's
+#: perturbative term from exact and from fitted integrals. A double hybrid's
+#: gradient is all-electron. Its fitted form takes `GRADIENT_RI_MP2_TOLERANCE`,
+#: for the reason given there: the program fits the Z-vector's operator and the
+#: reference does not. Measured on HBr, 3.8e-7 over X2C and 3.9e-7 without it.
+X2C_CORRELATED_GRADIENT_CASES = [
+    ("hbr", "cc-pvdz", "ri-ccsd", "cc-pvdz-rifit", 9),
+    ("hbr", "cc-pvdz", "ri-ccsd(t)", "cc-pvdz-rifit", 9),
+    ("hbr", "cc-pvdz", "b2plyp", "", 0),
+    ("hbr", "cc-pvdz", "b2plyp", "cc-pvdz-rifit", 0),
+]
+#: Their Hessians, differenced from the gradient as Hartree-Fock's is. The
+#: double hybrid's is in STO-3G, its reference being a difference itself.
+X2C_CORRELATED_HESSIAN_CASES = [
+    ("hbr", "cc-pvdz", "ri-ccsd", "cc-pvdz-rifit", 9),
+    ("hbr", "sto-3g", "b2plyp", "", 0),
+]
+#: For the fitted one: the same fitted Z-vector, whose error changes along the
+#: bond. Measured on HBr, 5.5e-6 over X2C and 5.2e-6 without it.
+X2C_FITTED_HESSIAN_TOLERANCE = 1.0e-5
+
+
+def pyscf_x2c_dh_gradient(atoms, basis, aux, functional, step=4.0e-3):
+    """Energy and gradient of a double hybrid over an sf-X2C-1e reference.
+
+    PySCF's analytic Kohn-Sham gradient plus Richardson-extrapolated
+    differences of the scaled perturbative term alone, for the reason
+    `pyscf_x2c_uri_mp2_gradient` gives. `aux` fits the perturbative term and
+    never the SCF; `step` is in bohr.
+    """
+    from pyscf import df, dft, gto, lib, mp
+    from pyscf.mp import dfmp2
+
+    xc, c_pt2 = DH_SEMILOCAL[functional]
+    symbols = {a[0] for a in atoms}
+    orbital = {s: bse_to_pyscf(basis, s) for s in symbols}
+
+    def pt2(iatom=0, comp=0, shift=0.0):
+        moved = [list(a) for a in atoms]
+        moved[iatom][1 + comp] += shift*lib.param.BOHR
+        mol = gto.M(atom=[(a[0], tuple(a[1:])) for a in moved], unit="Angstrom",
+                    basis=orbital, verbose=0,
+                    cart=molecule_form(basis, symbols) == CARTESIAN)
+        mf = dft.RKS(mol).sfx2c1e()
+        mf.xc = xc
+        mf.grids.level = GRADIENT_GRID_LEVEL
+        mf.conv_tol = 1e-13
+        mf.conv_tol_grad = 1e-9
+        mf.max_cycle = 200
+        mf.kernel()
+        if not mf.converged:
+            raise SystemExit(f"PySCF did not converge for {basis} {functional}")
+        if aux:
+            pt = dfmp2.DFMP2(mf)
+            pt.with_df = df.DF(mol, {s: bse_to_pyscf(aux, s) for s in symbols})
+        else:
+            pt = mp.MP2(mf)
+        pt.frozen = 0
+        pt.kernel()
+        return c_pt2*float(pt.e_corr)
+
+    energy, gradient, nao = pyscf_gradient(atoms, basis, functional=xc, tight=True,
+                                           x2c=True)
+    with x2c_light_speed():
+        energy += pt2()
+        for iatom in range(len(atoms)):
+            for comp in range(3):
+                coarse, fine = [(pt2(iatom, comp, h) - pt2(iatom, comp, -h))/(2.0*h)
+                                for h in (step, 0.5*step)]
+                gradient[iatom][comp] += (4.0*fine - coarse)/3.0
+    return energy, gradient, nao
+
+
+def x2c_correlated_entries(written, dry_run):
+    """Write the sf-X2C-1e RI-CCSD and double hybrid derivative decks."""
+    entries = []
+    cases = [(c, False) for c in X2C_CORRELATED_GRADIENT_CASES]
+    cases += [(c, True) for c in X2C_CORRELATED_HESSIAN_CASES]
+    for (name, basis, method, aux, frozen), hessian in cases:
+        mol = MOLECULES[name]
+        hybrid = method in DH_SEMILOCAL
+        if hybrid:
+            def run(geometry):
+                return pyscf_x2c_dh_gradient(geometry, basis, aux, method)
+            theory = f"DH {method.upper()}" + (" with RI" if aux else "")
+            tag = method + ("_ri" if aux else "")
+            tolerance = GRADIENT_RI_MP2_TOLERANCE if aux else GRADIENT_DH_TOLERANCE
+        else:
+            def run(geometry):
+                return mqc_ri_ccsd_gradient(geometry, basis, aux, frozen,
+                                            triples=method == "ri-ccsd(t)", x2c=True)
+            theory = f"{method.upper()} frozen {frozen}"
+            tag = "riccsd" + ("t" if method == "ri-ccsd(t)" else "") + f"_f{frozen}"
+            tolerance = GRADIENT_RI_CCSD_TOLERANCE
+        stem = mol.xyz.split("/")[-1].removesuffix(".xyz")
+        deck = deck_for(f"{CPU_MQC}/x2c",
+                        f"cpu_{stem}_{normalize_basis_name(basis)}_x2c_{tag}_"
+                        + ("hess" if hessian else "grad"))
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            d = deck_json(xyz_for(mol), basis, aux=aux, aux_only=bool(aux),
+                          method="dft" if hybrid else method,
+                          correlation={"freeze_core": False} if hybrid else
+                          {"freeze_core": frozen > 0, "n_frozen_core": frozen},
+                          relativistic="sfx2c1e")
+            if hybrid:
+                d["model"]["functional"] = method
+                d["keywords"]["dft"] = {"grid_level": GRADIENT_GRID_LEVEL}
+            d["driver"] = "Hessian" if hessian else "Gradient"
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        kind = "Hessian" if hessian else "gradient"
+        entry = {
+            "name": f"sf-X2C-1e {theory} {kind} {mol.label} {basis}"
+                    + (", differenced gradients" if hessian else "") + " (CPU)",
+            "input": deck,
+        }
+        if hessian:
+            energy, matrix, nao = pyscf_x2c_fd_hessian(mol.atoms, basis, run=run)
+            entry["expected_energy"] = round(energy, 12)
+            entry["expected_hessian"] = [[round(c, 12) for c in row] for row in matrix]
+            entry["hessian_tolerance"] = (X2C_FITTED_HESSIAN_TOLERANCE if aux
+                                          else X2C_HESSIAN_TOLERANCE)
+        else:
+            energy, gradient, nao = run(mol.atoms)
+            entry["expected_energy"] = round(energy, 12)
+            entry["expected_gradient"] = [[round(c, 12) for c in atom]
+                                          for atom in gradient]
+            entry["gradient_tolerance"] = tolerance
+            entry["check_translation"] = True
+        entry["type"] = "unfragmented"
+        entries.append(entry)
+        print(f"{mol.label:6s} {basis:12s} x2c {theory:20s} {kind} "
+              f"nao={nao:4d} E={energy:.12f}", flush=True)
+    return entries
 
 
 def x2c_mp2_entries(written, dry_run):
@@ -5256,7 +5397,8 @@ def x2c_entries(written, dry_run):
         })
         print(f"{mol.label:6s} {basis:12s} x2c HF Hessian nao={nao:4d} E={energy:.12f}",
               flush=True)
-    return entries + x2c_mp2_entries(written, dry_run)
+    return (entries + x2c_mp2_entries(written, dry_run)
+            + x2c_correlated_entries(written, dry_run))
 
 
 def df_unrestricted_entries(written, dry_run):
