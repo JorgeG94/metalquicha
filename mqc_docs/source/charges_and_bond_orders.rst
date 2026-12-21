@@ -341,7 +341,10 @@ From a deck
    }
 
 The **object** is the request and ``scheme`` only says how, so
-``"charges": {}`` is a valid ask and takes Mulliken. Every partition routine
+``"charges": {}`` is a valid ask and takes Mulliken. A bare value,
+``"charges": "mbis"``, is refused, and so is a scheme that is not one of
+``mulliken``, ``lowdin``, ``chelpg``, ``hirshfeld`` or ``mbis``, in any case.
+Every partition routine
 takes a density matrix and none knows what produced it, so Hartree-Fock and
 Kohn-Sham, restricted and unrestricted, all work and all cost nothing beyond the
 SCF that was going to run anyway.

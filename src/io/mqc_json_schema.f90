@@ -16,11 +16,12 @@ module mqc_json_schema
    !!   * required keys are present
    !!   * the parallel fragment lists have matching lengths
    !!   * fragment charges sum to the molecular charge
+   !!   * a `properties` request made by an object's presence is an object
    !!
-   !! What is not: types and ranges. The reader reports those where it reads
+   !! What is not: other types, and ranges. The reader reports those where it reads
    !! them, with the value in hand.
    use mqc_error, only: error_t, ERROR_VALIDATION
-   use json_module, only: json_file, json_core, json_value
+   use json_module, only: json_file, json_core, json_value, json_object
    use mqc_string_utils, only: int_to_text
    implicit none
    private
@@ -79,19 +80,25 @@ contains
       if (error%has_error()) return
       call check_child_object(core, root, "system", system_keys(), error)
 
-      ! TODO(mqc): no `error%has_error()` test between this call and the four
-      ! that follow, and neither `check_child_object` nor
+      ! TODO(mqc): no `error%has_error()` test between several of the calls from
+      ! here to `check_bonding_analysis`, and neither `check_child_object` nor
       ! `check_grandchild_object` guards on entry, so a second problem
       ! overwrites the first -- against the "first problem found" this routine
       ! documents and every other checker here observes.
       call check_child_object(core, root, "properties", properties_keys(), error)
+      call check_property_requests(core, root, error)
+      if (error%has_error()) return
       call check_grandchild_object(core, root, "properties", "fukui", &
                                    fukui_keys(), error)
       if (error%has_error()) return
       call check_fukui_scf_object(core, root, error)
       if (error%has_error()) return
+      call check_fukui_population(core, root, error)
+      if (error%has_error()) return
       call check_grandchild_object(core, root, "properties", "charges", &
                                    charges_keys(), error)
+      call check_charges_scheme(core, root, error)
+      if (error%has_error()) return
       call check_grandchild_object(core, root, "properties", "bond_orders", &
                                    bond_orders_keys(), error)
       call check_grandchild_object(core, root, "properties", "natural_orbitals", &
@@ -1056,6 +1063,115 @@ contains
                any(method_type_from_string(method) == [METHOD_TYPE_GFN1, METHOD_TYPE_GFN2])
       end select
    end function is_semiempirical
+
+   subroutine check_property_requests(core, root, error)
+      !! Every `properties` request made by an object's presence is an object
+      !!
+      !! `density` is the one key under `properties` that takes a bare value.
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: root
+      type(error_t), intent(inout) :: error
+
+      ! The reader takes presence as the request and reads settings by path, so
+      ! `"charges": "mbis"` would run the default scheme and `"nmr": false`
+      ! would compute the shieldings.
+      call check_property_is_object(core, root, "charges", '{"scheme": "mbis"}', error)
+      call check_property_is_object(core, root, "fukui", '{"population": "hirshfeld"}', error)
+      call check_property_is_object(core, root, "bond_orders", '{"scheme": "mayer"}', error)
+      call check_property_is_object(core, root, "natural_orbitals", "{}", error)
+      call check_property_is_object(core, root, "intrinsic_orbitals", '{"exponent": 4}', error)
+      call check_property_is_object(core, root, "bonding_analysis", '{"type": "gms_quao"}', error)
+      call check_property_is_object(core, root, "raman", "{}", error)
+      call check_property_is_object(core, root, "nmr", "{}", error)
+      call check_property_is_object(core, root, "spin_spin_coupling", "{}", error)
+      call check_property_is_object(core, root, "polarizability", "{}", error)
+   end subroutine check_property_requests
+
+   subroutine check_property_is_object(core, root, name, example, error)
+      !! Refuse `properties.name` if it is there and is not a JSON object
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: root
+      character(len=*), intent(in) :: name
+      character(len=*), intent(in) :: example  !! A valid value, for the message
+      type(error_t), intent(inout) :: error
+
+      type(json_value), pointer :: request
+      integer :: kind
+      logical :: found
+
+      if (error%has_error()) return
+      call core%get(root, "properties."//name, request, found)
+      if (.not. found .or. .not. associated(request)) return
+      call core%info(request, var_type=kind)
+      if (kind == json_object) return
+      call error%set(ERROR_VALIDATION, "properties."//name//" must be an object, as in "// &
+                     '"properties": {"'//name//'": '//example//"}. Leave the key out to "// &
+                     "not ask for it.")
+   end subroutine check_property_is_object
+
+   subroutine check_charges_scheme(core, root, error)
+      !! `properties.charges.scheme` names a partition this code has
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: root
+      type(error_t), intent(inout) :: error
+
+      type(json_value), pointer :: entry
+      character(len=:), allocatable :: name
+      logical :: found
+
+      if (error%has_error()) return
+      call core%get(root, "properties.charges.scheme", entry, found)
+      if (.not. found .or. .not. associated(entry)) return
+      call core%get(entry, name)
+      if (core%failed()) then
+         call core%clear_exceptions()
+         call error%set(ERROR_VALIDATION, "properties.charges.scheme is a string: "// &
+                        "'mulliken', 'lowdin', 'chelpg', 'hirshfeld' or 'mbis'.")
+         return
+      end if
+
+      select case (lowered(trim(adjustl(name))))
+      case ("mulliken", "lowdin", "chelpg", "hirshfeld", "mbis")
+      case default
+         call error%set(ERROR_VALIDATION, "unknown properties.charges.scheme '"// &
+                        trim(name)//"'. It is 'mulliken', the default, 'lowdin', "// &
+                        "'chelpg', 'hirshfeld' or 'mbis'.")
+      end select
+   end subroutine check_charges_scheme
+
+   subroutine check_fukui_population(core, root, error)
+      !! `properties.fukui.population` names charges the indices can use
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: root
+      type(error_t), intent(inout) :: error
+
+      type(json_value), pointer :: entry
+      character(len=:), allocatable :: name
+      logical :: found
+
+      if (error%has_error()) return
+      call core%get(root, "properties.fukui.population", entry, found)
+      if (.not. found .or. .not. associated(entry)) return
+      call core%get(entry, name)
+      if (core%failed()) then
+         call core%clear_exceptions()
+         call error%set(ERROR_VALIDATION, "properties.fukui.population is a string: "// &
+                        "'hirshfeld', 'chelpg' or 'mulliken'.")
+         return
+      end if
+
+      select case (lowered(trim(adjustl(name))))
+      case ("hirshfeld", "chelpg", "mulliken")
+      case ("mbis")
+         call error%set(ERROR_VALIDATION, "properties.fukui.population 'mbis' is not "// &
+                        "offered: its weights are refitted to each state's density, so "// &
+                        "the three states would not share a partition. Use 'hirshfeld'.")
+      case default
+         call error%set(ERROR_VALIDATION, "unknown properties.fukui.population '"// &
+                        trim(name)//"'. It is 'hirshfeld', the default, 'chelpg' or "// &
+                        "'mulliken'.")
+      end select
+   end subroutine check_fukui_population
 
    subroutine check_fukui_scf_object(core, root, error)
       !! Validate `properties.fukui.scf`, one level deeper than the helpers go
