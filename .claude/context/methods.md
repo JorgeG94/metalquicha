@@ -84,14 +84,23 @@ JorgeG94/libfint#28 and first released in libfint v0.10.0.
 
 **The gradient replaces both halves of dh/dR.** `sfx2c1e_hcore_gradient`
 returns the whole `sum D dh_X2C/dR` -- Hellmann-Feynman and basis-function
-terms together -- so `czt_scf_gradient` skips `hellmann_feynman_gradient` and
-the `dT + dV` block when `relativistic_hcore` is allocated and keeps only the
-overlap term. It is PySCF's `sfx2c1e_grad.gen_sf_hfw` ported literally: full
+terms together -- so `core_hamiltonian_gradient` (`mqc_czt_gradient`) calls it
+alone when `relativistic_hcore` is allocated, and the Hellmann-Feynman and
+`dT + dV` terms otherwise. **Every gradient contracts its density with dh/dR
+through that one routine**, reference and relaxed alike; a new one must too,
+or it is silently non-relativistic (the MCSCF gradients still assemble their
+own, and are refused under X2C). It is PySCF's `sfx2c1e_grad.gen_sf_hfw` ported literally: full
 first-order perturbation theory over every solution of the modified Dirac
 equation, once per atom and direction, O(3 natm (2n)^3). It needs libfint's
-`ippnucp` and `ipprinvp`, exported for it in the same libfint PR. A correlated
-gradient would call the same routine with its relaxed density; until one does,
-MP2, CC and double-hybrid gradients are refused under X2C. Measured: HF, PBE,
+`ippnucp` and `ipprinvp`, exported for it in the same libfint PR. MP2
+gradients (conventional, RI, unrestricted RI) carry it. The RI-CCSD and
+double-hybrid ones run through the same assembly and are refused only for want
+of a reference. **An MPI run takes any Hessian as displaced gradients** without
+telling the bridge, so a gradient allowed there allows its Hessian: pin both.
+**Do not difference X2C total energies for a reference**: rounding in a heavy
+atom's X2C energy scatters HBr's differenced gradient by 6e-9 to 4e-8 at any
+step. Difference the correlation energy alone (good to 2e-10) on top of an
+analytic mean-field gradient. Measured: HF, PBE,
 B3LYP, UHF and CH3I gradients within 2e-10 of PySCF. **A DF reference is not
 in the suite** because the non-relativistic DF-HF gradient of HBr is already
 2.2e-8 from PySCF (with nothing relativistic in it), past the 1e-8 bound.

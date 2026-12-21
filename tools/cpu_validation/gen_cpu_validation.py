@@ -26,6 +26,7 @@ import json
 import math
 import os
 import sys
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -2488,8 +2489,13 @@ def dense_zvector(fvind, mo_energy, mo_occ, h1, s1=None, max_cycle=50, tol=1e-9,
     return numpy.linalg.solve(operator, -h1.ravel()).reshape(h1.shape), None
 
 
-def pyscf_mp2_gradient(atoms, basis, frozen=0, ecp=""):
-    """Reference MP2 energy and analytic nuclear gradient, in Hartree/Bohr."""
+def pyscf_mp2_gradient(atoms, basis, frozen=0, ecp="", x2c=False):
+    """Reference MP2 energy and analytic nuclear gradient, in Hartree/Bohr.
+
+    `x2c` makes the reference `.sfx2c1e()`, whose core Hamiltonian derivative
+    PySCF's MP2 gradient takes from the mean field, and converges its orbital
+    gradient to 1e-9 as `pyscf_gradient`'s `tight` does.
+    """
     from pyscf import gto, mp, scf
     from pyscf.grad import mp2 as mp2_grad
 
@@ -2510,16 +2516,21 @@ def pyscf_mp2_gradient(atoms, basis, frozen=0, ecp=""):
     mol.build()
 
     mf = scf.RHF(mol)
+    if x2c:
+        mf = mf.sfx2c1e()
+        mf.conv_tol_grad = 1e-9
     mf.conv_tol = 1e-13
-    mf.kernel()
-    if not mf.converged:
-        raise SystemExit(f"PySCF RHF did not converge for {basis}")
-    pt = mp.MP2(mf, frozen=frozen)
-    pt.kernel()
-    return float(mf.e_tot + pt.e_corr), pt.Gradients().kernel().tolist(), mol.nao
+    with x2c_light_speed(x2c):
+        mf.kernel()
+        if not mf.converged:
+            raise SystemExit(f"PySCF RHF did not converge for {basis}")
+        pt = mp.MP2(mf, frozen=frozen)
+        pt.kernel()
+        gradient = pt.Gradients().kernel().tolist()
+    return float(mf.e_tot + pt.e_corr), gradient, mol.nao
 
 
-def mqc_ri_mp2_gradient(atoms, basis, aux, frozen=0, ecp=""):
+def mqc_ri_mp2_gradient(atoms, basis, aux, frozen=0, ecp="", x2c=False):
     """Reference RI-MP2 energy and analytic gradient, from `ri_mp2_gradient.py`.
 
     The one reference in this file that is not a third party's, because there
@@ -2529,8 +2540,9 @@ def mqc_ri_mp2_gradient(atoms, basis, aux, frozen=0, ecp=""):
     from ri_mp2_gradient import build, ri_mp2_energy, ri_mp2_gradient
 
     mol, auxmol = build(atoms, basis, aux, unit="Angstrom", ecp=ecp)
-    energy, mf = ri_mp2_energy(mol, auxmol, frozen=frozen)
-    gradient = ri_mp2_gradient(mol, auxmol, mf, frozen=frozen)
+    with x2c_light_speed(x2c):
+        energy, mf = ri_mp2_energy(mol, auxmol, frozen=frozen, x2c=x2c)
+        gradient = ri_mp2_gradient(mol, auxmol, mf, frozen=frozen)
     return float(energy), gradient.tolist(), mol.nao
 
 
@@ -4659,6 +4671,19 @@ X2C_GRID_LEVEL = 3
 X2C_LIGHT_SPEED = 1.0/7.2973525693e-3
 
 
+@contextmanager
+def x2c_light_speed(active=True):
+    """PySCF at `X2C_LIGHT_SPEED` inside the block, when `active`."""
+    from pyscf import lib
+    saved = lib.param.LIGHT_SPEED
+    if active:
+        lib.param.LIGHT_SPEED = X2C_LIGHT_SPEED
+    try:
+        yield
+    finally:
+        lib.param.LIGHT_SPEED = saved
+
+
 def pyscf_x2c(atoms, basis, method, functional, aux, frozen):
     """Reference sf-X2C-1e total energy, through PySCF's `.sfx2c1e()`.
 
@@ -4931,16 +4956,29 @@ def x2c_mbe_reference(atoms, basis, fragments, level):
 X2C_HESSIAN_CASES = [
     ("hbr", "cc-pvdz"),
 ]
+#: The same over MP2: (molecule, basis, frozen core).
+X2C_MP2_HESSIAN_CASES = [
+    ("hbr", "cc-pvdz", 9),
+]
 X2C_HESSIAN_STEP = 0.005  # bohr
 #: Measured against the reference below: the two gradients agree to about
 #: 1e-9 at each displaced point, divided by the 0.01 bohr between the pair.
 X2C_HESSIAN_TOLERANCE = 1.0e-6
 
 
-def pyscf_x2c_fd_hessian(atoms, basis, step=X2C_HESSIAN_STEP):
-    """Energy and Hessian by central differences of PySCF's X2C gradient."""
+def pyscf_x2c_fd_hessian(atoms, basis, step=X2C_HESSIAN_STEP, mp2_frozen=None):
+    """Energy and Hessian by central differences of PySCF's X2C gradient.
+
+    Hartree-Fock's, or MP2's with `mp2_frozen` core orbitals when that is given.
+    """
     from pyscf import lib
-    energy, _, nao = pyscf_gradient(atoms, basis, tight=True, x2c=True)
+
+    def run(geometry):
+        if mp2_frozen is None:
+            return pyscf_gradient(geometry, basis, tight=True, x2c=True)
+        return pyscf_mp2_gradient(geometry, basis, mp2_frozen, x2c=True)
+
+    energy, _, nao = run(atoms)
     n = len(atoms)
     hessian = [[0.0]*(3*n) for _ in range(3*n)]
     for a in range(n):
@@ -4949,14 +4987,142 @@ def pyscf_x2c_fd_hessian(atoms, basis, step=X2C_HESSIAN_STEP):
             for sign in (1, -1):
                 moved = [list(atom) for atom in atoms]
                 moved[a][1 + k] += sign*step*lib.param.BOHR
-                grads.append(pyscf_gradient([tuple(m) for m in moved], basis,
-                                            tight=True, x2c=True)[1])
+                grads.append(run([tuple(m) for m in moved])[1])
             row = 3*a + k
             for b in range(n):
                 for m in range(3):
                     hessian[row][3*b + m] = (grads[0][b][m] - grads[1][b][m])/(2*step)
     sym = [[0.5*(hessian[i][j] + hessian[j][i]) for j in range(3*n)] for i in range(3*n)]
     return energy, sym, nao
+
+
+#: sf-X2C-1e MP2 gradients: (molecule, basis, auxiliary, frozen core,
+#: multiplicity). One per routine that assembles one -- conventional, fitted,
+#: unrestricted fitted -- since what each has to get right is that its relaxed
+#: density meets the X2C derivative and not dT + dV. HBr with and without its
+#: core, and methyl iodide for a heavy atom off the axis. The correlation
+#: gradient on HBr is as large as the Hartree-Fock one and of opposite sign,
+#: so neither can be lost unseen.
+X2C_MP2_GRADIENT_CASES = [
+    ("hbr", "cc-pvdz", "", 0, 1),
+    ("hbr", "cc-pvdz", "", 9, 1),
+    ("ch3i", "sto-3g", "", 19, 1),
+    ("hbr", "cc-pvdz", "cc-pvdz-rifit", 9, 1),
+    ("hbr", "cc-pvdz", "cc-pvdz-rifit", 9, 3),
+]
+
+
+def pyscf_x2c_uri_mp2_gradient(atoms, basis, aux, frozen, multiplicity, step=1.0e-2):
+    """Energy and gradient of fitted unrestricted MP2 over an X2C reference.
+
+    PySCF's analytic UHF gradient plus differences of its correlation energy
+    alone, Richardson-extrapolated from `step` (bohr) and half of it. Not
+    differences of the total, which `pyscf_uri_mp2_gradient` takes: the X2C
+    energy of a heavy atom carries rounding of order 1e-10 hartree, and HBr's
+    differenced Hartree-Fock gradient scatters by 6e-9 to 4e-8 at any step.
+    The correlation energy does not, and its differences agree with PySCF's
+    analytic MP2 gradient to 2e-10 to 7e-10 where one exists.
+    """
+    from pyscf import gto, lib, scf
+    from pyscf.mp import dfump2
+
+    symbols = {a[0] for a in atoms}
+    orbital = {s: bse_to_pyscf(basis, s) for s in symbols}
+    auxbasis = {s: bse_to_pyscf(aux, s) for s in symbols}
+
+    def solve(iatom=0, comp=0, shift=0.0):
+        moved = [list(a) for a in atoms]
+        moved[iatom][1 + comp] += shift*lib.param.BOHR
+        mol = gto.M(atom=[(a[0], tuple(a[1:])) for a in moved], unit="Angstrom",
+                    basis=orbital, spin=multiplicity - 1, verbose=0,
+                    cart=molecule_form(basis, symbols) == CARTESIAN)
+        mf = scf.UHF(mol).sfx2c1e()
+        mf.conv_tol = 1e-13
+        mf.conv_tol_grad = 1e-9
+        mf.max_cycle = 200
+        mf.kernel()
+        if not mf.converged:
+            raise SystemExit(f"PySCF UHF did not converge for {basis}")
+        pt = dfump2.DFUMP2(mf, frozen=frozen)
+        pt.with_df = pt.with_df.__class__(mol, auxbasis=auxbasis)
+        pt.kernel()
+        return mf, float(pt.e_corr)
+
+    with x2c_light_speed():
+        mf, e_corr = solve()
+        gradient = mf.Gradients().kernel().tolist()
+        for iatom in range(len(atoms)):
+            for comp in range(3):
+                coarse, fine = [
+                    (solve(iatom, comp, h)[1] - solve(iatom, comp, -h)[1])/(2.0*h)
+                    for h in (step, 0.5*step)]
+                gradient[iatom][comp] += (4.0*fine - coarse)/3.0
+    return float(mf.e_tot + e_corr), gradient, mf.mol.nao
+
+
+def x2c_mp2_entries(written, dry_run):
+    """Write the sf-X2C-1e MP2 gradient and Hessian decks; return their entries."""
+    entries = []
+
+    def deck_of(mol, basis, aux, frozen, mult, tag, driver):
+        name = mol.xyz.split("/")[-1].removesuffix(".xyz")
+        deck = deck_for(f"{CPU_MQC}/x2c",
+                        f"cpu_{name}_{normalize_basis_name(basis)}_x2c_{tag}")
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            d = deck_json(xyz_for(mol), basis, aux=aux, aux_only=bool(aux),
+                          method="ri-mp2" if aux else "mp2", multiplicity=mult,
+                          correlation={"freeze_core": frozen > 0,
+                                       "n_frozen_core": frozen},
+                          relativistic="sfx2c1e")
+            d["driver"] = driver
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        return deck
+
+    for name, basis, aux, frozen, mult in X2C_MP2_GRADIENT_CASES:
+        mol = MOLECULES[name]
+        if mult != 1:
+            energy, gradient, nao = pyscf_x2c_uri_mp2_gradient(mol.atoms, basis, aux,
+                                                               frozen, mult)
+            tag, theory, tolerance = "urimp2", "RI-MP2 over UHF", UMP2_GRADIENT_TOLERANCE
+        elif aux:
+            energy, gradient, nao = mqc_ri_mp2_gradient(mol.atoms, basis, aux, frozen,
+                                                        x2c=True)
+            tag, theory, tolerance = "rimp2", "RI-MP2", GRADIENT_RI_MP2_TOLERANCE
+        else:
+            energy, gradient, nao = pyscf_mp2_gradient(mol.atoms, basis, frozen, x2c=True)
+            tag, theory, tolerance = "mp2", "MP2", GRADIENT_TOLERANCE
+        entries.append({
+            "name": f"sf-X2C-1e {theory} gradient {mol.label} {basis} frozen {frozen} (CPU)",
+            "input": deck_of(mol, basis, aux, frozen, mult, f"{tag}_f{frozen}_grad",
+                             "Gradient"),
+            "expected_energy": round(energy, 12),
+            "expected_gradient": [[round(c, 12) for c in atom] for atom in gradient],
+            "gradient_tolerance": tolerance,
+            "check_translation": True,
+            "type": "unfragmented",
+        })
+        print(f"{mol.label:6s} {basis:12s} x2c {theory:15s} gradient mult={mult} "
+              f"frozen={frozen} nao={nao:4d} E={energy:.12f}", flush=True)
+
+    for name, basis, frozen in X2C_MP2_HESSIAN_CASES:
+        mol = MOLECULES[name]
+        energy, hessian, nao = pyscf_x2c_fd_hessian(mol.atoms, basis, mp2_frozen=frozen)
+        entries.append({
+            "name": f"sf-X2C-1e MP2 Hessian {mol.label} {basis} frozen {frozen}, "
+                    "differenced gradients (CPU)",
+            "input": deck_of(mol, basis, "", frozen, 1, f"mp2_f{frozen}_hess", "Hessian"),
+            "expected_energy": round(energy, 12),
+            "expected_hessian": [[round(c, 12) for c in row] for row in hessian],
+            "hessian_tolerance": X2C_HESSIAN_TOLERANCE,
+            "type": "unfragmented",
+            "reference_note": "central differences of PySCF's analytic sf-X2C-1e "
+                              "MP2 gradient at 0.005 bohr, the step the "
+                              "semi-numerical Hessian takes, symmetrised.",
+        })
+        print(f"{mol.label:6s} {basis:12s} x2c MP2 Hessian frozen={frozen} "
+              f"nao={nao:4d} E={energy:.12f}", flush=True)
+    return entries
 
 
 def x2c_entries(written, dry_run):
@@ -5090,7 +5256,7 @@ def x2c_entries(written, dry_run):
         })
         print(f"{mol.label:6s} {basis:12s} x2c HF Hessian nao={nao:4d} E={energy:.12f}",
               flush=True)
-    return entries
+    return entries + x2c_mp2_entries(written, dry_run)
 
 
 def df_unrestricted_entries(written, dry_run):
@@ -5670,7 +5836,8 @@ def main():
 
     if args.only_x2c:
         for name in {c[0] for c in X2C_CASES + X2C_GRADIENT_CASES + X2C_MBE_CASES
-                                   + X2C_HESSIAN_CASES}:
+                                   + X2C_HESSIAN_CASES + X2C_MP2_GRADIENT_CASES
+                                   + X2C_MP2_HESSIAN_CASES}:
             mol = MOLECULES[name]
             if mol.xyz:
                 mol.atoms = read_xyz(INPUTS / mol.xyz)

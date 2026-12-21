@@ -147,8 +147,8 @@ is GAMESS. The work is threaded with OpenMP throughout.
 - **Scalar relativity**: ``model.relativistic: "sfx2c1e"``, the spin-free
   one-electron X2C core Hamiltonian, all-electron. Energies from Hartree-Fock,
   Kohn-Sham, MP2 and coupled cluster, alone or in a many-body expansion;
-  analytic gradients for Hartree-Fock and Kohn-Sham, restricted and
-  unrestricted, and their Hessian by central differences of that gradient;
+  analytic gradients for Hartree-Fock, Kohn-Sham and MP2, and their Hessian by
+  central differences of that gradient;
   TDA and RPA excited states, restricted and unrestricted (not spin-flip).
 - **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling.
   The same- and opposite-spin components are kept separately. ``freeze_core``
@@ -401,12 +401,12 @@ What has a gradient on the CPU backend, at a glance:
      - yes
      - ``model.relativistic: "sfx2c1e"``. Energies from Hartree-Fock,
        Kohn-Sham, MP2 and coupled cluster, all-electron only. Analytic
-       gradients for Hartree-Fock and Kohn-Sham, restricted and unrestricted;
-       their Hessian by central differences of that gradient (the analytic
+       gradients for Hartree-Fock, Kohn-Sham and MP2, wherever there is one
+       without it; their Hessian by central differences of that gradient (the analytic
        Hessian needs the second derivative of the X2C core Hamiltonian, which
        is not built); and excited states (the transition moments are not
-       transformed to the X2C picture). Correlated gradients and Hessians, the
-       double hybrids' gradient and response properties are refused, as are an
+       transformed to the X2C picture). Coupled cluster and double hybrid
+       gradients and Hessians and response properties are refused, as are an
        ECP and the paths that build their own molecules (MCSCF, SAPT, FMO,
        EFMO, EFP)
    * - Kohn-Sham: range-separated hybrid
@@ -1014,7 +1014,7 @@ does not apply.
 
 1. **Relativistic Hamiltonians**: scalar relativity only, through
    ``model.relativistic: "sfx2c1e"``: energies, and gradients for
-   Hartree-Fock and Kohn-Sham. Spin-orbit coupling exists only as a state
+   Hartree-Fock, Kohn-Sham and MP2. Spin-orbit coupling exists only as a state
    interaction between TDA roots (:doc:`excited_states`); there is no
    two-component X2C, and no ZORA or DKH; each is refused by name. The second
    derivative of the X2C Hamiltonian, and property operators in its picture,

@@ -74,6 +74,9 @@ module mqc_czt_gradient
       !! Exposed for the SA-CASSCF gradient, which contracts several densities.
    public :: gamma_fill_i   !! The Gamma callback `two_electron_deriv_many` takes
    public :: two_electron_gradient
+   public :: core_hamiltonian_gradient
+      !! The one place `D . dh/dR` is assembled, for the reference and the
+      !! correlated gradients alike
    public :: hellmann_feynman_gradient
       !! Steps of `czt_scf_gradient`, exposed for the unrestricted correlated
       !! gradients, which put a relaxed density through the two-electron
@@ -159,13 +162,12 @@ contains
          !! the Fock exchange derivative is not merely small but absent.
 
       real(dp), allocatable :: total_density(:, :), weighted(:, :)
-      real(dp), allocatable :: s1(:, :, :), h1(:, :, :), kin(:, :, :)
+      real(dp), allocatable :: s1(:, :, :)
       real(dp) :: exx
       integer, allocatable :: offsets(:), counts(:)
       integer :: nao, iatom, comp, p0, p1
       logical :: unrestricted
       logical :: fitted
-      logical :: relativistic
 
       unrestricted = present(density_beta)
       nao = mol%nao
@@ -208,17 +210,6 @@ contains
       ! the bra sits on is minus that.
       call one_electron_deriv(mol, s1, DERIV_OVLP)
       s1 = -s1
-      ! Under sf-X2C-1e the whole core Hamiltonian derivative comes from the
-      ! decoupling (below), so the non-relativistic dT + dV is not built.
-      relativistic = allocated(mol%relativistic_hcore)
-      if (relativistic) then
-         allocate (h1(nao, nao, 3), source=0.0_dp)
-      else
-         call one_electron_deriv(mol, kin, DERIV_KIN)
-         call one_electron_deriv(mol, h1, DERIV_NUC)
-         h1 = -(kin + h1)
-         deallocate (kin)
-      end if
 
       ! The fitted two-electron gradient does not factor into a `vhf` matrix
       ! the way the exact one does -- it contracts three- and two-centre
@@ -278,23 +269,8 @@ contains
          end if
       end if
 
-      ! dH/dR_A has two parts that look alike and are not. Moving atom A moves
-      ! the *nucleus*, which every electron feels wherever its orbital sits:
-      ! the Hellmann-Feynman term, with no basis-set derivative in it, and one
-      ! pass over the shell pairs for every atom at once. Moving atom A also
-      ! moves the basis functions centred on it, which is the `h1` block in the
-      ! per-atom loop below.
-      !
-      ! Under sf-X2C-1e the core Hamiltonian is not T + V, and its whole
-      ! derivative -- both parts -- comes from the decoupling instead, so the
-      ! two non-relativistic terms are left out (`h1` was left zero above) and
-      ! the per-atom loop keeps only the overlap's.
-      if (relativistic) then
-         call sfx2c1e_hcore_gradient(mol, total_density, gradient, error)
-         if (error%has_error()) return
-      else
-         call hellmann_feynman_gradient(mol, total_density, gradient)
-      end if
+      call core_hamiltonian_gradient(mol, total_density, gradient, error)
+      if (error%has_error()) return
 
       allocate (offsets(mol%natm), counts(mol%natm))
       call atom_ao_blocks(mol, offsets, counts)
@@ -309,7 +285,6 @@ contains
          ! rather than computed.
          do comp = 1, 3
             gradient(comp, iatom) = gradient(comp, iatom) &
-                                    + 2.0_dp*sum(h1(p0:p1, :, comp)*total_density(p0:p1, :)) &
                                     - 2.0_dp*sum(s1(p0:p1, :, comp)*weighted(p0:p1, :))
          end do
       end do
@@ -2136,6 +2111,61 @@ contains
       deallocate (buf)
       !$omp end parallel
    end subroutine iprinv_deriv_at
+
+   subroutine core_hamiltonian_gradient(mol, density, gradient, error)
+      !! Add `sum_ij D_ij dh_ij/dR` for the molecule's own core Hamiltonian
+      !!
+      !! The derivative of what `core_hamiltonian` returns: `T + V` with any
+      !! effective core potential, or the sf-X2C-1e matrix when the molecule
+      !! carries one. `density` is a reference density or a relaxed one, and
+      !! only its symmetric part contributes.
+      type(czt_molecule_t), intent(in) :: mol
+      real(dp), intent(in) :: density(:, :)       !! (nao, nao)
+      real(dp), intent(inout) :: gradient(:, :)   !! (3, natm), hartree/bohr, added to
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: symmetric(:, :), kin(:, :, :), h1(:, :, :)
+      integer, allocatable :: offsets(:), counts(:)
+      integer :: iatom, comp, p0, p1
+
+      ! Both routines below read a symmetric density, and an MP2 relaxed one is
+      ! symmetric only to the rounding of the transform that made it.
+      allocate (symmetric(mol%nao, mol%nao))
+      symmetric = 0.5_dp*(density + transpose(density))
+
+      ! Not T + V, so neither term below applies: the decoupling's derivative
+      ! is the whole of it.
+      if (allocated(mol%relativistic_hcore)) then
+         call sfx2c1e_hcore_gradient(mol, symmetric, gradient, error)
+         return
+      end if
+
+      ! dH/dR_A has two parts that look alike and are not. Moving atom A moves
+      ! the *nucleus*, which every electron feels wherever its orbital sits:
+      ! the Hellmann-Feynman term, with no basis-set derivative in it, and one
+      ! pass over the shell pairs for every atom at once. Moving atom A also
+      ! moves the basis functions centred on it, which is the `h1` block.
+      call hellmann_feynman_gradient(mol, symmetric, gradient)
+
+      ! Minus, because libcint's nabla is on the bra and the derivative with
+      ! respect to the atom the bra sits on is minus that.
+      call one_electron_deriv(mol, kin, DERIV_KIN)
+      call one_electron_deriv(mol, h1, DERIV_NUC)
+      h1 = -(kin + h1)
+      deallocate (kin)
+      allocate (offsets(mol%natm), counts(mol%natm))
+      call atom_ao_blocks(mol, offsets, counts)
+      do iatom = 1, mol%natm
+         if (counts(iatom) == 0) cycle
+         p0 = offsets(iatom) + 1
+         p1 = offsets(iatom) + counts(iatom)
+         ! Twice, for the ket: the same number by the symmetry of the integrals.
+         do comp = 1, 3
+            gradient(comp, iatom) = gradient(comp, iatom) &
+                                    + 2.0_dp*sum(h1(p0:p1, :, comp)*symmetric(p0:p1, :))
+         end do
+      end do
+   end subroutine core_hamiltonian_gradient
 
    subroutine hellmann_feynman_gradient(mol, density, gradient)
       !! The Hellmann-Feynman term of dE/dR, added into `gradient`

@@ -470,8 +470,7 @@ potential already stands in for a relativistic core. Refused by name as well:
 - the two-component ``x2c`` with spin-orbit coupling, ``dkh`` and ``zora``,
   which are not implemented (spin-orbit coupling between excited states is
   ``keywords.excited_states.spin_orbit``, on top of ``sfx2c1e``);
-- correlated gradients and Hessians (MP2, coupled cluster, the double
-  hybrids), NMR shieldings and couplings, polarizabilities, Raman, the bonding
+- coupled cluster and double hybrid gradients and Hessians, NMR shieldings and couplings, polarizabilities, Raman, the bonding
   analysis and Hirshfeld charges, none of which is built or validated with it;
 - xTB in any spelling, MCSCF, SAPT, EFP, MakeFP, NEO, and the FMO, EFMO and
   EE-MBE fragment solvers, which build their own molecules and would run
@@ -505,11 +504,19 @@ response included on both sides. A density-fitted reference is not yet among
 them: on HBr its non-relativistic gradient is already :math:`2\times10^{-8}`
 from PySCF's.
 
-A Hessian of Hartree-Fock or Kohn-Sham is taken by central differences of that
+MP2 gradients carry it too, conventional and RI-MP2, the latter also over an
+unrestricted reference: the relaxed density is contracted with the same X2C
+derivative. Conventional MP2 on HBr in cc-pVDZ, with and without a frozen
+core, and on methyl iodide in STO-3G is held against PySCF's analytic
+gradient. RI-MP2 has none there: the restricted case is held against
+``ri_mp2_gradient.py``, and the unrestricted one against PySCF's analytic
+unrestricted Hartree-Fock gradient plus differences of its correlation energy.
+
+A Hessian of Hartree-Fock, Kohn-Sham or MP2 is taken by central differences of that
 gradient: the analytic Hessian declines under X2C, with the reason in the log,
-because it needs the second derivative of the X2C core Hamiltonian. The case
-for it is Hartree-Fock HBr in cc-pVDZ, against central differences of PySCF's
-analytic X2C gradient at the same step.
+because it needs the second derivative of the X2C core Hamiltonian. The cases
+for it are Hartree-Fock and frozen-core MP2 on HBr in cc-pVDZ, against central
+differences of PySCF's analytic X2C gradient at the same step.
 
 Kohn-Sham DFT, on the CPU through libfint and libxc:
 

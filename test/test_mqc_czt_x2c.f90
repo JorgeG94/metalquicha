@@ -63,6 +63,8 @@ contains
                   new_unittest("an_ecp_is_refused", test_ecp_refused), &
                   new_unittest("hcore_gradient_matches_finite_differences", &
                                test_gradient_fd), &
+                  new_unittest("hbr_ccpvdz_mp2_gradient_matches_pyscf", &
+                               test_mp2_gradient), &
                   new_unittest("the_bridge_refuses_what_x2c_does_not_carry", &
                                test_bridge_refusals) &
                   ]
@@ -322,6 +324,58 @@ contains
       call build_czt_molecule([1, 35, 1], symbols, coords, "sto-3g", mol, err)
    end subroutine build_three
 
+   subroutine test_mp2_gradient(error)
+      !! The MP2 gradient over X2C, frozen core, through the bridge
+      !!
+      !! Reference: PySCF `mp.MP2(mf, frozen=9).Gradients()` over the same
+      !! `.sfx2c1e()` reference, its Z-vector solved densely. The
+      !! non-relativistic gradient here is -2.259e-3, so a relaxed density
+      !! contracted with dT + dV fails by five orders of the tolerance. The
+      !! validation suite holds the fitted and unrestricted routines.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: REFERENCE = 3.017079581e-4_dp
+         !! dE/dz of bromine, hartree/bohr
+      real(dp), parameter :: GRADIENT_TOL = 1.0e-8_dp
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+
+      call hbr_fragment(fragment)
+      settings%basis_set = "cc-pvdz"
+      settings%relativistic = "sfx2c1e"
+      settings%run_mp2 = .true.
+      settings%freeze_core = .true.
+      settings%n_frozen_core = 9
+      settings%energy_tol = 1.0e-12_dp
+      settings%grad_tol = 1.0e-8_dp
+      call run_czt_hf(settings, fragment, result, want_gradient=.true.)
+      if (result%has_error) then
+         call check(error, .false., "the MP2 gradient: "//result%error%get_message())
+         return
+      end if
+      call check(error, result%has_gradient, "no gradient came back")
+      if (allocated(error)) return
+      call check(error, result%gradient(3, 2), REFERENCE, "bromine", thr=GRADIENT_TOL)
+      if (allocated(error)) return
+      call check(error, result%gradient(3, 1), -REFERENCE, "hydrogen", thr=GRADIENT_TOL)
+   end subroutine test_mp2_gradient
+
+   subroutine hbr_fragment(fragment)
+      !! HBr at 2.672 bohr along z, hydrogen at the origin
+      type(physical_fragment_t), intent(out) :: fragment
+
+      fragment%n_atoms = 2
+      fragment%charge = 0
+      fragment%multiplicity = 1
+      fragment%nelec = 36
+      fragment%n_caps = 0
+      allocate (fragment%element_numbers(2), fragment%coordinates(3, 2))
+      fragment%element_numbers = [1, 35]
+      fragment%coordinates = 0.0_dp
+      fragment%coordinates(3, 2) = 2.672_dp
+   end subroutine hbr_fragment
+
    subroutine test_bridge_refusals(error)
       !! What would come back non-relativistic beside an X2C energy is refused
       !! by name in the bridge, before the SCF runs
@@ -335,32 +389,23 @@ contains
       type(physical_fragment_t) :: fragment
       type(calculation_result_t) :: result
 
-      fragment%n_atoms = 2
-      fragment%charge = 0
-      fragment%multiplicity = 1
-      fragment%nelec = 36
-      fragment%n_caps = 0
-      allocate (fragment%element_numbers(2), fragment%coordinates(3, 2))
-      fragment%element_numbers = [1, 35]
-      fragment%coordinates = 0.0_dp
-      fragment%coordinates(3, 2) = 2.672_dp
+      call hbr_fragment(fragment)
       settings%basis_set = "sto-3g"
       settings%relativistic = "sfx2c1e"
 
-      ! Hartree-Fock and DFT gradients are implemented; a correlated one is
-      ! not, and neither is a correlated Hessian, which has no gradient to
-      ! difference.
-      settings%run_mp2 = .true.
+      ! Hartree-Fock, DFT and MP2 gradients are implemented; a coupled cluster
+      ! one has no reference over X2C, and neither does its Hessian.
+      settings%run_cc = .true.
       call run_czt_hf(settings, fragment, result, want_gradient=.true.)
-      call expect_refusal("a correlated gradient")
+      call expect_refusal("a coupled cluster gradient")
       if (allocated(error)) return
       call run_czt_hf(settings, fragment, result, want_hessian=.true.)
-      call expect_refusal("a correlated gradient or Hessian")
+      call expect_refusal("a coupled cluster gradient or Hessian")
       if (allocated(error)) return
-      settings%run_mp2 = .false.
+      settings%run_cc = .false.
 
-      ! A double hybrid's PT2 term would differentiate the non-relativistic
-      ! core Hamiltonian; refused before the SCF.
+      ! A double hybrid's gradient has no reference over X2C either; refused
+      ! before the SCF.
       if (xc_available()) then
          settings%functional = "b2plyp"
          call run_czt_hf(settings, fragment, result, want_gradient=.true.)
