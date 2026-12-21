@@ -89,9 +89,12 @@ alone when `relativistic_hcore` is allocated, and the Hellmann-Feynman and
 `dT + dV` terms otherwise. **Every gradient contracts its density with dh/dR
 through that one routine**, reference and relaxed alike; a new one must too,
 or it is silently non-relativistic (the MCSCF gradients still assemble their
-own, and are refused under X2C). It is PySCF's `sfx2c1e_grad.gen_sf_hfw` ported literally: full
-first-order perturbation theory over every solution of the modified Dirac
-equation, once per atom and direction, O(3 natm (2n)^3). It needs libfint's
+own, and are refused under X2C). It is the derivative of PySCF's
+`sfx2c1e_grad.gen_sf_hfw` taken in reverse: the density goes back through the
+decoupling once, giving one weight matrix each for dS, dT, dV and dW, and the
+integrals are contracted shell pair by shell pair. The matrix work is then
+O(n^3) whatever the atom count, and the coupling's degenerate denominators
+never arise: only the positronic rows contribute. It needs libfint's
 `ippnucp` and `ipprinvp`, exported for it in the same libfint PR. MP2
 gradients (conventional, RI, unrestricted RI) carry it. The RI-CCSD and
 double-hybrid ones run through the same assembly and are refused only for want
@@ -157,8 +160,8 @@ The methods:
   solve is a Galerkin Krylov one and not conjugate gradients, because **an
   unrestricted reference is often a saddle** (triplet water in 6-31G is) and
   its gradient is still defined; and the reference's two-electron term and
-  the cross term come from `two_electron_gradient` called at
-  reference-plus-relaxed and at relaxed alone, the energy being quadratic.
+  the cross term come from one `two_electron_gradient` call, the relaxed
+  density going in as `response` (RI-MP2 over exact RHF does the same).
   PySCF has no analytic gradient for its fitted unrestricted MP2, so the
   validation references are its energy differenced and extrapolated
   (`pyscf_uri_mp2_gradient` in the generator), good to 1e-9. **Central

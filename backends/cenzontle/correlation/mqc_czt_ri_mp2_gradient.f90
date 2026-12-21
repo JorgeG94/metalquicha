@@ -37,12 +37,12 @@ module mqc_czt_ri_mp2_gradient
    use mqc_czt_cphf, only: cphf_solve, fitted_potential_general, IN_CORE_LIMIT
    use mqc_czt_xc, only: xc_context_t, xc_kernel_apply
    use mqc_czt_gradient, only: nuclear_repulsion_gradient, one_electron_deriv, &
-                               core_hamiltonian_gradient, three_centre_deriv, &
+                               core_hamiltonian_gradient, two_electron_gradient, &
+                               three_centre_deriv, &
                                two_centre_deriv, fitted_reference_gradient, &
                                xc_potential_gradient, DERIV_OVLP
    use mqc_czt_direct, only: schwarz_bounds
-   use mqc_czt_mp2_gradient, only: gamma1_intermediates, two_electron_potential, &
-                                   two_electron_mp2_terms
+   use mqc_czt_mp2_gradient, only: gamma1_intermediates, two_electron_potential
    implicit none
    private
 
@@ -181,9 +181,8 @@ contains
       real(dp), allocatable :: veff(:, :), xvo(:, :, :), zvec(:, :, :)
       real(dp), allocatable :: work(:, :), work_t(:, :), p_occ(:, :), vhf_s1occ(:, :)
       real(dp), allocatable :: s1(:, :, :), zero_h(:, :)
-      real(dp), allocatable :: de2(:, :), vhf1(:, :, :, :)
       real(dp), allocatable, target :: eri(:, :, :, :)
-      real(dp), allocatable :: bounds(:, :), gamma_null(:, :, :, :)
+      real(dp), allocatable :: bounds(:, :)
       real(dp), allocatable :: three_ao(:, :), ref_grad(:, :)
       real(dp), allocatable, target :: bref(:, :)
       real(dp), pointer :: bref_arg(:, :)
@@ -497,9 +496,8 @@ contains
       real(dp), allocatable :: im1(:, :), im1_t(:, :)
       real(dp), allocatable :: work(:, :), work_t(:, :), p_occ(:, :), vhf_s1occ(:, :)
       real(dp), allocatable :: s1(:, :, :), zero_h(:, :)
-      real(dp), allocatable :: de2(:, :), vhf1(:, :, :, :)
       real(dp), allocatable, target :: eri(:, :, :, :)
-      real(dp), allocatable :: bounds(:, :), gamma_null(:, :, :, :), ref_grad(:, :)
+      real(dp), allocatable :: bounds(:, :), ref_grad(:, :)
       real(dp), pointer :: bref_arg(:, :)
       real(dp), pointer :: eri_arg(:, :, :, :)
       integer, allocatable :: offsets(:), counts(:)
@@ -682,16 +680,10 @@ contains
          if (error%has_error()) return
       end if
 
-      allocate (de2(3, mol%natm), vhf1(n_ao, n_ao, 3, mol%natm))
-      de2 = 0.0_dp
-      vhf1 = 0.0_dp
-      allocate (gamma_null(0, 0, 0, 0))
       if (fitted) then
          ! The reference's own two-electron gradient and its cross term with the
          ! relaxed density, both from the fitted integrals. The half is explicit
-         ! here; `two_electron_mp2_terms` returns an already halved result,
-         ! building two of the four differentiated positions and letting the
-         ! integral's symmetry supply the rest.
+         ! here; `two_electron_gradient` carries its own.
          allocate (ref_grad(3, mol%natm))
          ref_grad = 0.0_dp
          call fitted_reference_gradient(mol, aux, inp%three_ao, inp%jm12, hf_density, &
@@ -699,10 +691,12 @@ contains
          if (error%has_error()) return
          gradient = gradient + 0.5_dp*ref_grad
       else
-         ! Only the reference-density matrices: the fitted two-particle density
-         ! contracts against three-centre derivatives instead, below.
-         call two_electron_mp2_terms(mol, gamma_null, hf_density, de2, vhf1, &
-                                     with_gamma=.false., k_scale=kf)
+         ! The same two terms over exact integrals, in one pass. The fitted
+         ! two-particle density contracts against three-centre derivatives
+         ! instead, below.
+         call two_electron_gradient(mol, hf_density, gradient, error, exx_fraction=kf, &
+                                    response=dm1, with_reference=.not. dh)
+         if (error%has_error()) return
       end if
 
       call fitted_two_particle_gradient(mol, aux, inp%gamma_ao, inp%gamma_pq, gradient)
@@ -719,15 +713,9 @@ contains
       work_t = transpose(work)
 
       do iatom = 1, mol%natm
+         if (counts(iatom) == 0) cycle
          p0 = offsets(iatom) + 1
          p1 = offsets(iatom) + counts(iatom)
-
-         do comp = 1, 3
-            gradient(comp, iatom) = gradient(comp, iatom) &
-                                    - sum(vhf1(:, :, comp, iatom)*dm1p)
-         end do
-
-         if (counts(iatom) == 0) cycle
          do comp = 1, 3
             gradient(comp, iatom) = gradient(comp, iatom) &
                                     + sum(s1(p0:p1, :, comp)*im1(p0:p1, :)) &

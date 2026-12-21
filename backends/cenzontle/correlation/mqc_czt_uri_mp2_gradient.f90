@@ -114,7 +114,7 @@ contains
       real(dp), allocatable :: dens_a(:, :, :), dens_b(:, :, :), g_a(:, :, :), g_b(:, :, :)
       real(dp), allocatable :: x_a(:, :), x_b(:, :), z_a(:, :), z_b(:, :)
       real(dp), allocatable :: gamma_ao(:, :, :), gamma_pq(:, :)
-      real(dp), allocatable :: d_ref(:, :, :), d_rel(:, :, :), w_ao(:, :), cross(:, :)
+      real(dp), allocatable :: d_ref(:, :, :), d_rel(:, :, :), w_ao(:, :)
       real(dp), allocatable :: s1(:, :, :)
       integer, allocatable :: offsets(:), counts(:)
       integer :: n_ao, n_mo, n_aux, frozen, s, i, a, f, iatom, comp, p0, p1
@@ -262,22 +262,17 @@ contains
       if (present(relaxed_alpha)) relaxed_alpha = d_ref(:, :, 1) + d_rel(:, :, 1)
       if (present(relaxed_beta)) relaxed_beta = d_ref(:, :, 2) + d_rel(:, :, 2)
 
-      allocate (gradient(3, mol%natm), cross(3, mol%natm))
+      allocate (gradient(3, mol%natm))
       gradient = 0.0_dp
       call nuclear_repulsion_gradient(mol, gradient)
 
-      ! The reference's two-electron energy is quadratic in the densities, so
-      ! its gradient at reference-plus-relaxed, less its gradient at relaxed
-      ! alone, is the reference's own term and the cross term together.
-      call two_electron_gradient(mol, sum(d_ref, 3) + sum(d_rel, 3), gradient, error, &
-                                 density_alpha=d_ref(:, :, 1) + d_rel(:, :, 1), &
-                                 density_beta=d_ref(:, :, 2) + d_rel(:, :, 2))
+      ! The reference's own two-electron term and its cross term with the
+      ! relaxed density, in one pass.
+      call two_electron_gradient(mol, sum(d_ref, 3), gradient, error, &
+                                 density_alpha=d_ref(:, :, 1), density_beta=d_ref(:, :, 2), &
+                                 response=sum(d_rel, 3), response_alpha=d_rel(:, :, 1), &
+                                 response_beta=d_rel(:, :, 2))
       if (error%has_error()) return
-      cross = 0.0_dp
-      call two_electron_gradient(mol, sum(d_rel, 3), cross, error, &
-                                 density_alpha=d_rel(:, :, 1), density_beta=d_rel(:, :, 2))
-      if (error%has_error()) return
-      gradient = gradient - cross
 
       ! The fitted two-particle term. `fitted_two_particle_gradient` was
       ! written for a closed shell's density, which is twice a spin's, so

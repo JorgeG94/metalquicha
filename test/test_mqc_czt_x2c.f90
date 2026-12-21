@@ -396,6 +396,7 @@ contains
       ! Hartree-Fock, DFT and MP2 gradients are implemented; a coupled cluster
       ! one has no reference over X2C, and neither does its Hessian.
       settings%run_cc = .true.
+      settings%corr_density_fitting = .true.
       call run_czt_hf(settings, fragment, result, want_gradient=.true.)
       call expect_refusal("a coupled cluster gradient")
       if (allocated(error)) return
@@ -403,6 +404,7 @@ contains
       call expect_refusal("a coupled cluster gradient or Hessian")
       if (allocated(error)) return
       settings%run_cc = .false.
+      settings%corr_density_fitting = .false.
 
       ! A double hybrid's gradient has no reference over X2C either; refused
       ! before the SCF.
