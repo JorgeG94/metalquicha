@@ -16,7 +16,6 @@ module mqc_crest_driver
    use omp_lib, only: omp_get_max_threads, omp_set_num_threads
    use pic_types, only: dp
    use pic_logger, only: logger => global_logger
-   use pic_mpi_lib, only: abort_comm
    use mqc_error, only: error_t, ERROR_VALIDATION, ERROR_IO
    use mqc_physical_fragment, only: system_geometry_t
    use mqc_config_adapter, only: driver_config_t

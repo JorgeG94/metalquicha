@@ -8,7 +8,8 @@ module mqc_mbe
                                 rows_match_counterpoise, counterpoise_scheme_name, COUNTERPOISE_NONE, &
                                 COUNTERPOISE_VMFC, COUNTERPOISE_SSFC
    use pic_timer, only: timer_type
-   use pic_mpi_lib, only: comm_t, send, recv, iprobe, MPI_Status, MPI_ANY_SOURCE, MPI_ANY_TAG, abort_comm
+   use pic_mpi_lib, only: comm_t, send, recv, iprobe, MPI_Status, MPI_ANY_SOURCE, MPI_ANY_TAG
+   use mqc_abort, only: abort_run
    use pic_logger, only: logger => global_logger, verbose_level, debug_level, info_level
    use pic_io, only: to_char
    use mqc_physical_constants, only: AU_TO_DEBYE
@@ -120,7 +121,7 @@ contains
                   end do
                   call logger%error(error_msg)
                   if (present(world_comm)) then
-                     call abort_comm(world_comm, 1)
+                     call abort_run(world_comm, 1)
                   else
                      error stop "Subset not found in bottom-up MBE!"
                   end if
@@ -269,7 +270,7 @@ contains
          if (error%has_error()) then
             call logger%error(error%get_full_trace())
             if (present(world_comm)) then
-               call abort_comm(world_comm, 1)
+               call abort_run(world_comm, 1)
             else
                error stop "Failed to build fragment while accumulating MBE derivatives"
             end if
@@ -468,7 +469,7 @@ contains
             if (subset_idx < 0) then
                call logger%error("Subset not found in MBE dipole computation")
                if (present(world_comm)) then
-                  call abort_comm(world_comm, 1)
+                  call abort_run(world_comm, 1)
                else
                   error stop "Subset not found in MBE dipole!"
                end if
@@ -895,7 +896,7 @@ contains
       if (.not. found_reference) then
          call logger%error("compute_mbe: reference fragment "//to_char(reference)// &
                            " has no one-body term in the list")
-         if (present(world_comm)) call abort_comm(world_comm, 1)
+         if (present(world_comm)) call abort_run(world_comm, 1)
          error stop "reference fragment missing from the term list"
       end if
 
@@ -1013,7 +1014,7 @@ contains
             if (.not. results(i)%has_gradient) then
                call logger%error("Fragment "//to_char(i)//" does not have gradient!")
                if (present(world_comm)) then
-                  call abort_comm(world_comm, 1)
+                  call abort_run(world_comm, 1)
                else
                   error stop "Missing gradient in compute_mbe_internal"
                end if
@@ -1027,7 +1028,7 @@ contains
             if (.not. results(i)%has_hessian) then
                call logger%error("Fragment "//to_char(i)//" does not have Hessian!")
                if (present(world_comm)) then
-                  call abort_comm(world_comm, 1)
+                  call abort_run(world_comm, 1)
                else
                   error stop "Missing Hessian in compute_mbe_internal"
                end if
@@ -1058,7 +1059,7 @@ contains
             call logger%error("compute_mbe: an interaction energy is an energy only; "// &
                               "no gradient or Hessian is assembled from a reduced "// &
                               "expansion")
-            if (present(world_comm)) call abort_comm(world_comm, 1)
+            if (present(world_comm)) call abort_run(world_comm, 1)
             error stop "interaction energy derivatives are not implemented"
          end if
          ! Summed over a list missing terms, the dipole would be no molecule's.
@@ -1173,7 +1174,7 @@ contains
          if (lookup_error%has_error()) then
             call logger%error("Failed to build lookup table: "//lookup_error%get_message())
             if (present(world_comm)) then
-               call abort_comm(world_comm, 1)
+               call abort_run(world_comm, 1)
             else
                error stop "Failed to build lookup table"
             end if
@@ -1198,7 +1199,7 @@ contains
                            "scheme it was given ("//counterpoise_scheme_name(scheme)// &
                            "). The rows decide which terms are summed, so a list built "// &
                            "for another scheme would return a wrong energy.")
-         if (present(world_comm)) call abort_comm(world_comm, 1)
+         if (present(world_comm)) call abort_run(world_comm, 1)
          error stop "term list does not match the counterpoise scheme"
       end if
 
@@ -1311,7 +1312,7 @@ contains
                            "expansion with uncorrected subset weights, so it "// &
                            "would return a wrong derivative rather than fail. "// &
                            "Run the energy, or drop counterpoise.")
-         if (present(world_comm)) call abort_comm(world_comm, 1)
+         if (present(world_comm)) call abort_run(world_comm, 1)
          error stop "counterpoise gradients are not implemented"
       end if
 
@@ -1926,7 +1927,7 @@ contains
             if (error%has_error()) then
                call logger%error(error%get_full_trace())
                if (present(world_comm)) then
-                  call abort_comm(world_comm, 1)
+                  call abort_run(world_comm, 1)
                else
                   error stop "Failed to build monomer fragment in GMBE"
                end if
@@ -2086,7 +2087,7 @@ contains
          if (inter_error%has_error()) then
             call logger%error(inter_error%get_full_trace())
             if (present(world_comm)) then
-               call abort_comm(world_comm, 1)
+               call abort_run(world_comm, 1)
             else
                error stop "Failed to build intersection fragment in GMBE"
             end if
