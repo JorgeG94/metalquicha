@@ -16,7 +16,7 @@ module test_frg_cases
    use frg_structure, only: structure_t
    use frg_bonding, only: bond_graph_t, chemistry_t, build_bond_graph, assign_chemistry, &
                           BOND_CC_SP3, BOND_FIXED
-   use frg_fragmenter, only: options_t, fragmentation_t, fragment_structure
+   use frg_fragmenter, only: options_t, fragmentation_t, fragment_structure, limit_cuts_per_atom
    implicit none
    private
    public :: collect_frg_tests
@@ -42,7 +42,12 @@ contains
                   new_unittest("benzene_is_neutral_and_uncuttable", test_benzene), &
                   new_unittest("butane_is_cut_in_the_middle", test_butane), &
                   new_unittest("wrong_total_charge_is_refused", test_charge_refused), &
-                  new_unittest("fragment_count_groups_molecules", test_fragment_count) &
+                  new_unittest("fragment_count_groups_molecules", test_fragment_count), &
+                  new_unittest("lone_unit_fragment_can_merge", test_repair_lone_unit), &
+                  new_unittest("repair_moves_one_neighbour", test_repair_branch), &
+                  new_unittest("phenoxide_keeps_its_ring", test_phenoxide), &
+                  new_unittest("methyl_radical_charge_is_not_guessed", test_methyl_radical), &
+                  new_unittest("dioxygen_is_flagged_as_assumed_singlet", test_dioxygen) &
                   ]
    end subroutine collect_frg_tests
 
@@ -481,6 +486,182 @@ contains
       if (allocated(error)) return
       call check(error, size(frag%cut_bonds) == 0, "grouping molecules cuts no bond")
    end subroutine test_fragment_count
+
+   ! ------------------------------------------------------------------
+   !  One cut bond per atom
+   ! ------------------------------------------------------------------
+
+   subroutine chain_graph(n, graph)
+      !! A bare bond graph of n atoms in a row, enough for the repair to walk.
+      integer(default_int), intent(in) :: n
+      type(bond_graph_t), intent(out) :: graph
+      integer(default_int) :: k
+      integer(default_int), allocatable :: rows(:), cols(:)
+      real(dp), allocatable :: vals(:)
+
+      graph%n_atoms = n
+      graph%n_bonds = n - 1
+      allocate (rows(2*(n - 1)), cols(2*(n - 1)), vals(2*(n - 1)))
+      do k = 1, n - 1
+         rows(2*k - 1) = k
+         cols(2*k - 1) = k + 1
+         rows(2*k) = k + 1
+         cols(2*k) = k
+         vals(2*k - 1:2*k) = real(k, dp)
+      end do
+      call graph%adjacency%build_from_coo(n, n, rows, cols, vals)
+   end subroutine chain_graph
+
+   subroutine test_repair_lone_unit(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(bond_graph_t) :: graph
+      integer(default_int), parameter :: N = 3
+      integer(default_int) :: n_left, n_changed
+      integer(default_int) :: fragment(N)
+
+      ! Three atoms, three fragments. The middle atom has two cut bonds and its
+      ! fragment is that one atom, so the only cure is for a fragment to cease
+      ! to exist. Refusing to empty a fragment once left this unrepaired, and
+      ! the deck it produced gave an energy of 4.5e15 Hartree.
+      call chain_graph(3_default_int, graph)
+      fragment = [1, 2, 3]
+      call limit_cuts_per_atom(graph, [1_default_int, 2_default_int, 3_default_int], 3_default_int, &
+                               fragment, n_left, n_changed)
+      call check(error, int(n_left), 0, "an atom is left with two cut bonds")
+      if (allocated(error)) return
+      call check(error, fragment(2) == fragment(1) .or. fragment(2) == fragment(3), &
+                 "the middle atom should have joined a neighbour")
+   end subroutine test_repair_lone_unit
+
+   subroutine test_repair_branch(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(bond_graph_t) :: graph
+      integer(default_int), parameter :: N = 5
+      integer(default_int) :: n_left, n_changed, k
+      integer(default_int) :: fragment(N)
+
+      ! Five atoms in a row cut as 2 + 1 + 2: the middle atom carries two cuts.
+      ! One atom changing sides cures it, either the middle one joining a
+      ! side or a neighbour joining the middle, and no fragment may pass three.
+      call chain_graph(5_default_int, graph)
+      fragment = [1, 1, 2, 3, 3]
+      call limit_cuts_per_atom(graph, [(k, k=1, 5)], 3_default_int, fragment, n_left, n_changed)
+      call check(error, int(n_left), 0, "an atom is left with two cut bonds")
+      if (allocated(error)) return
+      do k = 2, 4
+         call check(error, fragment(k) == fragment(k - 1) .or. fragment(k) == fragment(k + 1), &
+                    "an inner atom is cut on both sides")
+         if (allocated(error)) return
+      end do
+      call check(error, int(n_changed), 1, "exactly one atom should have moved")
+      if (allocated(error)) return
+      do k = 1, 3
+         call check(error, count(fragment == k) <= 3, "a fragment outgrew the bound")
+         if (allocated(error)) return
+      end do
+   end subroutine test_repair_branch
+
+   ! ------------------------------------------------------------------
+   !  Charges and spins the octet count must not guess
+   ! ------------------------------------------------------------------
+
+   subroutine test_phenoxide(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(structure_t) :: structure
+      type(options_t) :: options
+      type(bond_graph_t) :: graph
+      type(chemistry_t) :: chem
+      type(fragmentation_t) :: frag
+      type(error_t) :: err
+      real(dp), parameter :: SIXTH_TURN = acos(0.5_dp)
+      integer(default_int) :: k
+      real(dp) :: angle
+
+      ! Benzene with one hydrogen replaced by oxygen, listed first so that a
+      ! matching taken in atom order would pair it with its carbon and leave a
+      ! ring carbon short. The ring must keep its three pi bonds and the
+      ! oxygen the charge, with nothing left to ask the user about.
+      structure%n_atoms = 12
+      allocate (structure%z(12), structure%xyz(3, 12))
+      structure%z(1) = 8
+      structure%xyz(:, 1) = [2.75_dp, 0.0_dp, 0.0_dp]
+      do k = 1, 6
+         angle = real(k - 1, dp)*SIXTH_TURN
+         structure%z(k + 1) = 6
+         structure%xyz(:, k + 1) = [1.39_dp*cos(angle), 1.39_dp*sin(angle), 0.0_dp]
+         if (k == 1) cycle
+         structure%z(k + 6) = 1
+         structure%xyz(:, k + 6) = [2.48_dp*cos(angle), 2.48_dp*sin(angle), 0.0_dp]
+      end do
+      options%total_charge = -1
+      call run(structure, options, graph, chem, frag, err)
+      call check(error,.not. err%has_error(), "phenoxide at charge -1 was refused")
+      if (allocated(error)) return
+      call check(error, all(chem%octet_applies), "no atom of phenoxide should be beyond the octet count")
+      if (allocated(error)) return
+      call check(error, int(chem%formal_charge(1)), -1, "the oxygen should carry the charge")
+      if (allocated(error)) return
+      call check(error, int(frag%charge_by_difference), 0, "the charge should be found, not taken by difference")
+   end subroutine test_phenoxide
+
+   subroutine test_methyl_radical(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(structure_t) :: structure
+      type(options_t) :: options
+      type(bond_graph_t) :: graph
+      type(chemistry_t) :: chem
+      type(fragmentation_t) :: frag
+      type(error_t) :: err
+
+      ! A carbon with three neighbours and no pi partner is a cation, an anion
+      ! or a radical: the count cannot say, and used to answer -1 regardless.
+      call make_structure([6, 1, 1, 1], &
+                          [0.0_dp, 0.0_dp, 0.0_dp, 1.08_dp, 0.0_dp, 0.0_dp, &
+                           -0.54_dp, 0.935_dp, 0.0_dp, -0.54_dp, -0.935_dp, 0.0_dp], structure)
+      call run(structure, options, graph, chem, frag, err)
+      call check(error, err%has_error(), "an odd electron count was accepted without --allow-open-shell")
+      if (allocated(error)) return
+      call check(error,.not. chem%octet_applies(1), "the carbon's charge should be marked unknown")
+      if (allocated(error)) return
+
+      ! Neutral by difference, and then the one flag is enough.
+      options%allow_open_shell = .true.
+      call run(structure, options, graph, chem, frag, err)
+      call check(error,.not. err%has_error(), "the methyl radical needed more than --allow-open-shell")
+      if (allocated(error)) return
+      call check(error, frag%charge(1) == 0 .and. frag%multiplicity(1) == 2, "expected a neutral doublet")
+   end subroutine test_methyl_radical
+
+   subroutine test_dioxygen(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(structure_t) :: structure
+      type(options_t) :: options
+      type(bond_graph_t) :: graph
+      type(chemistry_t) :: chem
+      type(fragmentation_t) :: frag
+      type(error_t) :: err
+
+      ! Sixteen electrons: parity says singlet, the molecule is a triplet.
+      call make_structure([8, 8], [0.0_dp, 0.0_dp, 0.0_dp, 1.21_dp, 0.0_dp, 0.0_dp], structure)
+      call run(structure, options, graph, chem, frag, err)
+      call check(error,.not. err%has_error(), "O2 was refused")
+      if (allocated(error)) return
+      call check(error, int(frag%n_assumed_singlet), 1, "O2 written as a singlet should be flagged")
+      if (allocated(error)) return
+
+      allocate (options%multiplicity_atoms(1), options%multiplicity_values(1))
+      options%multiplicity_atoms = 1
+      options%multiplicity_values = 3
+      call run(structure, options, graph, chem, frag, err)
+      call check(error,.not. err%has_error(), "a stated triplet was refused")
+      if (allocated(error)) return
+      call check(error, frag%multiplicity(1) == 3 .and. frag%n_assumed_singlet == 0, "expected a stated triplet")
+      if (allocated(error)) return
+
+      options%multiplicity_values = 2
+      call run(structure, options, graph, chem, frag, err)
+      call check(error, err%has_error(), "a doublet with sixteen electrons was accepted")
+   end subroutine test_dioxygen
 
 end module test_frg_cases
 

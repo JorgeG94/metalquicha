@@ -6,7 +6,8 @@ module frg_bonding
    !! over a Lewis structure found by matching. A bond may be cut only when it
    !! belongs to a named class; every other bond is fixed.
    use pic_types, only: dp, default_int
-   use pic_error, only: error_t
+   use pic_error, only: error_t, ERROR_VALIDATION
+   use pic_strings, only: to_string
    use pic_csr, only: csr_t
    use pic_graph, only: connected_components
    use frg_elements, only: covalent_radius, valence_electrons, is_metal, is_ionic_metal
@@ -46,6 +47,8 @@ module frg_bonding
    integer(default_int), parameter :: CLASS_COST(N_BOND_CLASSES) = &
                                       [1000, 1500, 2000, 1500, 1000, 3000, 500]
 
+   real(dp), parameter :: MIN_SEPARATION = 0.1_dp
+      !! Two atoms closer than this, in Angstrom, are a mistake in the geometry
    integer(default_int), parameter :: SMALL_RING = 8
       !! A carbon-carbon bond in a ring of at most this many atoms is fixed
    integer(default_int), parameter :: MAX_PI_PER_BOND = 2
@@ -79,8 +82,8 @@ module frg_bonding
          !! Formal charge of each atom; zero where `octet_applies` is false
       logical, allocatable :: octet_applies(:)
          !! Whether the octet count means anything for each atom: false for a
-         !! transition metal, and for H, B, C, N, O or F with more neighbours
-         !! than two-electron bonds allow
+         !! transition metal, a multi-centre bond, a lone hydrogen, a carbon
+         !! left short of a pi partner, and a hypervalent halogen or sulfur
       integer(default_int), allocatable :: bond_class(:)
          !! Class of each bond, `BOND_FIXED` or one of the cuttable classes
       integer(default_int), allocatable :: bond_cost(:)
@@ -140,6 +143,14 @@ contains
       end do
 
       call neighbour_pairs(structure%xyz, 2.0_dp*bond_scale*max_radius, pair_i, pair_j, distance)
+      if (size(distance) > 0) then
+         k = int(minloc(distance, dim=1), default_int)
+         if (distance(k) < MIN_SEPARATION) then
+            call err%set(ERROR_VALIDATION, "atoms "//to_string(pair_i(k) - 1)//" and "//to_string(pair_j(k) - 1)// &
+                         " are at the same place")
+            return
+         end if
+      end if
       allocate (keep(size(pair_i)))
       do k = 1, int(size(pair_i), default_int)
          zi = structure%z(pair_i(k))
@@ -191,7 +202,7 @@ contains
       do i = 1, n
          call pi_capacity(structure%z(i), graph%degree(i), deficiency(i), capacity(i))
       end do
-      call match_pi_bonds(graph, deficiency, capacity, chem%n_pi)
+      call match_pi_bonds(graph, structure%z, deficiency, capacity, chem%n_pi)
 
       allocate (chem%formal_charge(n), chem%octet_applies(n))
       chem%octet_applies = .true.
@@ -200,9 +211,13 @@ contains
          nb = graph%degree(i)
          if (is_ionic_metal(z)) then
             chem%formal_charge(i) = merge(1, 2, any(z == [3, 11, 19, 37, 55]))
-         else if (is_metal(z) .or. (z == 1 .and. nb > 1) .or. (z >= 5 .and. z <= 9 .and. nb > 4)) then
-            ! A bridging hydrogen or a five-coordinate carbon is a multi-centre
-            ! bond, which a count of electron pairs gets wrong.
+         else if (is_metal(z) .or. (z == 1 .and. nb /= 1) .or. (z >= 5 .and. z <= 9 .and. nb > 4) &
+                  .or. (z == 6 .and. chem%n_pi(i) < deficiency(i)) .or. beyond_octet(i)) then
+            ! A count of electron pairs has no answer here: a multi-centre bond
+            ! (a bridging hydrogen, a five-coordinate carbon); a lone hydrogen;
+            ! a carbon short of a pi partner, which is a cation, an anion or a
+            ! radical alike; a hypervalent halogen or noble gas; sulfur with
+            ! three oxygens and nothing else, which is SO3 and sulfite alike.
             chem%formal_charge(i) = 0
             chem%octet_applies(i) = .false.
          else
@@ -228,6 +243,26 @@ contains
          chem%bond_cost(b) = 0
          if (bond_kind /= BOND_FIXED) chem%bond_cost(b) = CLASS_COST(bond_kind)
       end do
+
+   contains
+
+      pure function beyond_octet(atom) result(beyond)
+         !! Whether `atom` is a halogen or noble gas with several neighbours, or sulfur in SO3.
+         integer(default_int), intent(in) :: atom
+         logical :: beyond
+         integer(default_int) :: p, other, za, n_terminal_o
+
+         za = structure%z(atom)
+         beyond = any(za == [9, 17, 35, 53, 85, 2, 10, 18, 36, 54, 86]) .and. graph%degree(atom) >= 2
+         if (za /= 16 .or. graph%degree(atom) /= 3) return
+         n_terminal_o = 0
+         do p = graph%adjacency%row_ptr(atom), graph%adjacency%row_ptr(atom + 1) - 1
+            other = graph%adjacency%col_idx(p)
+            if (structure%z(other) == 8 .and. graph%degree(other) == 1) n_terminal_o = n_terminal_o + 1
+         end do
+         beyond = n_terminal_o == 3
+      end function beyond_octet
+
    end subroutine assign_chemistry
 
    pure subroutine pi_capacity(z, nb, deficiency, capacity)
@@ -267,7 +302,7 @@ contains
       if (donor .and. nb <= normal) capacity = capacity + 1
    end subroutine pi_capacity
 
-   subroutine match_pi_bonds(graph, deficiency, capacity, n_pi)
+   subroutine match_pi_bonds(graph, z_of, deficiency, capacity, n_pi)
       !! Place as many pi bonds as the deficient atoms can take.
       !!
       !! A pi bond needs a deficient atom at one end at least, and each atom
@@ -277,12 +312,15 @@ contains
       ! can stop one pi bond short of the maximum; the molecule's formal charge
       ! then comes out two too negative and the total-charge check rejects the run.
       type(bond_graph_t), intent(in) :: graph
+      integer(default_int), intent(in) :: z_of(:)
+         !! Atomic number of each atom
       integer(default_int), intent(in) :: deficiency(:), capacity(:)
       integer(default_int), allocatable, intent(out) :: n_pi(:)
 
       integer(default_int), allocatable :: order(:), limit(:)
       logical, allocatable :: visited(:)
-      integer(default_int) :: i, phase
+      logical :: carbon_only
+      integer(default_int) :: i, phase, pass
 
       allocate (n_pi(graph%n_atoms), order(graph%n_bonds), visited(graph%n_atoms))
       n_pi = 0
@@ -296,11 +334,19 @@ contains
          else
             limit = capacity
          end if
-         do i = 1, graph%n_atoms
-            do while (n_pi(i) < deficiency(i))
-               visited = .false.
-               if (.not. augment(i)) exit
-               n_pi(i) = n_pi(i) + 1
+         ! Carbons pair with carbons first. A search never takes a pi bond
+         ! away from an atom that has one, so whatever must stay short is then
+         ! an oxygen or a nitrogen, which can carry the charge, and not a
+         ! carbon: phenoxide keeps its ring and leaves the oxygen.
+         do pass = 1, 2
+            carbon_only = pass == 1
+            do i = 1, graph%n_atoms
+               if (carbon_only .and. z_of(i) /= 6) cycle
+               do while (n_pi(i) < deficiency(i))
+                  visited = .false.
+                  if (.not. augment(i)) exit
+                  n_pi(i) = n_pi(i) + 1
+               end do
             end do
          end do
       end do
@@ -358,6 +404,7 @@ contains
 
          ok = limit(a) > 0 .and. limit(c) > 0 .and. order(b) < MAX_PI_PER_BOND &
               .and. (deficiency(a) > 0 .or. deficiency(c) > 0)
+         if (carbon_only) ok = ok .and. z_of(a) == 6 .and. z_of(c) == 6
       end function may_hold_pi
 
    end subroutine match_pi_bonds

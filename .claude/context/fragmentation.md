@@ -126,8 +126,11 @@ Measured on a 1721-atom silica nanoparticle, GFN2, MBE-2 with hydrogen caps,
 against the unfragmented energy. Six partitions, one hand-made over a year.
 
 - **One cut bond per atom, at most.** An atom with two is replaced by two caps
-  about 1 A apart in the dimer that holds both of its severed neighbours, and
-  that SCF does not converge. It shows only at level 2: every monomer is fine.
+  in the dimer that holds both of its severed neighbours. At the default
+  `cap_scale` of 1.0 they sit at the same point and the energy diverges
+  (4.5e15 Eh, exit 0, for a branched alcohol in HF/STO-3G); in GFN2 on silica
+  the SCF simply did not converge. It shows only at level 2: every monomer is
+  fine.
 - **The error follows the number of fragment pairs joined by a cut bond**, not
   the number of bonds cut. A partition with 167 cuts and 60 such pairs was
   twice as wrong as one with 196 cuts and 30.

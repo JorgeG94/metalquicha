@@ -6,6 +6,7 @@ module frg_fragmenter
    use pic_csr, only: csr_t
    use pic_strings, only: to_string
    use frg_structure, only: structure_t
+   use frg_elements, only: is_metal, is_ionic_metal
    use frg_bonding, only: bond_graph_t, chemistry_t, BOND_FIXED, N_BOND_CLASSES
    use frg_disjoint_set, only: disjoint_set_t
    use frg_spatial, only: neighbour_pairs
@@ -13,7 +14,7 @@ module frg_fragmenter
    implicit none
    private
 
-   public :: options_t, fragmentation_t, fragment_structure
+   public :: options_t, fragmentation_t, fragment_structure, limit_cuts_per_atom
 
    type :: options_t
       !! What the user asked for.
@@ -33,6 +34,10 @@ module frg_fragmenter
          !! 1-based atoms naming the fragments whose charge the user states
       integer(default_int), allocatable :: charge_values(:)
          !! The charge stated for the fragment holding each of `charge_atoms`
+      integer(default_int), allocatable :: multiplicity_atoms(:)
+         !! 1-based atoms naming the fragments whose multiplicity the user states
+      integer(default_int), allocatable :: multiplicity_values(:)
+         !! The multiplicity stated for the fragment holding each of `multiplicity_atoms`
    end type options_t
 
    type :: fragmentation_t
@@ -63,6 +68,10 @@ module frg_fragmenter
          !! Fragments above the bound
       integer(default_int) :: n_shared_caps = 0
          !! Atoms left carrying more than one cut bond, which no move could resolve
+      integer(default_int) :: n_wanted = 0
+         !! The fragment count asked for, or zero; grouping needs contacts, so more can remain
+      integer(default_int) :: n_assumed_singlet = 0
+         !! Fragments written as singlets that may not be: one holding a transition metal, or O2
       integer(default_int) :: charge_by_difference = 0
          !! Fragment whose charge was set from the total, or zero
    end type fragmentation_t
@@ -130,6 +139,7 @@ contains
             end if
          end do
          frag%max_atoms_used = lo
+         frag%n_wanted = options%n_fragments
          call assemble(lo, lo, n_mid)
       else
          frag%max_atoms_used = options%max_atoms
@@ -399,7 +409,10 @@ contains
          if (best_total == 0) exit
       end do
       fragment = best_fragment
-      n_left = best_total
+      n_left = 0
+      do x = 1, graph%n_atoms
+         if (excess(x) > 0) n_left = n_left + 1
+      end do
       n_changed = int(count(fragment /= original), default_int)
 
    contains
@@ -513,7 +526,7 @@ contains
       end subroutine move_unit
 
       function stays_connected(moved, home) result(connected)
-         !! Whether fragment `home` is non-empty and in one piece without unit `moved`.
+         !! Whether what is left of fragment `home` without unit `moved` is in one piece; nothing left counts.
          integer(default_int), intent(in) :: moved, home
          logical :: connected
          integer(default_int), allocatable :: queue(:)
@@ -521,8 +534,9 @@ contains
          integer(default_int) :: head, tail, a, b, r, n_rest, k
 
          n_rest = size_of(home) - (start(moved + 1) - start(moved))
-         connected = .false.
-         if (n_rest < 1) return
+         ! A fragment the unit was all of simply ceases to exist.
+         connected = n_rest < 1
+         if (connected) return
          allocate (queue(n_rest), seen(graph%n_atoms))
          seen = .false.
          tail = 0
@@ -584,7 +598,7 @@ contains
       type(error_t), intent(inout) :: err
 
       integer(default_int), allocatable :: electrons(:), cuts(:)
-      logical, allocatable :: unknown(:)
+      logical, allocatable :: unknown(:), stated(:)
       integer(default_int) :: i, b, f, k, n_cut, n_unknown, known_sum, bond_kind
 
       allocate (frag%n_atoms(frag%n_fragments), frag%charge(frag%n_fragments))
@@ -660,18 +674,70 @@ contains
          return
       end if
 
+      if (frag%n_shared_caps > 0) then
+         call err%set(ERROR_VALIDATION, to_string(frag%n_shared_caps)//" atoms are left with more than one cut "// &
+                      "bond, whose caps would coincide; raise the size bound")
+         return
+      end if
+
+      allocate (stated(frag%n_fragments))
+      stated = .false.
       frag%multiplicity = 1
+      if (allocated(options%multiplicity_atoms)) then
+         do k = 1, int(size(options%multiplicity_atoms), default_int)
+            if (options%multiplicity_atoms(k) < 1 .or. options%multiplicity_atoms(k) > graph%n_atoms) then
+               call err%set(ERROR_VALIDATION, "a stated multiplicity names atom "// &
+                            to_string(options%multiplicity_atoms(k) - 1)//", which does not exist")
+               return
+            end if
+            f = frag%fragment(options%multiplicity_atoms(k))
+            if (options%multiplicity_values(k) < 1 .or. &
+                mod(electrons(f) - frag%charge(f) + options%multiplicity_values(k), 2) == 0) then
+               call err%set(ERROR_VALIDATION, "multiplicity "//to_string(options%multiplicity_values(k))// &
+                            " is impossible for fragment "//to_string(f - 1)//" with "// &
+                            to_string(electrons(f) - frag%charge(f))//" electrons")
+               return
+            end if
+            frag%multiplicity(f) = options%multiplicity_values(k)
+            stated(f) = .true.
+         end do
+      end if
+
+      frag%n_assumed_singlet = 0
       do f = 1, frag%n_fragments
-         if (mod(electrons(f) - frag%charge(f), 2) == 0) cycle
+         if (stated(f)) cycle
+         if (mod(electrons(f) - frag%charge(f), 2) == 0) then
+            ! An even count says nothing about the spin of a metal centre or of O2.
+            if (maybe_open(f)) frag%n_assumed_singlet = frag%n_assumed_singlet + 1
+            cycle
+         end if
          if (.not. options%allow_open_shell) then
             call err%set(ERROR_VALIDATION, "fragment "//to_string(f - 1)//" has an odd number of electrons "// &
-                         "at charge "//to_string(frag%charge(f))//"; pass --allow-open-shell to make it a doublet")
+                         "at charge "//to_string(frag%charge(f))//"; pass --allow-open-shell to make it a doublet, "// &
+                         "or --fragment-charge "//to_string(findloc(frag%fragment, f, dim=1) - 1)// &
+                         ":<charge> if that charge is wrong")
             return
          end if
          frag%multiplicity(f) = 2
       end do
 
    contains
+
+      function maybe_open(g) result(open_shell)
+         !! Whether fragment `g` holds a transition metal or is an O2 molecule.
+         integer(default_int), intent(in) :: g
+         logical :: open_shell
+         integer(default_int) :: atom, n_oxygen
+
+         open_shell = .false.
+         n_oxygen = 0
+         do atom = 1, graph%n_atoms
+            if (frag%fragment(atom) /= g) cycle
+            if (is_metal(structure%z(atom)) .and. .not. is_ionic_metal(structure%z(atom))) open_shell = .true.
+            if (structure%z(atom) == 8) n_oxygen = n_oxygen + 1
+         end do
+         if (frag%n_atoms(g) == 2 .and. n_oxygen == 2) open_shell = .true.
+      end function maybe_open
 
       function first_atoms() result(list)
          !! The lowest atom, 0-based, of each fragment whose charge is unknown.

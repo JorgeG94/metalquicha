@@ -41,7 +41,7 @@ contains
       type(fragmentation_t), intent(in) :: frag
       type(error_t), intent(inout) :: err
 
-      integer :: unit, ios
+      integer :: unit, ios, ios_close
       integer(default_int) :: f, i, k, b, n_cuts, n_open
       logical :: first
 
@@ -55,16 +55,18 @@ contains
       write (unit, "(a)") "{"
       write (unit, "(a)") '  "schema": {"name": "mqc-frag", "version": "1.0"},'
       if (len(settings%basis) > 0) then
-         write (unit, "(a)") '  "model": {"method": "'//settings%method//'", "basis": "'//settings%basis//'"},'
+         write (unit, "(a)") '  "model": {"method": "'//escaped(settings%method)// &
+            '", "basis": "'//escaped(settings%basis)//'"},'
       else
-         write (unit, "(a)") '  "model": {"method": "'//settings%method//'"},'
+         write (unit, "(a)") '  "model": {"method": "'//escaped(settings%method)//'"},'
       end if
       write (unit, "(a)") '  "driver": "Energy",'
       write (unit, "(a)") '  "molecules": [{'
-      write (unit, "(a)") '    "xyz": "'//settings%xyz_path//'",'
+      write (unit, "(a)") '    "xyz": "'//escaped(settings%xyz_path)//'",'
       write (unit, "(a)") '    "molecular_charge": '//to_string(settings%total_charge)//","
-      n_open = int(count(frag%multiplicity /= 1), default_int)
-      write (unit, "(a)") '    "molecular_multiplicity": '//to_string(1 + mod(n_open, 2))//","
+      ! Unpaired electrons of the fragments, taken as all parallel.
+      n_open = sum(frag%multiplicity - 1)
+      write (unit, "(a)") '    "molecular_multiplicity": '//to_string(1 + n_open)//","
       if (n_cuts > 0) then
          write (unit, "(a)") '    "connectivity": ['
          do k = 1, n_cuts
@@ -98,7 +100,10 @@ contains
       write (unit, "(a)") "    }"
       write (unit, "(a)") "  }"
       write (unit, "(a)") "}"
-      close (unit)
+      ! A full disk shows only when the buffer is pushed out.
+      flush (unit, iostat=ios)
+      close (unit, iostat=ios_close)
+      if (ios /= 0 .or. ios_close /= 0) call err%set(ERROR_IO, "could not finish writing '"//path//"'")
 
    contains
 
@@ -117,6 +122,24 @@ contains
       end subroutine write_list
 
    end subroutine write_deck
+
+   pure function escaped(text) result(json)
+      !! `text` with the characters a JSON string may not hold written as escapes.
+      character(len=*), intent(in) :: text
+      character(len=:), allocatable :: json
+      integer(default_int) :: k
+
+      json = ""
+      do k = 1, len(text)
+         if (text(k:k) == achar(34) .or. text(k:k) == achar(92)) then
+            json = json//achar(92)//text(k:k)
+         else if (iachar(text(k:k)) < 32) then
+            json = json//" "
+         else
+            json = json//text(k:k)
+         end if
+      end do
+   end function escaped
 
    subroutine log_formal_charges(structure, graph, chem)
       !! List, at the verbose level, every atom the Lewis structure left charged.
@@ -174,12 +197,18 @@ contains
       end do
       if (frag%n_oversized > 0) then
          call global_logger%warning(to_string(frag%n_oversized)//" fragments exceed the size bound: "// &
-                                    "the rules allow no cut that would make them smaller")
+                                    "no allowed cut makes them smaller, or keeping one cut bond per atom grew them")
       end if
 
-      if (frag%n_shared_caps > 0) then
-         call global_logger%warning(to_string(frag%n_shared_caps)//" atoms carry more than one cut bond; "// &
-                                    "their caps will sit close together where both neighbours meet")
+      if (frag%n_wanted > 0 .and. frag%n_fragments > frag%n_wanted) then
+         call global_logger%warning(to_string(frag%n_wanted)//" fragments were asked for but "// &
+                                    to_string(frag%n_fragments)//" remain: molecules are grouped only "// &
+                                    "when they touch, and fragments cannot outgrow the whole system")
+      end if
+      if (frag%n_assumed_singlet > 0) then
+         call global_logger%warning(to_string(frag%n_assumed_singlet)//" fragments hold a transition metal or "// &
+                                    "are O2 and were written as singlets; state otherwise with "// &
+                                    "--fragment-multiplicity")
       end if
 
       n_charged = int(count(frag%charge /= 0), default_int)
@@ -195,7 +224,7 @@ contains
       end if
       if (any(frag%multiplicity /= 1)) then
          call global_logger%warning(to_string(int(count(frag%multiplicity /= 1), default_int))// &
-                                    " fragments have an odd electron count and were made doublets")
+                                    " fragments are not singlets")
       end if
    end subroutine log_summary
 

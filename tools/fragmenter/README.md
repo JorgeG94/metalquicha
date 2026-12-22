@@ -60,27 +60,41 @@ every bond cut and every atom that carries a formal charge.
    fragment by itself.
 
    No atom is left with more than one cut bond. An atom with two would be
-   replaced by two caps a fraction of a bond apart in any dimer that holds
-   both of its severed neighbours, and that calculation does not converge.
-   Units are moved between fragments until the rule holds, past the size
-   bound if nothing else works; the claim of an exact answer is dropped when
-   that moved anything.
+   replaced by two caps in any dimer that holds both of its severed
+   neighbours, at the same point with metalquicha's default cap placement,
+   and that calculation diverges. Units are moved between fragments until the
+   rule holds, past the size bound if nothing else works; the claim of an
+   exact answer is dropped when that moved anything. If an atom is still left
+   with two cut bonds the run stops and no deck is written.
 5. **Groups.** `--group-atoms` merges whole molecules that touch, closest
    first, up to that many atoms. `--fragments N` finds the smallest size bound
-   that gives at most N fragments, cutting and grouping as needed.
+   that gives at most N fragments, cutting and grouping as needed. Molecules
+   that touch nothing are never grouped, so more than N can remain; the
+   summary then says so.
 
 Costs are whole numbers internally and every tie is broken by atom order, so
 the same input always gives the same fragments.
 
 ## What it refuses
 
-- **A charge it cannot know.** The octet count means nothing for a transition
-  metal or a multi-centre bond (a bridging hydrogen, a five-coordinate carbon).
-  One such fragment takes whatever charge the rest leave over, and the summary
-  says so; with two or more the run stops and asks for `--fragment-charge
-  atom:charge`.
+- **A charge it cannot know.** The octet count has no answer for a transition
+  metal, a multi-centre bond (a bridging hydrogen, a five-coordinate carbon),
+  a carbon left short of a pi partner (a cation, an anion and a radical look
+  alike), a hypervalent halogen, or sulfur with three oxygens and nothing
+  else. One such fragment takes whatever charge the rest leave over, and the
+  summary says so; with two or more the run stops and asks for
+  `--fragment-charge atom:charge`.
 - **Charges that do not add up** to `--charge`.
-- **An odd electron count**, unless `--allow-open-shell`.
+- **An odd electron count**, unless `--allow-open-shell`. If the count is odd
+  because the charge found is wrong, state it with `--fragment-charge`.
+- **A geometry it cannot trust**: atoms named by number (metalquicha does not
+  read those), a coordinate that is not a number, two atoms at one place.
+- **A deck that would overwrite the geometry**, or one written where it could
+  not name the geometry by a relative path.
+
+An even electron count is written as a singlet. That is wrong for O2 and may
+be for a fragment holding a transition metal; the summary warns about both,
+and `--fragment-multiplicity atom:multiplicity` states the right one.
 - **A cut outside the table.** A unit larger than the bound stays whole and is
   reported as oversized; it is never broken to fit.
 

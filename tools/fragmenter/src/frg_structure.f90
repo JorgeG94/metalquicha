@@ -1,6 +1,7 @@
 !! The molecular structure the fragmenter works on, and its reader.
 module frg_structure
    !! Atoms and coordinates as read from an xyz file.
+   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
    use pic_types, only: dp, default_int
    use pic_error, only: error_t, ERROR_IO, ERROR_PARSE
    use pic_strings, only: to_string
@@ -25,8 +26,8 @@ contains
    subroutine read_xyz(path, structure, err)
       !! Read an xyz file: an atom count, a comment, then one atom per line.
       !!
-      !! An atom is named by its symbol in any letter case, or by its atomic
-      !! number. Coordinates are taken as Angstrom.
+      !! An atom is named by its symbol in any letter case. Coordinates are
+      !! taken as Angstrom.
       character(len=*), intent(in) :: path
       type(structure_t), intent(out) :: structure
       type(error_t), intent(inout) :: err
@@ -63,8 +64,13 @@ contains
             call err%set(ERROR_PARSE, path//": cannot read atom "//to_string(i)//": '"//trim(line)//"'")
             exit
          end if
+         if (.not. all(ieee_is_finite(structure%xyz(:, i)))) then
+            call err%set(ERROR_PARSE, path//": atom "//to_string(i)//" has a coordinate that is not a number")
+            exit
+         end if
+         ! A symbol only: metalquicha does not read an xyz that names atoms by
+         ! number, and the deck points it at this same file.
          z = atomic_number(label)
-         if (z == 0) read (label, *, iostat=ios) z
          if (z < 1 .or. z > MAX_Z) then
             call err%set(ERROR_PARSE, path//": atom "//to_string(i)//" has unknown element '"//trim(label)//"'")
             exit
