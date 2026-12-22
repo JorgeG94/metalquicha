@@ -272,11 +272,11 @@ Two GPU backends, both optional and both narrower than the CPU path:
   whole Hartree-Fock or Kohn-Sham SCF, restricted or unrestricted, on the
   device, exact or density-fitted, with RI-MP2, double hybrids, closed-shell
   RI-CCSD and RI-CCSD(T) over Hartree-Fock, and C-PCM or IEF-PCM. Analytic
-  gradients run on one rank, except through RI-MP2, a double hybrid, coupled
-  cluster or the continuum. ``keywords.scf.gdm`` is forwarded to terco's own
-  geometric direct minimisation. It takes Cartesian or spherical shells up to the
-  linked build's angular momentum ceiling, and has no ECPs. See
-  :doc:`installation`.
+  gradients run on one rank, RI-CCSD and RI-CCSD(T) included, except through
+  RI-MP2, a double hybrid or the continuum. ``keywords.scf.gdm`` is forwarded
+  to terco's own geometric direct minimisation. It takes Cartesian or spherical
+  shells up to the linked build's angular momentum ceiling, and has no ECPs.
+  See :doc:`installation`.
 
 Implicit Solvation
 ------------------
@@ -446,7 +446,8 @@ What has a gradient on the CPU backend, at a glance:
        to 1e-10 hartree in the energy when a gradient follows, whatever the
        deck's tolerance. The gradient costs about as much again as the energy
        for CCSD, and the triples' part two and a half to four and a half times
-       the triples' energy
+       the triples' energy. terco has both on the GPU, under the same
+       restrictions and with no ECPs
    * - Any other coupled cluster
      - no
      - Conventional integrals, an open shell, the spin-orbital formulation
@@ -615,8 +616,8 @@ Geometry Optimization
 - **Fragmented systems**: MBE and GMBE gradients drive it unchanged. The term list
   is frozen at the starting geometry so distance screening cannot change the energy
   expression mid-run
-- **Backends**: any method with a gradient -- xTB, cuEST, and the CPU ab initio
-  backend, whose coverage and refusals are the table above. There is no
+- **Backends**: any method with a gradient -- xTB, cuEST, terco, and the CPU ab
+  initio backend, whose coverage and refusals are the table above. There is no
   optimizer-level restriction on the backend: whatever refuses a gradient
   refuses it on the first step, with its own message
 - **Output**: optimized structure, a trajectory, and a machine-readable record of
@@ -1072,10 +1073,10 @@ does not apply.
    are refused there, as is MP2 across an AFO cut. PIEDA is FMO only. See :doc:`fmo`
 10. **GPU backends**: cuEST covers Hartree-Fock and Kohn-Sham energies and
     gradients. terco covers Hartree-Fock and Kohn-Sham energies and gradients,
-    density fitting, RI-MP2, double-hybrid, RI-CCSD and RI-CCSD(T) energies,
-    continuum solvation and Fukui indices. Exact MP2, conventional coupled
-    cluster, every correlated gradient, excited states and ECPs are CPU
-    only. See `Ab Initio (GPU)`_ above
+    density fitting, RI-MP2 and double-hybrid energies, closed-shell RI-CCSD
+    and RI-CCSD(T) energies and gradients, continuum solvation and Fukui
+    indices. Exact MP2, conventional coupled cluster, the MP2 and double-hybrid
+    gradients, excited states and ECPs are CPU only. See `Ab Initio (GPU)`_ above
 
 ..
    Hidden until the feature is announced:

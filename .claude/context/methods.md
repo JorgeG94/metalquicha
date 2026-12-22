@@ -280,9 +280,21 @@ The methods:
 
 **The terco backend runs RI-CCSD and RI-CCSD(T) too** (`trc_run_rccsd`,
 through `run_coupled_cluster` in `mqc_terco_driver`): closed shell over
-Hartree-Fock, energies only. The correlation energy comes back as the CPU
+Hartree-Fock, energies and gradients. The correlation energy comes back as the CPU
 backend's two parts, `t1 t1` and `t2`, through `trc_rccsd_energy_parts`
 (terco ABI 1.29), so `energy%cc` reads the same from either backend.
+**The gradient is `trc_run_gradient` after `trc_run_rccsd`**, which
+differentiates whatever total terco holds; run before it, the same call is the
+Hartree-Fock gradient, with nothing to say so. `refuse_rccsd_gradient` answers
+before the SCF: in the deck's words where the deck can be changed, then from
+`trc_check_rccsd_gradient` (ABI 1.39, (T) from 1.41). terco's Z-vector is
+exact, so this gradient is 1e-10 from the numpy reference on water where the
+CPU backend's fitted one is 3e-6 off by design: **do not hold the two
+backends' gradients to each other**, hold terco's to the reference or to its
+own energy differenced. The driver tightens the amplitudes for a gradient and
+leaves the SCF at the deck's tolerance, which is then the larger error: 2e-7
+hartree/bohr on water at the default 1e-8, and 4e-5 hartree/bohr^2 (0.35 cm^-1)
+in the Hessian differenced from it.
 Conventional coupled cluster on that backend is
 refused by name. **The terco bridge is not built in CI or in a default
 build**: compile it with `-DMQC_ENABLE_TERCO=ON -DTERCO_ROOT=<checkout>`; with

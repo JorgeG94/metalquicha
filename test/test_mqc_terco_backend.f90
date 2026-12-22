@@ -8,7 +8,7 @@ module test_mqc_terco_backend
    !! Two things survive that. The backend *name* is parsed by code that is
    !! always compiled, so the deck-facing spelling is checkable anywhere. And
    !! the refusals are stated as invariants over the result -- "asking terco for
-   !! a correlated gradient never yields an energy" holds in a stub build
+   !! an RI-MP2 gradient never yields an energy" holds in a stub build
    !! because the stub refuses the whole calculation, and in a real build
    !! because the driver refuses that gradient. The reason differs; the
    !! guarantee does not.
@@ -28,6 +28,27 @@ module test_mqc_terco_backend
 
    public :: collect_mqc_terco_backend_tests
 
+   ! A water with no symmetry and its oxygen second, so that a transposed
+   ! array, a swapped atom or a wrong sign cannot pass. PySCF 2.15.1, exact
+   ! integrals in the reference and a density-fitted RCCSD, over this
+   ! repository's cc-pvdz and cc-pvdz-rifit with one frozen orbital: energies
+   ! PySCF's own, gradients `tools/cpu_validation/ri_ccsd_gradient.py`'s, which
+   ! agree with central differences of those energies at 2e-3 and 4e-3 bohr,
+   ! extrapolated, to 8e-10 in every component.
+   real(dp), parameter :: E_SCF_REFERENCE = -76.026626075655_dp   !! hartree
+   real(dp), parameter :: E_CCSD_REFERENCE = -0.211613497392_dp   !! hartree, correlation
+   real(dp), parameter :: E_T_REFERENCE = -0.003058519729_dp      !! hartree
+   real(dp), parameter :: G_CCSD_REFERENCE(3, 3) = reshape( &
+                          [3.045203551763e-05_dp, -1.596972139389e-03_dp, -4.323768121502e-03_dp, &
+                           -1.655919583870e-04_dp, 1.027849789737e-03_dp, 8.431456024283e-03_dp, &
+                           1.351399228697e-04_dp, 5.691223496657e-04_dp, -4.107687902780e-03_dp], &
+                          [3, 3])   !! hartree/bohr, (component, atom)
+   real(dp), parameter :: G_CCSD_T_REFERENCE(3, 3) = reshape( &
+                          [1.268146568431e-05_dp, -2.436175805659e-03_dp, -5.289185537997e-03_dp, &
+                           -2.111892563630e-04_dp, 1.164630526188e-03_dp, 1.046507353717e-02_dp, &
+                           1.985077906790e-04_dp, 1.271545279484e-03_dp, -5.175887999167e-03_dp], &
+                          [3, 3])   !! hartree/bohr, (component, atom)
+
 contains
 
    subroutine collect_mqc_terco_backend_tests(testsuite)
@@ -39,6 +60,14 @@ contains
                   new_unittest("unknown_name_refused", test_unknown_name), &
                   new_unittest("correlated_gradient_never_yields_energy", &
                                test_correlated_gradient_refused), &
+                  new_unittest("ri_ccsd_gradient_matches_pyscf", test_ccsd_gradient), &
+                  new_unittest("ri_ccsd_t_gradient_matches_pyscf", test_ccsd_t_gradient), &
+                  new_unittest("ri_ccsd_t_gradient_at_the_default_tolerance", &
+                               test_ccsd_t_gradient_defaults), &
+                  new_unittest("ri_ccsd_t_gradient_is_the_energys_derivative", &
+                               test_ccsd_t_gradient_differenced), &
+                  new_unittest("ri_ccsd_gradient_out_of_scope_refused", &
+                               test_ccsd_gradient_refused), &
                   new_unittest("correlated_never_yields_energy", test_correlated_refused), &
                   new_unittest("ghosted_rhf_agrees_with_the_cpu_path", test_ghosted_rhf_matches_cpu), &
                   new_unittest("ghosted_b3lyp_agrees_with_the_cpu_path", &
@@ -129,8 +158,241 @@ contains
                  "a refused gradient request still allocated a gradient")
    end subroutine test_correlated_gradient_refused
 
+   subroutine test_ccsd_gradient(error)
+      !! The RI-CCSD energy and gradient against PySCF
+      type(error_type), allocatable, intent(out) :: error
+
+      call check_cc_against_pyscf(error, .false., G_CCSD_REFERENCE)
+   end subroutine test_ccsd_gradient
+
+   subroutine test_ccsd_t_gradient(error)
+      !! The RI-CCSD(T) energy and gradient against PySCF
+      type(error_type), allocatable, intent(out) :: error
+
+      call check_cc_against_pyscf(error, .true., G_CCSD_T_REFERENCE)
+   end subroutine test_ccsd_t_gradient
+
+   subroutine check_cc_against_pyscf(error, triples, reference)
+      !! One tightly converged run: each part of the energy, and every
+      !! component of the gradient
+      !!
+      !! **Only runs where terco is linked.** The energy and the gradient come
+      !! from one call and are both checked, because the failure to fear is a
+      !! right energy beside another method's gradient: the Hartree-Fock
+      !! gradient is 1e-2 from either reference.
+      type(error_type), allocatable, intent(out) :: error
+      logical, intent(in) :: triples
+      real(dp), intent(in) :: reference(3, 3)
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+      real(dp) :: e_triples
+      character(len=32) :: worst
+
+      if (.not. terco_backend_available()) return
+
+      call bent_water(fragment)
+      call coupled_cluster_settings(settings, triples)
+      call run_terco_scf(settings, fragment, result, want_gradient=.true.)
+      call check(error,.not. result%has_error, "terco refused an RI-CCSD gradient: "// &
+                 result%error%get_message())
+      if (allocated(error)) return
+      call check(error, result%has_gradient .and. result%has_energy, &
+                 "terco returned no gradient, or no energy beside it")
+      if (allocated(error)) return
+
+      e_triples = merge(E_T_REFERENCE, 0.0_dp, triples)
+      call check(error, abs(result%energy%scf - E_SCF_REFERENCE) < 1.0e-9_dp, &
+                 "the reference energy is not PySCF's")
+      if (allocated(error)) return
+      call check(error, abs(result%energy%cc%singles + result%energy%cc%doubles &
+                            - E_CCSD_REFERENCE) < 1.0e-9_dp, &
+                 "the RI-CCSD correlation energy is not PySCF's")
+      if (allocated(error)) return
+      call check(error, abs(result%energy%cc%triples - e_triples) < 1.0e-9_dp, &
+                 "the (T) energy is not PySCF's")
+      if (allocated(error)) return
+
+      call check(error, all(shape(result%gradient) == [3, 3]), &
+                 "the gradient is not (3, n_atoms)")
+      if (allocated(error)) return
+      write (worst, "(es12.4)") maxval(abs(result%gradient - reference))
+      call check(error, maxval(abs(result%gradient - reference)) < 5.0e-9_dp, &
+                 "the gradient is "//trim(adjustl(worst))//" hartree/bohr from PySCF's")
+   end subroutine check_cc_against_pyscf
+
+   subroutine test_ccsd_t_gradient_defaults(error)
+      !! The gradient a deck gets when it names no keywords.cc.tolerance
+      !!
+      !! **Only runs where terco is linked.** An energy is second order in the
+      !! amplitudes' error and a gradient first, so the driver converges them
+      !! further for a gradient: 9e-11 from PySCF here, and 2e-9 at the
+      !! thresholds an energy gets.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+      character(len=32) :: worst
+
+      if (.not. terco_backend_available()) return
+
+      call bent_water(fragment)
+      call coupled_cluster_settings(settings, .true.)
+      settings%cc_tolerance = 1.0e-8_dp
+      call run_terco_scf(settings, fragment, result, want_gradient=.true.)
+      call check(error, result%has_gradient, "terco returned no gradient")
+      if (allocated(error)) return
+      write (worst, "(es12.4)") maxval(abs(result%gradient - G_CCSD_T_REFERENCE))
+      call check(error, maxval(abs(result%gradient - G_CCSD_T_REFERENCE)) < 1.0e-9_dp, &
+                 "at the default tolerance the gradient is "//trim(adjustl(worst))// &
+                 " hartree/bohr from PySCF's")
+   end subroutine test_ccsd_t_gradient_defaults
+
+   subroutine test_ccsd_t_gradient_differenced(error)
+      !! The gradient against this backend's own energies
+      !!
+      !! **Only runs where terco is linked.** No reference data: the gradient
+      !! is the derivative of the total the same settings report, at a charge
+      !! and a frozen core the PySCF cases do not have. Hydroxide in the basis
+      !! of a ghosted proton, so one of the forces is on a centre with no
+      !! nucleus.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+      integer, parameter :: OXYGEN = 2, GHOST = 3
+
+      if (.not. terco_backend_available()) return
+
+      call bent_water(fragment)
+      fragment%charge = -1
+      fragment%is_ghost = [.false., .false., .true.]
+      call coupled_cluster_settings(settings, .true.)
+      settings%basis_set = "6-31g"
+      settings%freeze_core = .false.
+
+      call run_terco_scf(settings, fragment, result, want_gradient=.true.)
+      call check(error, result%has_gradient, "terco returned no gradient for hydroxide: "// &
+                 result%error%get_message())
+      if (allocated(error)) return
+      call hold_to_differences(error, settings, fragment, result%gradient, 3, OXYGEN)
+      if (allocated(error)) return
+      call hold_to_differences(error, settings, fragment, result%gradient, 2, GHOST)
+   end subroutine test_ccsd_t_gradient_differenced
+
+   subroutine hold_to_differences(error, settings, fragment, gradient, axis, atom)
+      !! One component against central differences of the total energy,
+      !! extrapolated from two steps: a plain one is 3e-7 off on a stiff bond
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      real(dp), intent(in) :: gradient(:, :)
+      integer, intent(in) :: axis, atom
+
+      type(physical_fragment_t) :: moved
+      type(calculation_result_t) :: displaced
+      real(dp), parameter :: STEPS(2) = [2.0e-3_dp, 4.0e-3_dp]   ! bohr
+      real(dp) :: slope(2), energies(2), derivative
+      integer :: i, j
+      character(len=32) :: worst
+
+      do i = 1, 2
+         do j = 1, 2
+            moved = fragment
+            moved%coordinates(axis, atom) = moved%coordinates(axis, atom) + (3 - 2*j)*STEPS(i)
+            call run_terco_scf(settings, moved, displaced)
+            call check(error, displaced%has_energy, "terco returned no displaced energy")
+            if (allocated(error)) return
+            energies(j) = displaced%energy%total()
+         end do
+         slope(i) = (energies(1) - energies(2))/(2.0_dp*STEPS(i))
+      end do
+      derivative = (4.0_dp*slope(1) - slope(2))/3.0_dp
+      write (worst, "(es12.4)") abs(gradient(axis, atom) - derivative)
+      call check(error, abs(gradient(axis, atom) - derivative) < 1.0e-8_dp, &
+                 "the gradient is "//trim(adjustl(worst))//" hartree/bohr from the "// &
+                 "derivative of the energy")
+   end subroutine hold_to_differences
+
+   subroutine test_ccsd_gradient_refused(error)
+      !! What the coupled-cluster gradient does not cover, each by name
+      !!
+      !! Every one of these has an RI-CCSD energy or a Hartree-Fock gradient,
+      !! so a missing check would answer with one of them. The names are
+      !! checked where terco is linked; a stub build refuses everything.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      call bent_water(fragment)
+      call coupled_cluster_settings(settings, .true.)
+      settings%pcm%enabled = .true.
+      settings%pcm%dielectric = 78.3553_dp
+      call expect_refusal(error, settings, fragment, "keywords.pcm")
+      if (allocated(error)) return
+
+      call coupled_cluster_settings(settings, .true.)
+      settings%density_fitting = .true.
+      call expect_refusal(error, settings, fragment, "density_fitting")
+      if (allocated(error)) return
+
+      call coupled_cluster_settings(settings, .false.)
+      settings%unrestricted = .true.
+      call expect_refusal(error, settings, fragment, "unrestricted")
+      if (allocated(error)) return
+
+      call coupled_cluster_settings(settings, .false.)
+      settings%n_frozen_core = 5
+      call expect_refusal(error, settings, fragment, "every occupied orbital frozen")
+      if (allocated(error)) return
+
+      call coupled_cluster_settings(settings, .false.)
+      settings%corr_density_fitting = .false.
+      call expect_refusal(error, settings, fragment, "ri-ccsd")
+   end subroutine test_ccsd_gradient_refused
+
+   subroutine expect_refusal(error, settings, fragment, word)
+      !! A gradient request that must come back with an error naming `word`,
+      !! no energy and no gradient
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      character(len=*), intent(in) :: word
+
+      type(calculation_result_t) :: result
+
+      call run_terco_scf(settings, fragment, result, want_gradient=.true.)
+      call check(error, result%has_error, "an RI-CCSD gradient was not refused: "//word)
+      if (allocated(error)) return
+      call check(error,.not. result%has_energy .and. .not. allocated(result%gradient), &
+                 "a refused gradient still reported an energy or a gradient: "//word)
+      if (allocated(error)) return
+      if (.not. terco_backend_available()) return
+      call check(error, index(result%error%get_message(), word) > 0, &
+                 "the refusal does not name '"//word//"': "//result%error%get_message())
+   end subroutine expect_refusal
+
+   subroutine coupled_cluster_settings(settings, triples)
+      !! RI-CCSD or RI-CCSD(T) over cc-pVDZ, one frozen orbital in water,
+      !! converged far enough to compare with a reference
+      type(cuest_scf_settings_t), intent(out) :: settings
+      logical, intent(in) :: triples
+
+      settings%basis_set = "cc-pvdz"
+      settings%aux_basis_set = "cc-pvdz-rifit"
+      settings%aux_basis_named = .true.
+      settings%run_cc = .true.
+      settings%cc_triples = triples
+      settings%corr_density_fitting = .true.
+      settings%freeze_core = .true.
+      settings%energy_tol = 1.0e-12_dp
+      settings%grad_tol = 1.0e-10_dp
+      settings%cc_tolerance = 1.0e-12_dp
+   end subroutine coupled_cluster_settings
+
    subroutine test_correlated_refused(error)
-      !! MP2 and coupled cluster have no terco implementation
+      !! Exact MP2 has no terco implementation
       type(error_type), allocatable, intent(out) :: error
       type(cuest_scf_settings_t) :: settings
       type(physical_fragment_t) :: fragment
@@ -524,6 +786,21 @@ contains
                  "terco and the CPU path disagree on fitted water/6-31G Hartree-Fock:"// &
                  trim(line))
    end subroutine test_fitted_matches_cpu
+
+   subroutine bent_water(fragment)
+      !! A water with no symmetry, oxygen second, in Bohr
+      type(physical_fragment_t), intent(out) :: fragment
+
+      fragment%n_atoms = 3
+      fragment%charge = 0
+      fragment%multiplicity = 1
+      fragment%nelec = 10
+      fragment%n_caps = 0
+      fragment%element_numbers = [1, 8, 1]
+      fragment%coordinates = reshape([0.05_dp, 1.50_dp, 1.02_dp, &
+                                      0.0_dp, 0.0_dp, 0.0_dp, &
+                                      -0.10_dp, -1.35_dp, 1.21_dp], [3, 3])
+   end subroutine bent_water
 
    subroutine water(fragment)
       !! One water, near equilibrium, in Bohr
