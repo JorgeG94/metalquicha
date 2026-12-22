@@ -22,8 +22,9 @@ module test_mqc_czt_efp_read
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
    use mqc_czt_efp_potential, only: efp_potential_t, make_efp_potential, &
-                                    write_efp_potential
-   use mqc_czt_efp_read, only: efp_fragment_t, read_efp_potential
+                                    write_efp_potential, projection_basis_lines
+   use mqc_czt_efp_read, only: efp_fragment_t, read_efp_potential, &
+                               read_projection_basis
    use mqc_error, only: error_t
    use mqc_cgto, only: molecular_basis_type
    use mqc_basis_utils, only: find_basis_file
@@ -49,6 +50,8 @@ contains
                   new_unittest("efp_net_charge", test_net_charge), &
                   new_unittest("efp_polarizabilities", test_polarizabilities), &
                   new_unittest("efp_projection_basis", test_projection_basis), &
+                  new_unittest("efp_many_orbitals", test_many_orbitals), &
+                  new_unittest("efp_large_projection_basis", test_large_projection_basis), &
                   new_unittest("efp_missing_file", test_missing_file) &
                   ]
    end subroutine collect_mqc_czt_efp_read_tests
@@ -69,6 +72,207 @@ contains
                    0.9268_dp*ANG, 0.0_dp, -0.2400_dp*ANG], [3, 3])
       call make_efp_potential(z, symbols, c, "6-31g*", "WATER", pot, err)
    end subroutine water
+
+   subroutine test_many_orbitals(error)
+      !! More orbitals than two digits can number, through the file and back
+      !!
+      !! Water's potential with its orbital blocks replaced by made-up ones over
+      !! 105 localized orbitals and 107 functions: a real molecule that size is
+      !! hours of response, and nothing here depends on the numbers being
+      !! physical. Every value differs, so an orbital read into another's place
+      !! shows.
+      !!
+      !! The same file is then read twice more: with the `**` indices this
+      !! program used to write, which must still give the same orbitals, and
+      !! with its last `CTVEC` row missing, which must be refused.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: N_LMO = 105, N_AO = 107
+      character(len=*), parameter :: path = "test_efp_many.efp"
+      character(len=*), parameter :: edited = "test_efp_many_edited.efp"
+      type(efp_potential_t) :: pot
+      type(efp_fragment_t) :: frag, old, short
+      type(error_t) :: err
+      integer :: n_freq, i
+
+      call water(pot, err)
+      call check(error,.not. err%has_error(), "building the potential failed: "//err%get_full_trace())
+      if (allocated(error)) return
+
+      n_freq = size(pot%frequencies)
+      pot%n_lmo = N_LMO
+      pot%n_occ = N_LMO
+      pot%nao = N_AO
+      pot%centroids = reshape(ramp(3*N_LMO), [3, N_LMO])
+      pot%static_pol = reshape(ramp(9*N_LMO), [3, 3, N_LMO])
+      pot%dynamic_pol = reshape(ramp(9*N_LMO*n_freq), [3, 3, N_LMO, n_freq])
+      pot%dipquad = reshape(ramp(27*N_LMO*n_freq), [3, 3, 3, N_LMO, n_freq])
+      pot%quadquad = reshape(ramp(81*N_LMO*n_freq), [3, 3, 3, 3, N_LMO, n_freq])
+      pot%orbitals = reshape(ramp(N_AO*N_LMO), [N_AO, N_LMO])
+      pot%canonical = -reshape(ramp(N_AO*N_AO), [N_AO, N_AO])
+      pot%fock_lmo = reshape(ramp(N_LMO*N_LMO), [N_LMO, N_LMO])
+      pot%eps_occ = -ramp(N_LMO)
+
+      call write_efp_potential(pot, path, err)
+      call read_efp_potential(path, frag, err)
+      call check(error,.not. err%has_error(), "reading it back failed: "//err%get_full_trace())
+      if (allocated(error)) return
+
+      call check(error, frag%n_lmo == N_LMO .and. frag%n_lmo_proj == N_LMO &
+                 .and. frag%n_mo_ct == N_AO, "an orbital count changed")
+      if (allocated(error)) return
+      call check(error, maxval(abs(frag%centroids - pot%centroids)) < FORMAT_TOL, &
+                 "a centroid changed")
+      if (allocated(error)) return
+      call check(error, maxval(abs(frag%static_pol - pot%static_pol)) < FORMAT_TOL, &
+                 "a static polarizability changed")
+      if (allocated(error)) return
+      call check(error, maxval(abs(frag%dyn_pol - pot%dynamic_pol)) < FORMAT_TOL, &
+                 "a dynamic polarizability changed")
+      if (allocated(error)) return
+      call check(error, frag%has_dipquad .and. frag%has_quadquad, "a tensor block is missing")
+      if (allocated(error)) return
+      ! The slot order the writer documents: the last index of the four fastest.
+      call check(error, maxval(abs(frag%quadquad(2, :, :) - pot%quadquad(1, 1, 1, 2, :, :))) &
+                 < FORMAT_TOL, "a quadrupole-quadrupole value changed")
+      if (allocated(error)) return
+      call check(error, maxval(abs(frag%dipquad(2, :, :) - pot%dipquad(1, 2, 1, :, :))) &
+                 < FORMAT_TOL, "a dipole-quadrupole value changed")
+      if (allocated(error)) return
+      call check(error, maxval(abs(frag%lmo_gamess - pot%orbitals)) < 1.0e-7_dp, &
+                 "a localized orbital changed")
+      if (allocated(error)) return
+      call check(error, maxval(abs(frag%ctvec_gamess - pot%canonical)) < 1.0e-7_dp, &
+                 "a charge-transfer orbital changed")
+      if (allocated(error)) return
+
+      do i = 1, N_LMO
+         call check(error, has_centroid_label(path, i), "a centroid label was cut off")
+         if (allocated(error)) return
+      end do
+
+      call edit_ctvec(path, edited, N_AO, stars=.true., drop_last=.false.)
+      call read_efp_potential(edited, old, err)
+      call check(error,.not. err%has_error(), "a file with ** indices was refused: "// &
+                 err%get_full_trace())
+      if (allocated(error)) return
+      call check(error, all(old%ctvec_gamess == frag%ctvec_gamess), &
+                 "a file with ** indices gave different orbitals")
+      if (allocated(error)) return
+
+      call edit_ctvec(path, edited, N_AO, stars=.false., drop_last=.true.)
+      call read_efp_potential(edited, short, err)
+      call check(error, err%has_error(), "a CTVEC missing its last row was accepted")
+      call delete(path)
+      call delete(edited)
+   end subroutine test_many_orbitals
+
+   pure function ramp(n) result(values)
+      !! `n` distinct values that ten decimals and eight digits hold exactly
+      integer, intent(in) :: n
+      real(dp) :: values(n)
+      integer :: i
+
+      values = [(1.0_dp + 1.0e-5_dp*real(i, dp), i=1, n)]
+   end function ramp
+
+   function has_centroid_label(path, k) result(found)
+      !! Whether `LMO CENTROIDS` holds orbital `k` on its own row, by name
+      character(len=*), intent(in) :: path
+      integer, intent(in) :: k
+      logical :: found
+
+      character(len=160) :: text
+      character(len=8) :: label, want
+      integer :: unit, stat, row
+
+      found = .false.
+      write (want, "(A,I0)") "CT", k
+      open (newunit=unit, file=path, status="old", action="read")
+      do
+         read (unit, "(A)", iostat=stat) text
+         if (stat /= 0) exit
+         if (adjustl(text) == "LMO CENTROIDS") then
+            do row = 1, k
+               read (unit, "(A)") text
+            end do
+            read (text, *) label
+            found = label == want
+            exit
+         end if
+      end do
+      close (unit)
+   end function has_centroid_label
+
+   subroutine edit_ctvec(from, to, nao, stars, drop_last)
+      !! A copy of a potential with its square `CTVEC` block altered
+      character(len=*), intent(in) :: from, to
+      integer, intent(in) :: nao
+      logical, intent(in) :: stars       !! Index orbitals past 99 as `**`
+      logical, intent(in) :: drop_last   !! Leave the block's last row out
+
+      character(len=160) :: text
+      integer :: in, out, stat, row, per_orbital
+
+      per_orbital = (nao + 4)/5
+      row = 0
+      open (newunit=in, file=from, status="old", action="read")
+      open (newunit=out, file=to, status="replace", action="write")
+      do
+         read (in, "(A)", iostat=stat) text
+         if (stat /= 0) exit
+         if (row > 0 .and. row <= per_orbital*nao) then
+            if (stars .and. (row - 1)/per_orbital + 1 > 99) text(1:2) = "**"
+            row = row + 1
+            if (drop_last .and. row > per_orbital*nao) cycle
+         end if
+         if (index(adjustl(text), "CTVEC") == 1) row = 1
+         write (out, "(A)") trim(text)
+      end do
+      close (in)
+      close (out)
+   end subroutine edit_ctvec
+
+   subroutine test_large_projection_basis(error)
+      !! A basis longer than any fixed table, written and read back
+      !!
+      !! Six hundred hydrogens in 6-31G* are 4800 lines and 1200 shells. The
+      !! writer held 4096 lines and ran off the end; the reader stopped at 512
+      !! shells.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: N_ATOMS = 600
+      type(efp_fragment_t) :: frag
+      type(error_t) :: err
+      real(dp) :: points(3, N_ATOMS), valence(N_ATOMS)
+      character(len=8) :: labels(N_ATOMS)
+      character(len=2) :: symbols(N_ATOMS)
+      character(len=160), allocatable :: lines(:)
+
+      points = 0.0_dp
+      valence = 1.0_dp
+      labels = "A01H"
+      symbols = "H "
+      call projection_basis_lines(valence, labels, points, symbols, "6-31g*", lines, err)
+      call check(error,.not. err%has_error(), "writing the basis failed: "//err%get_full_trace())
+      if (allocated(error)) return
+      call check(error, size(lines) == 8*N_ATOMS, "the basis has the wrong line count")
+      if (allocated(error)) return
+
+      lines = [character(len=160) :: " PROJECTION BASIS SET", lines, " STOP"]
+      call read_projection_basis(lines, size(lines), frag, err)
+      call check(error,.not. err%has_error(), "reading the basis failed: "//err%get_full_trace())
+      if (allocated(error)) return
+      call check(error, frag%n_shells == 2*N_ATOMS, "a shell was lost")
+      if (allocated(error)) return
+      call check(error, frag%shell_atom(2*N_ATOMS) == N_ATOMS, &
+                 "the last shell is on the wrong atom")
+      if (allocated(error)) return
+      call check(error, size(frag%prim_expo) == 4*N_ATOMS, "a primitive was lost")
+      if (allocated(error)) return
+      call check(error, all(frag%prim_expo(4*N_ATOMS - 3:) == frag%prim_expo(1:4)), &
+                 "the last atom's exponents are not the first's")
+   end subroutine test_large_projection_basis
 
    subroutine test_round_trip(error)
       type(error_type), allocatable, intent(out) :: error

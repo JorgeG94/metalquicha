@@ -21,7 +21,8 @@ module test_mqc_czt_efp_rotate
    use mqc_czt_efp_rotate, only: superpose, rotate_fragment, cartesian_rotation, &
                                  turned_coefficients
    use mqc_czt_efp_pair, only: fragment_molecule
-   use mqc_czt_integrals, only: czt_molecule_t
+   use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
+   use libcint_fortran, only: LIBCINT_NCTR_OF
    use pic_blas_interfaces, only: pic_gemm
    use mqc_error, only: error_t
    implicit none
@@ -37,6 +38,9 @@ module test_mqc_czt_efp_rotate
    type(efp_fragment_t), save :: cached_water
    logical, save :: cached_ready = .false.
 
+   !! Functions in `one_atom`: two Cartesian shells each of p, d and f
+   integer, parameter :: N_ONE_ATOM = 2*(3 + 6 + 10)
+
 contains
 
    subroutine collect_mqc_czt_efp_rotate_tests(testsuite)
@@ -49,7 +53,9 @@ contains
                   new_unittest("rotate_cartesian_p_is_the_rotation", test_p_shell), &
                   new_unittest("rotate_turned_coefficients", test_turned), &
                   new_unittest("rotate_fragment_keeps_invariants", test_invariants), &
-                  new_unittest("rotate_fragment_keeps_orbitals_orthonormal", test_orbitals) &
+                  new_unittest("rotate_fragment_keeps_orbitals_orthonormal", test_orbitals), &
+                  new_unittest("rotate_merged_shells_as_split_ones", test_merged_shells), &
+                  new_unittest("rotate_refuses_a_spherical_basis", test_spherical) &
                   ]
    end subroutine collect_mqc_czt_efp_rotate_tests
 
@@ -431,6 +437,166 @@ contains
       call spun%destroy()
       deallocate (s, c, sc, gram)
    end subroutine test_orbitals
+
+   subroutine one_atom(frag, merged)
+      !! An oxygen with two p, two d and two f shells, and made-up orbitals
+      !!
+      !! In each pair the first shell contracts two primitives and the second is
+      !! the outer one alone. `merged` keeps the inner primitive in the second
+      !! with a zero coefficient, as a general contraction is written, so the
+      !! molecule built from it holds one shell of two contractions. Without it
+      !! the exponents differ and each shell stays its own. The functions are
+      !! the same either way.
+      type(efp_fragment_t), intent(out) :: frag
+      logical, intent(in) :: merged
+
+      real(dp), parameter :: INNER = 2.5_dp, OUTER = 0.7_dp
+      integer :: l, sh, i, j
+
+      frag%n_atoms = 1
+      frag%n_points = 1
+      frag%points = reshape([0.0_dp, 0.0_dp, 0.0_dp], [3, 1])
+      frag%charge = [8.0_dp]
+      frag%n_shells = 6
+      allocate (frag%shell_atom(6), frag%shell_l(6), frag%shell_first(6), frag%shell_nprim(6))
+      allocate (frag%prim_expo(12), frag%prim_coef(12))
+      frag%shell_atom = 1
+      frag%shell_nprim = 2
+      do l = 1, 3
+         sh = 2*l - 1
+         frag%shell_l(sh:sh + 1) = l
+         frag%shell_first(sh:sh + 1) = [4*l - 3, 4*l - 1]
+         frag%prim_expo(4*l - 3:4*l) = [INNER, OUTER, INNER, OUTER]
+         frag%prim_coef(4*l - 3:4*l) = [0.4_dp, 0.8_dp, 0.0_dp, 1.0_dp]
+         if (.not. merged) then
+            frag%shell_first(sh + 1) = 4*l
+            frag%shell_nprim(sh + 1) = 1
+         end if
+      end do
+      frag%has_basis = .true.
+
+      frag%nao_proj = N_ONE_ATOM
+      frag%n_lmo_proj = N_ONE_ATOM
+      frag%lmo_gamess = reshape([((sin(real(7*i + 3*j*j, dp)), i=1, N_ONE_ATOM), &
+                                  j=1, N_ONE_ATOM)], [N_ONE_ATOM, N_ONE_ATOM])
+      frag%has_lmo = .true.
+      frag%n_mo_ct = N_ONE_ATOM
+      frag%ctvec_gamess = -frag%lmo_gamess
+      frag%has_ctvec = .true.
+   end subroutine one_atom
+
+   subroutine test_merged_shells(error)
+      !! A shell of two contractions rotates as the two shells it stands for
+      !!
+      !! p, d and f, since each takes its own branch through the ordering maps.
+      !! The overlap between the orbitals has to survive as well: agreement
+      !! between the two alone would pass if neither had turned.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(efp_fragment_t) :: together, apart, before
+      type(czt_molecule_t) :: mol
+      type(error_t) :: err
+      real(dp), allocatable :: s(:, :), c(:, :), gram(:, :), turned(:, :)
+      real(dp) :: rot(3, 3)
+      integer :: l
+      ! Where the p, d and f functions start
+      integer, parameter :: FIRST_OF(3) = [1, 7, 19]
+
+      call one_atom(together, merged=.true.)
+      call one_atom(apart, merged=.false.)
+      before = together
+
+      call fragment_molecule(apart, [0.0_dp, 0.0_dp, 0.0_dp], mol, err)
+      call check(error, mol%nbas == 6, "the split basis was merged")
+      if (allocated(error)) return
+      call mol%destroy()
+      call fragment_molecule(together, [0.0_dp, 0.0_dp, 0.0_dp], mol, err)
+      call check(error, mol%nbas == 3 .and. all(mol%bas(LIBCINT_NCTR_OF, :) == 2), &
+                 "the shells were not merged, so this tests nothing")
+      if (allocated(error)) return
+
+      rot = sample_rotation(0.51_dp, -0.83_dp, 1.27_dp)
+      call rotate_fragment(together, rot, err)
+      call check(error,.not. err%has_error(), "rotating merged shells failed: "//err%get_full_trace())
+      if (allocated(error)) return
+      call rotate_fragment(apart, rot, err)
+      call check(error,.not. err%has_error(), "rotating split shells failed: "//err%get_full_trace())
+      if (allocated(error)) return
+
+      call check(error, maxval(abs(together%lmo_gamess - apart%lmo_gamess)) < 1.0e-13_dp, &
+                 "merged shells rotated the localized orbitals differently")
+      if (allocated(error)) return
+      call check(error, maxval(abs(together%ctvec_gamess - apart%ctvec_gamess)) < 1.0e-13_dp, &
+                 "merged shells rotated the charge-transfer orbitals differently")
+      if (allocated(error)) return
+      do l = 1, 3
+         associate (first => FIRST_OF(l))
+            call check(error, maxval(abs(together%lmo_gamess(first:first + 2, :) &
+                                         - before%lmo_gamess(first:first + 2, :))) > 1.0e-2_dp, &
+                       "a shell was left unrotated")
+         end associate
+         if (allocated(error)) return
+      end do
+
+      call mol%overlap(s)
+      call from_gamess_ao_order(mol, before%lmo_gamess, c, err)
+      gram = matmul(transpose(c), matmul(s, c))
+      call from_gamess_ao_order(mol, together%lmo_gamess, c, err)
+      call check(error,.not. err%has_error(), "converting the orbitals failed: "//err%get_full_trace())
+      if (allocated(error)) return
+      turned = matmul(transpose(c), matmul(s, c))
+      call check(error, maxval(abs(turned - gram)) < 1.0e-11_dp*maxval(abs(gram)), &
+                 "the rotation changed the overlap between the orbitals")
+
+      call mol%destroy()
+      call together%destroy()
+      call apart%destroy()
+      call before%destroy()
+   end subroutine test_merged_shells
+
+   subroutine test_spherical(error)
+      !! A spherical basis is refused, and called spherical
+      !!
+      !! Both ways one can arrive: orbitals with too few coefficients for the
+      !! Cartesian basis a potential is read into, and a molecule built spherical.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: N_SPHERICAL = 2*(3 + 5 + 7)
+      type(efp_fragment_t) :: frag
+      type(czt_molecule_t) :: mol
+      type(error_t) :: err, map_err
+      real(dp), allocatable :: ones(:, :), c(:, :)
+      real(dp) :: rot(3, 3)
+      character(len=2) :: symbols(1)
+
+      call one_atom(frag, merged=.true.)
+      frag%nao_proj = N_SPHERICAL
+      frag%lmo_gamess = frag%lmo_gamess(1:N_SPHERICAL, :)
+      frag%ctvec_gamess = frag%ctvec_gamess(1:N_SPHERICAL, :)
+      rot = sample_rotation(0.51_dp, -0.83_dp, 1.27_dp)
+      call rotate_fragment(frag, rot, err)
+      call check(error, err%has_error(), "a potential with spherical orbitals was rotated")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "spherical") > 0, &
+                 "the refusal does not say spherical: "//err%get_message())
+      if (allocated(error)) return
+
+      symbols = ["O "]
+      call build_czt_molecule([8], symbols, reshape([0.0_dp, 0.0_dp, 0.0_dp], [3, 1]), &
+                              "cc-pvdz", mol, map_err)
+      call check(error,.not. map_err%has_error() .and. .not. mol%cartesian, &
+                 "the spherical molecule was not built")
+      if (allocated(error)) return
+      allocate (ones(mol%nao, 1))
+      ones = 1.0_dp
+      call from_gamess_ao_order(mol, ones, c, map_err)
+      call check(error, map_err%has_error(), "a spherical molecule was mapped")
+      if (allocated(error)) return
+      call check(error, index(map_err%get_message(), "spherical") > 0, &
+                 "the refusal does not say spherical: "//map_err%get_message())
+      call mol%destroy()
+      call frag%destroy()
+   end subroutine test_spherical
 
 end module test_mqc_czt_efp_rotate
 

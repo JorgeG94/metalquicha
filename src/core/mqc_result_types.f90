@@ -370,6 +370,19 @@ module mqc_result_types
          !! (3, n_atoms, n_pairs) the CSF-term part of `mcscf_nac_interstate`.
       real(dp), allocatable :: mcscf_nac_energy_diff(:)
          !! (n_pairs) `E_J - E_I`, Hartree.
+      real(dp), allocatable :: mcscf_interstate_coupling(:, :)
+         !! (3, n_atoms) `h_IJ` alone, Hartree/Bohr, without the CSF term, for
+         !! the pair `mcscf_config_t%interstate_pair` names. Defined at a
+         !! degeneracy, where the arrays above are refused. Never written out:
+         !! its reader is the conical intersection search.
+      real(dp), allocatable :: mcscf_orbitals(:, :)
+         !! (n_ao, n_mo) the converged CASSCF orbitals, beside
+         !! `mcscf_interstate_coupling` and for the same reader: they start the
+         !! next geometry on the solution this one converged to. Set only when
+         !! `mcscf_config_t%keep_orbitals` asks.
+      integer :: mcscf_orbital_space(4) = 0
+         !! Inactive and active orbitals, active alpha and beta electrons, for
+         !! the array above.
       logical :: has_mcscf_states = .false.
 
       logical :: stability_stable = .true.
@@ -697,6 +710,8 @@ contains
       if (allocated(this%mcscf_nac_interstate)) deallocate (this%mcscf_nac_interstate)
       if (allocated(this%mcscf_nac_csf)) deallocate (this%mcscf_nac_csf)
       if (allocated(this%mcscf_nac_energy_diff)) deallocate (this%mcscf_nac_energy_diff)
+      if (allocated(this%mcscf_interstate_coupling)) deallocate (this%mcscf_interstate_coupling)
+      if (allocated(this%mcscf_orbitals)) deallocate (this%mcscf_orbitals)
       call this%quao_rows%destroy()
       call this%reset()
    end subroutine result_destroy

@@ -33,7 +33,7 @@ module mqc_czt_efp_potential
    use mqc_cgto, only: molecular_basis_type
    use mqc_basis_utils, only: find_basis_file
    use mqc_json_basis_reader, only: build_molecular_basis_json
-   use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, shell_dim
+   use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, subshell_layout
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
    use mqc_czt_atomic_guess, only: build_restricted_guess, guess_display_name
    use mqc_czt_localize, only: boys_localize
@@ -65,6 +65,7 @@ module mqc_czt_efp_potential
    ! Its inverse, for anything that changes an orbital and must hand the result
    ! back to a fragment still storing GAMESS's order.
    public :: to_gamess_ao_order
+   public :: projection_basis_lines
    public :: frozen_core
 
    integer, parameter :: MAX_LINE = 160
@@ -1224,15 +1225,18 @@ contains
       real(dp), allocatable, intent(out) :: coefficients(:, :)
       type(error_t), intent(inout) :: error
 
-      integer :: ish, l, off, dim, slot
+      integer, allocatable :: ang(:), first(:), ncomp(:)
+      integer :: isub, n_sub, l, off, dim, slot
       real(dp) :: scale
 
       allocate (coefficients(size(mapped, 1), size(mapped, 2)))
       coefficients = mapped
-      do ish = 1, mol%nbas
-         l = mol%bas(LIBCINT_ANG_OF, ish)
-         off = mol%shell_offset(ish)
-         dim = shell_dim(mol%cartesian, ish - 1, mol%bas)
+      ! One contraction at a time: columns over the same exponents share a shell.
+      call subshell_layout(mol, ang, first, ncomp, n_sub)
+      do isub = 1, n_sub
+         l = ang(isub)
+         off = first(isub)
+         dim = ncomp(isub)
          if (l == 2 .and. dim == 6) then
             do slot = 1, 6
                scale = D_NORMALIZATION
@@ -1252,8 +1256,13 @@ contains
                coefficients(off + F_FROM_LIBCINT(slot), :) = mapped(off + slot, :)/scale
             end do
          else if (l >= 2) then
-            call error%set(ERROR_VALIDATION, "efp: this basis has g functions or "// &
-                           "higher, whose ordering against GAMESS is not mapped")
+            if (mol%cartesian) then
+               call error%set(ERROR_VALIDATION, "efp: this basis has g functions or "// &
+                              "higher, whose ordering against GAMESS is not mapped")
+            else
+               call error%set(ERROR_VALIDATION, "efp: this basis is spherical, and only "// &
+                              "Cartesian d and f functions are mapped to GAMESS's ordering")
+            end if
             return
          end if
       end do
@@ -1269,15 +1278,18 @@ contains
       real(dp), allocatable, intent(out) :: mapped(:, :)
       type(error_t), intent(inout) :: error
 
-      integer :: ish, l, off, dim, slot
+      integer, allocatable :: ang(:), first(:), ncomp(:)
+      integer :: isub, n_sub, l, off, dim, slot
       real(dp) :: scale
 
       allocate (mapped(size(coefficients, 1), size(coefficients, 2)))
       mapped = coefficients
-      do ish = 1, mol%nbas
-         l = mol%bas(LIBCINT_ANG_OF, ish)
-         off = mol%shell_offset(ish)
-         dim = shell_dim(mol%cartesian, ish - 1, mol%bas)
+      ! One contraction at a time: columns over the same exponents share a shell.
+      call subshell_layout(mol, ang, first, ncomp, n_sub)
+      do isub = 1, n_sub
+         l = ang(isub)
+         off = first(isub)
+         dim = ncomp(isub)
          if (l == 2 .and. dim == 6) then
             do slot = 1, 6
                scale = D_NORMALIZATION
@@ -1346,7 +1358,15 @@ contains
       call build_molecular_basis_json(path, symbols, basis, error)
       if (error%has_error()) return
 
-      allocate (buffer(4096))
+      ! At most a header and a blank per atom, and per shell a header and its
+      ! primitives; an `L` shell only shortens that.
+      n = 2*natm
+      do iatom = 1, natm
+         do ish = 1, basis%elements(iatom)%nshells
+            n = n + 1 + size(basis%elements(iatom)%shells(ish)%exponents)
+         end do
+      end do
+      allocate (buffer(n))
       n = 0
       primitive = 0
       do iatom = 1, natm
@@ -1622,7 +1642,7 @@ contains
       write (unit, "(A)") " LMO CENTROIDS"
       do k = 1, pot%n_lmo
          write (label, "(A,I0)") "CT", k
-         write (unit, "(A3,3F15.10)") adjustl(label), pot%centroids(:, k)
+         write (unit, "(A,3F15.10)") trim(label), pot%centroids(:, k)
       end do
       write (unit, "(A)") " STOP"
 
@@ -1764,6 +1784,9 @@ contains
       !!
       !! The line carries the orbital index and a chunk counter, which is what
       !! GAMESS's reader keys on, so the chunk counter restarts with each orbital.
+      !!
+      !! Both wrap rather than overflow their fields, as they do in GAMESS's
+      !! `$VEC`: orbital 100 is labelled 0 and orbital 127 is labelled 27.
       integer, intent(in) :: unit
       real(dp), intent(in) :: orbitals(:, :)
 
@@ -1780,7 +1803,7 @@ contains
             last = min(start + 4, nao)
             chunk = chunk + 1
             line = ""
-            write (line(1:5), "(I2,I3)") i, chunk
+            write (line(1:5), "(I2,I3)") mod(i, 100), mod(chunk, 1000)
             at = 6
             do k = start, last
                write (line(at:at + 14), "(ES15.8E2)") orbitals(k, i)

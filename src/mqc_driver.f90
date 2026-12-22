@@ -391,10 +391,13 @@ contains
    end subroutine run_calculation
 
    subroutine result_from_json(json_data, result_out)
-      !! Take a fragmented run's headline numbers back to the caller
+      !! Take the headline numbers of a run back to the caller
       !!
-      !! The total, and the gradient and dipole when the run produced them. The
-      !! per-fragment detail stays in the CSV.
+      !! For the runs whose only product is `json_data`: an expansion, and an
+      !! unfragmented Hessian distributed over the ranks. The total, and the
+      !! gradient, Hessian and dipole when the run produced them. The
+      !! per-fragment detail stays in the CSV. `json_data` is filled on rank 0
+      !! alone, so on any other rank nothing comes back.
       type(json_output_data_t), intent(in) :: json_data
       type(calculation_result_t), intent(inout) :: result_out
 
@@ -406,6 +409,10 @@ contains
       if (allocated(json_data%gradient)) then
          result_out%gradient = json_data%gradient
          result_out%has_gradient = .true.
+      end if
+      if (allocated(json_data%hessian)) then
+         result_out%hessian = json_data%hessian
+         result_out%has_hessian = .true.
       end if
       if (allocated(json_data%dipole)) result_out%dipole = json_data%dipole
    end subroutine result_from_json
@@ -420,7 +427,9 @@ contains
       type(system_geometry_t), intent(in) :: sys_geom  !! Complete system geometry
       type(driver_config_t), intent(in) :: config  !! Driver configuration (includes method_config, calc_type, etc.)
       type(calculation_result_t), intent(out), optional :: result_out  !! Optional result output
-      type(json_output_data_t), intent(out), optional :: json_data  !! JSON output data
+      type(json_output_data_t), intent(out) :: json_data
+         !! JSON output data. Required, because a distributed Hessian has no
+         !! other route back to `result_out`.
 
       ! For Hessian calculations with multiple ranks, use distributed approach
       ! Not with `properties.raman`: the distributed form is a queue of displaced
@@ -439,6 +448,7 @@ contains
             call logger%large_info(" ")
          end if
          call distributed_unfragmented_hessian(world_comm, sys_geom, config, json_data)
+         if (present(result_out)) call result_from_json(json_data, result_out)
          return
       end if
 

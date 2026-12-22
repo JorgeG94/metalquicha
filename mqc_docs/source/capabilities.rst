@@ -147,8 +147,9 @@ is GAMESS. The work is threaded with OpenMP throughout.
 - **Scalar relativity**: ``model.relativistic: "sfx2c1e"``, the spin-free
   one-electron X2C core Hamiltonian, all-electron. Energies from Hartree-Fock,
   Kohn-Sham, MP2 and coupled cluster, alone or in a many-body expansion;
-  analytic gradients for Hartree-Fock and Kohn-Sham, restricted and
-  unrestricted, and their Hessian by central differences of that gradient;
+  analytic gradients wherever there is one without it (Hartree-Fock, Kohn-Sham,
+  double hybrids, MP2, RI-CCSD and RI-CCSD(T)), and their Hessian by central
+  differences of that gradient;
   TDA and RPA excited states, restricted and unrestricted (not spin-flip).
 - **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling.
   The same- and opposite-spin components are kept separately. ``freeze_core``
@@ -402,13 +403,12 @@ What has a gradient on the CPU backend, at a glance:
      - yes
      - ``model.relativistic: "sfx2c1e"``. Energies from Hartree-Fock,
        Kohn-Sham, MP2 and coupled cluster, all-electron only. Analytic
-       gradients for Hartree-Fock and Kohn-Sham, restricted and unrestricted;
-       their Hessian by central differences of that gradient (the analytic
+       gradients wherever there is one without it, coupled cluster and double
+       hybrids included; their Hessian by central differences of that gradient (the analytic
        Hessian needs the second derivative of the X2C core Hamiltonian, which
        is not built); and excited states (the transition moments are not
-       transformed to the X2C picture). Correlated gradients and Hessians, the
-       double hybrids' gradient and response properties are refused, as are an
-       ECP and the paths that build their own molecules (MCSCF, SAPT, FMO,
+       transformed to the X2C picture). Response properties and anything over
+       Hirshfeld's free atoms are refused, as are an ECP and the paths that build their own molecules (MCSCF, SAPT, FMO,
        EFMO, EFP)
    * - Kohn-Sham: range-separated hybrid
      - yes
@@ -623,6 +623,8 @@ Geometry Optimization
   refuses it on the first step, with its own message
 - **Output**: optimized structure, a trajectory, and a machine-readable record of
   the run
+- **Conical intersections**: the lowest point where two SA-CASSCF states meet,
+  by gradient projection or a penalty function
 - See :doc:`geometry_optimization`
 
 Hessian Calculations
@@ -1015,8 +1017,7 @@ for one gets an error naming what is missing, not a number from a formula that
 does not apply.
 
 1. **Relativistic Hamiltonians**: scalar relativity only, through
-   ``model.relativistic: "sfx2c1e"``: energies, and gradients for
-   Hartree-Fock and Kohn-Sham. Spin-orbit coupling exists only as a state
+   ``model.relativistic: "sfx2c1e"``: energies and gradients. Spin-orbit coupling exists only as a state
    interaction between TDA roots (:doc:`excited_states`); there is no
    two-component X2C, and no ZORA or DKH; each is refused by name. The second
    derivative of the X2C Hamiltonian, and property operators in its picture,

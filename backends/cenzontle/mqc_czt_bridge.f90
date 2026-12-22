@@ -84,6 +84,7 @@ module mqc_czt_bridge
                               BONDING_GMS_QUAO
    use mqc_czt_casci, only: casci_result_t, run_czt_casci, &
                             run_czt_ormas_ci
+   use mqc_czt_iao, only: lowdin_orthonormalize
    use mqc_czt_avas, only: avas_select, avas_result_t, valence_select
    use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, &
                             natural_orbitals
@@ -1740,15 +1741,11 @@ contains
             character(len=:), allocatable :: what
 
             what = ""
-            ! A Hessian of Hartree-Fock or DFT is not refused: the analytic one
+            ! No gradient and no Hessian is refused here: the analytic Hessian
             ! declines below (it needs the second derivative of the X2C core
             ! Hamiltonian, which is not built) and the caller differences the
-            ! analytic gradient, which is. A correlated one has no gradient to
-            ! difference, so it is refused here with the gradient.
-            if ((do_gradient .or. do_hessian) .and. (settings%run_mp2 .or. settings%run_cc)) then
-               what = "a correlated gradient or Hessian (the X2C core Hamiltonian "// &
-                      "derivative is built for Hartree-Fock and DFT only so far)"
-            else if (settings%nmr_shielding .or. settings%spin_spin_coupling) then
+            ! analytic gradient, which is.
+            if (settings%nmr_shielding .or. settings%spin_spin_coupling) then
                what = "NMR properties (the magnetic operators are not transformed "// &
                       "to the X2C picture)"
             else if (settings%polarizability .or. settings%raman) then
@@ -1767,6 +1764,15 @@ contains
                if (trim(settings%charges_scheme) == "hirshfeld") then
                   what = "Hirshfeld charges (the free-atom densities are "// &
                          "non-relativistic)"
+               end if
+            end if
+            ! Apart from the chain above, since both can be asked for at once
+            ! and the Fukui indices take Hirshfeld by default.
+            if (len(what) == 0 .and. allocated(settings%fukui_population)) then
+               if (trim(settings%fukui_population) == "hirshfeld") then
+                  what = "Fukui indices over Hirshfeld populations (the free-atom "// &
+                         "densities are non-relativistic; 'chelpg' and 'mulliken' "// &
+                         "use none)"
                end if
             end if
             if (len(what) > 0) then
@@ -1953,21 +1959,6 @@ contains
                                   "with a double hybrid: the perturbative term would "// &
                                   "run on a reference converged with a different "// &
                                   "exchange. Set keywords.scf.exchange to 'exact'.")
-            result%has_error = .true.
-            if (kohn_sham) call xc%destroy()
-            call mol%destroy()
-            return
-         end if
-         ! A double hybrid's gradient is the Kohn-Sham part plus its PT2 term's,
-         ! and the PT2 term's is differentiated with the non-relativistic
-         ! dT + dV. Its Hessian is differenced from that gradient. Refused here,
-         ! before the SCF, rather than after it has converged.
-         if ((do_gradient .or. do_hessian) .and. xc%pt2_fraction /= 0.0_dp .and. &
-             trim(settings%relativistic) == "sfx2c1e") then
-            call result%error%set(ERROR_VALIDATION, "a double hybrid gradient with "// &
-                                  "model.relativistic 'sfx2c1e' is not implemented: "// &
-                                  "its MP2 term would differentiate the "// &
-                                  "non-relativistic core Hamiltonian.")
             result%has_error = .true.
             if (kohn_sham) call xc%destroy()
             call mol%destroy()
@@ -5382,6 +5373,16 @@ contains
          return
       end if
 
+      if (allocated(settings%mcscf%initial_orbitals)) then
+         call start_from_neighbour(settings, mol, space, reference, error)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+      end if
+
       if (settings%mcscf%optimize_orbitals .and. allocated(settings%mcscf%ormas_subspaces)) then
          call run_czt_casscf(mol, reference, space(1), space(2), space(3), space(4), &
                              casscf, error, &
@@ -5446,6 +5447,10 @@ contains
             result%mcscf_state_spins = casscf%spins
             result%mcscf_state_weights = settings%mcscf%state_weights
             result%has_mcscf_states = .true.
+         end if
+         if (settings%mcscf%keep_orbitals) then
+            result%mcscf_orbitals = casscf%orbitals
+            result%mcscf_orbital_space = space
          end if
          if (settings%verbose) then
             write (line, "(a,f20.12)") "  E(CASSCF)      ", casscf%energy
@@ -5633,6 +5638,39 @@ contains
       call mol%destroy()
    end subroutine run_czt_mcscf
 
+   subroutine start_from_neighbour(settings, mol, space, reference, error)
+      !! Replace the starting orbitals by those a nearby geometry converged to
+      !!
+      !! A CASSCF has several solutions, and which one a fresh SCF leads to can
+      !! change between two geometries a thousandth of a Bohr apart. The energy
+      !! then jumps, and a walk over the surface reads the jump as a slope.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(czt_molecule_t), intent(in) :: mol
+      integer, intent(in) :: space(4)
+         !! Inactive and active orbitals, active alpha and beta electrons
+      real(dp), intent(inout) :: reference(:, :)  !! (n_ao, n_mo)
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: overlap(:, :), carried(:, :)
+
+      if (any(settings%mcscf%initial_space /= space)) then
+         call error%set(ERROR_VALIDATION, "the active space selected at this geometry "// &
+                        "is not the one selected at the last, so the two energies do not "// &
+                        "belong to one surface. Give the active space by "// &
+                        "keywords.mcscf.n_active_electrons and n_active_orbitals.")
+         return
+      end if
+      ! The number of orbitals follows the linear dependences of the basis,
+      ! which can change with the geometry. Then there is nothing to carry.
+      if (any(shape(settings%mcscf%initial_orbitals) /= shape(reference))) return
+
+      allocate (overlap(mol%nao, mol%nao))
+      call mol%overlap(overlap)
+      carried = settings%mcscf%initial_orbitals
+      call lowdin_orthonormalize(carried, overlap, error)
+      if (.not. error%has_error()) reference = carried
+   end subroutine start_from_neighbour
+
    subroutine mcscf_gradient_into(settings, mol, casscf, space, result)
       !! The nuclear gradient of a converged CASSCF, onto the result
       !!
@@ -5706,6 +5744,10 @@ contains
       !! weights before the CASSCF ran, so every root and every pair share one
       !! SA Hessian, one block Z-vector solve and one pass over the
       !! derivative integrals (`czt_sa_casscf_gradients_nacs`).
+      !!
+      !! `interstate_pair` takes the place of `nac_pairs` in a conical
+      !! intersection search: `h_IJ` alone, never divided by the gap and without
+      !! the CSF term, onto `mcscf_interstate_coupling`.
       type(cuest_scf_settings_t), intent(in) :: settings
       type(czt_molecule_t), intent(in) :: mol
       type(casscf_result_t), intent(in) :: casscf
@@ -5720,6 +5762,7 @@ contains
       real(dp), allocatable :: couplings(:, :, :), interstates(:, :, :), csfs(:, :, :)
       real(dp), allocatable :: energy_diffs(:)
       character(len=MAX_LINE_LENGTH) :: line
+      logical :: undivided
       integer :: i, iatom, icomp, ip
       real(dp) :: gnorm
 
@@ -5729,7 +5772,17 @@ contains
          allocate (roots(settings%mcscf%n_states))
          roots = [(i, i=1, settings%mcscf%n_states)]
       end if
-      if (allocated(settings%mcscf%nac_pairs)) then
+      undivided = all(settings%mcscf%interstate_pair > 0)
+      if (undivided .and. allocated(settings%mcscf%nac_pairs)) then
+         call result%error%set(ERROR_VALIDATION, "state-averaged CASSCF gradient: "// &
+                               "keywords.mcscf.nac_pairs divides by the energy gap, which "// &
+                               "a conical intersection search closes.")
+         result%has_error = .true.
+         return
+      end if
+      if (undivided) then
+         pairs = reshape(settings%mcscf%interstate_pair, [2, 1])
+      else if (allocated(settings%mcscf%nac_pairs)) then
          pairs = settings%mcscf%nac_pairs
       else
          allocate (pairs(2, 0))
@@ -5740,7 +5793,9 @@ contains
                                         space(4), casscf%ci_vectors, casscf%energies, &
                                         settings%mcscf%state_weights, roots, pairs, gradients, &
                                         couplings, interstates, csfs, energy_diffs, error, &
-                                        cg_iterations=cg_iterations, cg_residual=cg_residual)
+                                        include_csf=.not. undivided, &
+                                        cg_iterations=cg_iterations, cg_residual=cg_residual, &
+                                        divide=.not. undivided)
       if (error%has_error()) then
          call result%error%set(ERROR_VALIDATION, "state-averaged CASSCF gradient: "// &
                                error%get_message())
@@ -5769,6 +5824,10 @@ contains
       end do
 
       if (size(pairs, 2) == 0) return
+      if (undivided) then
+         result%mcscf_interstate_coupling = interstates(:, :, 1)
+         return
+      end if
       result%mcscf_nac_pairs = pairs
       result%mcscf_nac_couplings = couplings
       result%mcscf_nac_interstate = interstates

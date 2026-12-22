@@ -27,6 +27,12 @@ module mqc_optimization_output
       character(len=:), allocatable :: coordinates  !! cartesian, hdlc, dlc
       character(len=:), allocatable :: algorithm
 
+      character(len=:), allocatable :: conical_method
+         !! Allocated for a conical intersection search only, whose
+         !! `final_energy` is the mean of the two energies below.
+      integer :: conical_states(2) = 0             !! 1-based, lower first
+      real(dp) :: conical_energies(2) = 0.0_dp     !! Hartree, same order
+
       integer, allocatable :: element_numbers(:)     !! (n_atoms)
       real(dp), allocatable :: final_coordinates(:, :)  !! (3, n_atoms), Bohr
 
@@ -47,6 +53,7 @@ contains
 
       type(json_core) :: json
       type(json_value), pointer :: root, main_obj, geom_obj, traj_arr, frame_obj, symbols_arr
+      type(json_value), pointer :: conical_obj
       integer :: iatom, istep, n_atoms
       logical :: status_ok
 
@@ -68,6 +75,16 @@ contains
       call json%add(main_obj, "gradient_tolerance", record%gradient_tolerance)
       if (allocated(record%coordinates)) call json%add(main_obj, "coordinates", record%coordinates)
       if (allocated(record%algorithm)) call json%add(main_obj, "algorithm", record%algorithm)
+
+      if (allocated(record%conical_method)) then
+         call json%create_object(conical_obj, "conical_intersection")
+         call json%add(main_obj, conical_obj)
+         call json%add(conical_obj, "method", record%conical_method)
+         call json%add(conical_obj, "states", record%conical_states)
+         call json%add(conical_obj, "energies_hartree", record%conical_energies)
+         call json%add(conical_obj, "gap_hartree", &
+                       record%conical_energies(2) - record%conical_energies(1))
+      end if
 
       ! Angstrom here, unlike everything internal, and the units are stated in
       ! the document.

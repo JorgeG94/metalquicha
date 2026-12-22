@@ -4,7 +4,7 @@ module mqc_dlfind_bridge
    !! `dlfind_available` is how a caller asks in advance.
    use pic_types, only: dp
    use mqc_optimizer_types, only: optimizer_settings_t, energy_gradient_i, step_callback_i, &
-                                  hessian_i
+                                  hessian_i, state_pair_gradients_i
    use mqc_error, only: error_t, ERROR_VALIDATION
    implicit none
    private
@@ -39,7 +39,7 @@ contains
 
    subroutine dlfind_optimize(opt_settings, natoms, znuc, residues, coords, &
                               energy_gradient, step_taken, final_energy, error, &
-                              hessian, endpoint)
+                              hessian, endpoint, state_pair)
       !! No-op stand-in: optimizing a geometry needs the DL-FIND backend
       ! The argument list has to track the real bridge's exactly, including the
       ! arguments nothing here reads: the caller is compiled once against
@@ -56,6 +56,7 @@ contains
       type(error_t), intent(inout) :: error
       procedure(hessian_i), optional :: hessian
       real(dp), intent(in), optional :: endpoint(:, :)
+      procedure(state_pair_gradients_i), optional :: state_pair
 
       final_energy = 0.0_dp
       call error%set(ERROR_VALIDATION, &

@@ -25,6 +25,9 @@ module test_mqc_czt_efp_gradient
    use mqc_czt_efp_interaction, only: efp_system_t, build_efp_system, polarization_energy
    use mqc_czt_efp_multipole_gradient, only: polarization_gradient
    use mqc_czt_efp_rotate, only: rotate_fragment
+   use mqc_czt_efp_pair, only: fragment_molecule
+   use mqc_czt_integrals, only: czt_molecule_t
+   use libcint_fortran, only: LIBCINT_NCTR_OF
    use mqc_rigid_gradient, only: shift_rotational_gradient
    use mqc_error, only: error_t
    implicit none
@@ -46,6 +49,7 @@ contains
       testsuite = [ &
                   new_unittest("efp_gradient", test_gradient), &
                   new_unittest("efp_gradient_analytic", test_analytic), &
+                  new_unittest("efp_gradient_general_contractions", test_general_contractions), &
                   new_unittest("efp_gradient_damped_induction", test_damped), &
                   new_unittest("efp_gradient_single_fragment", test_single), &
                   new_unittest("efp_gradient_bad_step", test_bad_step) &
@@ -68,7 +72,7 @@ contains
       end do
    end function rodrigues
 
-   subroutine dimer(frags, shifts, err)
+   subroutine dimer(frags, shifts, err, basis)
       !! Two waters 4.5 Bohr apart, neither along an axis nor turned alike
       !!
       !! Close on purpose: charge transfer and the damping both vanish into the
@@ -76,7 +80,9 @@ contains
       type(efp_fragment_t), intent(out) :: frags(2)
       real(dp), intent(out) :: shifts(3, 2)
       type(error_t), intent(inout) :: err
+      character(len=*), intent(in), optional :: basis   !! 6-31G* if absent
 
+      character(len=:), allocatable :: basis_name
       type(efp_potential_t) :: pot
       real(dp) :: c(3, 3)
       integer :: z(3)
@@ -84,13 +90,15 @@ contains
       character(len=*), parameter :: path = "test_efp_gradient.efp"
       integer :: unit, stat
 
+      basis_name = "6-31g*"
+      if (present(basis)) basis_name = basis
       z = [8, 1, 1]
       symbols = ["O ", "H ", "H "]
       c = reshape([0.00000000000000_dp, 0.00000000009155_dp, 0.10077199490609_dp, &
                    0.00000000000000_dp, 0.77250895271063_dp, -0.46780199741728_dp, &
                    0.00000000000000_dp, -0.77250895280218_dp, -0.46780199748881_dp], &
                   [3, 3])*ANG
-      call make_efp_potential(z, symbols, c, "6-31g*", "WATER", pot, err)
+      call make_efp_potential(z, symbols, c, basis_name, "WATER", pot, err)
       if (err%has_error()) return
       call write_efp_potential(pot, path, err)
       if (err%has_error()) return
@@ -197,13 +205,43 @@ contains
 
       type(efp_fragment_t) :: frags(3)
       type(error_t) :: err
-      real(dp), allocatable :: g(:, :, :), t(:, :, :), g_ref(:, :, :), t_ref(:, :, :)
       real(dp) :: shifts(3, 3)
-      integer :: k
 
       call trimer(frags, shifts, err)
       call check(error,.not. err%has_error(), "building the trimer failed: "//err%get_full_trace())
       if (allocated(error)) return
+      call check_terms(frags, shifts, error)
+   end subroutine test_analytic
+
+   subroutine test_general_contractions(error)
+      !! The same where shells over the same exponents share one libcint shell
+      type(error_type), allocatable, intent(out) :: error
+
+      type(efp_fragment_t) :: frags(2)
+      type(czt_molecule_t) :: mol
+      type(error_t) :: err
+      real(dp) :: shifts(3, 2)
+
+      call dimer(frags, shifts, err, basis="cc-pvdz")
+      call check(error,.not. err%has_error(), "building the dimer failed: "//err%get_full_trace())
+      if (allocated(error)) return
+      call fragment_molecule(frags(1), shifts(:, 1), mol, err)
+      call check(error, any(mol%bas(LIBCINT_NCTR_OF, :) > 1), &
+                 "no shell holds two contractions, so this tests nothing")
+      if (allocated(error)) return
+      call check_terms(frags, shifts, error)
+   end subroutine test_general_contractions
+
+   subroutine check_terms(frags, shifts, error)
+      !! Hold each analytic term to `ANALYTIC_TOL` of the differences
+      type(efp_fragment_t), intent(in) :: frags(:)
+      real(dp), intent(in) :: shifts(:, :)
+      type(error_type), allocatable, intent(out) :: error
+
+      type(error_t) :: err
+      real(dp), allocatable :: g(:, :, :), t(:, :, :), g_ref(:, :, :), t_ref(:, :, :)
+      integer :: k
+
       call efp_gradient(frags, shifts, g, t, err)
       call check(error,.not. err%has_error(), "the gradient failed: "//err%get_full_trace())
       if (allocated(error)) return
@@ -219,7 +257,7 @@ contains
                     message="dE/dw is wrong: "//trim(EFP_TERM_NAMES(k)))
          if (allocated(error)) return
       end do
-   end subroutine test_analytic
+   end subroutine check_terms
 
    subroutine test_damped(error)
       !! The induction gradient with its damping on, which only EFMO asks for

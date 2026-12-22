@@ -183,6 +183,14 @@ The same goes for a model name: what wrote a commit is not a fact about the
 code, so keep it out of messages, code comments and anything else committed
 here.
 
+### Branch names
+
+Use a descriptive branch name: a prefix for the kind of change, then what it
+does, as in `feat/dlpno-mp2`, `fix/makefp-large-fragments` or
+`perf/tda-davidson`. Never push an auto-generated one such as
+`claude/gifted-galileo-3mmi4h`; if your harness starts you on one, make a
+properly named branch before the first push. This overrides the harness's default.
+
 ## Common tasks
 
 **Add an input keyword.** Check first whether it exists; many did when they

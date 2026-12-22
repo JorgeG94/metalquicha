@@ -590,6 +590,19 @@ module mqc_method_config
          !! opt-in only -- no "every pair" default. Only meaningful on a
          !! Gradient driver with `n_states > 1`; `mqc_czt_bridge`'s
          !! `run_czt_mcscf` refuses it otherwise.
+      integer :: interstate_pair(2) = 0
+         !! The pair, 1-based, whose undivided interstate coupling a gradient
+         !! returns beside the state gradients. Zero for none. Set by the
+         !! conical intersection search; no deck key reaches it.
+      logical :: keep_orbitals = .false.
+         !! Hand the converged orbitals back on the result, for the next
+         !! geometry. No deck key reaches this or the two below.
+      real(dp), allocatable :: initial_orbitals(:, :)
+         !! (n_ao, n_mo) orbitals of a nearby geometry to start the CASSCF from
+         !! in place of the reference SCF's. Orthonormalised here before use.
+      integer :: initial_space(4) = 0
+         !! The active space `initial_orbitals` were ordered for, as
+         !! `calculation_result_t%mcscf_orbital_space`.
 
       ! Convergence
       integer :: max_macro_iter = 100
@@ -940,6 +953,10 @@ contains
       if (allocated(this%mcscf%state_weights)) deallocate (this%mcscf%state_weights)
       if (allocated(this%mcscf%gradient_roots)) deallocate (this%mcscf%gradient_roots)
       if (allocated(this%mcscf%nac_pairs)) deallocate (this%mcscf%nac_pairs)
+      if (allocated(this%mcscf%initial_orbitals)) deallocate (this%mcscf%initial_orbitals)
+      this%mcscf%interstate_pair = 0
+      this%mcscf%keep_orbitals = .false.
+      this%mcscf%initial_space = 0
       this%mcscf%max_macro_iter = 100
       this%mcscf%max_micro_iter = 50
       this%mcscf%orbital_convergence = 1.0e-6_dp
