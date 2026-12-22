@@ -173,7 +173,9 @@ module mqc_calculation_defaults
    integer, parameter, public :: DEFAULT_AIMD_NSTEPS = 0
    real(dp), parameter, public :: DEFAULT_AIMD_TEMPERATURE = 300.0_dp  !! K
    integer, parameter, public :: DEFAULT_AIMD_OUTPUT_FREQ = 1
-   integer, parameter, public :: DEFAULT_AIMD_RESTART_FREQ = 100
+   integer, parameter, public :: DEFAULT_AIMD_RESTART_FREQ = 1
+   !! Every step: the file is small next to a gradient, and a fragment that
+   !! fails ends the program before the last step can be saved.
    integer, parameter, public :: DEFAULT_AIMD_SEED = 1
    !! Fixed, so that a deck run twice is the same trajectory.
    real(dp), parameter, public :: DEFAULT_AIMD_RELAXATION_TIME = 100.0_dp  !! fs

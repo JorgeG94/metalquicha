@@ -74,7 +74,7 @@ Everything under ``keywords.aimd``. Only ``steps`` has to be given.
      - ``1``
      - Steps between frames of the trajectory and rows of the table
    * - ``restart_frequency``
-     - ``100``
+     - ``1``
      - Steps between restart files. One is always written at the end
    * - ``restart``
      - none
@@ -167,8 +167,8 @@ changed, says so, and measures the conserved energy from there.
 If a gradient fails partway through an unfragmented run, the last complete step is
 saved to the restart file before the run stops. A fragmented run cannot do this: a
 fragment whose SCF does not converge ends the program at once, and the steps since the
-last restart file are lost. Give ``restart_frequency`` a value smaller than the default
-100 there, small enough that the steps in between are cheap to repeat.
+last restart file are lost. At the default ``restart_frequency`` of 1 that is only the
+step that failed. Raise it only where writing the file takes a noticeable part of a step.
 
 Fragmented systems
 ------------------
