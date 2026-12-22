@@ -181,7 +181,7 @@ contains
       character(len=512) :: comment
       integer :: i, stat
 
-      write (comment, "(a,i0,a,f0.4,4(a,es22.14e3),a,f0.3)") &
+      write (comment, "(a,i0,a,f20.4,4(a,es22.14e3),a,f20.3)") &
          "Properties=species:S:1:pos:R:3 step=", state%step, &
          " time_fs=", state%time*AU_TIME_TO_FS, &
          " potential_hartree=", state%potential, &

@@ -24,7 +24,9 @@ module mqc_md_restart
       function posix_rename(from, to) bind(c, name="rename") result(status)
          import :: c_char, c_int
          implicit none
+         ! allow(assumed-size)
          character(kind=c_char), intent(in) :: from(*)
+         ! allow(assumed-size)
          character(kind=c_char), intent(in) :: to(*)
          integer(c_int) :: status
       end function posix_rename

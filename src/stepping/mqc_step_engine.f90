@@ -314,6 +314,8 @@ contains
       saved_level = logger%log_level
       if (quiet .and. saved_level < large_info_level) then
          call logger%configure(level=min(saved_level, int(warning_level)))
+         ! tblite writes its own iteration table, past the logger.
+         step_config%method_config%verbose = .false.
       end if
 
       ! An unallocated allocatable is absent at an optional dummy, which is

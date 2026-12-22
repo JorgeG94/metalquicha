@@ -14,6 +14,7 @@ module mqc_md_random
 
    public :: md_random_t
 
+   integer, parameter :: N_WORDS = 6
    integer(int64), parameter :: M1 = 4294967087_int64
    integer(int64), parameter :: M2 = 4294944443_int64
    integer(int64), parameter :: A12 = 1403580_int64
@@ -23,7 +24,7 @@ module mqc_md_random
 
    type :: md_random_t
       !! One stream
-      integer(int64) :: state(6) = 12345_int64
+      integer(int64) :: state(N_WORDS) = 12345_int64
          !! The two recurrences' last three values, oldest first: the first
          !! three modulo `M1`, the last three modulo `M2`. Copying this out and
          !! back resumes the stream exactly.
@@ -49,7 +50,7 @@ contains
       ! words. Each is kept at least one, since three zeros in either half
       ! would be a fixed point.
       x = modulo(int(seed, int64), 2147483647_int64) + 1_int64
-      do i = 1, 6
+      do i = 1, N_WORDS
          x = modulo(48271_int64*x + 11_int64, 2147483647_int64)
          this%state(i) = x + 1_int64
       end do

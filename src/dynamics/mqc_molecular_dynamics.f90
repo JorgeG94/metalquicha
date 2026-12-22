@@ -414,21 +414,21 @@ contains
 
       call logger%info(" ")
       call logger%info("Born-Oppenheimer molecular dynamics")
-      write (line, "(a,f0.3,a,i0)") "  Timestep: ", md%dt, " fs, to step ", md%nsteps
+      write (line, "(a,f8.3,a,i0)") "  Timestep:", md%dt, " fs, to step ", md%nsteps
       call logger%info(trim(line))
       if (allocated(md%restart)) then
          call logger%info("  Continuing from step "//to_char(state%step)//" of "//md%restart)
       else
-         write (line, "(a,f0.2,a,i0)") "  Starting temperature: ", md%initial_temperature, &
+         write (line, "(a,f8.2,a,i0)") "  Starting temperature:", md%initial_temperature, &
             " K, seed ", md%seed
          call logger%info(trim(line))
       end if
       if (md%thermostat == MD_THERMOSTAT_NONE) then
          call logger%info("  Ensemble: NVE")
       else
-         write (line, "(3a,f0.2,a,f0.2,a)") "  Ensemble: NVT, ", &
-            md_thermostat_to_string(md%thermostat), " thermostat at ", &
-            md%thermostat_temperature, " K, relaxation time ", md%relaxation_time, " fs"
+         write (line, "(3a,f8.2,a,f9.2,a)") "  Ensemble: NVT, ", &
+            md_thermostat_to_string(md%thermostat), " thermostat at", &
+            md%thermostat_temperature, " K, relaxation time", md%relaxation_time, " fs"
          call logger%info(trim(line))
       end if
 
@@ -461,8 +461,8 @@ contains
       call logger%info(" ")
       call logger%info("  Dynamics stopped at step "//to_char(state%step))
       if (summary%n_sampled == 0) return
-      write (line, "(a,f0.2,a,f0.2,a)") "  Mean temperature: ", summary%mean_temperature(), &
-         " K, standard deviation ", summary%temperature_deviation(), " K"
+      write (line, "(a,f9.2,a,f9.2,a)") "  Mean temperature:", summary%mean_temperature(), &
+         " K, standard deviation", summary%temperature_deviation(), " K"
       call logger%info(trim(line))
       write (line, "(a,es10.3,a,es10.3,a)") "  Conserved energy moved by at most ", &
          summary%largest_deviation, " Hartree, ", &
