@@ -427,6 +427,160 @@
             "check_translation": true,
             "type": "unfragmented",
             "requires": "terco"
+        },
+        {
+            "name": "TDHF RPA singlets H2O cc-pvdz (terco)",
+            "input": "inputs/gpu/terco/tddft/water_hf_rpa.json",
+            "expected_energy": -76.026435906898,
+            "expected_excitation_energies": [
+                0.335664164488,
+                0.400699529669,
+                0.426214663872,
+                0.490755473746,
+                0.557651671929
+            ],
+            "expected_oscillator_strengths": [
+                0.028796361204,
+                0.0,
+                0.097720922773,
+                0.083883913735,
+                0.308119298837
+            ],
+            "expected_state_spins": [
+                "singlet",
+                "singlet",
+                "singlet",
+                "singlet",
+                "singlet"
+            ],
+            "tolerance": 1e-08,
+            "excitation_tolerance": 5e-09,
+            "oscillator_tolerance": 1e-07,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The numbers of cpu_water_cc-pvdz_rpa_singlet.json, PySCF's, so the two backends answer to one reference."
+        },
+        {
+            "name": "B3LYP TDA singlets H2O cc-pvdz grid 5 (terco)",
+            "input": "inputs/gpu/terco/tddft/water_b3lyp_tda.json",
+            "expected_energy": -76.42003530086,
+            "expected_excitation_energies": [
+                0.28007582405,
+                0.347269151605,
+                0.36171813044,
+                0.43294868617,
+                0.522163627713
+            ],
+            "expected_oscillator_strengths": [
+                0.022870729441,
+                0.0,
+                0.084379738146,
+                0.064883366105,
+                0.318299698194
+            ],
+            "expected_state_spins": [
+                "singlet",
+                "singlet",
+                "singlet",
+                "singlet",
+                "singlet"
+            ],
+            "tolerance": 1e-07,
+            "excitation_tolerance": 1e-07,
+            "oscillator_tolerance": 1e-06,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The numbers of cpu_water_cc-pvdz_b3lyp_tda_singlet.json, PySCF's."
+        },
+        {
+            "name": "DF-TDHF RPA singlets H2O cc-pvdz/cc-pvtz-jkfit (terco)",
+            "input": "inputs/gpu/terco/tddft/water_df_hf_rpa.json",
+            "expected_energy": -76.02643286492,
+            "expected_excitation_energies": [
+                0.335665868445,
+                0.400693079628,
+                0.426216371096,
+                0.490751746409,
+                0.55766623239
+            ],
+            "expected_oscillator_strengths": [
+                0.02879662508365,
+                0.0,
+                0.09772458665374,
+                0.08388705812255,
+                0.3081229239412
+            ],
+            "expected_state_spins": [
+                "singlet",
+                "singlet",
+                "singlet",
+                "singlet",
+                "singlet"
+            ],
+            "tolerance": 1e-08,
+            "excitation_tolerance": 5e-09,
+            "oscillator_tolerance": 1e-07,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "PySCF's density_fit().TDHF() on this repository's basis JSON, whose response is of the fitted integrals as terco's is. The CPU backend refuses a fitted reference. The roots are 2e-6 to 1.5e-5 hartree from the exact-integral ones above, so an unfitted response on the fitted reference fails here."
+        },
+        {
+            "name": "RHF static polarizability H2O 6-31G* (terco)",
+            "input": "inputs/gpu/terco/polarizability/water_hf.json",
+            "expected_energy": -76.01031794597,
+            "expected_output": {
+                "polarizability.tensor_bohr3": [
+                    [
+                        2.77217506,
+                        0.0,
+                        0.0
+                    ],
+                    [
+                        0.0,
+                        6.97405437,
+                        0.0
+                    ],
+                    [
+                        0.0,
+                        0.0,
+                        4.8272405
+                    ]
+                ]
+            },
+            "output_tolerance": 5e-06,
+            "tolerance": 1e-07,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "PySCF's dipole in a uniform field of 1e-3 and 2e-3 a.u., central differences, extrapolated to zero field, on this repository's basis JSON: the recipe of the CPU polarizability cases. 6-31G* and not their cc-pvdz because terco's response takes Cartesian d shells only."
+        },
+        {
+            "name": "B3LYP static polarizability H2O 6-31G* grid 3 (terco)",
+            "input": "inputs/gpu/terco/polarizability/water_b3lyp.json",
+            "expected_energy": -76.408503537874,
+            "expected_output": {
+                "polarizability.tensor_bohr3": [
+                    [
+                        2.84176539,
+                        0.0,
+                        0.0
+                    ],
+                    [
+                        0.0,
+                        7.30550891,
+                        0.0
+                    ],
+                    [
+                        0.0,
+                        0.0,
+                        5.1289383
+                    ]
+                ]
+            },
+            "output_tolerance": 5e-06,
+            "tolerance": 1e-07,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "PySCF's dipole in a uniform field of 1e-3 and 2e-3 a.u., central differences, extrapolated to zero field, on this repository's basis JSON: the recipe of the CPU polarizability cases. 6-31G* and not their cc-pvdz because terco's response takes Cartesian d shells only. A level-3 grid in both."
         }
     ]
 }
