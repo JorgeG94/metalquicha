@@ -12,6 +12,7 @@ module mqc_config_types
    use mqc_geometry, only: geometry_type
    use mqc_physical_fragment, only: bond_t
    use mqc_cube_config, only: cube_config_t
+   use mqc_local_correlation, only: local_correlation_t
    use mqc_calculation_defaults, only: DEFAULT_DISPLACEMENT, DEFAULT_TEMPERATURE, &
                                        DEFAULT_PRESSURE, DEFAULT_RESPONSE_TOL, &
                                        DEFAULT_RESPONSE_MAX_ITER, DEFAULT_AIMD_DT, &
@@ -282,6 +283,12 @@ module mqc_config_types
       logical :: corr_scs = .false.        !! Spin-component scaling
       real(dp) :: corr_scs_ss = 1.0_dp/3.0_dp
       real(dp) :: corr_scs_os = 1.2_dp
+      type(local_correlation_t) :: corr_local
+         !! `keywords.correlation.local`, enabled by the method name or, for a
+         !! double hybrid, by the block being there
+      character(len=:), allocatable :: corr_aux_basis
+         !! `keywords.correlation.aux_basis`: the correlation step's own fitting
+         !! set. Unallocated leaves it `aux_basis`.
       ! keywords.cc -- what only an iterative correlation method needs
       integer :: cc_maxiter = 100
       real(dp) :: cc_tolerance = 1.0e-8_dp

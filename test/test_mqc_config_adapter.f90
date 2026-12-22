@@ -38,6 +38,7 @@ contains
                   new_unittest("driver_carries_maxiter_named_flag", test_driver_maxiter_named), &
                   new_unittest("fragmentation_method_selects_the_expansion", test_frag_method), &
                   new_unittest("fragmentation_method_refuses_nonsense", test_frag_method_bad), &
+                  new_unittest("local_correlation_reaches_the_method", test_local_correlation), &
                   new_unittest("excited_states_reach_the_method", test_excited_states), &
                   new_unittest("pieda_is_silent_when_off", test_pieda_off_is_silent), &
                   new_unittest("pieda_allowed_under_fmo_energy", test_pieda_allowed), &
@@ -640,6 +641,53 @@ contains
       config%calc_type = CALC_TYPE_OPTIMIZE
       config%nfrag = 0
    end subroutine optimize_config
+
+   subroutine test_local_correlation(error)
+      !! The block arrives whole, for an energy, and a gradient of it is refused
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(driver_config_t) :: driver_config
+      type(error_t) :: parse_error
+      integer :: i
+
+      call optimize_config(config)
+      config%calc_type = CALC_TYPE_ENERGY
+      config%corr_local%enabled = .true.
+      config%corr_local%pno_threshold = 0.125_dp
+      config%corr_aux_basis = "cc-pvdz-rifit"
+      call config_to_driver(config, driver_config, error=parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, driver_config%method_config%corr%local%enabled, "enabled was dropped")
+      if (allocated(error)) return
+      call check(error, driver_config%method_config%corr%local%pno_threshold, 0.125_dp)
+      if (allocated(error)) return
+      call check(error, trim(driver_config%method_config%corr%aux_basis_set), "cc-pvdz-rifit")
+      if (allocated(error)) return
+
+      config%calc_type = CALC_TYPE_OPTIMIZE
+      call config_to_driver(config, driver_config, error=parse_error)
+      call check(error, parse_error%has_error(), "an optimisation needs a gradient there is not")
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), "DLPNO-MP2") > 0, &
+                 parse_error%get_message())
+      if (allocated(error)) return
+
+      call parse_error%clear()
+      config%calc_type = CALC_TYPE_ENERGY
+      config%nfrag = 2
+      allocate (config%fragments(2))
+      do i = 1, 2
+         config%fragments(i)%indices = [i - 1]
+      end do
+      config%frag_level = 2
+      config%frag_method = "mbe"
+      call config_to_driver(config, driver_config, error=parse_error)
+      call check(error, parse_error%has_error(), "local MP2 fragments should be refused")
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), "DLPNO-MP2") > 0, &
+                 parse_error%get_message())
+   end subroutine test_local_correlation
 
    subroutine test_hessian_displacement(error)
       !! The deck's finite-difference step has to reach the *method*

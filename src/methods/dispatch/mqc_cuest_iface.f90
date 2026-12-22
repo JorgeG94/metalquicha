@@ -11,6 +11,7 @@ module mqc_cuest_iface
    use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, DEFAULT_COSX_GRID, &
                                        RAMAN_METHOD_ANALYTIC
    use mqc_cube_config, only: cube_config_t
+   use mqc_local_correlation, only: local_correlation_t
    use mqc_method_config, only: pcm_config_t, mcscf_config_t, scf_options_t, &
                                 properties_config_t, excited_config_t
    implicit none
@@ -67,6 +68,10 @@ module mqc_cuest_iface
          !! Matches `correlation_config_t`; see `scf_options_t`.
       integer :: n_frozen_core = -1     !! -1 means count it from the elements
       logical :: corr_density_fitting = .false.  !! RI for the correlation step
+      character(len=32) :: corr_aux_basis_set = ""
+         !! The correlation step's own fitting basis; blank takes `aux_basis_set`
+      type(local_correlation_t) :: local
+         !! Domains of localised pair natural orbitals, off unless `enabled`
       real(dp) :: scs_ss = 1.0_dp       !! Spin-component scaling, one for plain MP2
       real(dp) :: scs_os = 1.0_dp
       ! Coupled cluster. CPU backend only; cuEST refuses it rather than
@@ -309,6 +314,8 @@ contains
       settings%cosx_final_grid = options%cosx_final_grid
       settings%freeze_core = options%freeze_core
       settings%n_frozen_core = options%n_frozen_core
+      settings%corr_aux_basis_set = options%corr_aux_basis_set
+      settings%local = options%local
       settings%unrestricted = options%unrestricted
       settings%restricted_open = options%restricted_open
       settings%guess = options%guess

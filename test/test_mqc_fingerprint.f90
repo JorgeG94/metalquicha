@@ -55,6 +55,7 @@ contains
                   new_unittest("double_hybrid_correlation_moves_it", test_dh_correlation), &
                   new_unittest("correlation_settings_do_not_move_hf", test_correlation_absent), &
                   new_unittest("fitted_reference_moves_it", test_fitted_reference), &
+                  new_unittest("local_correlation_settings_move_it", test_local_correlation), &
                   new_unittest("a_fixed_calculation_keeps_its_hash", test_golden_hash), &
                   new_unittest("counterpoise_scheme_moves_it", test_counterpoise_scheme), &
                   new_unittest("counterpoise_level_moves_it", test_counterpoise_level), &
@@ -361,6 +362,58 @@ contains
       call differ(error, sys, sys, a, b, "asking for a restricted open-shell reference")
    end subroutine test_restricted_open
 
+   subroutine test_local_correlation(error)
+      !! Turning the local treatment on, and each threshold in it
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: a, b
+      integer :: i
+
+      call water_dimer(sys)
+      call correlated(a, METHOD_TYPE_MP2)
+      call correlated(b, METHOD_TYPE_MP2)
+
+      ! Settings nothing reads must not split a checkpoint from its deck.
+      b%corr%local%pno_threshold = 1.0e-9_dp
+      call check(error, calculation_fingerprint(sys, a, CALC_TYPE_ENERGY) == &
+                 calculation_fingerprint(sys, b, CALC_TYPE_ENERGY), &
+                 "a local threshold moved the hash of canonical MP2")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_MP2)
+      b%corr%local%enabled = .true.
+      call differ(error, sys, sys, a, b, "turning the local treatment on")
+      if (allocated(error)) return
+
+      a%corr%local%enabled = .true.
+      do i = 1, 9
+         call correlated(b, METHOD_TYPE_MP2)
+         b%corr%local%enabled = .true.
+         select case (i)
+         case (1)
+            b%corr%local%pno_threshold = 0.5_dp
+         case (2)
+            b%corr%local%domain_threshold = 0.5_dp
+         case (3)
+            b%corr%local%fitting_threshold = 0.5_dp
+         case (4)
+            b%corr%local%pair_threshold = 0.5_dp
+         case (5)
+            b%corr%local%pair_overlap_threshold = 0.5_dp
+         case (6)
+            b%corr%local%fock_threshold = 0.5_dp
+         case (7)
+            b%corr%local%integral_threshold = 0.5_dp
+         case (8)
+            b%corr%local%convergence = 0.5_dp
+         case (9)
+            b%corr%local%localization = "ibo"
+         end select
+         call differ(error, sys, sys, a, b, "changing a local correlation setting")
+         if (allocated(error)) return
+      end do
+   end subroutine test_local_correlation
+
    subroutine test_correlation(error)
       !! MP2, frozen-core MP2, RI-MP2 and SCS-MP2 are four energies
       !!
@@ -397,6 +450,12 @@ contains
       a%corr%use_scs = .true.
       a%corr%scs_os = 1.3_dp
       call differ(error, sys, sys, a, b, "changing a spin-component factor")
+      if (allocated(error)) return
+
+      call correlated(a, METHOD_TYPE_MP2)
+      call correlated(b, METHOD_TYPE_MP2)
+      b%corr%aux_basis_set = "cc-pvtz-rifit"
+      call differ(error, sys, sys, a, b, "giving the correlation its own fitting set")
       if (allocated(error)) return
 
       call correlated(a, METHOD_TYPE_CCSD_T)

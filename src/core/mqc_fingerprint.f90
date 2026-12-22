@@ -302,6 +302,24 @@ contains
          call h%real(config%corr%scs_ss)
          call h%real(config%corr%scs_os)
       end if
+      if (len_trim(config%corr%aux_basis_set) > 0) then
+         call h%text(trim(config%corr%aux_basis_set))
+      end if
+      ! The name of the accuracy is left out: it is where the thresholds came
+      ! from, and two decks with the same thresholds have the same energy.
+      if (config%corr%local%enabled) then
+         call h%text("local")
+         call h%text(trim(config%corr%local%localization))
+         call h%real(config%corr%local%pno_threshold)
+         call h%real(config%corr%local%domain_threshold)
+         call h%real(config%corr%local%fitting_threshold)
+         call h%real(config%corr%local%pair_threshold)
+         call h%real(config%corr%local%pair_overlap_threshold)
+         call h%real(config%corr%local%fock_threshold)
+         call h%real(config%corr%local%integral_threshold)
+         call h%real(config%corr%local%convergence)
+         call h%int(config%corr%local%max_iter)
+      end if
       if (config%method_type == METHOD_TYPE_CCSD .or. &
           config%method_type == METHOD_TYPE_CCSD_T) then
          call h%flag(config%cc%include_triples)

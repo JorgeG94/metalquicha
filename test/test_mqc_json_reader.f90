@@ -118,6 +118,9 @@ contains
                   new_unittest("cuest_method_allow_list", test_cuest_methods), &
                   new_unittest("pcm_keywords", test_pcm_keywords), &
                   new_unittest("pcm_correlation_scheme", test_pcm_correlation), &
+                  new_unittest("local_correlation_settings", test_local_correlation), &
+                  new_unittest("local_correlation_refusals", test_local_refusals), &
+                  new_unittest("correlation_aux_basis", test_correlation_basis), &
                   new_unittest("natural_orbitals_property", test_natural_orbitals), &
                   new_unittest("intrinsic_orbitals_property", test_intrinsic_orbitals), &
                   new_unittest("terco_keeps_pcm", test_terco_keeps_pcm), &
@@ -1961,6 +1964,138 @@ contains
       call check(error, parse_error%has_error(), &
                  "a scheme that is not implemented must be refused by the reader")
    end subroutine test_pcm_correlation
+
+   subroutine test_local_correlation(error)
+      !! keywords.correlation.local: the named sets, and a value beside one
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+
+      character(len=*), parameter :: MODEL = &
+                                     '"method": "DLPNO-MP2", "basis": "sto-3g", '// &
+                                     '"aux_basis": "cc-pvdz-rifit"'
+
+      ! The method name is enough, and brings the default thresholds.
+      call write_deck(MODEL, "Energy", "", "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%corr_local%enabled, "dlpno-mp2 should turn the local treatment on")
+      if (allocated(error)) return
+      call check(error, config%corr_density_fitting, "dlpno-mp2 should fit its integrals")
+      if (allocated(error)) return
+      call check(error, config%corr_local%pno_threshold, 1.0e-8_dp)
+      if (allocated(error)) return
+      call check(error, trim(config%corr_local%localization), "boys")
+      if (allocated(error)) return
+
+      call write_deck(MODEL, "Energy", '"correlation": {"local": {"accuracy": "Tight", '// &
+                      '"localization": "IBO", "domain_threshold": 0.25, "pair_threshold": 0.5, '// &
+                      '"pair_overlap_threshold": 0.75, "fitting_threshold": 0.125, '// &
+                      '"fock_threshold": 0.0625, "integral_threshold": 0.03125, '// &
+                      '"convergence": 0.015625, "max_iter": 17}}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      associate (local => config%corr_local)
+         call check(error, local%pno_threshold, 1.0e-9_dp, "the named set should fill the rest")
+         if (allocated(error)) return
+         call check(error, trim(local%localization), "ibo")
+         if (allocated(error)) return
+         call check(error, local%domain_threshold, 0.25_dp)
+         if (allocated(error)) return
+         call check(error, local%pair_threshold, 0.5_dp)
+         if (allocated(error)) return
+         call check(error, local%pair_overlap_threshold, 0.75_dp)
+         if (allocated(error)) return
+         call check(error, local%fitting_threshold, 0.125_dp)
+         if (allocated(error)) return
+         call check(error, local%fock_threshold, 0.0625_dp)
+         if (allocated(error)) return
+         call check(error, local%integral_threshold, 0.03125_dp)
+         if (allocated(error)) return
+         call check(error, local%convergence, 0.015625_dp)
+         if (allocated(error)) return
+         call check(error, local%max_iter, 17)
+         if (allocated(error)) return
+      end associate
+
+      ! A density functional has no local spelling; the block is the request.
+      call write_deck('"method": "dft", "functional": "b2plyp", "basis": "sto-3g", '// &
+                      '"aux_basis": "cc-pvdz-rifit"', "Energy", '"correlation": {"local": {}}', &
+                      "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%corr_local%enabled, "the block should turn it on for a functional")
+   end subroutine test_local_correlation
+
+   subroutine test_local_refusals(error)
+      !! A local block that cannot mean what it says stops the deck, by key
+      type(error_type), allocatable, intent(out) :: error
+
+      call refused('"method": "ri-mp2"', '{"local": {}}', "dlpno-mp2")
+      if (allocated(error)) return
+      call refused('"method": "dlpno-mp2"', '{"density_fitting": false}', "density_fitting")
+      if (allocated(error)) return
+      call refused('"method": "dlpno-mp2"', '{"local": {"accuracy": "good"}}', "accuracy")
+      if (allocated(error)) return
+      call refused('"method": "dlpno-mp2"', '{"local": {"localization": "pipek-mezey"}}', &
+                   "localization")
+      if (allocated(error)) return
+      call refused('"method": "dlpno-mp2"', '{"local": {"localization": "er"}}', "localization")
+      if (allocated(error)) return
+      call refused('"method": "dlpno-mp2"', '{"local": {"pno_threshold": -1e-8}}', &
+                   "pno_threshold")
+      if (allocated(error)) return
+      call refused('"method": "dlpno-mp2"', '{"local": {"max_iter": 0}}', "max_iter")
+      if (allocated(error)) return
+      call refused('"method": "dlpno-mp2"', '{"local": {"tcutpno": 1e-8}}', "tcutpno")
+
+   contains
+
+      subroutine refused(method, block, says)
+         !! The deck is refused, and the message names what was wrong
+         character(len=*), intent(in) :: method, block, says
+
+         type(mqc_config_t) :: config
+         type(error_t) :: parse_error
+
+         call write_deck(method//', "basis": "sto-3g", "aux_basis": "cc-pvdz-rifit"', "Energy", &
+                         '"correlation": '//block, "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error, parse_error%has_error(), method//" with "//block//" should be refused")
+         if (allocated(error)) return
+         call check(error, index(parse_error%get_message(), says) > 0, &
+                    "the refusal should name "//says//": "//parse_error%get_message())
+      end subroutine refused
+
+   end subroutine test_local_refusals
+
+   subroutine test_correlation_basis(error)
+      !! keywords.correlation.aux_basis: its own set, refused where none fits with it
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+
+      call write_deck('"method": "ri-mp2", "basis": "sto-3g", '// &
+                      '"aux_basis": "def2-universal-jkfit"', "Energy", &
+                      '"scf": {"density_fitting": true}, '// &
+                      '"correlation": {"aux_basis": "cc-pvdz-rifit"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%corr_aux_basis, "cc-pvdz-rifit")
+      if (allocated(error)) return
+      call check(error, config%aux_basis, "def2-universal-jkfit")
+      if (allocated(error)) return
+
+      call write_deck('"method": "mp2", "basis": "sto-3g"', "Energy", &
+                      '"correlation": {"aux_basis": "cc-pvdz-rifit"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a fitting set for a calculation that fits nothing should be refused")
+   end subroutine test_correlation_basis
 
    subroutine test_terco_keeps_pcm(error)
       !! A continuum asked of terco reaches the driver

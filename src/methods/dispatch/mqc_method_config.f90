@@ -9,6 +9,7 @@ module mqc_method_config
    use mqc_scf_types, only: guess_step_t, scf_numerics_t, deltascf_options_t
    use mqc_method_types, only: METHOD_TYPE_UNKNOWN
    use mqc_cube_config, only: cube_config_t
+   use mqc_local_correlation, only: local_correlation_t
    use mqc_calculation_defaults, only: DEFAULT_DISPLACEMENT, DEFAULT_VDW_SCALE, DEFAULT_DYNAMIC_TOL, &
                                        DEFAULT_DYNAMIC_MAXITER, EFP_RESPONSE_AUTO, HESSIAN_METHOD_ANALYTIC, &
                                        RAMAN_METHOD_ANALYTIC, &
@@ -487,6 +488,11 @@ module mqc_method_config
          !! Auxiliary (JKFIT) basis for the density-fitted J and K
       logical :: aux_basis_named = .false.
          !! Whether the deck asked for `aux_basis_set`. See `scf_config_t`.
+      character(len=32) :: corr_aux_basis_set = ""
+         !! `keywords.correlation.aux_basis`; blank takes `aux_basis_set`
+      type(local_correlation_t) :: local
+         !! `keywords.correlation.local`. Here and not on the Hartree-Fock
+         !! options because a double hybrid's second-order term takes it too.
       logical :: cartesian = .false.
          !! `model.cartesian`; see `mqc_config_t`.
       logical :: spherical = .true.
@@ -639,12 +645,12 @@ module mqc_method_config
          !! Use density fitting (RI) for correlation integrals
 
       ! Local correlation
-      logical :: use_local = .false.
-         !! Use local correlation approximation
-      character(len=16) :: local_type = "dlpno"
-         !! Local correlation type: "pno", "dlpno", "lmp2", "lno"
-      real(dp) :: pno_threshold = 1.0e-7_dp
-         !! PNO occupation threshold for truncation
+      type(local_correlation_t) :: local
+         !! Domains of localised pair natural orbitals, off unless `enabled`
+
+      character(len=32) :: aux_basis_set = ""
+         !! The correlation step's own fitting basis; blank takes the
+         !! reference's
 
       ! Spin-component scaling (for MP2)
       logical :: use_scs = .false.
@@ -954,9 +960,8 @@ contains
       this%corr%n_frozen_core = -1
       this%corr%freeze_core = .true.
       this%corr%use_df = .true.
-      this%corr%use_local = .false.
-      this%corr%local_type = "dlpno"
-      this%corr%pno_threshold = 1.0e-7_dp
+      this%corr%local = local_correlation_t()
+      this%corr%aux_basis_set = ""
       this%corr%use_scs = .false.
       this%corr%scs_ss = 1.0_dp/3.0_dp
       this%corr%scs_os = 1.2_dp
