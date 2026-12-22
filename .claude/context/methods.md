@@ -26,6 +26,12 @@ own names are `czt`. libfint's own test suite checks it against libcint value fo
 value, so this repository does not build against libcint. ECP integrals exist
 only in libfint.
 
+**A libcint shell is not one contraction.** Consecutive columns of a basis over
+the same exponents become one shell with `NCTR_OF` > 1, and `shell_dim` counts
+all of them. Code that acts on the components of one `l` loops over
+`subshell_layout`, not over `nbas`. The EFP rotation and its AO-order maps did
+not, and refused cc-pVDZ (p) and cc-pVTZ (d) while every Pople set passed.
+
 ## Effective core potentials
 
 **An ECP has an analytic gradient and no analytic Hessian.** Its first
