@@ -203,7 +203,7 @@ is GAMESS. The work is threaded with OpenMP throughout.
 - **Static polarizability**: the dipole polarizability tensor, its isotropic
   value and its anisotropy, from the coupled-perturbed response.
   Closed-shell Hartree-Fock and Kohn-Sham with any functional, exact
-  integrals, gas phase. ``properties.polarizability``; see
+  integrals, gas phase; a narrower set on terco. ``properties.polarizability``; see
   :doc:`polarizability`.
 - **Empirical dispersion**: ``keywords.dft.dispersion`` adds D3(BJ)
   (``"d3bj"``) or D4 with its three-body term (``"d4"``) to a Kohn-Sham energy
@@ -683,8 +683,11 @@ is not a derivative order, so the driver does not change.
   and the leading natural transition orbital weight
 - **Refused rather than approximated**: meta-GGA, VV10, a density-fitted
   reference, continuum solvation, a hydrogen-capped fragment, a correlated
-  reference, and the GPU backend. A response operator missing a term still
+  reference, and the cuEST backend. A response operator missing a term still
   converges and its spectrum still looks like a spectrum
+- **On terco**: closed-shell singlets over Hartree-Fock, LDA, GGA and global
+  hybrids, with exact integrals or a density-fitted reference, in the length
+  gauge
 - **Spin-flip TDA** (``"method": "sf-tda"``): the states one flip below a
   high-spin unrestricted reference, for diradicals, bond breaking and
   singlet-triplet gaps. Collinear, so exact exchange is the only coupling;
@@ -1075,9 +1078,10 @@ does not apply.
 10. **GPU backends**: cuEST covers Hartree-Fock and Kohn-Sham energies and
     gradients. terco covers Hartree-Fock and Kohn-Sham energies and gradients,
     density fitting, RI-MP2 and double-hybrid energies, closed-shell RI-CCSD
-    and RI-CCSD(T) energies and gradients, continuum solvation and Fukui
-    indices. Exact MP2, conventional coupled cluster, the MP2 and double-hybrid
-    gradients, excited states and ECPs are CPU only. See `Ab Initio (GPU)`_ above
+    and RI-CCSD(T) energies and gradients, closed-shell singlet excited
+    states, the static polarizability in Cartesian shells, continuum solvation
+    and Fukui indices. Exact MP2, conventional coupled cluster, the MP2 and
+    double-hybrid gradients, every other excited state and ECPs are CPU only. See `Ab Initio (GPU)`_ above
 
 ..
    Hidden until the feature is announced:

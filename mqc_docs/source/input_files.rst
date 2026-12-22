@@ -1915,8 +1915,11 @@ a density-fitted reference, continuum solvation, a hydrogen-capped fragment, a
 meta-GGA functional, a VV10 term, or the cuEST backend -- is refused by name,
 rather than answered from an operator missing a term.
 
-Two cases are **not** refused and should be: an MCSCF deck and a
-``backend: "terco"`` deck both carry this block through to a driver that never
+``"backend": "terco"`` runs closed-shell singlets, and those over a
+density-fitted reference as well, and refuses the rest by name.
+
+One case is **not** refused and should be: an MCSCF deck carries this block
+through to a driver that never
 reads it, so the run reports its ground state and says nothing about the roots
 it was asked for. That is a defect with a fix in flight, not a design. See
 :doc:`excited_states` for the whole table, for the two amplitude

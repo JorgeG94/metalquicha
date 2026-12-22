@@ -173,6 +173,12 @@ What terco runs:
   and magnifies it, so tighten the SCF for frequencies: water at
   RI-CCSD(T)/6-31G moves by 0.35 cm\ :sup:`-1` between the default and
   ``1e-12``.
+- Excited states (``keywords.excited_states``): the TDA and RPA singlets of a
+  closed shell, over Hartree-Fock, LDA, GGA and global hybrids, with exact
+  integrals or a fitted reference. See :doc:`excited_states`.
+- The static polarizability (``properties.polarizability``), over Hartree-Fock
+  and closed-shell LDA, GGA and global hybrids, in Cartesian d shells. See
+  :doc:`polarizability`.
 - The ``sad``, ``sap``, ``core`` and ``gwh`` guesses, which terco builds itself,
   and ``minao`` and ``sac``, which mqc builds and hands over.
 - ``keywords.scf.level_shift``, which terco applies only until DIIS takes over.
@@ -186,8 +192,12 @@ What the backend covers is narrower than the CPU path, and each limit is
 **refused** rather than worked around, because every one of them would otherwise
 return a plausible number to a different question:
 
-- **No exact MP2, conventional coupled cluster, excited states, stability analysis, second-
+- **No exact MP2, conventional coupled cluster, stability analysis, second-
   order SCF or accelerator other than DIIS.**
+- **No triplet, unrestricted, spin-flip or spin-orbit-coupled excited states**,
+  and none over a range-separated, meta-GGA, VV10 or double-hybrid functional or
+  in a continuum. No polarizability in spherical d shells, over a fitted
+  reference or with those functionals.
 - **No gradient through RI-MP2, a double hybrid or the continuum.** Nor through
   RI-CCSD or RI-CCSD(T) over a density-fitted or unrestricted reference, or
   with every occupied orbital frozen.

@@ -68,7 +68,7 @@ phase, on the CPU backend. Every class of functional the program has: LDA,
 GGA, meta-GGA, global and range-separated hybrids, and VV10 non-local
 correlation.
 
-Refused by name, with the reason:
+Refused by name on the CPU backend, with the reason:
 
 - an open shell (``model.unrestricted``, ``model.restricted_open``): the
   spin-resolved response is not built here;
@@ -81,8 +81,25 @@ Refused by name, with the reason:
 - an effective core potential: not validated;
 - any fragmented run: the terms' tensors are not summed. Run it unfragmented.
 
-On the GPU backends the request is not forwarded: the run finishes with a
-warning and no ``polarizability`` section.
+On cuEST the request is not forwarded: the run finishes with a warning and no
+``polarizability`` section.
+
+On terco
+~~~~~~~~
+
+``"backend": "terco"`` runs it on the device, for Hartree-Fock and for
+closed-shell LDA, GGA and global-hybrid Kohn-Sham, and writes the same section.
+An open shell runs too, over unrestricted Hartree-Fock only.
+
+**Its response takes Cartesian d shells only**, so the Dunning and Karlsruhe
+sets are refused as they stand; 6-31G* and the other sets whose file declares
+Cartesian d shells run, and so does anything with no shell above p.
+``"cartesian": true`` in ``model`` reads a spherical set the other way, which
+is a slightly larger basis and gives another energy and another tensor.
+
+Also refused by name there, before the SCF: range-separated, meta-GGA, VV10
+and double-hybrid functionals, unrestricted Kohn-Sham, f functions, density
+fitting, a continuum and any correlated method.
 
 Not implemented: the frequency-dependent polarizability at real frequencies,
 hyperpolarizabilities, and the polarizability of a correlated method.
@@ -116,3 +133,8 @@ Water in cc-pVDZ:
 Those differences are the size of the finite-field reference's own error. The
 Hartree-Fock and B3LYP cases are in the validation suite with the reference
 tensors pinned.
+
+terco's tensor is the CPU backend's to 3e-8 bohr\ :sup:`3` on water and
+formaldehyde, over Hartree-Fock, SVWN, PBE, B3LYP and PBE0, measured on a host
+build of terco. Its open-shell tensor, which the CPU backend does not have, is
+held to PySCF's finite field on the water cation.

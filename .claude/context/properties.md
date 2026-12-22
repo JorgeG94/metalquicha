@@ -17,6 +17,20 @@ separately. meta-GGA, VV10, density fitting, PCM, capped fragments, a
 correlated reference and cuEST are refused by name rather than approximated.
 See `mqc_docs/source/excited_states.rst`.
 
+**terco has the closed-shell singlets** (`set_excited_states` and
+`run_excited_states` in `mqc_terco_driver`): TDA and RPA over HF, LDA, GGA and
+global hybrids, exact or density-fitted (`trc_check_tddft` is asked for the
+functional and the f shells before the SCF, so its rules are not copied). It
+normalises to `X.X - Y.Y = 1` with `sqrt(2)` in the transition dipole where we
+have 1/2 and 2: the dipoles and strengths are the same numbers and **must not
+be rescaled**. No velocity gauge and no NTO weights come back; those arrays
+stay unallocated and the writer leaves the keys out. `terco_spin_manifold` is
+the one place a deck's `spin` meets terco's flag. terco's own default stops
+iterating a root its guesses may have missed, and returned formaldehyde
+6-31+G's fourth root as its third: the driver asks for 24 cycles. **After
+`trc_run_tddft`, `trc_run_gradient` is the excited state's**, so a gradient
+beside the block is refused.
+
 **A Davidson can converge cleanly onto the wrong roots.** Every root it returns
 is a true, converged eigenpair; a missing lower one leaves no trace in the
 output. Two ways in, both met on real molecules: a guess too narrow to reach a
@@ -217,6 +231,14 @@ extrapolated, which shares no formula with the solve: 1e-6 Bohr^3 or better
 on water in cc-pVDZ for HF, PBE, B3LYP, wB97X, TPSS and wB97X-V. Only HF and
 B3LYP are kept as decks. A Raman run fills the same `result%polarizability`,
 so its output carries the section too.
+
+terco's (`run_polarizability` in `mqc_terco_driver`) is HF, restricted or
+unrestricted, and closed-shell LDA, GGA and global hybrids, **in Cartesian
+shells only**: `trc_run_polarizability` refuses a spherical basis, and only
+after the SCF. There is no check function in its ABI for this one, so
+`refuse_polarizability` repeats terco's rules and has to follow them. A basis
+with nothing above p counts as spherical here, so the driver hands it over as
+Cartesian for a polarizability; the two are the same functions.
 
 ## Raman activities
 
