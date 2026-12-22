@@ -225,10 +225,11 @@ contains
          ! The analytic Hessian below is offered only where there is one; any
          ! other method has DL-FIND build its own from `6N` gradients.
          call load_endpoint(config%optimization%endpoint, atomic_numbers, endpoint_geom, error)
-         ! TODO(mqc): this return skips `stop_workers` and `end_context`, so a
-         ! bad `endpoint` file hangs every other rank in `worker_loop` and
-         ! leaves `active` set for the rest of the process.
-         if (error%has_error()) return
+         if (error%has_error()) then
+            call stop_workers(resources%mpi_comms%world_comm)
+            call end_context()
+            return
+         end if
 
          ! Fold every step's linear-dependence report into one, the way a
          ! fragmented run folds its fragments'. An optimization is one SCF per
@@ -258,11 +259,6 @@ contains
          ! below is outside the window on purpose: it is one SCF on the
          ! geometry actually kept, and worth its own full report.
          call report_linear_dependence_tally(lindep, "optimization steps")
-
-         ! Stop the workers whether or not that succeeded: a rank 0 that
-         ! returned an error without sending this would leave N-1 ranks blocked
-         ! in bcast for the rest of the job.
-         call stop_workers(resources%mpi_comms%world_comm)
 
          if (.not. error%has_error()) then
             sys_geom%coordinates = coords
@@ -295,6 +291,12 @@ contains
                               ". The last geometry was still written.")
             end if
          end if
+
+         ! Last, and whether or not any of that succeeded. The final single
+         ! point and the final Hessian are collective, so the workers have to
+         ! still be in `worker_loop` for them; and a rank 0 that returned an
+         ! error without sending this would leave N-1 ranks blocked in bcast.
+         call stop_workers(resources%mpi_comms%world_comm)
       else
          call worker_loop(resources%mpi_comms%world_comm)
       end if

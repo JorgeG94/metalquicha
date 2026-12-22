@@ -396,6 +396,9 @@ contains
       type(json_output_data_t), intent(in) :: json_data
       type(calculation_result_t), intent(inout) :: result_out
 
+      ! TODO(mqc): the Hessian is not copied, and a multi-rank unfragmented one
+      ! leaves `result_out` without it too, so `keywords.optimization.hess_end`
+      ! computes it and then reports "could not be computed" on those runs.
       ! energy_t computes its total from components; an expansion total has
       ! no correlation breakdown to put in the others, so it lands in scf --
       ! which is what `total()` will then report.
