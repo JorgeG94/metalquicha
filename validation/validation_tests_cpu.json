@@ -5370,6 +5370,13 @@
             "reference_note": "EFP2 with f functions in the fragment basis, which no other case has. The reference is this code's own total and the check on it is GAMESS: the same potential, read by GAMESS as a fragment, gives electrostatics -0.0026782419, polarization -0.0004497904, exchange repulsion 0.0033714423, dispersion -0.0018903122 and charge transfer -0.0006029815, against -0.002678240373, -0.000450429992, 0.003371439639, -0.001890311249 and -0.000602980668 here. Exchange repulsion and charge transfer are the two terms built from orbital coefficients in GAMESS's AO order, so their agreement at 2.7e-09 and 8.3e-10 is what says the Cartesian f permutation and its three normalization classes are right. The 6.4e-07 in the total is polarization alone and appears equally when both codes are given GAMESS's own potential."
         },
         {
+            "name": "EFP2 water dimer cc-pVDZ, general contractions (CPU)",
+            "input": "inputs/cpu/mqc/efp/water_ccpvdz_dimer_efp.json",
+            "expected_energy": 0.002363554082,
+            "type": "unfragmented",
+            "reference_note": "The reference is this program's own number, and no other program has confirmed it. cc-pVDZ is here because oxygen's two p columns share their exponents, so they are one libcint shell of two contractions, which the rotation used to refuse and which no other EFP2 case has. The independent route is the same potential with the zero-coefficient primitives removed from its projection basis, which leaves no merged p shell: a build from before the fix reads that file and gives 0.002363554082, with every term equal to all twelve printed decimals (electrostatics 0.004233419419, polarization -0.000188975044, exchange repulsion -0.001115439929, dispersion -0.000628881556, charge transfer 0.000063431192). The potential is made at w1_tilted and placed on a dimer oriented differently, so the rotation is a real one."
+        },
+        {
             "name": "ORMAS CI-SD H2O 3-21G against GAMESS (CPU)",
             "input": "inputs/cpu/mqc/mcscf/cpu_h2o_3-21g_ormas_cisd.json",
             "expected_energy": -75.7103507602,

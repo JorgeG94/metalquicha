@@ -377,6 +377,8 @@ HAND_MAINTAINED = {
     # It writes `water_f_makefp.efp` beside itself; that potential is committed
     # because the EFP2 case below consumes it and the sweep only removes decks.
     "cpu/mqc/makefp/water_f_makefp.json",
+    # The same in cc-pVDZ, whose potential is committed for the same reason.
+    "cpu/mqc/makefp/water_ccpvdz_makefp.json",
     # EFMO. The reference is *ours*, checked against GAMESS rather than generated
     # from it: GAMESS's EFMO and this one agree on the fragment sum, the quantum
     # dimer corrections and the exchange repulsion, and differ by construction on
@@ -446,6 +448,10 @@ HAND_MAINTAINED = {
     # same amount when both codes are given GAMESS's own potential and so is not
     # an f-mapping question. See the manifest entry's reference_note.
     "cpu/mqc/efp/water_f_dimer_efp.json",
+    # And with a general contraction in the fragment basis: two p columns over
+    # the same exponents. The reference is ours; its manifest entry says what
+    # it was checked against.
+    "cpu/mqc/efp/water_ccpvdz_dimer_efp.json",
     # Ethane in the basis the quasi-atomic bonding papers use, which is the case
     # their published numbers can be checked against: 186 basis functions and a
     # full valence CAS(14,14) of 11,778,624 determinants. Deliberately absent
@@ -4048,6 +4054,13 @@ PRESERVED_TESTS = [
         "input": "inputs/cpu/mqc/efp/water_f_dimer_efp.json",
         "expected_energy": -0.0022505226,
         "type": "unfragmented",
+    },
+    {
+        "name": "EFP2 water dimer cc-pVDZ, general contractions (CPU)",
+        "input": "inputs/cpu/mqc/efp/water_ccpvdz_dimer_efp.json",
+        "expected_energy": 0.002363554082,
+        "type": "unfragmented",
+        "reference_note": "The reference is this program's own number, and no other program has confirmed it. cc-pVDZ is here because oxygen's two p columns share their exponents, so they are one libcint shell of two contractions, which the rotation used to refuse and which no other EFP2 case has. The independent route is the same potential with the zero-coefficient primitives removed from its projection basis, which leaves no merged p shell: a build from before the fix reads that file and gives 0.002363554082, with every term equal to all twelve printed decimals (electrostatics 0.004233419419, polarization -0.000188975044, exchange repulsion -0.001115439929, dispersion -0.000628881556, charge transfer 0.000063431192). The potential is made at w1_tilted and placed on a dimer oriented differently, so the rotation is a real one.",
     },
     # FMO over a peptide backbone with two detached bonds, expanded to its
     # fragment count. Declared here rather than left to the read-back because it
