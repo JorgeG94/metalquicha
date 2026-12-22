@@ -941,3 +941,49 @@ if(MQC_ENABLE_TBLITE)
   addtest(mqc_method_api)
   addtest(mqc_hessian_finite_diff)
 endif()
+
+# An optimization on two ranks has to finish, and has to say what it found. The
+# final single point and the final Hessian are collective, and both once ran
+# after the workers had been released, which hung the job; the Hessian was then
+# computed and never handed back. The dimer takes the fragmented route and the
+# single water the distributed unfragmented one. The trimer has overlapping
+# fragments, whose gradient the multi-rank route once dropped; its target is
+# loose so that it converges in a few steps, so it asks for no Hessian.
+#
+# The expression spans the energy, which is what one rank gives, the verdict on
+# the Hessian where there is one, and the last line the program prints. A hang
+# fails on TIMEOUT; each run takes about two seconds.
+if(MQC_ENABLE_DLFIND
+   AND MQC_ENABLE_CZT
+   AND MQC_ENABLE_MPI)
+  find_program(MQC_MPIEXEC NAMES mpirun mpiexec)
+  if(MQC_MPIEXEC)
+    function(mqc_add_optimize_mpi_test name deck energy verdict)
+      add_test(
+        NAME ${project_name}/${name}
+        COMMAND ${MQC_MPIEXEC} --oversubscribe -np 2 $<TARGET_FILE:mqc>
+                ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/${deck}
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+      string(CONCAT expected "Optimization converged.*Final energy: ${energy}"
+                    ".*${verdict}.*Total processing time")
+      set_tests_properties(
+        ${project_name}/${name}
+        PROPERTIES ENVIRONMENT
+                   "OMP_NUM_THREADS=1"
+                   PROCESSORS
+                   2
+                   TIMEOUT
+                   120
+                   PASS_REGULAR_EXPRESSION
+                   "${expected}")
+    endfunction()
+
+    set(minimum "no imaginary frequencies: this is a minimum")
+    mqc_add_optimize_mpi_test(mqc_optimize_mpi w2_dimer_opt_hess_end.json
+                              "-149\\.941237" "${minimum}")
+    mqc_add_optimize_mpi_test(mqc_optimize_mpi_unfragmented
+                              w1_opt_hess_end.json "-74\\.965901" "${minimum}")
+    mqc_add_optimize_mpi_test(mqc_optimize_mpi_gmbe w3_gmbe_opt.json
+                              "-224\\.90775" "Optimized geometry written")
+  endif()
+endif()

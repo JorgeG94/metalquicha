@@ -389,10 +389,10 @@ contains
    end subroutine run_calculation
 
    subroutine result_from_json(json_data, result_out)
-      !! Take a fragmented run's headline numbers back to the caller
+      !! Take a fragmented or distributed run's headline numbers back to the caller
       !!
-      !! The total, and the gradient and dipole when the run produced them. The
-      !! per-fragment detail stays in the CSV.
+      !! The total, and the gradient, Hessian and dipole when the run produced
+      !! them. The per-fragment detail stays in the CSV.
       type(json_output_data_t), intent(in) :: json_data
       type(calculation_result_t), intent(inout) :: result_out
 
@@ -404,6 +404,10 @@ contains
       if (allocated(json_data%gradient)) then
          result_out%gradient = json_data%gradient
          result_out%has_gradient = .true.
+      end if
+      if (allocated(json_data%hessian)) then
+         result_out%hessian = json_data%hessian
+         result_out%has_hessian = .true.
       end if
       if (allocated(json_data%dipole)) result_out%dipole = json_data%dipole
    end subroutine result_from_json
@@ -437,6 +441,7 @@ contains
             call logger%large_info(" ")
          end if
          call distributed_unfragmented_hessian(world_comm, sys_geom, config, json_data)
+         if (present(result_out)) call result_from_json(json_data, result_out)
          return
       end if
 
