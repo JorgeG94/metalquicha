@@ -6,7 +6,8 @@ module mqc_gmbe_fragment_distribution_scheme
    use pic_timer, only: timer_type
    use mqc_calc_types, only: CALC_TYPE_GRADIENT
    use pic_mpi_lib, only: comm_t, send, recv, isend, irecv, &
-                          wait, iprobe, MPI_Status, request_t, MPI_ANY_SOURCE, MPI_ANY_TAG, abort_comm
+                          wait, iprobe, MPI_Status, request_t, MPI_ANY_SOURCE, MPI_ANY_TAG
+   use mqc_abort, only: abort_run
    use pic_logger, only: logger => global_logger
    use pic_io, only: to_char
    use mqc_mpi_tags, only: TAG_WORKER_REQUEST, TAG_WORKER_FRAGMENT, TAG_WORKER_FINISH, &
@@ -512,7 +513,7 @@ contains
                call build_fragment_from_atom_list(sys_geom, atom_list, n_atoms, frag, error, sys_geom%bonds)
                if (error%has_error()) then
                   call logger%error("build_gmbe_task_table: "//error%get_full_trace())
-                  call abort_comm(world_comm, 1)
+                  call abort_run(world_comm, 1)
                end if
                term_natoms(t) = frag%n_atoms
                call frag%destroy()
@@ -590,7 +591,7 @@ contains
       call build_fragment_from_atom_list(sys_geom, atom_list, n_atoms_list, frag, error, sys_geom%bonds)
       if (error%has_error()) then
          call logger%error("assemble_pie_term_hessians: "//error%get_full_trace())
-         call abort_comm(world_comm, 1)
+         call abort_run(world_comm, 1)
       end if
       deallocate (atom_list)
 
@@ -605,7 +606,7 @@ contains
              .not. task_results(base + 2*k)%has_gradient) then
             call logger%error("Missing gradient for displacement "//to_char(k)// &
                               " of PIE term "//to_char(t))
-            call abort_comm(world_comm, 1)
+            call abort_run(world_comm, 1)
          end if
          fwd_grad(k, :, :) = task_results(base + 2*k - 1)%gradient
          bwd_grad(k, :, :) = task_results(base + 2*k)%gradient
@@ -766,7 +767,7 @@ contains
       if (int(size(pie_atom_sets, 2), int64) < n_pie_terms .or. &
           int(size(pie_coefficients), int64) < n_pie_terms) then
          call logger%error("PIE term arrays are smaller than n_pie_terms")
-         call abort_comm(resources%mpi_comms%world_comm, 1)
+         call abort_run(resources%mpi_comms%world_comm, 1)
       end if
 
       group_done_count = 0
@@ -967,7 +968,7 @@ contains
          end if
          if (next_term <= n_pie_terms) then
             call logger%error("PIE term "//to_char(next_term)//" never received all its displacements")
-            call abort_comm(resources%mpi_comms%world_comm, 1)
+            call abort_run(resources%mpi_comms%world_comm, 1)
          end if
          call move_alloc(term_results, results)
          call coord_timer%stop()
@@ -1345,7 +1346,7 @@ contains
          if (worker_term_map(worker_source) == 0) then
             call logger%error("Received result from worker "//to_char(worker_source)// &
                               " but no term was assigned!")
-            call abort_comm(resources%mpi_comms%world_comm, 1)
+            call abort_run(resources%mpi_comms%world_comm, 1)
          end if
 
          call result_irecv(results(worker_term_map(worker_source)), resources%mpi_comms%node_comm, worker_source, &
@@ -1356,7 +1357,7 @@ contains
             call logger%error("PIE term "//to_char(worker_term_map(worker_source))// &
                               " calculation failed: "// &
                               results(worker_term_map(worker_source))%error%get_message())
-            call abort_comm(resources%mpi_comms%world_comm, 1)
+            call abort_run(resources%mpi_comms%world_comm, 1)
          end if
 
          worker_term_map(worker_source) = 0
@@ -1395,7 +1396,7 @@ contains
          if (results(term_idx)%has_error) then
             call logger%error("PIE term "//to_char(term_idx)//" calculation failed: "// &
                               results(term_idx)%error%get_message())
-            call abort_comm(resources%mpi_comms%world_comm, 1)
+            call abort_run(resources%mpi_comms%world_comm, 1)
          end if
 
          results_received = results_received + 1
