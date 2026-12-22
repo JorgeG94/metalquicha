@@ -5,7 +5,7 @@ module frg_partition
    !!
    !! A tree is solved exactly by dynamic programming. A graph with cycles is
    !! solved by merging parts greedily and, given coordinates, by slicing with
-   !! planes; the result whose parts neighbour each other most like a tree is kept. Costs
+   !! planes; the result with the fewest neighbouring pairs of parts is kept. Costs
    !! are whole numbers throughout, so equal inputs give equal partitions and
    !! no choice turns on rounding.
    !!
@@ -19,7 +19,7 @@ module frg_partition
    private
 
    public :: partition_graph, partition_tree, partition_greedy, partition_inertial, partition_slabs
-   public :: cut_cost, adjacent_pairs, part_cycles
+   public :: cut_cost, adjacent_pairs
 
    integer(int64), parameter :: INFINITE = huge(1_int64)/4
       !! Cost of a state that cannot be reached
@@ -61,9 +61,11 @@ contains
          call partition_greedy(graph, weight, max_weight, part, n_parts)
          call refine(graph, weight, max_weight, part)
          call relabel(part, n_parts)
-         ! With coordinates, two geometric partitions compete with the greedy
-         ! one. The winner is the one whose parts neighbour each other most like
-         ! a tree, and among equals the one that cuts least.
+         ! With coordinates, geometric partitions compete with the greedy one.
+         ! The winner is the one with the fewest pairs of parts joined by an
+         ! edge, and among equals the one that cuts least. On a silica particle
+         ! the error of a capped two-body expansion rose with that count across
+         ! six partitions, and did not follow the number of bonds cut.
          if (present(position)) then
             along = axis_coordinate(weight, position)
             call partition_slabs(graph, weight, along, max_weight, other, n_other, feasible)
@@ -84,28 +86,18 @@ contains
          !! Replace the current partition by `candidate` if that one is better.
          integer(default_int), allocatable, intent(inout) :: candidate(:)
          integer(default_int), intent(in) :: n_candidate
-         integer(default_int) :: cycles_now, cycles_new
+         integer(default_int) :: pairs_now, pairs_new
 
-         cycles_now = part_cycles(graph, part)
-         cycles_new = part_cycles(graph, candidate)
-         if (cycles_new < cycles_now .or. &
-             (cycles_new == cycles_now .and. cut_cost(graph, candidate) < cut_cost(graph, part))) then
+         pairs_now = adjacent_pairs(graph, part)
+         pairs_new = adjacent_pairs(graph, candidate)
+         if (pairs_new < pairs_now .or. &
+             (pairs_new == pairs_now .and. cut_cost(graph, candidate) < cut_cost(graph, part))) then
             call move_alloc(candidate, part)
             n_parts = n_candidate
          end if
       end subroutine keep_better
 
    end subroutine partition_graph
-
-   function part_cycles(graph, part) result(n_cycles)
-      !! Independent cycles in the graph whose nodes are the parts: zero when they form a tree.
-      type(csr_t), intent(in) :: graph
-         !! Connected
-      integer(default_int), intent(in) :: part(:)
-      integer(default_int) :: n_cycles
-
-      n_cycles = adjacent_pairs(graph, part) - maxval(part) + 1
-   end function part_cycles
 
    function adjacent_pairs(graph, part) result(n_pairs)
       !! Number of pairs of parts that share at least one edge.

@@ -49,10 +49,11 @@ every bond cut and every atom that carries a formal charge.
    as in silica, three partitions are made and one is kept: parts merged
    greedily, recursive bisection across each piece's longest axis, and slabs
    along one coordinate (a straight axis, or the distance along the bonds from
-   one end, which follows a bent or closed shape). The one kept is the one
-   whose fragments neighbour each other most like a tree, because every
-   closed loop of capped fragments is an error a two-body expansion cannot
-   remove; among equals, the cheapest cut wins.
+   one end, which follows a bent or closed shape). The one kept has the
+   fewest pairs of fragments joined by a cut bond; among equals, the cheapest
+   cut wins. Measured on a silica nanoparticle with GFN2, the error of a
+   capped two-body expansion followed that count and not the number of bonds
+   cut.
 
    A bond is never cut if that would leave a hydroxyl or a methyl as a
    fragment by itself.
