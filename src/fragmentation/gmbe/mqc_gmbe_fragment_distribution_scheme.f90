@@ -1051,8 +1051,6 @@ contains
                call logger%large_info(" ")
             end if
          end block
-
-         deallocate (total_gradient)
       end if
 
       ! Handle Hessians if computed

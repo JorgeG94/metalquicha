@@ -944,11 +944,14 @@ endif()
 
 # Whole runs of the program under MPI, for what only its last lines can show.
 #
-# Every optimization turns `hess_end` on, and its expression spans the energy,
-# the stationary-point verdict and the last line the program prints: a Hessian
-# that is computed but never reaches the optimizer loses the verdict, and a hang
-# or an abort can come after either of the others. A hang fails on TIMEOUT; each
-# run takes a few seconds.
+# An optimization's expression spans the energy, the stationary-point verdict
+# and the last line the program prints: a Hessian that is computed but never
+# reaches the optimizer loses the verdict, and a hang or an abort can come after
+# either of the others. The dimer takes the fragmented route and the single
+# water the distributed unfragmented one. The trimer has overlapping fragments,
+# whose gradient the multi-rank route once dropped; its target is loose so that
+# it converges in a few steps, so it asks for no Hessian. A hang fails on
+# TIMEOUT; each run takes a few seconds.
 #
 # The frequencies are the analytic ones of a single rank, to under 1 cm-1. On
 # two ranks they are finite differences collected from the workers.
@@ -986,14 +989,17 @@ if(MQC_ENABLE_CZT
   mqc_add_mpi_run(mqc_hessian_mpi 2 w1_hessian "${water_modes}")
 
   if(MQC_ENABLE_DLFIND)
-    set(verdict "no imaginary frequencies: this is a minimum")
+    set(converged "Optimization converged.*Final energy: ")
+    set(minimum "no imaginary frequencies: this is a minimum")
     set(finished "Total processing time")
-    set(dimer_done "Final energy: -149\\.941237.*${verdict}.*${finished}")
-    set(water_done "Final energy: -74\\.965901.*${verdict}.*${finished}")
+    set(dimer_done "${converged}-149\\.941237.*${minimum}.*${finished}")
+    set(water_done "${converged}-74\\.965901.*${minimum}.*${finished}")
+    set(trimer_done "${converged}-224\\.90775.*${finished}")
     mqc_add_mpi_run(mqc_optimize_one_rank 1 w2_dimer_opt_hess_end
                     "${dimer_done}")
     mqc_add_mpi_run(mqc_optimize_mpi 2 w2_dimer_opt_hess_end "${dimer_done}")
-    mqc_add_mpi_run(mqc_optimize_unfragmented_mpi 2 w1_opt_hess_end
+    mqc_add_mpi_run(mqc_optimize_mpi_unfragmented 2 w1_opt_hess_end
                     "${water_done}")
+    mqc_add_mpi_run(mqc_optimize_mpi_gmbe 2 w3_gmbe_opt "${trimer_done}")
   endif()
 endif()
