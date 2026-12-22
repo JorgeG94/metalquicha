@@ -129,9 +129,87 @@ contains
                   new_unittest("a_range_separated_polarizability_keeps_its_long_range_exchange", &
                                test_range_separated_polarizability), &
                   new_unittest("a_cached_kernel_leaves_the_solve_where_it_was", &
-                               test_cached_kernel_solve) &
+                               test_cached_kernel_solve), &
+                  new_unittest("a_breakdown_on_the_first_step_is_not_convergence", &
+                               test_breakdown_no_step), &
+                  new_unittest("a_breakdown_on_the_second_step_is_not_convergence", &
+                               test_breakdown_no_direction) &
                   ]
    end subroutine collect_mqc_czt_cphf_tests
+
+   subroutine test_breakdown_no_step(error)
+      !! `r0 . A r0 = 0` on the first iteration, so no step can be taken
+      !!
+      !! `(A+B) = [[0, 1], [1, 0]]` against a right-hand side along the first
+      !! pair. The solver used to call this converged and return a zero response.
+      type(error_type), allocatable, intent(out) :: error
+
+      call check_breakdown(1.0_dp, error)
+   end subroutine test_breakdown_no_step
+
+   subroutine test_breakdown_no_direction(error)
+      !! `t . s = 0` with a residual left over, so the next direction is undefined
+      !!
+      !! `(A+B) = [[1, 1], [1, 0]]`. The first half step leaves the residual
+      !! `(0, 2)`, which the operator maps orthogonal to itself.
+      type(error_type), allocatable, intent(out) :: error
+
+      call check_breakdown(0.0_dp, error)
+   end subroutine test_breakdown_no_direction
+
+   subroutine check_breakdown(j_11, error)
+      !! A two-pair system built to break down exactly, refused unless tolerated
+      !!
+      !! One occupied and two virtual orbitals over three functions with unit
+      !! coefficients, unit gaps and only `(ab|ii)` integrals, so the static
+      !! operator is `delta_ab - (ab|ii)` in small integers and the breakdown is
+      !! an exact zero rather than a rounding accident. Neither operator is
+      !! singular: a solution exists, and the solver did not reach it.
+      real(dp), intent(in) :: j_11
+         !! `(aa|ii)` for the first virtual
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(error_t) :: err
+      real(dp) :: eri(3, 3, 3, 3), c_occ(3, 1), c_vir(3, 2), gaps(2, 1), h(2, 1, 1)
+      real(dp) :: zero_h(3, 3), bounds(0, 0)
+      real(dp), allocatable :: alpha(:, :, :)
+
+      call build_czt_molecule([1, 1, 1], ["H ", "H ", "H "], &
+                              reshape([0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 2.0_dp, &
+                                       0.0_dp, 2.0_dp, 0.0_dp], [3, 3]), &
+                              "sto-3g", mol, err)
+      call check(error,.not. err%has_error(), "building the molecule failed")
+      if (allocated(error)) return
+
+      eri = 0.0_dp
+      eri(2, 2, 1, 1) = j_11
+      eri(1, 1, 2, 2) = j_11
+      eri(3, 3, 1, 1) = 1.0_dp
+      eri(1, 1, 3, 3) = 1.0_dp
+      eri(2, 3, 1, 1) = -1.0_dp
+      eri(3, 2, 1, 1) = -1.0_dp
+      eri(1, 1, 2, 3) = -1.0_dp
+      eri(1, 1, 3, 2) = -1.0_dp
+      c_occ = reshape([1.0_dp, 0.0_dp, 0.0_dp], [3, 1])
+      c_vir = reshape([0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp], [3, 2])
+      gaps = 1.0_dp
+      zero_h = 0.0_dp
+      h = reshape([1.0_dp, 0.0_dp], [2, 1, 1])
+
+      call dynamic_response_iterative(mol, .false., eri, bounds, zero_h, c_occ, c_vir, &
+                                      gaps, h, [0.0_dp], alpha, err)
+      call check(error, err%has_error(), "a breakdown was reported as converged")
+      if (allocated(error)) return
+
+      call err%clear()
+      call dynamic_response_iterative(mol, .false., eri, bounds, zero_h, c_occ, c_vir, &
+                                      gaps, h, [0.0_dp], alpha, err, &
+                                      allow_unconverged=.true.)
+      call check(error,.not. err%has_error(), &
+                 "a breakdown was refused although unconverged answers were allowed")
+      call mol%destroy()
+   end subroutine check_breakdown
 
    subroutine water(mol, scf, err, field)
       !! Water in STO-3G, optionally in a uniform electric field

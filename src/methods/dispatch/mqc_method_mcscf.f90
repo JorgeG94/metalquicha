@@ -64,6 +64,11 @@ module mqc_method_mcscf
       integer, allocatable :: nac_pairs(:, :)
          !! `keywords.mcscf.nac_pairs`, shape (2, n_pairs), 1-based, opt-in
          !! only; only meaningful on a Gradient driver with `n_states > 1`.
+      ! The conical intersection search's own; see `mcscf_config_t` for each.
+      integer :: interstate_pair(2) = 0
+      logical :: keep_orbitals = .false.
+      real(dp), allocatable :: initial_orbitals(:, :)
+      integer :: initial_space(4) = 0
 
       ! Convergence settings
       integer :: max_macro_iter = 100
@@ -168,6 +173,12 @@ contains
       end if
       if (allocated(this%options%nac_pairs)) then
          settings%mcscf%nac_pairs = this%options%nac_pairs
+      end if
+      settings%mcscf%interstate_pair = this%options%interstate_pair
+      settings%mcscf%keep_orbitals = this%options%keep_orbitals
+      if (allocated(this%options%initial_orbitals)) then
+         settings%mcscf%initial_orbitals = this%options%initial_orbitals
+         settings%mcscf%initial_space = this%options%initial_space
       end if
 
       call run_czt_mcscf(settings, fragment, result, want_gradient=want_gradient)

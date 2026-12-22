@@ -29,7 +29,9 @@ module mqc_dlfind_bridge
                                   OPT_HESSIAN_UPDATE_ENGINE, hessian_i, &
                                   algorithm_needs_hessian, constraint_atom_count, &
                                   NEB_ENDS_FREE, NEB_ENDS_PERPENDICULAR, &
-                                  SADDLE_METHOD_DIMER
+                                  SADDLE_METHOD_DIMER, state_pair_gradients_i, &
+                                  OPT_TARGET_CONICAL, CONICAL_METHOD_PROJECTION
+   use mqc_conical_intersection, only: GAP_WEIGHT
    use mqc_error, only: error_t, ERROR_GENERIC, ERROR_VALIDATION
    implicit none
    private
@@ -93,6 +95,19 @@ module mqc_dlfind_bridge
    integer(c_int), parameter :: DLF_INITHESS_EXTERNAL = 0
    integer(c_int), parameter :: DLF_INITHESS_TWO_POINT = 2
 
+   ! `imultistate`: 0 is one state. 3, the Lagrange-Newton method, needs its own
+   ! optimizer and coordinate system and is not offered.
+   integer(c_int), parameter :: DLF_MULTISTATE_PENALTY = 1
+   integer(c_int), parameter :: DLF_MULTISTATE_PROJECTION = 2
+
+   ! The projection method steps along `c3*(c4*f1 + (1 - c4)*f2)`, where `f1`
+   ! closes the gap and `f2` is the energy gradient outside the branching plane.
+   ! These two make that `GAP_WEIGHT*f1 + f2`. DL-FIND's own `c3` of one would
+   ! leave `f2` ten times smaller than the gradient the deck's tolerance is
+   ! about, and the run would stop with it ten times too large.
+   real(c_double), parameter :: PROJECTION_SCALE = 1.0_c_double + real(GAP_WEIGHT, c_double)
+   real(c_double), parameter :: PROJECTION_SHARE = real(GAP_WEIGHT, c_double)/PROJECTION_SCALE
+
    integer(c_int), parameter :: DLF_SPEC_FROZEN = -1
       !! A `spec` entry of -1 removes the atom's three coordinates from the
       !! optimization entirely. DL-FIND also has -2/-3/-4 for freezing single
@@ -104,6 +119,12 @@ module mqc_dlfind_bridge
    procedure(hessian_i), pointer, save :: hessian_evaluator => null()
       !! Null when the caller has none to offer, which is not an error: the
       !! Hessian callback then declines and DL-FIND builds its own.
+   procedure(state_pair_gradients_i), pointer, save :: pair_evaluator => null()
+      !! Associated for a conical intersection search only, and then `evaluator`
+      !! is never called.
+   real(dp), save :: pair_mean_energy = 0.0_dp
+      !! Mean of the two energies at the last geometry evaluated. DL-FIND's own
+      !! "energy" is the penalty function, or zero for the projection method.
    procedure(step_callback_i), pointer, save :: on_step => null()
    type(optimizer_settings_t), save :: settings
    integer, save :: n_atoms = 0
@@ -158,7 +179,7 @@ contains
 
    subroutine dlfind_optimize(opt_settings, natoms, znuc, residues, coords, &
                               energy_gradient, step_taken, final_energy, error, &
-                              hessian, endpoint)
+                              hessian, endpoint, state_pair)
       !! Minimize `coords` in place, calling `energy_gradient` for each geometry
       !!
       !! Coordinates are Bohr in and Bohr out. On success `coords` holds the
@@ -184,6 +205,10 @@ contains
       real(dp), intent(in), optional :: endpoint(:, :)
          !! The product geometry, Bohr, same atom order as `coords`. Present
          !! turns this into a chain-of-states run.
+      procedure(state_pair_gradients_i), optional :: state_pair
+         !! Two states' gradients. Required, and called in place of
+         !! `energy_gradient`, when the target is a conical intersection;
+         !! `final_energy` is then the mean of the two.
 
       integer(c_int) :: nvar, nspec, nvar2_in
       integer :: k, n_cons_atoms, ncons_here
@@ -192,6 +217,12 @@ contains
 
       if (natoms < 1) then
          call error%set(ERROR_VALIDATION, "dlfind_optimize: nothing to optimize")
+         return
+      end if
+
+      if (opt_settings%target == OPT_TARGET_CONICAL .and. .not. present(state_pair)) then
+         call error%set(ERROR_VALIDATION, "dlfind_optimize: a conical intersection "// &
+                        "search was given no way to evaluate two states")
          return
       end if
 
@@ -260,6 +291,8 @@ contains
       if (present(hessian) .and. algorithm_needs_hessian(opt_settings%algorithm)) then
          hessian_evaluator => hessian
       end if
+      nullify (pair_evaluator)
+      if (opt_settings%target == OPT_TARGET_CONICAL) pair_evaluator => state_pair
       have_result = .false.
       evaluation_failed = .false.
 
@@ -338,6 +371,7 @@ contains
       end if
 
       evaluator => null()
+      pair_evaluator => null()
       on_step => null()
       if (allocated(atom_residues)) deallocate (atom_residues)
       if (allocated(atomic_numbers)) deallocate (atomic_numbers)
@@ -519,6 +553,21 @@ contains
       end if
       iopt = dlfind_algorithm(settings%algorithm)
 
+      if (associated(pair_evaluator)) then
+         ! Informational: DL-FIND hands neither index back.
+         state_i = int(settings%conical_states(1), c_int)
+         state_j = int(settings%conical_states(2), c_int)
+         if (settings%conical_method == CONICAL_METHOD_PROJECTION) then
+            imultistate = DLF_MULTISTATE_PROJECTION
+            gp_c3 = PROJECTION_SCALE
+            gp_c4 = PROJECTION_SHARE
+         else
+            imultistate = DLF_MULTISTATE_PENALTY
+            pf_c1 = real(settings%conical_penalty_strength, c_double)
+            pf_c2 = real(settings%conical_penalty_width, c_double)
+         end if
+      end if
+
       tolerance = real(settings%gradient_tolerance, c_double)
       maxcycle = int(settings%max_steps, c_int)
 
@@ -656,6 +705,9 @@ contains
 
       latest_coords = reshape(real(coords, dp), [3, n_atoms])
       latest_energy = real(energy, dp)
+      ! DL-FIND reports a geometry straight after evaluating it, so the mean
+      ! kept from that evaluation belongs to these coordinates.
+      if (associated(pair_evaluator)) latest_energy = pair_mean_energy
       have_result = .true.
 
       ! Reported here rather than from the gradient callback on purpose: this
@@ -712,20 +764,45 @@ contains
 
    subroutine cb_get_multistate_gradients(nvar, coords, energy, gradient, coupling, &
                                           needcoupling, iimage, status) bind(c)
-      !! Conical intersection search, which this bridge does not offer
+      !! DL-FIND asking for two states at a geometry
+      !!
+      !! `energy(1)` and `gradient(:, 1)` are the lower state's. `coupling` is
+      !! the undivided interstate coupling `h_IJ`: DL-FIND normalises it after
+      !! orthogonalising it to the gradient difference and then uses it twice in
+      !! a product, so neither its length nor its sign matters.
       integer(c_int), intent(in), value :: nvar
       real(c_double), intent(in) :: coords(nvar)
       real(c_double), intent(out) :: energy(2)
       real(c_double), intent(out) :: gradient(nvar, 2)
-      real(c_double), intent(out) :: coupling(nvar)
+      real(c_double), intent(inout) :: coupling(nvar)
+         !! Touched only when `needcoupling` is set: for the penalty function
+         !! DL-FIND allocates one element and passes it as `nvar`.
       integer(c_int), intent(in), value :: needcoupling
       integer(c_int), intent(in), value :: iimage
       integer(c_int), intent(out) :: status
 
+      real(dp) :: energies(2)
+      real(dp) :: gradients(3, n_atoms, 2)
+      real(dp) :: interstate(3, n_atoms)
+      integer :: step_status
+
       energy = 0.0_c_double
       gradient = 0.0_c_double
-      coupling = 0.0_c_double
       status = 1_c_int
+      if (.not. associated(pair_evaluator)) return
+
+      call pair_evaluator(n_atoms, reshape(real(coords, dp), [3, n_atoms]), energies, &
+                          gradients, interstate, needcoupling /= 0_c_int, step_status)
+      if (step_status /= 0) then
+         evaluation_failed = .true.
+         return
+      end if
+
+      pair_mean_energy = 0.5_dp*(energies(1) + energies(2))
+      energy = real(energies, c_double)
+      gradient = reshape(real(gradients, c_double), [nvar, 2])
+      if (needcoupling /= 0_c_int) coupling = reshape(real(interstate, c_double), [nvar])
+      status = 0_c_int
 
    end subroutine cb_get_multistate_gradients
 

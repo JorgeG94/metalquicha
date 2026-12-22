@@ -918,6 +918,9 @@ addtest(mqc_acknowledgements)
 # compiled whether or not MQC_ENABLE_DLFIND is on, so this runs in CI, where the
 # optimizer backend is off.
 addtest(mqc_optimizer_types)
+# Conical intersection search on a two-state model with a known answer. The pure
+# functions run on any build; the searches themselves need DL-FIND.
+addtest(mqc_conical_intersection)
 # The term list a frozen optimization is built on. Fragment layer, so this runs
 # regardless of MQC_ENABLE_DLFIND.
 addtest(mqc_term_list)
@@ -949,4 +952,70 @@ endif()
 if(MQC_ENABLE_TBLITE)
   addtest(mqc_method_api)
   addtest(mqc_hessian_finite_diff)
+endif()
+
+# Whole runs of the program under MPI, for what only its last lines can show.
+#
+# An optimization's expression spans the energy, the stationary-point verdict
+# and the last line the program prints: a Hessian that is computed but never
+# reaches the optimizer loses the verdict, and a hang or an abort can come after
+# either of the others. The dimer takes the fragmented route and the single
+# water the distributed unfragmented one. The trimer has overlapping fragments,
+# whose gradient the multi-rank route once dropped; its target is loose so that
+# it converges in a few steps, so it asks for no Hessian. A hang fails on
+# TIMEOUT; each run takes a few seconds.
+#
+# The frequencies are the analytic ones of a single rank, to under 1 cm-1. On
+# two ranks they are finite differences collected from the workers. The doublet
+# is there for its free energy: two ranks once left out the spin entropy, which
+# is RT ln 2 or 0.00065 Hartree.
+if(MQC_ENABLE_CZT AND MQC_ENABLE_MPI)
+  find_program(MQC_MPIEXEC NAMES mpirun mpiexec)
+endif()
+
+function(mqc_add_mpi_run name ranks fixture expected)
+  add_test(
+    NAME ${project_name}/${name}
+    COMMAND ${MQC_MPIEXEC} --oversubscribe -np ${ranks} $<TARGET_FILE:mqc>
+            ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/${fixture}.json
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  # Runs of one deck write the same output files, so they take turns.
+  set_tests_properties(
+    ${project_name}/${name}
+    PROPERTIES ENVIRONMENT
+               "OMP_NUM_THREADS=1"
+               PROCESSORS
+               ${ranks}
+               RESOURCE_LOCK
+               ${fixture}
+               TIMEOUT
+               120
+               PASS_REGULAR_EXPRESSION
+               "${expected}")
+endfunction()
+
+if(MQC_ENABLE_CZT
+   AND MQC_ENABLE_MPI
+   AND MQC_MPIEXEC)
+  set(water_modes
+      "Frequencies --   199[89]\\.[0-9]+ +444[89]\\.[0-9]+ +477[67]\\.")
+  mqc_add_mpi_run(mqc_hessian_one_rank 1 w1_hessian "${water_modes}")
+  mqc_add_mpi_run(mqc_hessian_mpi 2 w1_hessian "${water_modes}")
+  mqc_add_mpi_run(mqc_hessian_mpi_doublet 2 oh_hessian
+                  "thermal \\(G\\): +-74\\.37202")
+
+  if(MQC_ENABLE_DLFIND)
+    set(converged "Optimization converged.*Final energy: ")
+    set(minimum "no imaginary frequencies: this is a minimum")
+    set(finished "Total processing time")
+    set(dimer_done "${converged}-149\\.941237.*${minimum}.*${finished}")
+    set(water_done "${converged}-74\\.965901.*${minimum}.*${finished}")
+    set(trimer_done "${converged}-224\\.90775.*${finished}")
+    mqc_add_mpi_run(mqc_optimize_one_rank 1 w2_dimer_opt_hess_end
+                    "${dimer_done}")
+    mqc_add_mpi_run(mqc_optimize_mpi 2 w2_dimer_opt_hess_end "${dimer_done}")
+    mqc_add_mpi_run(mqc_optimize_mpi_unfragmented 2 w1_opt_hess_end
+                    "${water_done}")
+    mqc_add_mpi_run(mqc_optimize_mpi_gmbe 2 w3_gmbe_opt "${trimer_done}")
+  endif()
 endif()

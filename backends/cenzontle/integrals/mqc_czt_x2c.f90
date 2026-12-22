@@ -50,9 +50,7 @@ module mqc_czt_x2c
                               libcint_1e_pnucp_sph, libcint_1e_pnucp_cart, &
                               libcint_1e_ipovlp_sph, libcint_1e_ipovlp_cart, &
                               libcint_1e_ipkin_sph, libcint_1e_ipkin_cart, &
-                              libcint_1e_ipnuc_sph, libcint_1e_ipnuc_cart, &
                               libcint_1e_iprinv_sph, libcint_1e_iprinv_cart, &
-                              libcint_1e_ippnucp_sph, libcint_1e_ippnucp_cart, &
                               libcint_1e_ipprinvp_sph, libcint_1e_ipprinvp_cart, &
                               LIBCINT_PTR_RINV_ORIG, &
                               libcint_gto_norm, LIBCINT_BAS_SLOTS, &
@@ -76,15 +74,13 @@ module mqc_czt_x2c
       !! Eigenvalues of `A^T S A` below this are dropped from its inverse root,
       !! as PySCF drops them
 
-   real(dp), parameter :: DEGENERATE_THRESHOLD = 1.0e-7_dp
-      !! Two solutions of the modified Dirac equation closer than this are one
-      !! degenerate level, and the first-order coupling between them is
-      !! dropped, as PySCF drops it: any rotation inside the level is a
-      !! solution, and the decoupling does not depend on which.
+   real(dp), parameter :: PAIR_EXPONENT_CUTOFF = 60.0_dp
+      !! A pair of primitives whose Gaussian product carries `exp(-x)` with x
+      !! beyond this is skipped: exp(-60) is 1e-26, which leaves room for the
+      !! c^2-sized numbers around it.
 
    integer, parameter :: OP_OVLP = 1, OP_KIN = 2, OP_NUC = 3, OP_PNUCP = 4
-   integer, parameter :: D_IPOVLP = 1, D_IPKIN = 2, D_IPNUC = 3, D_IPPNUCP = 4, &
-                         D_IPRINV = 5, D_IPPRINVP = 6
+   integer, parameter :: D_IPOVLP = 1, D_IPKIN = 2, D_IPRINV = 3, D_IPPRINVP = 4
 
 contains
 
@@ -479,38 +475,32 @@ contains
       !! Hamiltonian is traced with -- the SCF's total density, or a relaxed
       !! one.
       !!
-      !! The derivative of the decoupling follows PySCF's
+      !! The derivative of the decoupling is that of PySCF's
       !! `x2c.sfx2c1e_grad.gen_sf_hfw` (Cheng and Gauss, JCP 135, 084114
-      !! (2011)): first-order perturbation theory on every solution of the
-      !! modified Dirac equation, for the change in X, and the derivative of
-      !! the renormalisation R from Eq. (34) of that paper. Refused when the
-      !! decontracted basis has a linear dependency, which the energy projects
-      !! out and whose derivative this does not carry.
+      !! (2011)), taken in reverse: the density is carried back through the
+      !! decoupling once, to the matrices dS, dT, dV and dW are each traced
+      !! with, so the cost in matrix products does not depend on the number of
+      !! atoms. Refused when the decontracted basis has a linear dependency,
+      !! which the energy projects out and whose derivative this does not
+      !! carry.
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: density(:, :)       !! (nao, nao), symmetric
       real(dp), intent(inout) :: gradient(:, :)   !! (3, natm), hartree/bohr, added to
       type(error_t), intent(inout) :: error
 
-      ! TODO(mqc): one full perturbation-theory pass per atom and direction,
-      ! O(3 natm (2n)^3) in the n primitive functions. Fine for a molecule
-      ! with a few heavy atoms; the adjoint (one solve against the density)
-      ! would make it O((2n)^3) once.
-      integer, allocatable :: pbas(:, :), ao_atom(:), ipiv(:)
-      real(dp), allocatable :: penv(:), contraction(:, :), env_at(:)
+      integer, allocatable :: pbas(:, :), ipiv(:)
+      real(dp), allocatable :: penv(:), contraction(:, :)
       real(dp), allocatable :: s(:, :), t(:, :), v(:, :), w(:, :)
-      real(dp), allocatable :: s1(:, :, :), t1(:, :, :), v1(:, :, :), w1(:, :, :)
-      real(dp), allocatable :: rinv1(:, :, :), prinvp1(:, :, :)
       real(dp), allocatable :: h0(:, :), m0(:, :), c0(:, :), e0(:), metric(:, :), d(:)
       real(dp), allocatable :: x(:, :), work(:, :), cl0_inv(:, :), x0(:, :)
       real(dp), allocatable :: t0x0(:, :), s_nesc0(:, :), w_sqrt(:), w_inv(:), v_s(:, :)
       real(dp), allocatable :: s_nesc0_vbas(:, :), wr0_sqrt(:), wr0_inv(:), vr0(:, :)
       real(dp), allocatable :: r0(:, :), c_fw0(:, :), h0_fw_half(:, :), dp_mat(:, :)
-      real(dp), allocatable :: h1(:, :), m1(:, :), h1mo(:, :), s1mo(:, :), c1(:, :)
-      real(dp), allocatable :: c0_elec(:, :)  !! The electronic solutions, `c0(:, n+1:2n)`
-      real(dp), allocatable :: c1_ao(:, :), tmp(:, :), x1(:, :), s_nesc1(:, :), r1(:, :)
-      real(dp), allocatable :: c_fw1(:, :), hfw1(:, :), t1cc(:, :), s1cc(:, :)
-      real(dp) :: c, z, gap
-      integer :: pnbas, pnao, n, n2, i, j, k, ia, comp, info
+      real(dp), allocatable :: c_fw_bar(:, :), r_bar(:, :), x_bar(:, :), tmp(:, :)
+      real(dp), allocatable :: s_bar(:, :), s_nesc_bar(:, :), c1_bar(:, :), half(:, :)
+      real(dp), allocatable :: h_bar(:, :), m_bar(:, :), scaled(:, :)
+      real(dp) :: c
+      integer :: pnbas, pnao, n, n2, i, j, info
 
       c = 1.0_dp/FINE_STRUCTURE
       call decontract(mol, pbas, pnbas, penv, pnao, contraction)
@@ -521,11 +511,6 @@ contains
       call primitive_matrix(mol, pbas, pnbas, penv, pnao, OP_KIN, t)
       call primitive_matrix(mol, pbas, pnbas, penv, pnao, OP_NUC, v)
       call primitive_matrix(mol, pbas, pnbas, penv, pnao, OP_PNUCP, w)
-      call primitive_deriv(mol, pbas, pnbas, penv, pnao, D_IPOVLP, s1)
-      call primitive_deriv(mol, pbas, pnbas, penv, pnao, D_IPKIN, t1)
-      call primitive_deriv(mol, pbas, pnbas, penv, pnao, D_IPNUC, v1)
-      call primitive_deriv(mol, pbas, pnbas, penv, pnao, D_IPPNUCP, w1)
-      call primitive_ao_atoms(mol, pbas, pnbas, pnao, ao_atom)
 
       ! ---- every solution of the modified Dirac equation ------------------
       allocate (h0(n2, n2), m0(n2, n2))
@@ -643,163 +628,149 @@ contains
       call pic_gemm(contraction, density, work)
       call pic_gemm(work, contraction, dp_mat, transb="T")
 
-      ! ---- one perturbation per atom and direction ------------------------
-      allocate (h1(n2, n2), m1(n2, n2), h1mo(n2, n), s1mo(n2, n), c1(n2, n))
-      c0_elec = c0(:, n + 1:n2)
-      allocate (c1_ao(n2, n), tmp(n, n), x1(n, n), s_nesc1(n, n), r1(n, n))
-      allocate (c_fw1(n2, n), hfw1(n, n), t1cc(n, n), s1cc(n, n))
-      deallocate (work)
-      allocate (work(n2, n2))
-      allocate (env_at(size(penv)))
-      do ia = 1, mol%natm
-         ! The nucleus's own term, about its position, scaled by its charge.
-         z = mol%charges(ia)
-         env_at = penv
-         env_at(LIBCINT_PTR_RINV_ORIG + 1:LIBCINT_PTR_RINV_ORIG + 3) = mol%coords(:, ia)
-         call primitive_deriv(mol, pbas, pnbas, env_at, pnao, D_IPRINV, rinv1)
-         call primitive_deriv(mol, pbas, pnbas, env_at, pnao, D_IPPRINVP, prinvp1)
-         rinv1 = -z*rinv1
-         prinvp1 = -z*prinvp1
+      ! ---- the density carried back through the decoupling ----------------
+      !
+      ! `y_bar` is the matrix whose trace with the first-order change of `y`
+      ! is that change's contribution to the gradient. Each step below is the
+      ! transpose of one step of the forward derivative, last one first.
+      !
+      ! dh = c_fw1^T H0 c_fw0 + transpose + c_fw0^T H1 c_fw0
+      allocate (c_fw_bar(n2, n), scaled(n2, n), h_bar(n2, n2), m_bar(n2, n2))
+      call pic_gemm(h0_fw_half, dp_mat, c_fw_bar, alpha=2.0_dp)
+      call pic_gemm(c_fw0, dp_mat, scaled)
+      call pic_gemm(scaled, c_fw0, h_bar, transb="T")
+
+      ! c_fw1 = [R1; X0 R1 + X1 R0]
+      allocate (r_bar(n, n), x_bar(n, n), tmp(n, n))
+      r_bar = c_fw_bar(1:n, :)
+      tmp = c_fw_bar(n + 1:n2, :)
+      call pic_gemm(x0, tmp, r_bar, transa="T", beta=1.0_dp)
+      call pic_gemm(tmp, r0, x_bar, transb="T")
+
+      allocate (s_bar(n, n), s_nesc_bar(n, n))
+      call renormalisation_adjoint(w_sqrt, w_inv, v_s, s_nesc0_vbas, wr0_inv, vr0, r_bar, &
+                                   s_bar, s_nesc_bar)
+
+      ! S~1 = S1 + X0^T M1_SS X0 + X1^T (T X0/2c^2) + transpose
+      call pic_gemm(t0x0, s_nesc_bar, x_bar, alpha=2.0_dp, beta=1.0_dp)
+      m_bar = 0.0_dp
+      m_bar(1:n, 1:n) = s_bar + s_nesc_bar
+      call pic_gemm(x0, s_nesc_bar, tmp)
+      call pic_gemm(tmp, x0, r_bar, transb="T")
+      m_bar(n + 1:n2, n + 1:n2) = r_bar
+
+      ! X1 = (C1_S - X0 C1_L) C_L^-1, with C1 = C0 c1. An electronic solution
+      ! mixed into another leaves X alone, since C_S = X0 C_L for each of them,
+      ! so only the positronic rows of c1 are formed; their gaps to the
+      ! electronic solutions are of order 2 c^2 and never close.
+      call pic_gemm(x_bar, cl0_inv, tmp, transb="T")
+      call pic_gemm(x0, tmp, r_bar, transa="T", alpha=-1.0_dp)
+      scaled(1:n, :) = r_bar
+      scaled(n + 1:n2, :) = tmp
+      allocate (c1_bar(n, n), half(n2, n))
+      call pic_gemm(c0(:, 1:n), scaled, c1_bar, transa="T")
+      ! c1(i, j) = -(h1mo - s1mo e_j)/(e_i - e_j)
+      do j = 1, n
          do i = 1, n
-            if (ao_atom(i) /= ia) cycle
-            rinv1(i, :, :) = rinv1(i, :, :) - v1(i, :, :)
-            prinvp1(i, :, :) = prinvp1(i, :, :) - w1(i, :, :)
-         end do
-
-         do comp = 1, 3
-            ! d/dR_A of a function on A is minus libcint's nabla on the bra.
-            s1cc = 0.0_dp
-            t1cc = 0.0_dp
-            do i = 1, n
-               if (ao_atom(i) /= ia) cycle
-               s1cc(i, :) = s1cc(i, :) - s1(i, :, comp)
-               s1cc(:, i) = s1cc(:, i) - s1(i, :, comp)
-               t1cc(i, :) = t1cc(i, :) - t1(i, :, comp)
-               t1cc(:, i) = t1cc(:, i) - t1(i, :, comp)
-            end do
-            h1 = 0.0_dp
-            m1 = 0.0_dp
-            h1(1:n, 1:n) = rinv1(:, :, comp) + transpose(rinv1(:, :, comp))
-            h1(1:n, n + 1:n2) = t1cc
-            h1(n + 1:n2, 1:n) = t1cc
-            h1(n + 1:n2, n + 1:n2) = (prinvp1(:, :, comp) + transpose(prinvp1(:, :, comp))) &
-                                     *(0.25_dp/c**2) - t1cc
-            m1(1:n, 1:n) = s1cc
-            m1(n + 1:n2, n + 1:n2) = t1cc*(0.5_dp/c**2)
-
-            ! First-order change of the electronic solutions. Only the
-            ! columns of the electronic solutions are read, so only those are
-            ! transformed: c0^T (h1 c0_elec), half the work of c0^T h1 c0.
-            call half_sandwich(c0, h1, c0_elec, h1mo)
-            call half_sandwich(c0, m1, c0_elec, s1mo)
-            do j = 1, n
-               k = n + j
-               do i = 1, n2
-                  gap = e0(i) - e0(k)
-                  if (abs(gap) < DEGENERATE_THRESHOLD) then
-                     c1(i, j) = 0.0_dp
-                  else
-                     c1(i, j) = -(h1mo(i, j) - s1mo(i, j)*e0(k))/gap
-                  end if
-               end do
-            end do
-            call pic_gemm(c0, c1, c1_ao)
-
-            ! X1 = (C_S1 - X0 C_L1) C_L^-1
-            tmp = c1_ao(n + 1:n2, :)
-            call pic_gemm(x0, c1_ao(1:n, :), tmp, alpha=-1.0_dp, beta=1.0_dp)
-            call pic_gemm(tmp, cl0_inv, x1)
-
-            call pic_gemm(x1, t0x0, s_nesc1, transa="T")
-            s_nesc1 = s_nesc1 + transpose(s_nesc1)
-            call sandwich(x0, m1(n + 1:n2, n + 1:n2), tmp)
-            s_nesc1 = s_nesc1 + tmp + m1(1:n, 1:n)
-
-            call renormalisation_derivative(w_sqrt, w_inv, v_s, s_nesc0_vbas, m1(1:n, 1:n), &
-                                            s_nesc1, wr0_inv, vr0, r1)
-
-            ! c_fw1 = [R1; X0 R1 + X1 R0]
-            c_fw1(1:n, :) = r1
-            call pic_gemm(x0, r1, c_fw1(n + 1:n2, :))
-            call pic_gemm(x1, r0, c_fw1(n + 1:n2, :), beta=1.0_dp)
-
-            ! hfw1 = c_fw1^T H0 c_fw0 + transpose + c_fw0^T H1 c_fw0
-            call pic_gemm(c_fw1, h0_fw_half, hfw1, transa="T")
-            hfw1 = hfw1 + transpose(hfw1)
-            call pic_gemm(h1, c_fw0, work(:, 1:n))
-            call pic_gemm(c_fw0, work(:, 1:n), tmp, transa="T")
-            hfw1 = hfw1 + tmp
-
-            gradient(comp, ia) = gradient(comp, ia) + sum(dp_mat*hfw1)
+            c1_bar(i, j) = c1_bar(i, j)/(e0(n + j) - e0(i))
          end do
       end do
+      call pic_gemm(c0(:, 1:n), c1_bar, half)
+      call pic_gemm(half, c0(:, n + 1:n2), h_bar, transb="T", beta=1.0_dp)
+      do j = 1, n
+         half(:, j) = -half(:, j)*e0(n + j)
+      end do
+      call pic_gemm(half, c0(:, n + 1:n2), m_bar, transb="T", beta=1.0_dp)
+
+      ! ---- the four integrals' own weights --------------------------------
+      ! From H = [V T; T W/4c^2 - T] and M = [S 0; 0 T/2c^2].
+      s_bar = symmetrised(m_bar(1:n, 1:n))
+      tmp = symmetrised(h_bar(1:n, n + 1:n2) + h_bar(n + 1:n2, 1:n) &
+                        - h_bar(n + 1:n2, n + 1:n2) &
+                        + m_bar(n + 1:n2, n + 1:n2)*(0.5_dp/c**2))
+      x_bar = symmetrised(h_bar(1:n, 1:n))
+      r_bar = symmetrised(h_bar(n + 1:n2, n + 1:n2))*(0.25_dp/c**2)
+      call contract_derivatives(mol, pbas, pnbas, penv, s_bar, tmp, x_bar, r_bar, gradient)
    end subroutine sfx2c1e_hcore_gradient
 
-   subroutine renormalisation_derivative(w_sqrt, w_inv, v_s, s_nesc0_vbas, s1, s_nesc1, &
-                                         wr0_inv, vr0, r1)
-      !! dR for R = S^-1/2 (S^-1/2 S~ S^-1/2)^-1/2 S^1/2, PySCF's `_get_r1`
+   pure function symmetrised(a) result(b)
+      !! (a + a^T)/2
+      real(dp), intent(in) :: a(:, :)
+      real(dp), allocatable :: b(:, :)
+
+      b = 0.5_dp*(a + transpose(a))
+   end function symmetrised
+
+   subroutine renormalisation_adjoint(w_sqrt, w_inv, v_s, s_nesc0_vbas, wr0_inv, vr0, &
+                                      r_bar, s_bar, s_nesc_bar)
+      !! `tr(r_bar^T dR)` as `tr(s_bar^T dS) + tr(s_nesc_bar^T dS~)`
       !!
-      !! Cheng and Gauss, JCP 135, 084114 (2011), Eq. (34): the derivative of
-      !! each matrix square root through the Sylvester equation it satisfies,
-      !! solved in the eigenbasis of the matrix being rooted.
+      !! For R = S^-1/2 (S^-1/2 S~ S^-1/2)^-1/2 S^1/2. The derivative is Cheng
+      !! and Gauss, JCP 135, 084114 (2011), Eq. (34), PySCF's `_get_r1`: each
+      !! matrix square root through the Sylvester equation it satisfies, solved
+      !! in the eigenbasis of the matrix being rooted. This is its transpose.
+      !! `s_nesc_bar` comes back symmetric.
       real(dp), intent(in) :: w_sqrt(:), w_inv(:)   !! S's eigenvalues, rooted and inverse-rooted
       real(dp), intent(in) :: v_s(:, :)             !! S's eigenvectors
       real(dp), intent(in) :: s_nesc0_vbas(:, :)    !! S~ in S's eigenbasis
-      real(dp), intent(in) :: s1(:, :), s_nesc1(:, :)   !! dS and dS~, AO basis
-      real(dp), intent(in) :: wr0_inv(:)           !! Inverse roots of the middle matrix
+      real(dp), intent(in) :: wr0_inv(:)            !! Inverse roots of the middle matrix
       real(dp), intent(in) :: vr0(:, :)             !! Its eigenvectors
-      real(dp), intent(out) :: r1(:, :)
+      real(dp), intent(in) :: r_bar(:, :)
+      real(dp), intent(out) :: s_bar(:, :), s_nesc_bar(:, :)
 
-      real(dp), allocatable :: s1v(:, :), sn1v(:, :), s1_sqrt(:, :), s1_invsqrt(:, :)
-      real(dp), allocatable :: mid(:, :), a(:, :), b(:, :), vr0_wr0(:, :), vr0_s0(:, :)
-      real(dp), allocatable :: vr0_s0_inv(:, :)
+      real(dp), allocatable :: rv(:, :), root(:, :), a(:, :), b(:, :)
+      real(dp), allocatable :: sqrt_bar(:, :), invsqrt_bar(:, :), mid_bar(:, :)
       integer :: n, i, j
 
-      n = size(s1, 1)
-      allocate (s1v(n, n), sn1v(n, n), s1_sqrt(n, n), s1_invsqrt(n, n), mid(n, n))
-      allocate (a(n, n), b(n, n), vr0_wr0(n, n), vr0_s0(n, n), vr0_s0_inv(n, n))
-      call sandwich(v_s, s1, s1v)
-      call sandwich(v_s, s_nesc1, sn1v)
+      n = size(r_bar, 1)
+      allocate (rv(n, n), root(n, n), a(n, n), b(n, n))
+      allocate (sqrt_bar(n, n), invsqrt_bar(n, n), mid_bar(n, n))
+      call sandwich(v_s, r_bar, rv)
+
+      ! The middle matrix's inverse root, which both outer factors meet.
+      do j = 1, n
+         a(:, j) = vr0(:, j)*wr0_inv(j)
+      end do
+      call pic_gemm(a, vr0, root, transb="T")
+
+      ! R = S^-1/2 root S^1/2: the two outer factors...
+      do j = 1, n
+         a(:, j) = rv(:, j)*w_sqrt(j)
+         b(:, j) = w_inv*rv(:, j)
+      end do
+      call pic_gemm(a, root, invsqrt_bar)
+      call pic_gemm(root, b, sqrt_bar)
+
+      ! ... and the middle one, through its own eigenbasis.
+      do j = 1, n
+         a(:, j) = w_inv*rv(:, j)*w_sqrt(j)
+      end do
+      call sandwich(vr0, a, mid_bar)
       do j = 1, n
          do i = 1, n
-            s1_sqrt(i, j) = s1v(i, j)/(w_sqrt(i) + w_sqrt(j))
-            s1_invsqrt(i, j) = -w_inv(i)**2*s1v(i, j)*w_inv(j)**2/(w_inv(i) + w_inv(j))
+            mid_bar(i, j) = -mid_bar(i, j)*wr0_inv(i)**2*wr0_inv(j)**2 &
+                            /(wr0_inv(i) + wr0_inv(j))
          end do
       end do
-      call pic_gemm(s1_invsqrt, s_nesc0_vbas, mid)
+      call back_sandwich(vr0, mid_bar)
+      mid_bar = symmetrised(mid_bar)
+
+      ! middle = S^-1/2 S~ S^-1/2
       do j = 1, n
-         mid(:, j) = mid(:, j)*w_inv(j)
+         s_nesc_bar(:, j) = w_inv*mid_bar(:, j)*w_inv(j)
+         a(:, j) = 2.0_dp*mid_bar(:, j)*w_inv(j)
       end do
-      mid = mid + transpose(mid)
-      do j = 1, n
-         mid(:, j) = mid(:, j) + w_inv*sn1v(:, j)*w_inv(j)
-      end do
-      call sandwich(vr0, mid, a)
+      call pic_gemm(a, s_nesc0_vbas, invsqrt_bar, beta=1.0_dp)
+
       do j = 1, n
          do i = 1, n
-            mid(i, j) = -a(i, j)/(wr0_inv(i) + wr0_inv(j))*wr0_inv(i)**2*wr0_inv(j)**2
+            s_bar(i, j) = sqrt_bar(i, j)/(w_sqrt(i) + w_sqrt(j)) &
+                          - invsqrt_bar(i, j)*w_inv(i)**2*w_inv(j)**2/(w_inv(i) + w_inv(j))
          end do
       end do
-      do j = 1, n
-         vr0_wr0(:, j) = vr0(:, j)*wr0_inv(j)
-         vr0_s0(j, :) = vr0(:, j)
-         vr0_s0_inv(j, :) = vr0(:, j)
-      end do
-      do j = 1, n
-         vr0_s0(:, j) = vr0_s0(:, j)*w_sqrt(j)
-         vr0_s0_inv(:, j) = vr0_s0_inv(:, j)*w_inv(j)
-      end do
-      ! R1 = vr0_s0_inv^T mid vr0_s0
-      call pic_gemm(vr0_s0_inv, mid, a, transa="T")
-      call pic_gemm(a, vr0_s0, r1)
-      ! + s1_invsqrt vr0_wr0 vr0_s0
-      call pic_gemm(s1_invsqrt, vr0_wr0, a)
-      call pic_gemm(a, vr0_s0, r1, beta=1.0_dp)
-      ! + vr0_s0_inv^T vr0_wr0^T s1_sqrt
-      call pic_gemm(vr0_s0_inv, vr0_wr0, a, transa="T", transb="T")
-      call pic_gemm(a, s1_sqrt, r1, beta=1.0_dp)
-      call back_sandwich(v_s, r1)
-   end subroutine renormalisation_derivative
+      call back_sandwich(v_s, s_bar)
+      call back_sandwich(v_s, s_nesc_bar)
+   end subroutine renormalisation_adjoint
 
    subroutine sandwich(u, a, out)
       !! out = u^T a u
@@ -813,18 +784,6 @@ contains
       call pic_gemm(u, au, out, transa="T")
    end subroutine sandwich
 
-   subroutine half_sandwich(u, a, v, out)
-      !! out = u^T a v
-      real(dp), intent(in) :: u(:, :), a(:, :), v(:, :)
-      real(dp), intent(out) :: out(:, :)
-
-      real(dp), allocatable :: av(:, :)
-
-      allocate (av(size(a, 1), size(v, 2)))
-      call pic_gemm(a, v, av)
-      call pic_gemm(u, av, out, transa="T")
-   end subroutine half_sandwich
-
    subroutine back_sandwich(u, a)
       !! a = u a u^T, in place
       real(dp), intent(in) :: u(:, :)
@@ -837,38 +796,27 @@ contains
       call pic_gemm(u, au, a)
    end subroutine back_sandwich
 
-   subroutine primitive_ao_atoms(mol, pbas, pnbas, pnao, ao_atom)
-      !! The atom, 1-based, each primitive function sits on
-      type(czt_molecule_t), intent(in) :: mol
-      integer, intent(in) :: pbas(:, :)
-      integer, intent(in) :: pnbas, pnao
-      integer, allocatable, intent(out) :: ao_atom(:)
-
-      integer :: ish, off, di
-
-      allocate (ao_atom(pnao))
-      off = 0
-      do ish = 1, pnbas
-         di = shell_dim(mol%cartesian, ish - 1, pbas)
-         ao_atom(off + 1:off + di) = pbas(LIBCINT_ATOM_OF, ish) + 1
-         off = off + di
-      end do
-   end subroutine primitive_ao_atoms
-
-   subroutine primitive_deriv(mol, pbas, pnbas, penv, pnao, which, matrix)
-      !! A first-derivative integral over the primitive shells, every pair
+   subroutine contract_derivatives(mol, pbas, pnbas, penv, s_bar, t_bar, v_bar, w_bar, &
+                                   gradient)
+      !! Add `tr(s_bar dS) + tr(t_bar dT) + tr(v_bar dV) + tr(w_bar dW)`
       !!
-      !! `matrix(i, j, x) = (nabla_x i|O|j)`, nabla on the bra, libcint's sign.
-      !! Not symmetric, so every ordered shell pair runs.
+      !! One pass over the ordered pairs of primitive shells, nothing stored.
+      !! V and W are sums over nuclei, so moving the bra's atom is taken as the
+      !! sum of what moving each nucleus does, with the opposite sign: the
+      !! per-nucleus integrals give both and the summed ones are never built.
       type(czt_molecule_t), intent(in) :: mol
       integer, intent(in) :: pbas(:, :)
-      integer, intent(in) :: pnbas, pnao, which
+      integer, intent(in) :: pnbas
       real(dp), intent(in) :: penv(:)
-      real(dp), allocatable, intent(out) :: matrix(:, :, :)
+      real(dp), intent(in) :: s_bar(:, :), t_bar(:, :), v_bar(:, :), w_bar(:, :)
+         !! Symmetric, over the primitive functions
+      real(dp), intent(inout) :: gradient(:, :)   !! (3, natm), added to
 
-      real(dp), allocatable :: buf(:)
+      real(dp), allocatable :: buf(:), env(:), g_local(:, :)
       integer, allocatable :: offset(:)
-      integer :: ish, jsh, di, dj, i, j, comp, ret, io, jo, max_dim
+      real(dp) :: alpha, beta
+      real(dp) :: force(3)
+      integer :: ish, jsh, di, dj, io, jo, ia, ja, nucleus, ret, max_dim
       integer :: shls(2)
 
       allocate (offset(pnbas + 1))
@@ -880,36 +828,88 @@ contains
          max_dim = max(max_dim, di)
       end do
 
-      allocate (matrix(pnao, pnao, 3))
-      matrix = 0.0_dp
+      ! `env` is private: the operator's origin lives in it.
       !$omp parallel default(none) &
-      !$omp    shared(mol, pbas, pnbas, penv, which, matrix, offset, max_dim) &
-      !$omp    private(ish, jsh, di, dj, io, jo, i, j, comp, ret, shls, buf)
-      allocate (buf(3*max_dim**2))
+      !$omp    shared(mol, pbas, pnbas, penv, s_bar, t_bar, v_bar, w_bar, gradient, &
+      !$omp           offset, max_dim) &
+      !$omp    private(ish, jsh, di, dj, io, jo, ia, ja, nucleus, ret, shls, buf, env, &
+      !$omp            g_local, alpha, beta, force)
+      allocate (buf(3*max_dim**2), env(size(penv)), g_local(3, mol%natm))
+      env = penv
+      g_local = 0.0_dp
       !$omp do schedule(dynamic)
       do ish = 1, pnbas
-         di = shell_dim(mol%cartesian, ish - 1, pbas)
          io = offset(ish)
+         di = offset(ish + 1) - io
+         ia = pbas(LIBCINT_ATOM_OF, ish) + 1
+         alpha = penv(pbas(LIBCINT_PTR_EXP, ish) + 1)
          do jsh = 1, pnbas
-            dj = shell_dim(mol%cartesian, jsh - 1, pbas)
             jo = offset(jsh)
+            dj = offset(jsh + 1) - jo
+            ja = pbas(LIBCINT_ATOM_OF, jsh) + 1
+            beta = penv(pbas(LIBCINT_PTR_EXP, jsh) + 1)
+            if (alpha*beta/(alpha + beta)*sum((mol%coords(:, ia) - mol%coords(:, ja))**2) &
+                > PAIR_EXPONENT_CUTOFF) cycle
             shls = [ish - 1, jsh - 1]
-            ret = deriv_block(mol%cartesian, which, buf, shls, mol%atm, mol%natm, &
-                              pbas, pnbas, penv)
-            if (ret == 0) cycle
-            do comp = 1, 3
-               do j = 1, dj
-                  do i = 1, di
-                     matrix(io + i, jo + j, comp) = buf(i + (j - 1)*di + (comp - 1)*di*dj)
-                  end do
-               end do
+
+            ! Twice throughout, for the ket. Libcint's nabla is on the bra, so
+            ! moving the bra's atom is minus it. A pair on one atom moves
+            ! rigidly, and its overlap and kinetic integrals do not change.
+            if (ia /= ja) then
+               ret = deriv_block(mol%cartesian, D_IPOVLP, buf, shls, mol%atm, mol%natm, &
+                                 pbas, pnbas, penv)
+               if (ret /= 0) g_local(:, ia) = g_local(:, ia) &
+                                              - 2.0_dp*traced(buf, s_bar, io, jo, di, dj)
+               ret = deriv_block(mol%cartesian, D_IPKIN, buf, shls, mol%atm, mol%natm, &
+                                 pbas, pnbas, penv)
+               if (ret /= 0) g_local(:, ia) = g_local(:, ia) &
+                                              - 2.0_dp*traced(buf, t_bar, io, jo, di, dj)
+            end if
+
+            do nucleus = 1, mol%natm
+               ! The bra's own nucleus moves with it: the two terms cancel.
+               if (nucleus == ia) cycle
+               env(LIBCINT_PTR_RINV_ORIG + 1:LIBCINT_PTR_RINV_ORIG + 3) = mol%coords(:, nucleus)
+               force = 0.0_dp
+               ret = deriv_block(mol%cartesian, D_IPRINV, buf, shls, mol%atm, mol%natm, &
+                                 pbas, pnbas, env)
+               if (ret /= 0) force = traced(buf, v_bar, io, jo, di, dj)
+               ret = deriv_block(mol%cartesian, D_IPPRINVP, buf, shls, mol%atm, mol%natm, &
+                                 pbas, pnbas, env)
+               if (ret /= 0) force = force + traced(buf, w_bar, io, jo, di, dj)
+               force = -2.0_dp*mol%charges(nucleus)*force
+               g_local(:, nucleus) = g_local(:, nucleus) + force
+               g_local(:, ia) = g_local(:, ia) - force
             end do
          end do
       end do
       !$omp end do
-      deallocate (buf)
+      !$omp critical (x2c_gradient_sum)
+      gradient = gradient + g_local
+      !$omp end critical (x2c_gradient_sum)
+      deallocate (buf, env, g_local)
       !$omp end parallel
-   end subroutine primitive_deriv
+   end subroutine contract_derivatives
+
+   pure function traced(buf, weight, io, jo, di, dj) result(value)
+      !! A derivative block's three components against its block of `weight`
+      real(dp), intent(in) :: buf(:)
+      real(dp), intent(in) :: weight(:, :)
+      integer, intent(in) :: io, jo, di, dj
+      real(dp) :: value(3)
+
+      integer :: comp, i, j
+
+      value = 0.0_dp
+      do comp = 1, 3
+         do j = 1, dj
+            do i = 1, di
+               value(comp) = value(comp) &
+                             + buf(i + (j - 1)*di + (comp - 1)*di*dj)*weight(io + i, jo + j)
+            end do
+         end do
+      end do
+   end function traced
 
    function deriv_block(cartesian, which, buf, shls, atm, natm, bas, nbas, env) result(ret)
       !! One shell-pair block of the requested derivative integral, 3 components
@@ -928,10 +928,6 @@ contains
             ret = libcint_1e_ipovlp_cart(buf, shls, atm, natm, bas, nbas, env)
          case (D_IPKIN)
             ret = libcint_1e_ipkin_cart(buf, shls, atm, natm, bas, nbas, env)
-         case (D_IPNUC)
-            ret = libcint_1e_ipnuc_cart(buf, shls, atm, natm, bas, nbas, env)
-         case (D_IPPNUCP)
-            ret = libcint_1e_ippnucp_cart(buf, shls, atm, natm, bas, nbas, env)
          case (D_IPRINV)
             ret = libcint_1e_iprinv_cart(buf, shls, atm, natm, bas, nbas, env)
          case default
@@ -943,10 +939,6 @@ contains
             ret = libcint_1e_ipovlp_sph(buf, shls, atm, natm, bas, nbas, env)
          case (D_IPKIN)
             ret = libcint_1e_ipkin_sph(buf, shls, atm, natm, bas, nbas, env)
-         case (D_IPNUC)
-            ret = libcint_1e_ipnuc_sph(buf, shls, atm, natm, bas, nbas, env)
-         case (D_IPPNUCP)
-            ret = libcint_1e_ippnucp_sph(buf, shls, atm, natm, bas, nbas, env)
          case (D_IPRINV)
             ret = libcint_1e_iprinv_sph(buf, shls, atm, natm, bas, nbas, env)
          case default

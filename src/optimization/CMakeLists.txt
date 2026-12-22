@@ -1,6 +1,6 @@
 target_sources(
   ${main_lib} PRIVATE mqc_optimizer_types.f90 mqc_optimization_output.f90
-                      mqc_geometry_optimizer.f90)
+                      mqc_conical_intersection.f90 mqc_geometry_optimizer.f90)
 
 # The DL-FIND bridge has two forms. The real one, in backends/dlfind/, is
 # compiled only with the backend; the stub here stands in otherwise, so

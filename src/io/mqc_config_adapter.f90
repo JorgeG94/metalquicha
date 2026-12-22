@@ -20,11 +20,15 @@ module mqc_config_adapter
                                   algorithm_to_string, algorithm_finds_saddle, &
                                   neb_ends_from_string, NEB_ENDS_FROZEN, &
                                   saddle_method_from_string, SADDLE_METHOD_PRFO, &
-                                  MIN_NEB_IMAGES
+                                  MIN_NEB_IMAGES, OPT_TARGET_CONICAL, &
+                                  algorithm_finds_conical, conical_method_from_string, &
+                                  target_to_string, &
+                                  CONICAL_METHOD_UNKNOWN, CONICAL_METHOD_PENALTY, &
+                                  CONICAL_METHOD_LAGRANGE_NEWTON
    use mqc_method_config, only: method_config_t
    use mqc_method_types, only: METHOD_TYPE_CCSD_T, METHOD_TYPE_GFN1, &
                                METHOD_TYPE_GFN2, METHOD_TYPE_EFP2, METHOD_TYPE_MP2, &
-                               METHOD_TYPE_CCSD, method_type_to_string
+                               METHOD_TYPE_CCSD, METHOD_TYPE_MCSCF, method_type_to_string
    use mqc_xc_spec, only: DOUBLE_HYBRID_NAMES
    use mqc_dispersion_apply, only: dispersion_kind_available, dispersion_kind_option
    use pic_logger, only: logger => global_logger
@@ -348,6 +352,7 @@ contains
       end if
       call set_optimization_constraints(mqc_config, driver_config)
       call set_optimization_vocabulary(mqc_config, driver_config, error)
+      call set_conical_intersection(mqc_config, driver_config, error)
 
       driver_config%scf%max_iterations = mqc_config%scf_maxiter
       driver_config%scf%convergence_threshold = mqc_config%scf_tolerance
@@ -706,7 +711,7 @@ contains
                call error%set(ERROR_VALIDATION, &
                               "Unknown keywords.optimization.target: '"// &
                               trim(mqc_config%opt_target)// &
-                              "'. Use minimum or saddle.")
+                              "'. Use minimum, saddle or conical_intersection.")
             end if
             return
          end if
@@ -797,8 +802,9 @@ contains
          if (present(error)) then
             call error%set(ERROR_VALIDATION, &
                            "keywords.optimization.connect asks for the minima on either "// &
-                           "side of a transition state, but target is 'minimum'. Set "// &
-                           "target to 'saddle'.")
+                           "side of a transition state, but target is '"// &
+                           target_to_string(driver_config%optimization%target)// &
+                           "'. Set target to 'saddle'.")
          end if
          return
       end if
@@ -884,6 +890,205 @@ contains
       end if
 
    end subroutine set_optimization_vocabulary
+
+   subroutine set_conical_intersection(mqc_config, driver_config, error)
+      !! Read a conical intersection search, and refuse the ones that cannot run
+      !!
+      !! `conical_states` is left at zero whenever anything is refused, so a
+      !! caller that passed no `error` is stopped by the optimizer's own check
+      !! instead of searching for something else.
+      type(mqc_config_t), intent(in) :: mqc_config
+      type(driver_config_t), intent(inout) :: driver_config
+      type(error_t), intent(inout), optional :: error
+
+      character(len=:), allocatable :: reason
+      integer :: method
+
+      if (present(error)) then
+         if (error%has_error()) return
+      end if
+
+      method = driver_config%optimization%conical_method
+      if (allocated(mqc_config%opt_conical_method)) then
+         method = conical_method_from_string(mqc_config%opt_conical_method)
+      end if
+
+      reason = conical_refusal(mqc_config, driver_config, method)
+      if (len(reason) > 0) then
+         if (present(error)) call error%set(ERROR_VALIDATION, reason)
+         return
+      end if
+      if (driver_config%optimization%target /= OPT_TARGET_CONICAL) return
+
+      driver_config%optimization%conical_method = method
+      driver_config%optimization%conical_states = &
+         [minval(mqc_config%opt_conical_states), maxval(mqc_config%opt_conical_states)]
+      if (mqc_config%opt_penalty_strength > 0.0_dp) then
+         driver_config%optimization%conical_penalty_strength = mqc_config%opt_penalty_strength
+      end if
+      if (mqc_config%opt_penalty_width > 0.0_dp) then
+         driver_config%optimization%conical_penalty_width = mqc_config%opt_penalty_width
+      end if
+      if (mqc_config%opt_gap_tolerance > 0.0_dp) then
+         driver_config%optimization%conical_gap_tolerance = mqc_config%opt_gap_tolerance
+      end if
+   end subroutine set_conical_intersection
+
+   function conical_refusal(mqc_config, driver_config, method) result(reason)
+      !! Why this deck's conical intersection search cannot run; empty if it can
+      !!
+      !! Also catches the reverse: keys only that search reads, in a deck whose
+      !! target is something else.
+      use pic_io, only: to_char
+      type(mqc_config_t), intent(in) :: mqc_config
+      type(driver_config_t), intent(in) :: driver_config
+      integer, intent(in) :: method   !! As `conical_method_from_string` parsed it
+      character(len=:), allocatable :: reason
+
+      character(len=*), parameter :: BLOCK = "keywords.optimization."
+      character(len=*), parameter :: SEARCH = "A conical intersection search "// &
+                                     "(keywords.optimization.target 'conical_intersection') "
+      real(dp), parameter :: EQUAL_WEIGHT_TOL = 1.0e-8_dp
+         !! The bound the state-averaged gradient itself refuses beyond
+
+      reason = ""
+      if (driver_config%optimization%target /= OPT_TARGET_CONICAL) then
+         if (allocated(mqc_config%opt_conical_states) .or. &
+             allocated(mqc_config%opt_conical_method) .or. &
+             mqc_config%opt_penalty_strength > 0.0_dp .or. &
+             mqc_config%opt_penalty_width > 0.0_dp .or. &
+             mqc_config%opt_gap_tolerance > 0.0_dp) then
+            reason = BLOCK//"states, conical_method, penalty_strength, penalty_width and "// &
+                     "gap_tolerance are only read by a conical intersection search, and "// &
+                     "the target is something else. Set "//BLOCK//"target to "// &
+                     "'conical_intersection', or drop them."
+         end if
+         return
+      end if
+
+      ! ---- the wave function -------------------------------------------------
+      if (mqc_config%method /= METHOD_TYPE_MCSCF .or. &
+          .not. mqc_config%mcscf_optimize_orbitals .or. mqc_config%mcscf_n_states < 2) then
+         reason = SEARCH//"needs a state-averaged CASSCF: model.method 'casscf' with "// &
+                  "keywords.mcscf.n_states of at least 2. No other method here gives "// &
+                  "both states' gradients from one balanced set of orbitals."
+         return
+      end if
+      if (mqc_config%mcscf_nevpt2) then
+         reason = SEARCH//"has no NEVPT2 gradient to follow. Drop keywords.mcscf.pt2."
+         return
+      end if
+      if (allocated(mqc_config%mcscf_state_weights)) then
+         if (maxval(mqc_config%mcscf_state_weights) - &
+             minval(mqc_config%mcscf_state_weights) > EQUAL_WEIGHT_TOL) then
+            reason = SEARCH//"needs equal keywords.mcscf.weights: the state-averaged "// &
+                     "gradient is implemented for equal weights only."
+            return
+         end if
+      end if
+      if (allocated(mqc_config%mcscf_nac_pairs) .or. &
+          allocated(mqc_config%mcscf_gradient_roots)) then
+         reason = SEARCH//"chooses its own gradients and coupling from "//BLOCK//"states. "// &
+                  "Drop keywords.mcscf.gradient_roots and nac_pairs; a nac_pairs coupling "// &
+                  "also divides by the gap this search closes."
+         return
+      end if
+      if (driver_config%nlevel > 0) then
+         reason = SEARCH//"cannot be combined with a fragmented calculation: the states "// &
+                  "of one fragment are not the states of the system."
+         return
+      end if
+
+      ! ---- the pair ----------------------------------------------------------
+      if (.not. allocated(mqc_config%opt_conical_states)) then
+         reason = SEARCH//"needs the pair of states to intersect. Give "//BLOCK// &
+                  "states, for example [1, 2]."
+         return
+      end if
+      associate (states => mqc_config%opt_conical_states)
+         if (minval(states) < 1 .or. maxval(states) > mqc_config%mcscf_n_states) then
+            reason = BLOCK//"states ["//trim(to_char(states(1)))//", "// &
+                     trim(to_char(states(2)))//"] is out of range: states are 1-based and "// &
+                     "keywords.mcscf.n_states is "// &
+                     trim(to_char(mqc_config%mcscf_n_states))//"."
+            return
+         end if
+         if (states(1) == states(2)) then
+            reason = BLOCK//"states names state "//trim(to_char(states(1)))// &
+                     " twice. An intersection needs two different states."
+            return
+         end if
+         ! States are numbered in ascending energy, so these two can only meet
+         ! where every state between them does too. That is a three-state
+         ! intersection, whose branching space is larger than a plane.
+         if (abs(states(1) - states(2)) /= 1) then
+            reason = BLOCK//"states must be neighbours. States are numbered by energy, so ["// &
+                     trim(to_char(states(1)))//", "//trim(to_char(states(2)))//"] could "// &
+                     "only meet at an intersection of three or more states, which is not "// &
+                     "implemented."
+            return
+         end if
+      end associate
+
+      ! ---- the search --------------------------------------------------------
+      if (method == CONICAL_METHOD_LAGRANGE_NEWTON) then
+         reason = BLOCK//"conical_method 'lagrange_newton' is not implemented. Use "// &
+                  "penalty or gradient_projection."
+         return
+      end if
+      if (method == CONICAL_METHOD_UNKNOWN) then
+         reason = "Unknown "//BLOCK//"conical_method: '"// &
+                  trim(mqc_config%opt_conical_method)//"'. Use penalty or gradient_projection."
+         return
+      end if
+      if (.not. algorithm_finds_conical(driver_config%optimization%algorithm)) then
+         reason = SEARCH//"cannot use the algorithm '"// &
+                  algorithm_to_string(driver_config%optimization%algorithm)// &
+                  "'. Use lbfgs, cg, cg-auto or sd."
+         return
+      end if
+      if (allocated(mqc_config%opt_endpoint)) then
+         reason = SEARCH//"cannot be combined with "//BLOCK//"endpoint: a nudged elastic "// &
+                  "band runs on one surface."
+         return
+      end if
+      if (allocated(mqc_config%opt_saddle_method)) then
+         reason = SEARCH//"cannot be combined with "//BLOCK//"saddle_method: the dimer and "// &
+                  "P-RFO look for a saddle on one surface."
+         return
+      end if
+      if (mqc_config%opt_zero_modes > 0) then
+         reason = SEARCH//"builds no Hessian, and DL-FIND refuses "//BLOCK//"zero_modes "// &
+                  "with it. Drop zero_modes."
+         return
+      end if
+      if (mqc_config%opt_hess_end) then
+         reason = SEARCH//"does not end at a stationary point of either state, so "// &
+                  "frequencies there would mean nothing. Drop "//BLOCK//"hess_end."
+         return
+      end if
+      if (allocated(mqc_config%opt_frozen_atoms) .or. &
+          allocated(mqc_config%opt_constraint_kinds)) then
+         reason = SEARCH//"is not implemented together with "//BLOCK//"frozen_atoms or "// &
+                  "constraints: the convergence test would count the forces they hold back."
+         return
+      end if
+      if (.not. penalty_keys_apply(mqc_config, method)) then
+         reason = BLOCK//"penalty_strength and penalty_width only enter the penalty "// &
+                  "function, and conical_method is 'gradient_projection'. Drop them."
+      end if
+   end function conical_refusal
+
+   pure function penalty_keys_apply(mqc_config, method) result(apply)
+      !! False when a deck sets the penalty's parameters for the other method
+      type(mqc_config_t), intent(in) :: mqc_config
+      integer, intent(in) :: method
+      logical :: apply
+
+      apply = method == CONICAL_METHOD_PENALTY .or. &
+              (mqc_config%opt_penalty_strength <= 0.0_dp .and. &
+               mqc_config%opt_penalty_width <= 0.0_dp)
+   end function penalty_keys_apply
 
    subroutine set_optimization_constraints(mqc_config, driver_config)
       !! Gather the constrained coordinates into the optimizer's own type

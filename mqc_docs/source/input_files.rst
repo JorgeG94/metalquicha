@@ -101,9 +101,10 @@ Which integral backend runs, as a root-level key beside ``driver``:
   coupled cluster is refused too, since those have no GPU implementation here.
 - ``libcint``, or ``cpu``: force the CPU path even on a build that has cuEST,
   which is how the two are compared against each other.
-- ``terco``: run the whole SCF inside terco, on the device. Energies only, and
-  restricted to what terco's kernels cover -- see :doc:`installation`. Never
-  selected by ``auto``: it has to be asked for by name.
+- ``terco``: run the whole SCF inside terco, on the device. Energies and
+  gradients, restricted to what terco's kernels cover -- see
+  :doc:`installation`. Never selected by ``auto``: it has to be asked for by
+  name.
 
 An unrecognised name is refused rather than treated as ``auto``, so a typo
 cannot quietly select a different implementation.
@@ -473,9 +474,10 @@ potential already stands in for a relativistic core. Refused by name as well:
 - the two-component ``x2c`` with spin-orbit coupling, ``dkh`` and ``zora``,
   which are not implemented (spin-orbit coupling between excited states is
   ``keywords.excited_states.spin_orbit``, on top of ``sfx2c1e``);
-- correlated gradients and Hessians (MP2, coupled cluster, the double
-  hybrids), NMR shieldings and couplings, polarizabilities, Raman, the bonding
-  analysis and Hirshfeld charges, none of which is built or validated with it;
+- NMR shieldings and couplings, polarizabilities, Raman, the bonding analysis,
+  Hirshfeld charges and Fukui indices over Hirshfeld populations (their default;
+  ``"population": "chelpg"`` or ``"mulliken"`` is accepted), none of which is
+  built or validated with it;
 - xTB in any spelling, MCSCF, SAPT, EFP, MakeFP, NEO, and the FMO, EFMO and
   EE-MBE fragment solvers, which build their own molecules and would run
   non-relativistic, and the F12 methods;
@@ -508,11 +510,34 @@ response included on both sides. A density-fitted reference is not yet among
 them: on HBr its non-relativistic gradient is already :math:`2\times10^{-8}`
 from PySCF's.
 
-A Hessian of Hartree-Fock or Kohn-Sham is taken by central differences of that
-gradient: the analytic Hessian declines under X2C, with the reason in the log,
-because it needs the second derivative of the X2C core Hamiltonian. The case
-for it is Hartree-Fock HBr in cc-pVDZ, against central differences of PySCF's
-analytic X2C gradient at the same step.
+MP2 gradients carry it too, conventional and RI-MP2, the latter also over an
+unrestricted reference: the relaxed density is contracted with the same X2C
+derivative. Conventional MP2 on HBr in cc-pVDZ, with and without a frozen
+core, and on methyl iodide in STO-3G is held against PySCF's analytic
+gradient. RI-MP2 has none there: the restricted case is held against
+``ri_mp2_gradient.py``, and the unrestricted one against PySCF's analytic
+unrestricted Hartree-Fock gradient plus differences of its correlation energy.
+
+RI-CCSD, RI-CCSD(T) and double hybrid gradients go through the same
+derivative. On HBr in cc-pVDZ the two coupled cluster ones are held against
+``ri_ccsd_gradient.py``, and B2PLYP, its perturbative term from exact or from
+fitted integrals, against PySCF's analytic Kohn-Sham gradient plus differences
+of that term. With exact integrals it agrees to :math:`3\times10^{-10}`; the
+fitted routes differ by up to :math:`10^{-6}`, with or without X2C, because the
+program fits the response equations and the references do not.
+
+A Hessian is taken by central differences of the gradient: the analytic Hessian declines under X2C, with the reason in the log,
+because it needs the second derivative of the X2C core Hamiltonian. The cases
+for it are Hartree-Fock, frozen-core MP2 and frozen-core RI-CCSD on HBr in
+cc-pVDZ and B2PLYP on HBr in STO-3G, against central differences of the
+reference gradients at the same step.
+
+The dipole moment, the charges fitted to the electrostatic potential and a
+continuum's surface potential use the untransformed operators: no picture
+change. For the dipole it is negligible, at most :math:`9\times10^{-7}` atomic
+units over HBr, HI, CH\ :sub:`3`\ I and TeH\ :sub:`2`, where relativity itself
+moves it by 0.007 to 0.04. It would not be negligible for an operator that
+weighs the region of a heavy nucleus, and no such property is reported.
 
 Kohn-Sham DFT, on the CPU through libfint and libxc:
 

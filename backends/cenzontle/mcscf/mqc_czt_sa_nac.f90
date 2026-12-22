@@ -198,7 +198,7 @@ contains
                                            pairs, gradients, couplings, interstate_couplings, &
                                            csf_terms, energy_differences, error, include_csf, &
                                            cg_tol, cg_max_iter, cg_iterations, cg_residual, &
-                                           nac_cg_iterations, nac_cg_residual)
+                                           nac_cg_iterations, nac_cg_residual, divide)
       !! The gradients of every root in `roots` and the couplings of every
       !! pair in `pairs`, relaxed together by `sa_gradients_on_state`: one SA
       !! Hessian state, one block Z-vector solve, one separable
@@ -225,6 +225,9 @@ contains
       real(dp), intent(out), optional :: cg_residual(:)         !! (size(roots))
       integer, intent(out), optional :: nac_cg_iterations(:)   !! (n_pairs)
       real(dp), intent(out), optional :: nac_cg_residual(:)     !! (n_pairs)
+      logical, intent(in), optional :: divide
+         !! Default true. False returns `interstate_couplings` for any gap,
+         !! including none, and leaves `couplings` unallocated.
 
       type(sa_hessian_t) :: state
       real(dp), allocatable :: extra_rhs(:, :), extra_gamma(:, :, :, :, :)
@@ -233,7 +236,7 @@ contains
       integer, allocatable :: column(:), its(:)
       real(dp), allocatable :: res(:)
       integer, allocatable :: offsets(:), counts(:)
-      logical :: want_csf
+      logical :: want_csf, want_divided
       integer :: n_states, n_pairs, n_roots, n_extra, n_ao, n_param, ip, ie, natm
       integer :: iatom, comp, p0, p1
 
@@ -245,6 +248,8 @@ contains
       n_ao = size(orbitals, 1)
       want_csf = .true.
       if (present(include_csf)) want_csf = include_csf
+      want_divided = .true.
+      if (present(divide)) want_divided = divide
       if (present(cg_iterations)) cg_iterations = 0
       if (present(cg_residual)) cg_residual = 0.0_dp
       if (present(nac_cg_iterations)) nac_cg_iterations = 0
@@ -266,9 +271,9 @@ contains
          return
       end if
 
-      allocate (couplings(3, natm, n_pairs), interstate_couplings(3, natm, n_pairs))
+      if (want_divided) allocate (couplings(3, natm, n_pairs), source=0.0_dp)
+      allocate (interstate_couplings(3, natm, n_pairs))
       allocate (csf_terms(3, natm, n_pairs), energy_differences(n_pairs))
-      couplings = 0.0_dp
       interstate_couplings = 0.0_dp
       csf_terms = 0.0_dp
       do ip = 1, n_pairs
@@ -276,9 +281,11 @@ contains
       end do
 
       ! Refused before any work: `couplings` divides by these. At a conical
-      ! intersection `h_IJ` is still finite, but returning it alone would make
-      ! `couplings` mean something different pair by pair.
+      ! intersection `h_IJ` is still finite, which is what `divide=.false.` asks
+      ! for by name: filling in `couplings` for some pairs only would make the
+      ! array mean something different pair by pair.
       do ip = 1, n_pairs
+         if (.not. want_divided) exit
          if (pairs(1, ip) == pairs(2, ip)) cycle
          if (abs(energy_differences(ip)) < DEGENERATE_ENERGY_TOL) then
             call error%set(ERROR_VALIDATION, "nonadiabatic coupling: states "// &
@@ -363,7 +370,9 @@ contains
          interstate_couplings(:, :, ip) = extra_out(:, :, ie)
          if (want_csf) interstate_couplings(:, :, ip) = interstate_couplings(:, :, ip) &
                                                         + csf_terms(:, :, ip)
-         couplings(:, :, ip) = interstate_couplings(:, :, ip)/energy_differences(ip)
+         if (want_divided) then
+            couplings(:, :, ip) = interstate_couplings(:, :, ip)/energy_differences(ip)
+         end if
       end do
    end subroutine czt_sa_casscf_gradients_nacs
 

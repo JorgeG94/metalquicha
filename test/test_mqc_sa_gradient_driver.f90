@@ -45,7 +45,11 @@ contains
                   new_unittest("gradient_roots_off_a_gradient_driver_refused", &
                                test_roots_needs_gradient_driver), &
                   new_unittest("unequal_weights_gradient_refused", &
-                               test_unequal_weights_refused) &
+                               test_unequal_weights_refused), &
+                  new_unittest("carried_orbitals_start_the_casscf", &
+                               test_carried_orbitals), &
+                  new_unittest("carried_orbitals_of_another_space_refused", &
+                               test_carried_space_refused) &
                   ]
    end subroutine collect_mqc_sa_gradient_driver_tests
 
@@ -222,6 +226,69 @@ contains
       call check(error, result%has_error, &
                  "unequal weights and a Gradient driver should be refused")
    end subroutine test_unequal_weights_refused
+
+   subroutine test_carried_orbitals(error)
+      !! Orbitals handed back by one CASSCF start the next where it ended
+      !!
+      !! Two iterations are too few from a fresh SCF and enough from the
+      !! converged orbitals, which is what shows they were used.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: first, fresh, carried
+
+      call lih_fragment(fragment)
+      call sa2_settings(settings, want_roots=.false.)
+      settings%mcscf%keep_orbitals = .true.
+      call run_czt_mcscf(settings, fragment, first)
+      call check(error,.not. first%has_error, err_message(first))
+      if (allocated(error)) return
+      call check(error, allocated(first%mcscf_orbitals), "the orbitals should come back")
+      if (allocated(error)) return
+      call check(error, all(first%mcscf_orbital_space == [1, 2, 1, 1]), &
+                 "with the space they are ordered for")
+      if (allocated(error)) return
+
+      settings%mcscf%orbital_convergence = 1.0e-6_dp
+      settings%mcscf%max_macro_iter = 2
+      call run_czt_mcscf(settings, fragment, fresh)
+      call check(error, fresh%has_error, &
+                 "two iterations should not converge from a fresh SCF, or this shows nothing")
+      if (allocated(error)) return
+
+      settings%mcscf%initial_orbitals = first%mcscf_orbitals
+      settings%mcscf%initial_space = first%mcscf_orbital_space
+      call run_czt_mcscf(settings, fragment, carried)
+      call check(error,.not. carried%has_error, err_message(carried))
+      if (allocated(error)) return
+      call check(error, maxval(abs(carried%mcscf_state_energies - &
+                                   first%mcscf_state_energies)) < 1.0e-9_dp, &
+                 "the same geometry should give the same two states")
+   end subroutine test_carried_orbitals
+
+   subroutine test_carried_space_refused(error)
+      !! Orbitals ordered for another active space are not a starting point
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: first, second
+
+      call lih_fragment(fragment)
+      call sa2_settings(settings, want_roots=.false.)
+      settings%mcscf%keep_orbitals = .true.
+      call run_czt_mcscf(settings, fragment, first)
+      call check(error,.not. first%has_error, err_message(first))
+      if (allocated(error)) return
+
+      settings%mcscf%initial_orbitals = first%mcscf_orbitals
+      settings%mcscf%initial_space = first%mcscf_orbital_space
+      settings%mcscf%n_active_orbitals = 3
+      call run_czt_mcscf(settings, fragment, second)
+      call check(error, second%has_error, "a changed active space should be refused")
+      if (allocated(error)) return
+      call check(error, index(err_message(second), "active space") > 0, &
+                 "and the refusal should name it: "//err_message(second))
+   end subroutine test_carried_space_refused
 
    function err_message(result) result(msg)
       type(calculation_result_t), intent(in) :: result

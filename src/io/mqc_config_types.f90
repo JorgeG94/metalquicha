@@ -647,7 +647,12 @@ module mqc_config_types
       logical :: opt_freeze_terms = .true.             !! Fix the MBE term list for the run
       logical :: opt_hess_end = .false.                !! Hessian at the converged geometry
       character(len=:), allocatable :: opt_hessian_update  !! none, powell, bofill, auto
-      character(len=:), allocatable :: opt_target  !! minimum or saddle
+      character(len=:), allocatable :: opt_target  !! minimum, saddle or conical_intersection
+      integer, allocatable :: opt_conical_states(:)    !! The pair to intersect, 1-based
+      character(len=:), allocatable :: opt_conical_method  !! penalty or gradient_projection
+      real(dp) :: opt_penalty_strength = -1.0_dp       !! 1/(kcal/mol); <0 = default
+      real(dp) :: opt_penalty_width = -1.0_dp          !! kcal/mol; <0 = default
+      real(dp) :: opt_gap_tolerance = -1.0_dp          !! Hartree; <0 = default
       character(len=:), allocatable :: opt_endpoint  !! xyz of the product, for NEB
       character(len=:), allocatable :: opt_neb_ends  !! frozen, perpendicular, free
       integer :: opt_n_images = 0                      !! Images along the path
