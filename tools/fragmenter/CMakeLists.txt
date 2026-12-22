@@ -11,6 +11,7 @@ include(FetchContent)
 include(GNUInstallDirs)
 
 option(FRG_ENABLE_TESTING "Build the fragmenter's unit tests" ON)
+option(FRG_WITH_TBLITE "Compute bond orders and charges with GFN2-xTB" OFF)
 
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
@@ -30,8 +31,30 @@ if(NOT TARGET pic::pic)
   endif()
 endif()
 
+# One of two files provides the module frg_xtb: the real one, or a twin that
+# refuses by name.
+if(FRG_WITH_TBLITE)
+  if(NOT TARGET tblite::tblite)
+    set(WITH_TESTS
+        OFF
+        CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+      tblite
+      GIT_REPOSITORY "https://github.com/tblite/tblite"
+      GIT_TAG "v0.6.0")
+    FetchContent_MakeAvailable(tblite)
+    if(NOT TARGET tblite::tblite)
+      add_library(tblite::tblite ALIAS tblite-lib)
+    endif()
+  endif()
+  set(FRG_XTB_SOURCE src/frg_xtb_tblite.f90)
+else()
+  set(FRG_XTB_SOURCE src/frg_xtb_stub.f90)
+endif()
+
 add_library(
   frg STATIC
+  ${FRG_XTB_SOURCE}
   src/frg_bonding.f90
   src/frg_disjoint_set.f90
   src/frg_elements.f90
@@ -44,6 +67,9 @@ set_target_properties(frg PROPERTIES Fortran_MODULE_DIRECTORY
                                      "${CMAKE_CURRENT_BINARY_DIR}/modules")
 target_include_directories(frg PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/modules")
 target_link_libraries(frg PUBLIC pic::pic)
+if(FRG_WITH_TBLITE)
+  target_link_libraries(frg PUBLIC tblite::tblite)
+endif()
 
 add_executable(mqc-fragmenter app/main.f90)
 target_link_libraries(mqc-fragmenter PRIVATE frg)

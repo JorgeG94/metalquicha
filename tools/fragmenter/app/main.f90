@@ -6,8 +6,10 @@ program mqc_fragmenter
    use pic_cli, only: cli_t
    use pic_logger, only: global_logger, verbose_level
    use pic_string_type, only: string_type, char
+   use pic_strings, only: to_string
    use frg_structure, only: structure_t, read_xyz
-   use frg_bonding, only: bond_graph_t, chemistry_t, build_bond_graph, assign_chemistry
+   use frg_bonding, only: bond_graph_t, chemistry_t, build_bond_graph, assign_chemistry, apply_computed_orders
+   use frg_xtb, only: xtb_bond_orders
    use frg_fragmenter, only: options_t, fragmentation_t, fragment_structure
    use frg_output, only: deck_settings_t, write_deck, log_summary, log_formal_charges
    implicit none
@@ -23,6 +25,8 @@ program mqc_fragmenter
    type(deck_settings_t) :: settings
    character(len=:), allocatable :: xyz_path, deck_path
    real(dp) :: bond_scale
+   integer(default_int) :: n_refused
+   real(dp), allocatable :: computed_order(:), computed_charge(:)
 
    call cli%set_program("mqc-fragmenter", "Fragment a structure and write a metalquicha deck")
    call cli%add_positional("structure", "Geometry to fragment, an xyz file", required=.true.)
@@ -43,6 +47,8 @@ program mqc_fragmenter
    call cli%add_flag("allow-polar-cuts", "Also cut sp3 C-N, C-O and C-S bonds, at a higher cost")
    call cli%add_flag("allow-open-shell", "Make a fragment with an odd electron count a doublet; "// &
                      "a radical may need --fragment-charge too")
+   call cli%add_flag("xtb", "Run GFN2-xTB: take unknown charges from its atomic charges, check cuts by bond order")
+   call cli%add_flag("xtb-costs", "With --xtb, also cost each cut by its bond order; did not lower errors in tests")
    call cli%add_flag("verbose", "List every bond cut", short="v")
    call cli%parse(err)
    if (cli%help_requested()) then
@@ -92,6 +98,15 @@ program mqc_fragmenter
    call build_bond_graph(structure, bond_scale, graph, err)
    if (err%has_error()) call fail()
    call assign_chemistry(structure, graph, cli%is_set("allow-polar-cuts"), chem)
+   if (cli%is_set("xtb") .or. cli%is_set("xtb-costs")) then
+      call xtb_bond_orders(structure, options%total_charge, graph%bond, computed_order, computed_charge, err)
+      if (err%has_error()) call fail()
+      call apply_computed_orders(computed_order, computed_charge, cli%is_set("xtb-costs"), chem, n_refused)
+      if (n_refused > 0) then
+         call global_logger%warning(to_string(n_refused)//" bonds the rules would cut have an xTB bond order "// &
+                                    "far from one and were fixed")
+      end if
+   end if
    call log_formal_charges(structure, graph, chem)
    call fragment_structure(structure, graph, chem, options, frag, err)
    if (err%has_error()) call fail()

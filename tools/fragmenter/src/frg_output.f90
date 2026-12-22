@@ -123,6 +123,23 @@ contains
 
    end subroutine write_deck
 
+   subroutine log_bond_orders(chem)
+      !! Report the range of computed bond orders in each cuttable class.
+      type(chemistry_t), intent(in) :: chem
+      integer(default_int) :: bond_kind, n
+      logical, allocatable :: in_class(:)
+
+      do bond_kind = 1, N_BOND_CLASSES
+         in_class = chem%bond_class == bond_kind
+         n = int(count(in_class), default_int)
+         if (n == 0) cycle
+         call global_logger%info("xTB bond order, "//bond_class_name(bond_kind)//" ("//to_string(n)//"): "// &
+                                 to_string(minval(chem%bond_order, mask=in_class), "(f0.2)")//" to "// &
+                                 to_string(maxval(chem%bond_order, mask=in_class), "(f0.2)")//", mean "// &
+                                 to_string(sum(chem%bond_order, mask=in_class)/real(n, dp), "(f0.2)"))
+      end do
+   end subroutine log_bond_orders
+
    pure function escaped(text) result(json)
       !! `text` with the characters a JSON string may not hold written as escapes.
       character(len=*), intent(in) :: text
@@ -193,7 +210,8 @@ contains
          call global_logger%verbose("cut "//element_symbol(structure%z(i))//to_string(i - 1)//" - "// &
                                     element_symbol(structure%z(j))//to_string(j - 1)//"  "// &
                                     bond_class_name(chem%bond_class(b))//"  "// &
-                                    to_string(graph%length(b), "(f0.3)")//" A")
+                                    to_string(graph%length(b), "(f0.3)")//" A  cost "// &
+                                    to_string(real(chem%bond_cost(b), dp)/1000.0_dp, "(f0.2)"))
       end do
       if (frag%n_oversized > 0) then
          call global_logger%warning(to_string(frag%n_oversized)//" fragments exceed the size bound: "// &
@@ -215,6 +233,24 @@ contains
       if (n_charged > 0) then
          line = "charged fragments: "//to_string(n_charged)//" (sum "//to_string(sum(frag%charge))//")"
          call global_logger%info(line)
+      end if
+      if (allocated(chem%bond_order)) call log_bond_orders(chem)
+      if (frag%n_charges_computed > 0) then
+         call global_logger%info(to_string(frag%n_charges_computed)//" fragment charges were taken from xTB "// &
+                                 "atomic charges; the sums lie within "// &
+                                 to_string(frag%worst_rounding, "(f0.2)")//" of a whole number")
+      end if
+      if (allocated(frag%computed_charge)) then
+         do f = 1, frag%n_fragments
+            if (abs(frag%computed_charge(f) - real(frag%charge(f), dp)) < 0.5_dp) cycle
+            call global_logger%verbose("fragment "//to_string(f - 1)//": charge "//to_string(frag%charge(f))// &
+                                       ", xTB atomic charges sum to "// &
+                                       to_string(frag%computed_charge(f), "(f0.2)"))
+         end do
+      end if
+      if (frag%n_charges_disputed > 0) then
+         call global_logger%warning(to_string(frag%n_charges_disputed)//" fragments have a formal charge far "// &
+                                    "from the sum of their xTB atomic charges; the formal one was kept")
       end if
       if (frag%charge_by_difference > 0) then
          f = frag%charge_by_difference

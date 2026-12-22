@@ -17,7 +17,7 @@ module frg_bonding
    private
 
    public :: bond_graph_t, chemistry_t
-   public :: build_bond_graph, assign_chemistry, bond_class_name
+   public :: build_bond_graph, assign_chemistry, apply_computed_orders, bond_class_name
    public :: BOND_FIXED, BOND_CC_SP3, BOND_CC_SP3_SP2, BOND_SI_O, BOND_SI_C, BOND_SI_SI, BOND_C_HETERO
    public :: BOND_BACKBONE
    public :: N_BOND_CLASSES
@@ -49,6 +49,10 @@ module frg_bonding
 
    real(dp), parameter :: MIN_SEPARATION = 0.1_dp
       !! Two atoms closer than this, in Angstrom, are a mistake in the geometry
+   real(dp), parameter :: ORDER_TOLERANCE = 0.25_dp
+      !! A bond classed as single is fixed when its computed order is further than this from one
+   real(dp), parameter :: ORDER_WEIGHT = 10.0_dp
+      !! Cost added per unit a computed bond order lies from one
    integer(default_int), parameter :: SMALL_RING = 8
       !! A carbon-carbon bond in a ring of at most this many atoms is fixed
    integer(default_int), parameter :: MAX_PI_PER_BOND = 2
@@ -88,6 +92,10 @@ module frg_bonding
          !! Class of each bond, `BOND_FIXED` or one of the cuttable classes
       integer(default_int), allocatable :: bond_cost(:)
          !! Cost of cutting each bond in thousandths; zero for a fixed bond
+      real(dp), allocatable :: bond_order(:)
+         !! Computed order of each bond; allocated only when xTB was run
+      real(dp), allocatable :: partial_charge(:)
+         !! Computed charge of each atom in electrons; allocated only when xTB was run
    end type chemistry_t
 
 contains
@@ -264,6 +272,40 @@ contains
       end function beyond_octet
 
    end subroutine assign_chemistry
+
+   subroutine apply_computed_orders(order, atomic_charge, weigh_costs, chem, n_refused)
+      !! Take computed bond orders and atomic charges into the chemistry.
+      !!
+      !! Which bonds may be cut stays with the classes, with one check: a bond
+      !! a class calls single whose computed order lies more than
+      !! `ORDER_TOLERANCE` from one is fixed. With `weigh_costs` a cuttable bond
+      !! costs one plus `ORDER_WEIGHT` for every unit its order lies from one,
+      !! in place of its class cost.
+      real(dp), intent(in) :: order(:)
+         !! Computed order of each bond
+      real(dp), intent(in) :: atomic_charge(:)
+         !! Computed charge of each atom in electrons
+      logical, intent(in) :: weigh_costs
+      type(chemistry_t), intent(inout) :: chem
+      integer(default_int), intent(out) :: n_refused
+         !! Bonds a class allowed and the computed order fixed
+
+      integer(default_int) :: b
+
+      chem%bond_order = order
+      chem%partial_charge = atomic_charge
+      n_refused = 0
+      do b = 1, int(size(order), default_int)
+         if (chem%bond_class(b) == BOND_FIXED) cycle
+         if (abs(order(b) - 1.0_dp) > ORDER_TOLERANCE) then
+            chem%bond_class(b) = BOND_FIXED
+            chem%bond_cost(b) = 0
+            n_refused = n_refused + 1
+         else if (weigh_costs) then
+            chem%bond_cost(b) = nint(1000.0_dp*(1.0_dp + ORDER_WEIGHT*abs(order(b) - 1.0_dp)), default_int)
+         end if
+      end do
+   end subroutine apply_computed_orders
 
    pure subroutine pi_capacity(z, nb, deficiency, capacity)
       !! How many pi bonds an atom needs to reach its normal valence, and how many it can hold.

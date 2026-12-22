@@ -98,13 +98,39 @@ and `--fragment-multiplicity atom:multiplicity` states the right one.
 - **A cut outside the table.** A unit larger than the bound stays whole and is
   reported as oversized; it is never broken to fit.
 
+## With tblite
+
+Configure with `-DFRG_WITH_TBLITE=ON` and pass `--xtb`: one GFN2-xTB single
+point on the whole structure gives Wiberg-Mayer bond orders and Mulliken
+charges. A build without tblite refuses the flag by name.
+
+- **Charges the octet count cannot place** are taken from the atomic charges,
+  summed over the fragment and rounded. The Keggin anion and the carbonium
+  ion beside it come out as -1 and +1 with no `--fragment-charge`.
+- **Formal charges are checked** against the same sums, with an allowance
+  per cut bond, and a disagreement is reported.
+- **A bond the rules call single** but whose order is more than 0.25 from one
+  is fixed.
+- **The summary lists the range of bond orders** in each cuttable class.
+
+`--xtb-costs` also replaces each class cost by `1 + 10 |order - 1|`. That is
+there to experiment with and is off by default, because it did not help: on
+six systems at GFN2, MBE-2 with caps, the error was unchanged on three,
+slightly better on one and worse on two (a silica slice went from -26 to -43
+kcal/mol). Within a cuttable class the orders all lie between about 0.9 and
+1.0, so they say little about which cut is better, and they rate the peptide
+backbone bond (0.94) below a side-chain C-C bond (0.99).
+
+The single point is the cost: seconds up to a few hundred atoms, minutes at
+a thousand, and it must converge on the whole structure in the gas phase.
+
 ## Not there yet
 
-- Bond orders and charges from tblite, to replace the classes and the octet
-  count with computed numbers.
 - Adjusted frozen orbitals: the deck asks for `bond_breaking: "caps"`.
 - Any input but xyz, and overlapping fragments.
 - Cutting a bond to a metal. A polyoxometalate is one fragment.
+- xTB in a solvent model, and any use of bond orders to decide what may be
+  cut beyond the one check above.
 - The pi matching ignores blossoms, so an odd ring can come out one pi bond
   short; the charge check catches it as a total that is off by two.
 

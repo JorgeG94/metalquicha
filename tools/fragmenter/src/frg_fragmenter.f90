@@ -16,6 +16,13 @@ module frg_fragmenter
 
    public :: options_t, fragmentation_t, fragment_structure, limit_cuts_per_atom
 
+   real(dp), parameter :: CHARGE_DISPUTE = 0.75_dp
+      !! Summed computed charges further than this from a fragment's formal charge are reported.
+      !! Half an electron is not enough: a cut through a polar bond shifts that much by itself.
+   real(dp), parameter :: CHARGE_PER_CUT = 0.15_dp
+      !! Further allowance per cut bond of the fragment: the sucrose core of
+      !! olestra, cut eight times beside ester groups, sums to -0.86 while neutral.
+
    type :: options_t
       !! What the user asked for.
       integer(default_int) :: max_atoms = 0
@@ -73,6 +80,14 @@ module frg_fragmenter
       integer(default_int) :: n_assumed_singlet = 0
          !! Fragments written as singlets that may not be: one holding a transition metal, or O2
       integer(default_int) :: charge_by_difference = 0
+      integer(default_int) :: n_charges_computed = 0
+         !! Fragments whose charge was taken from computed atomic charges
+      integer(default_int) :: n_charges_disputed = 0
+         !! Fragments whose formal charge lies more than `CHARGE_DISPUTE` from the sum of computed charges
+      real(dp), allocatable :: computed_charge(:)
+         !! Summed computed atomic charges of each fragment; allocated only when xTB was run
+      real(dp) :: worst_rounding = 0.0_dp
+         !! Largest distance of a fragment's summed computed charges from a whole number
          !! Fragment whose charge was set from the total, or zero
    end type fragmentation_t
 
@@ -597,8 +612,9 @@ contains
       type(fragmentation_t), intent(inout) :: frag
       type(error_t), intent(inout) :: err
 
-      integer(default_int), allocatable :: electrons(:), cuts(:)
+      integer(default_int), allocatable :: electrons(:), cuts(:), cuts_at(:)
       logical, allocatable :: unknown(:), stated(:)
+      real(dp) :: total
       integer(default_int) :: i, b, f, k, n_cut, n_unknown, known_sum, bond_kind
 
       allocate (frag%n_atoms(frag%n_fragments), frag%charge(frag%n_fragments))
@@ -616,7 +632,8 @@ contains
          if (.not. chem%octet_applies(i)) unknown(f) = .true.
       end do
 
-      allocate (cuts(graph%n_bonds))
+      allocate (cuts(graph%n_bonds), cuts_at(frag%n_fragments))
+      cuts_at = 0
       n_cut = 0
       frag%cuts_by_class = 0
       frag%cut_cost = 0
@@ -630,6 +647,8 @@ contains
          ! Each end of a cut bond is closed with a hydrogen, one electron more.
          electrons(frag%fragment(graph%bond(1, b))) = electrons(frag%fragment(graph%bond(1, b))) + 1
          electrons(frag%fragment(graph%bond(2, b))) = electrons(frag%fragment(graph%bond(2, b))) + 1
+         cuts_at(frag%fragment(graph%bond(1, b))) = cuts_at(frag%fragment(graph%bond(1, b))) + 1
+         cuts_at(frag%fragment(graph%bond(2, b))) = cuts_at(frag%fragment(graph%bond(2, b))) + 1
       end do
       frag%cut_bonds = cuts(1:n_cut)
 
@@ -649,6 +668,24 @@ contains
             f = frag%fragment(options%charge_atoms(k))
             frag%charge(f) = options%charge_values(k)
             unknown(f) = .false.
+         end do
+      end if
+
+      ! Computed atomic charges settle what the octet count cannot: their sum
+      ! over a fragment, rounded. They also check the fragments it could.
+      if (allocated(chem%partial_charge)) then
+         allocate (frag%computed_charge(frag%n_fragments))
+         do f = 1, frag%n_fragments
+            total = sum(chem%partial_charge, mask=frag%fragment == f)
+            frag%computed_charge(f) = total
+            frag%worst_rounding = max(frag%worst_rounding, abs(total - anint(total)))
+            if (unknown(f)) then
+               frag%charge(f) = nint(total, default_int)
+               unknown(f) = .false.
+               frag%n_charges_computed = frag%n_charges_computed + 1
+            else if (abs(total - real(frag%charge(f), dp)) > CHARGE_DISPUTE + CHARGE_PER_CUT*real(cuts_at(f), dp)) then
+               frag%n_charges_disputed = frag%n_charges_disputed + 1
+            end if
          end do
       end if
 

@@ -14,7 +14,7 @@ module test_frg_cases
    use frg_disjoint_set, only: disjoint_set_t
    use frg_partition, only: partition_tree, partition_greedy, partition_graph, cut_cost
    use frg_structure, only: structure_t
-   use frg_bonding, only: bond_graph_t, chemistry_t, build_bond_graph, assign_chemistry, &
+   use frg_bonding, only: bond_graph_t, chemistry_t, build_bond_graph, assign_chemistry, apply_computed_orders, &
                           BOND_CC_SP3, BOND_FIXED
    use frg_fragmenter, only: options_t, fragmentation_t, fragment_structure, limit_cuts_per_atom
    implicit none
@@ -47,7 +47,9 @@ contains
                   new_unittest("repair_moves_one_neighbour", test_repair_branch), &
                   new_unittest("phenoxide_keeps_its_ring", test_phenoxide), &
                   new_unittest("methyl_radical_charge_is_not_guessed", test_methyl_radical), &
-                  new_unittest("dioxygen_is_flagged_as_assumed_singlet", test_dioxygen) &
+                  new_unittest("dioxygen_is_flagged_as_assumed_singlet", test_dioxygen), &
+                  new_unittest("computed_orders_fix_and_cost_bonds", test_computed_orders), &
+                  new_unittest("computed_charges_settle_unknown_fragments", test_computed_charges) &
                   ]
    end subroutine collect_frg_tests
 
@@ -662,6 +664,85 @@ contains
       call run(structure, options, graph, chem, frag, err)
       call check(error, err%has_error(), "a doublet with sixteen electrons was accepted")
    end subroutine test_dioxygen
+
+   ! ------------------------------------------------------------------
+   !  Computed bond orders and charges, with made-up numbers: the xTB run
+   !  itself needs tblite, what is done with its output does not.
+   ! ------------------------------------------------------------------
+
+   subroutine test_computed_orders(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(structure_t) :: structure
+      type(bond_graph_t) :: graph
+      type(chemistry_t) :: chem
+      type(error_t) :: err
+      real(dp), allocatable :: order(:), charge(:)
+      integer(default_int) :: b, central, n_refused
+
+      call butane(structure)
+      call build_bond_graph(structure, BOND_SCALE, graph, err)
+      call assign_chemistry(structure, graph, .false., chem)
+      central = 0
+      do b = 1, graph%n_bonds
+         if (all(graph%bond(:, b) == [2, 3])) central = b
+      end do
+      allocate (order(graph%n_bonds), charge(graph%n_atoms))
+      charge = 0.0_dp
+
+      ! An order close to one leaves the class and its cost alone.
+      order = 0.97_dp
+      call apply_computed_orders(order, charge, .false., chem, n_refused)
+      call check(error, n_refused == 0 .and. chem%bond_class(central) == BOND_CC_SP3 &
+                 .and. chem%bond_cost(central) == 1000, "an ordinary single bond should be untouched")
+      if (allocated(error)) return
+
+      ! Asked to weigh, the cost follows the distance from one: 1 + 10 * 0.03.
+      call apply_computed_orders(order, charge, .true., chem, n_refused)
+      call check(error, int(chem%bond_cost(central)), 1300, "the weighted cost is wrong")
+      if (allocated(error)) return
+
+      ! An order far from one overrules the class: the bond is fixed.
+      order(central) = 1.4_dp
+      call apply_computed_orders(order, charge, .false., chem, n_refused)
+      call check(error, n_refused == 1 .and. chem%bond_class(central) == BOND_FIXED, &
+                 "a bond with an order of 1.4 should have been fixed")
+   end subroutine test_computed_orders
+
+   subroutine test_computed_charges(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(structure_t) :: structure
+      type(options_t) :: options
+      type(bond_graph_t) :: graph
+      type(chemistry_t) :: chem
+      type(fragmentation_t) :: frag
+      type(error_t) :: err
+      integer(default_int) :: n_refused
+
+      ! Two methyl-like carbons far apart, neither with a pi partner: the octet
+      ! count knows neither charge, and with two unknowns it must stop. Atomic
+      ! charges summing to about +1 and -1 settle both.
+      call make_structure([6, 1, 1, 1, 6, 1, 1, 1], &
+                          [0.0_dp, 0.0_dp, 0.0_dp, 1.08_dp, 0.0_dp, 0.0_dp, &
+                           -0.54_dp, 0.935_dp, 0.0_dp, -0.54_dp, -0.935_dp, 0.0_dp, &
+                           0.0_dp, 0.0_dp, 9.0_dp, 1.08_dp, 0.0_dp, 9.0_dp, &
+                           -0.54_dp, 0.935_dp, 9.0_dp, -0.54_dp, -0.935_dp, 9.0_dp], structure)
+      call build_bond_graph(structure, BOND_SCALE, graph, err)
+      call assign_chemistry(structure, graph, .false., chem)
+      call fragment_structure(structure, graph, chem, options, frag, err)
+      call check(error, err%has_error(), "two unknown charges were accepted without computed charges")
+      if (allocated(error)) return
+
+      call err%clear()
+      call apply_computed_orders(spread(1.0_dp, 1, graph%n_bonds), &
+                                 [0.4_dp, 0.2_dp, 0.2_dp, 0.1_dp, -0.6_dp, -0.1_dp, -0.1_dp, -0.1_dp], &
+                                 .false., chem, n_refused)
+      call fragment_structure(structure, graph, chem, options, frag, err)
+      call check(error,.not. err%has_error(), "computed charges did not settle the fragments")
+      if (allocated(error)) return
+      call check(error, all(frag%charge == [1, -1]), "expected a cation and an anion")
+      if (allocated(error)) return
+      call check(error, int(frag%n_charges_computed), 2, "both charges should be marked as computed")
+   end subroutine test_computed_charges
 
 end module test_frg_cases
 
