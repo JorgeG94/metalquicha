@@ -16,12 +16,13 @@ module mqc_json_schema
    !!   * required keys are present
    !!   * the parallel fragment lists have matching lengths
    !!   * fragment charges sum to the molecular charge
-   !!   * a `properties` request made by an object's presence is an object
+   !!   * `properties` is an object, and so is each request in it but `density`,
+   !!     which is a string
    !!
    !! What is not: other types, and ranges. The reader reports those where it reads
    !! them, with the value in hand.
    use mqc_error, only: error_t, ERROR_VALIDATION
-   use json_module, only: json_file, json_core, json_value, json_object
+   use json_module, only: json_file, json_core, json_value, json_object, json_string
    use mqc_string_utils, only: int_to_text
    implicit none
    private
@@ -85,6 +86,8 @@ contains
       ! `check_grandchild_object` guards on entry, so a second problem
       ! overwrites the first -- against the "first problem found" this routine
       ! documents and every other checker here observes.
+      call check_properties_is_object(core, root, error)
+      if (error%has_error()) return
       call check_child_object(core, root, "properties", properties_keys(), error)
       call check_property_requests(core, root, error)
       if (error%has_error()) return
@@ -1064,10 +1067,33 @@ contains
       end select
    end function is_semiempirical
 
+   subroutine check_properties_is_object(core, root, error)
+      !! Refuse `properties` if it is there and is not a JSON object
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: root
+      type(error_t), intent(inout) :: error
+
+      type(json_value), pointer :: properties
+      integer :: kind
+      logical :: found
+
+      if (error%has_error()) return
+      call core%get(root, "properties", properties, found)
+      if (.not. found .or. .not. associated(properties)) return
+      call core%info(properties, var_type=kind)
+      if (kind == json_object) return
+      ! A bare value has no children, so the key check finds nothing wrong with
+      ! it and the run would compute no property without saying so.
+      call error%set(ERROR_VALIDATION, "properties must be an object, as in "// &
+                     '"properties": {"charges": {"scheme": "mbis"}}. Leave the key '// &
+                     "out to ask for none.")
+   end subroutine check_properties_is_object
+
    subroutine check_property_requests(core, root, error)
       !! Every `properties` request made by an object's presence is an object
       !!
-      !! `density` is the one key under `properties` that takes a bare value.
+      !! `density` is the one key under `properties` that takes a bare value,
+      !! and that value is a string.
       type(json_core), intent(inout) :: core
       type(json_value), pointer, intent(in) :: root
       type(error_t), intent(inout) :: error
@@ -1085,7 +1111,29 @@ contains
       call check_property_is_object(core, root, "nmr", "{}", error)
       call check_property_is_object(core, root, "spin_spin_coupling", "{}", error)
       call check_property_is_object(core, root, "polarizability", "{}", error)
+      call check_density_is_string(core, root, error)
    end subroutine check_property_requests
+
+   subroutine check_density_is_string(core, root, error)
+      !! Refuse `properties.density` if it is there and is not a string
+      !!
+      !! Which strings it takes is the reader's to say.
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: root
+      type(error_t), intent(inout) :: error
+
+      type(json_value), pointer :: density
+      integer :: kind
+      logical :: found
+
+      if (error%has_error()) return
+      call core%get(root, "properties.density", density, found)
+      if (.not. found .or. .not. associated(density)) return
+      call core%info(density, var_type=kind)
+      if (kind == json_string) return
+      call error%set(ERROR_VALIDATION, "properties.density is a string: 'scf', the "// &
+                     "default, or 'relaxed'.")
+   end subroutine check_density_is_string
 
    subroutine check_property_is_object(core, root, name, example, error)
       !! Refuse `properties.name` if it is there and is not a JSON object
@@ -1608,7 +1656,7 @@ contains
       if (.not. found .or. .not. associated(entry)) return
 
       call core%get(analysis, "type", name)
-      select case (trim(adjustl(name)))
+      select case (lowered(trim(adjustl(name))))
       case ("none", "gms_quao", "quao")
       case default
          call error%set(ERROR_VALIDATION, "properties.bonding_analysis.type is '"// &
@@ -1628,7 +1676,7 @@ contains
       call core%get(analysis, "no_sharing_ci", entry, found)
       if (.not. found .or. .not. associated(entry)) return
       call core%get(analysis, "no_sharing_ci", name)
-      select case (trim(adjustl(name)))
+      select case (lowered(trim(adjustl(name))))
       case ("transform", "resolve")
       case default
          call error%set(ERROR_VALIDATION, "properties.bonding_analysis.no_sharing_ci "// &

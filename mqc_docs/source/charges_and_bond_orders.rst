@@ -599,6 +599,9 @@ field. ``properties.density`` chooses:
      "bond_orders": {}
    }
 
+It takes a string, ``"scf"`` (the default) or ``"relaxed"``, and anything else
+is refused.
+
 ``"relaxed"`` partitions the relaxed MP2 density instead: the reference's plus
 the correlation contribution, with the orbital response from the Z-vector
 equations. It is the density whose trace with an operator is the derivative of

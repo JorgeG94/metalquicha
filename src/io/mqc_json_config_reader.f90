@@ -278,6 +278,9 @@ contains
       call json%info("properties.polarizability", found=config%polarizability)
       call optional_string(json, "properties.bonding_analysis.type", &
                            config%bonding_analysis)
+      if (allocated(config%bonding_analysis)) then
+         config%bonding_analysis = to_lower(trim(adjustl(config%bonding_analysis)))
+      end if
       call optional_real(json, "properties.bonding_analysis.energy_threshold", &
                          config%bonding_threshold)
       call optional_logical(json, "properties.bonding_analysis.energy_decomposition", &
@@ -286,6 +289,9 @@ contains
                             config%bonding_no_sharing)
       call optional_string(json, "properties.bonding_analysis.no_sharing_ci", &
                            config%bonding_no_sharing_ci)
+      if (allocated(config%bonding_no_sharing_ci)) then
+         config%bonding_no_sharing_ci = to_lower(trim(adjustl(config%bonding_no_sharing_ci)))
+      end if
       call optional_logical(json, "properties.bonding_analysis.restrict_localization", &
                             config%bonding_restrict_localization)
       call optional_int(json, "properties.bonding_analysis.orientation_max_sweeps", &
@@ -1572,7 +1578,7 @@ contains
 
       call optional_string(json, "properties.raman.method", name)
       if (.not. allocated(name)) return
-      select case (trim(name))
+      select case (to_lower(trim(adjustl(name))))
       case ("analytic")
          config%raman_method = RAMAN_METHOD_ANALYTIC
       case ("field")

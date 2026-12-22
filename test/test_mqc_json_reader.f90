@@ -3232,6 +3232,8 @@ contains
       character(len=8), parameter :: VALUES(6) = [character(len=8) :: &
                                                   '"mbis"', "true", "false", "null", "4", &
                                                   '["mbis"]']
+      character(len=8), parameter :: NOT_STRINGS(5) = [character(len=8) :: &
+                                                       "{}", "true", "null", "4", '["scf"]']
       type(mqc_config_t) :: config
       type(error_t) :: parse_error
       character(len=:), allocatable :: request
@@ -3253,6 +3255,42 @@ contains
                        request//" was refused with: "//parse_error%get_message())
             if (allocated(error)) return
          end do
+      end do
+
+      ! The same bare values one level up, which used to run and compute
+      ! nothing.
+      do ivalue = 1, size(VALUES)
+         request = '"properties": '//trim(VALUES(ivalue))
+         call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                         two_atoms(), request)
+         call read_deck(config, parse_error)
+         call check(error, parse_error%has_error(), request//" should be refused")
+         if (allocated(error)) return
+         call check(error, index(parse_error%get_message(), &
+                                 "properties must be an object") > 0, &
+                    request//" was refused with: "//parse_error%get_message())
+         if (allocated(error)) return
+      end do
+
+      ! No properties at all is still a deck.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {}')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+
+      ! `density` is the other way round: a string, and nothing else.
+      do ivalue = 1, size(NOT_STRINGS)
+         request = '"density": '//trim(NOT_STRINGS(ivalue))
+         call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                         two_atoms(), '"properties": {'//request//', "charges": {}}')
+         call read_deck(config, parse_error)
+         call check(error, parse_error%has_error(), request//" should be refused")
+         if (allocated(error)) return
+         call check(error, index(parse_error%get_message(), &
+                                 "properties.density is a string") > 0, &
+                    request//" was refused with: "//parse_error%get_message())
+         if (allocated(error)) return
       end do
    end subroutine test_property_objects
 
@@ -3303,6 +3341,22 @@ contains
       call check(error, config%bond_order_scheme, "mayer")
       if (allocated(error)) return
 
+      ! And these were refused for a capital.
+      call read_request('"raman": {"method": "Displacements"}', driver="Hessian")
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%raman_method, RAMAN_METHOD_DISPLACEMENTS)
+      if (allocated(error)) return
+      call read_request('"bonding_analysis": {"type": "GMS_QUAO", "no_sharing_ci": "Resolve"}')
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%bonding_analysis, "gms_quao")
+      if (allocated(error)) return
+      call check(error, config%bonding_no_sharing_ci, "resolve")
+      if (allocated(error)) return
+      call expect_refused('"raman": {"method": "resp"}', "properties.raman.method is 'resp'")
+      if (allocated(error)) return
+
       call expect_refused('"charges": {"scheme": "resp"}', "properties.charges.scheme 'resp'")
       if (allocated(error)) return
       call expect_refused('"charges": {"scheme": ""}', "properties.charges.scheme")
@@ -3322,10 +3376,15 @@ contains
 
    contains
 
-      subroutine read_request(properties)
+      subroutine read_request(properties, driver)
          character(len=*), intent(in) :: properties
+         character(len=*), intent(in), optional :: driver  !! "Energy" when absent
 
-         call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+         character(len=:), allocatable :: driver_name
+
+         driver_name = "Energy"
+         if (present(driver)) driver_name = driver
+         call write_deck('"method": "hf", "basis": "sto-3g"', driver_name, "", "", &
                          two_atoms(), '"properties": {'//properties//'}')
          call read_deck(config, parse_error)
       end subroutine read_request
