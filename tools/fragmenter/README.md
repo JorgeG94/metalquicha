@@ -79,8 +79,9 @@ the same input always gives the same fragments.
 
 - **A charge it cannot know.** The octet count has no answer for a transition
   metal, a multi-centre bond (a bridging hydrogen, a five-coordinate carbon),
-  a carbon left short of a pi partner (a cation, an anion and a radical look
-  alike), a hypervalent halogen, or sulfur with three oxygens and nothing
+  a two- or three-coordinate carbon left short of a pi partner (a cation, an
+  anion and a radical look alike), a halogen or noble gas with several
+  neighbours that are not all oxygens, or sulfur with three oxygens and nothing
   else. One such fragment takes whatever charge the rest leave over, and the
   summary says so; with two or more the run stops and asks for
   `--fragment-charge atom:charge`.

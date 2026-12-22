@@ -47,7 +47,9 @@ contains
                   new_unittest("repair_moves_one_neighbour", test_repair_branch), &
                   new_unittest("phenoxide_keeps_its_ring", test_phenoxide), &
                   new_unittest("methyl_radical_charge_is_not_guessed", test_methyl_radical), &
-                  new_unittest("dioxygen_is_flagged_as_assumed_singlet", test_dioxygen) &
+                  new_unittest("dioxygen_is_flagged_as_assumed_singlet", test_dioxygen), &
+                  new_unittest("octet_count_still_places_these", test_charges_still_found), &
+                  new_unittest("chlorine_trifluoride_is_not_guessed", test_chlorine_trifluoride) &
                   ]
    end subroutine collect_frg_tests
 
@@ -603,6 +605,105 @@ contains
       if (allocated(error)) return
       call check(error, int(frag%charge_by_difference), 0, "the charge should be found, not taken by difference")
    end subroutine test_phenoxide
+
+   subroutine expect_charge(structure, charge, name, error)
+      !! The octet count must place every atom of `structure` and find `charge`.
+      type(structure_t), intent(in) :: structure
+      integer(default_int), intent(in) :: charge
+      character(len=*), intent(in) :: name
+      type(error_type), allocatable, intent(out) :: error
+      type(options_t) :: options
+      type(bond_graph_t) :: graph
+      type(chemistry_t) :: chem
+      type(fragmentation_t) :: frag
+      type(error_t) :: err
+
+      options%total_charge = charge
+      call run(structure, options, graph, chem, frag, err)
+      call check(error,.not. err%has_error(), name//" was refused")
+      if (allocated(error)) return
+      call check(error, all(chem%octet_applies), name//": an atom was marked as beyond the octet count")
+      if (allocated(error)) return
+      call check(error, int(sum(chem%formal_charge)), int(charge), name//": the formal charges do not add up")
+   end subroutine expect_charge
+
+   subroutine test_charges_still_found(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(structure_t) :: structure
+      real(dp), parameter :: SIXTH_TURN = acos(0.5_dp)
+      real(dp), parameter :: T = 0.84_dp
+      integer(default_int) :: k
+      real(dp) :: angle
+
+      ! Each of these has an atom that looks like one the count cannot place,
+      ! and is in fact counted correctly. A rule drawn too wide once refused
+      ! them all, so that a cyanide or perchlorate salt needed every anion's
+      ! charge spelled out.
+
+      ! Cyanide: a terminal carbon one pi bond short carries a lone pair.
+      call make_structure([6, 7], [0.0_dp, 0.0_dp, 0.0_dp, 1.17_dp, 0.0_dp, 0.0_dp], structure)
+      call expect_charge(structure, -1_default_int, "cyanide", error)
+      if (allocated(error)) return
+
+      ! Hydrogen isocyanide: the same carbon, beside a positive nitrogen.
+      call make_structure([1, 7, 6], [-1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, &
+                                      1.17_dp, 0.0_dp, 0.0_dp], structure)
+      call expect_charge(structure, 0_default_int, "hydrogen isocyanide", error)
+      if (allocated(error)) return
+
+      ! Perchlorate: a halogen with four neighbours, all terminal oxygens.
+      call make_structure([17, 8, 8, 8, 8], [0.0_dp, 0.0_dp, 0.0_dp, T, T, T, T, -T, -T, &
+                                             -T, T, -T, -T, -T, T], structure)
+      call expect_charge(structure, -1_default_int, "perchlorate", error)
+      if (allocated(error)) return
+
+      ! The ylide H2C=PH3: a three-coordinate carbon short of a partner,
+      ! beside a four-coordinate phosphorus.
+      call make_structure([15, 6, 1, 1, 1, 1, 1], &
+                          [0.0_dp, 0.0_dp, 0.0_dp, 1.67_dp, 0.0_dp, 0.0_dp, &
+                           -0.47_dp, 1.34_dp, 0.0_dp, -0.47_dp, -0.67_dp, 1.16_dp, -0.47_dp, -0.67_dp, -1.16_dp, &
+                           2.21_dp, 0.94_dp, 0.0_dp, 2.21_dp, -0.94_dp, 0.0_dp], structure)
+      call expect_charge(structure, 0_default_int, "the ylide", error)
+      if (allocated(error)) return
+
+      ! Pyridine N-oxide, oxygen first: the ring carbon left over takes the
+      ! nitrogen's lone pair, and the oxygen keeps the negative charge.
+      structure%n_atoms = 12
+      deallocate (structure%z, structure%xyz)
+      allocate (structure%z(12), structure%xyz(3, 12))
+      structure%z(1) = 8
+      structure%xyz(:, 1) = [2.69_dp, 0.0_dp, 0.0_dp]
+      do k = 1, 6
+         angle = real(k - 1, dp)*SIXTH_TURN
+         structure%z(k + 1) = merge(7, 6, k == 1)
+         structure%xyz(:, k + 1) = [1.39_dp*cos(angle), 1.39_dp*sin(angle), 0.0_dp]
+         if (k == 1) cycle
+         structure%z(k + 6) = 1
+         structure%xyz(:, k + 6) = [2.48_dp*cos(angle), 2.48_dp*sin(angle), 0.0_dp]
+      end do
+      call expect_charge(structure, 0_default_int, "pyridine N-oxide", error)
+   end subroutine test_charges_still_found
+
+   subroutine test_chlorine_trifluoride(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(structure_t) :: structure
+      type(options_t) :: options
+      type(bond_graph_t) :: graph
+      type(chemistry_t) :: chem
+      type(fragmentation_t) :: frag
+      type(error_t) :: err
+
+      ! A halogen with three neighbours that are not oxygens shares electrons
+      ! over three centres. The count would call the chlorine +2.
+      call make_structure([17, 9, 9, 9], [0.0_dp, 0.0_dp, 0.0_dp, 1.60_dp, 0.0_dp, 0.0_dp, &
+                                          0.0_dp, 1.70_dp, 0.0_dp, 0.0_dp, -1.70_dp, 0.0_dp], structure)
+      call run(structure, options, graph, chem, frag, err)
+      call check(error,.not. chem%octet_applies(1), "the chlorine should be beyond the octet count")
+      if (allocated(error)) return
+      ! Alone, it takes the system charge by difference.
+      call check(error,.not. err%has_error() .and. frag%charge(1) == 0 .and. frag%charge_by_difference == 1, &
+                 "ClF3 should be neutral by difference")
+   end subroutine test_chlorine_trifluoride
 
    subroutine test_methyl_radical(error)
       type(error_type), allocatable, intent(out) :: error
