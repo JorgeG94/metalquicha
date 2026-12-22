@@ -247,6 +247,26 @@ The methods:
   gradient takes the off-diagonal relaxed density in those blocks from the
   Lagrangian, divided by the orbital-energy gap, and skips degenerate pairs;
   using the amplitudes' value there is right for CCSD and wrong for (T).
+- **Conical intersection search** (`optimization.target:
+  "conical_intersection"`, SA-CASSCF only): DL-FIND's `imultistate` 1 and 2,
+  through `evaluate_state_pair` in `mqc_geometry_optimizer`.
+  - **It carries the CASSCF orbitals from step to step; an ordinary
+    optimization does not.** From a fresh RHF each time, two geometries 0.001
+    Bohr apart gave energies 8 mHartree apart, alternating, and L-BFGS never
+    converged. PySCF from its own fresh start stayed on one solution, so this
+    does not show up in a single-point comparison.
+  - `h_IJ` is taken without its CSF term, which is proportional to the gap and
+    is not translationally invariant. `divide=.false.` skips the refusal of a
+    degenerate pair, which stays for anyone asking for `d_IJ`.
+  - DL-FIND's own `gp_c3 = 1`, `gp_c4 = 0.9` scale the seam part of the
+    gradient by 0.1, so a tolerance on it means ten times that. The bridge sets
+    `c3 = 10`.
+  - For the penalty, DL-FIND passes a coupling array of **one** element with
+    `nvar` as its length. Writing to it corrupts the heap.
+  - DL-FIND ends the process, rather than returning, for damped dynamics and
+    for a declared `nzero`; the adapter refuses both first.
+  - The reference is `tools/sa_casscf/meci_ref.py`. Without `--optimize` it
+    evaluates the conditions at a geometry we found, from its own fresh start.
 - `NEVPT2` - `keywords.mcscf.pt2: "nevpt2"`, strongly contracted, single
   state, energy only (`mqc_czt_nevpt2`, densities in `mqc_nevpt_densities`).
   It transliterates PySCF's `mrpt/nevpt2.py` class by class, and every class

@@ -287,8 +287,25 @@ All optional. Everything under ``keywords.optimization``:
        hold a Hessian read it
    * - ``target``
      - ``minimum``
-     - ``minimum`` or ``saddle``. What the run is looking for, which decides
-       how ``hess_end`` reads its own result. See :ref:`saddle-search`
+     - ``minimum``, ``saddle`` or ``conical_intersection``. What the run is
+       looking for, which decides how ``hess_end`` reads its own result. See
+       :ref:`saddle-search` and :ref:`conical-search`
+   * - ``states``
+     - none
+     - Conical intersection only, and required there: the two states to
+       intersect, 1-based and neighbouring, as ``[1, 2]``
+   * - ``conical_method``
+     - ``gradient_projection``
+     - Conical intersection only: ``gradient_projection`` or ``penalty``
+   * - ``gap_tolerance``
+     - ``1e-3``
+     - Conical intersection only: how far apart the two states may end, Hartree
+   * - ``penalty_strength``
+     - ``5``
+     - ``penalty`` only: how hard the gap is pushed shut, 1/(kcal/mol)
+   * - ``penalty_width``
+     - ``5``
+     - ``penalty`` only: the gap beyond which the push levels off, kcal/mol
    * - ``endpoint``
      - none
      - Path to a second geometry. Turns the run into a chain of states between
@@ -694,6 +711,94 @@ which is L-BFGS -- so a saddle search has to say which optimizer runs it.
    to work -- declare the zero modes, as below, or start from a guess close
    enough that the reaction mode is already the lowest eigenvalue -- where a
    downhill algorithm cannot. Declaring them also silences this warning.
+
+.. _conical-search:
+
+Finding a conical intersection
+------------------------------
+
+Where two electronic states of the same spin meet, the molecule can cross from
+one to the other without emitting light. The states meet along a whole seam of
+geometries, and the interesting point on it is usually the lowest one, the
+minimum-energy conical intersection::
+
+    "model": {"method": "casscf", "basis": "6-31g*"},
+    "driver": "Optimize",
+    "keywords": {
+      "mcscf": {"n_active_electrons": 2, "n_active_orbitals": 2, "n_states": 2},
+      "optimization": {
+        "target": "conical_intersection",
+        "states": [1, 2]
+      }
+    }
+
+It needs a state-averaged CASSCF with equal weights (:doc:`sa_casscf`): both
+states have to come from one set of orbitals, or they are not two sheets of one
+picture and need not touch. ``validation/inputs/cpu/mqc/optimize/cpu_ethylene_sto-3g_meci.json``
+is a complete deck that runs in about two seconds.
+
+The step table prints the mean energy of the two states, the gap between them
+and the largest component of the gradient the search steps along. Neither state
+is stationary at the answer, so neither state's own gradient goes to zero. The
+run converges when that gradient is below ``gradient_tolerance`` **and** the gap
+below ``gap_tolerance``. ``output_<deck>_optimization.json`` gains a
+``conical_intersection`` section with the pair, the method, both energies and
+the gap; ``final_energy`` there is the mean of the two.
+
+**gradient_projection**, the default, walks down the gap along the gradient
+difference and down the mean energy in every direction that does not reopen it.
+It uses the interstate coupling :math:`h_{IJ}` to know which those are, and the
+gap it leaves is as small as the tolerance asks.
+
+**penalty** minimises the mean energy plus a term that grows with the gap, from
+the two gradients alone. It always leaves a gap, inversely proportional to
+``penalty_strength``, and so stops slightly off the seam. Raising the strength
+closes the gap and makes the search slower. If the gap stays open however strong
+the penalty, the states probably avoid each other there rather than cross.
+
+On twisted ethylene, SA-2-CAS(2,2), from the same starting geometry, against
+PySCF following its own path with a separate optimizer
+(``tools/sa_casscf/meci_ref.py``):
+
+.. code-block:: text
+
+    basis   method                steps   mean energy       gap        PySCF mean energy
+    STO-3G  gradient_projection     20    -76.8370028     2.4e-05        -76.8370114
+    STO-3G  penalty                 85    -76.8370285     5.3e-05        -76.8370114
+    6-31G*  gradient_projection     17    -77.8401345     1.4e-05        -77.8401372
+    6-31G*  penalty                 95    -77.8401532     5.1e-05        -77.8401372
+
+With ``gradient_tolerance`` at ``1e-5`` the STO-3G search takes 29 steps and
+agrees with PySCF to 1e-7 Hartree and 4e-5 Angstrom.
+
+**Where it starts decides what it finds.** A seam has several low points, and a
+search that starts at a symmetric geometry stays symmetric. Ethylene twisted by
+exactly 90 degrees converges to an intersection about 0.03 Hartree above the one
+in the table, in STO-3G, because the pyramidal distortion that leads down breaks
+the symmetry it started with. Start from a geometry that has been pushed off
+symmetry, and try more than one.
+
+**One CASSCF solution is followed.** The orbitals of each step start the next, in
+this search only. A fresh start at every geometry can land on a different
+CASSCF solution, and the energy then jumps from step to step. The solution
+followed is the one found at the first geometry, which need not be the lowest.
+
+Use ``lbfgs`` (the default), ``cg``, ``cg-auto`` or ``sd``, in any coordinate
+system. What is refused, by name and before any SCF:
+
+- any method but a state-averaged CASSCF, unequal weights, NEVPT2, and any
+  fragmented calculation;
+- a pair that is missing, out of range, repeated, or not neighbouring. States are
+  numbered by energy, so 1 and 3 can only meet where 2 does as well;
+- ``keywords.mcscf.gradient_roots`` and ``nac_pairs``, which the search sets
+  itself;
+- the ``prfo``, ``nr`` and ``damped`` algorithms, ``endpoint``,
+  ``saddle_method``, ``zero_modes``, ``hess_end``, ``frozen_atoms`` and
+  ``constraints``;
+- ``conical_method: "lagrange_newton"``, DL-FIND's third method.
+
+The two methods and their equations are in T. W. Keal, A. Koslowski and
+W. Thiel, *Theor. Chem. Acc.* **118**, 837 (2007).
 
 .. _opt-constraints:
 
