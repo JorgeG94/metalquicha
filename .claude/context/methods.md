@@ -334,9 +334,8 @@ driver it cannot answer.
   `mqc_czt_efp_orbital_pair`: each is differentiated with respect to the overlap
   and kinetic matrices first, and only then the geometry, by moving one fragment
   of the pair. Charge transfer moves the *donor*, so that the acceptor's
-  multipoles stay put; its potential needs `ipipiprinv` and `ipiprinvip`, which
-  libfint has but does not export, so `multipole_bra_slopes` takes them from
-  `cint_gen_deriv3` directly.
+  multipoles stay put; its potential needs `libcint_1e_ipipiprinv_*` and
+  `libcint_1e_ipiprinvip_*`, exported for this in JorgeG94/libfint#29.
 - `efp_numerical_gradient` differences the whole energy, term by term, and is
   what each analytic term is tested against. Everything is `dE/dx`; force and
   torque are minus it.

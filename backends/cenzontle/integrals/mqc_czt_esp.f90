@@ -25,13 +25,9 @@ module mqc_czt_esp
                               libcint_1e_drinv_cart, libcint_1e_drinv_sph, &
                               libcint_1e_ipiprinv_cart, libcint_1e_ipiprinv_sph, &
                               libcint_1e_iprinvip_cart, libcint_1e_iprinvip_sph, &
-                              libcint_1e_iprinv_cart, libcint_1e_iprinv_sph
-   ! libfint has these two and does not export them through `libcint_fortran`.
-   ! `multipole_bra_slopes` is the only caller, so when it does, that is the one
-   ! place to change.
-   use cint_gen_deriv3, only: int1e_ipipiprinv_cart, int1e_ipipiprinv_sph, &
-                              int1e_ipiprinvip_cart, int1e_ipiprinvip_sph
-   use cint_workspace, only: cint_ws
+                              libcint_1e_iprinv_cart, libcint_1e_iprinv_sph, &
+                              libcint_1e_ipipiprinv_cart, libcint_1e_ipipiprinv_sph, &
+                              libcint_1e_ipiprinvip_cart, libcint_1e_ipiprinvip_sph
    implicit none
    private
 
@@ -396,7 +392,6 @@ contains
       real(dp), allocatable, intent(out) :: slopes(:, :)   !! (3, last - first + 1)
       type(error_t), intent(inout) :: error
 
-      type(cint_ws) :: ws
       real(dp), allocatable :: one(:), pp(:), pip(:), ppp(:), ppip(:), swapped(:)
       real(dp), allocatable :: env(:)
       integer, allocatable :: atm(:), bas(:)
@@ -473,41 +468,31 @@ contains
       subroutine blocks()
          !! The six integrals of one shell pair about one centre. A block libcint
          !! screens away is one it has zeroed.
-         integer :: ij(0:1), ji(0:1), dims(0:3), swapped_dims(0:3)
-         integer :: ret(3)
-         logical :: has(3)
+         integer :: ij(2), ji(2), ret(6)
 
          ij = [ish - 1, jsh - 1]
          ji = [jsh - 1, ish - 1]
-         dims = [di, dj, 1, 1]
-         swapped_dims = [dj, di, 1, 1]
          if (mol%cartesian) then
             ret(1) = libcint_1e_iprinv_cart(one, ij, atm, mol%natm, bas, mol%nbas, env)
             ret(2) = libcint_1e_ipiprinv_cart(pp, ij, atm, mol%natm, bas, mol%nbas, env)
             ret(3) = libcint_1e_iprinvip_cart(pip, ij, atm, mol%natm, bas, mol%nbas, env)
-            has(1) = int1e_ipipiprinv_cart(ppp(1:27*n), dims, ij, atm, mol%natm, bas, &
-                                           mol%nbas, env, ws)
-            has(2) = int1e_ipiprinvip_cart(ppip(1:27*n), dims, ij, atm, mol%natm, bas, &
-                                           mol%nbas, env, ws)
-            has(3) = int1e_ipiprinvip_cart(swapped(1:27*n), swapped_dims, ji, atm, mol%natm, &
-                                           bas, mol%nbas, env, ws)
+            ret(4) = libcint_1e_ipipiprinv_cart(ppp, ij, atm, mol%natm, bas, mol%nbas, env)
+            ret(5) = libcint_1e_ipiprinvip_cart(ppip, ij, atm, mol%natm, bas, mol%nbas, env)
+            ret(6) = libcint_1e_ipiprinvip_cart(swapped, ji, atm, mol%natm, bas, mol%nbas, env)
          else
             ret(1) = libcint_1e_iprinv_sph(one, ij, atm, mol%natm, bas, mol%nbas, env)
             ret(2) = libcint_1e_ipiprinv_sph(pp, ij, atm, mol%natm, bas, mol%nbas, env)
             ret(3) = libcint_1e_iprinvip_sph(pip, ij, atm, mol%natm, bas, mol%nbas, env)
-            has(1) = int1e_ipipiprinv_sph(ppp(1:27*n), dims, ij, atm, mol%natm, bas, &
-                                          mol%nbas, env, ws)
-            has(2) = int1e_ipiprinvip_sph(ppip(1:27*n), dims, ij, atm, mol%natm, bas, &
-                                          mol%nbas, env, ws)
-            has(3) = int1e_ipiprinvip_sph(swapped(1:27*n), swapped_dims, ji, atm, mol%natm, &
-                                          bas, mol%nbas, env, ws)
+            ret(4) = libcint_1e_ipipiprinv_sph(ppp, ij, atm, mol%natm, bas, mol%nbas, env)
+            ret(5) = libcint_1e_ipiprinvip_sph(ppip, ij, atm, mol%natm, bas, mol%nbas, env)
+            ret(6) = libcint_1e_ipiprinvip_sph(swapped, ji, atm, mol%natm, bas, mol%nbas, env)
          end if
          if (ret(1) == 0) one = 0.0_dp
          if (ret(2) == 0) pp = 0.0_dp
          if (ret(3) == 0) pip = 0.0_dp
-         if (.not. has(1)) ppp = 0.0_dp
-         if (.not. has(2)) ppip = 0.0_dp
-         if (.not. has(3)) swapped = 0.0_dp
+         if (ret(4) == 0) ppp = 0.0_dp
+         if (ret(5) == 0) ppip = 0.0_dp
+         if (ret(6) == 0) swapped = 0.0_dp
       end subroutine blocks
 
    end subroutine multipole_bra_slopes
