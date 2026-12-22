@@ -17,6 +17,8 @@ module test_mqc_sa_nac
    !! 4. `czt_sa_casscf_nacs` (the shared-Hessian-state, several-pairs path)
    !!    reproduces `czt_sa_casscf_nac` (the single-pair path) for the same
    !!    pairs, to the Z-vector solver's tolerance.
+   !! 5. `h_IJ` on its own, `divide=.false.`: PySCF's number, and still finite
+   !!    for a pair whose energies coincide, where `d_IJ` stays refused.
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
    use mqc_error, only: error_t, ERROR_VALIDATION
@@ -24,7 +26,8 @@ module test_mqc_sa_nac
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
    use mqc_czt_mcscf, only: run_czt_casscf, casscf_result_t
-   use mqc_czt_sa_nac, only: czt_sa_casscf_nac, czt_sa_casscf_nacs
+   use mqc_czt_sa_nac, only: czt_sa_casscf_nac, czt_sa_casscf_nacs, &
+                             czt_sa_casscf_gradients_nacs
    implicit none
    private
 
@@ -68,7 +71,8 @@ contains
                   new_unittest("lih_sto3g_sa2_nac_matches_pyscf", test_vs_pyscf), &
                   new_unittest("lih_sto3g_sa2_nac_identities", test_identities), &
                   new_unittest("lih_sto3g_sa2_nac_fused_matches_single", test_fused), &
-                  new_unittest("degenerate_pair_is_refused", test_degenerate) &
+                  new_unittest("degenerate_pair_is_refused", test_degenerate), &
+                  new_unittest("degenerate_pair_has_an_undivided_coupling", test_undivided) &
                   ]
    end subroutine collect_mqc_sa_nac_tests
 
@@ -220,6 +224,62 @@ contains
          call check(error, all(coupling == coupling), "no NaN should be left in the coupling")
       end if
    end subroutine test_degenerate
+
+   subroutine test_undivided(error)
+      !! `h_IJ` without the division, at the ordinary gap and at none
+      !!
+      !! What a conical intersection search asks for. The degenerate half sets
+      !! the two energies equal by hand, as `test_degenerate` does, so the
+      !! number there is not a physical coupling: what is checked is that the
+      !! same pair is refused with the division and finite without it.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(error_t) :: err
+      type(czt_molecule_t) :: mol
+      type(casscf_result_t) :: result
+      real(dp), allocatable :: gradients(:, :, :), couplings(:, :, :), interstates(:, :, :)
+      real(dp), allocatable :: csfs(:, :, :), ediffs(:), energies(:)
+      real(dp) :: worst
+      integer :: pairs(2, 1)
+
+      call converge_lih(mol, result, err)
+      call check(error,.not. err%has_error() .and. result%converged, &
+                 "LiH SA-2-CAS(2,2) should converge")
+      if (allocated(error)) return
+      pairs(:, 1) = [1, 2]
+
+      call czt_sa_casscf_gradients_nacs(mol, result%orbitals, 1, 2, 1, 1, result%ci_vectors, &
+                                        result%energies, WEIGHTS, [1, 2], pairs, gradients, &
+                                        couplings, interstates, csfs, ediffs, err, &
+                                        include_csf=.false., divide=.false.)
+      call check(error,.not. err%has_error(), "h alone should build: "//err%get_message())
+      if (allocated(error)) return
+      call check(error,.not. allocated(couplings), "no divided coupling should come back")
+      if (allocated(error)) return
+      worst = min(maxval(abs(interstates(:, :, 1) - H12_NO_CSF)), &
+                  maxval(abs(interstates(:, :, 1) + H12_NO_CSF)))
+      write (*, "(a,es10.2)") "    h_12 alone (no CSF) max |mqc - PySCF| = ", worst
+      call check(error, worst < NAC_TOL, "h_12 alone should match PySCF")
+      if (allocated(error)) return
+
+      energies = result%energies
+      energies(2) = energies(1)
+      call czt_sa_casscf_gradients_nacs(mol, result%orbitals, 1, 2, 1, 1, result%ci_vectors, &
+                                        energies, WEIGHTS, [1, 2], pairs, gradients, &
+                                        couplings, interstates, csfs, ediffs, err, &
+                                        include_csf=.false., divide=.false.)
+      call check(error,.not. err%has_error(), "and at a degeneracy: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, all(abs(interstates) < 1.0_dp), "h_12 should be finite there")
+      if (allocated(error)) return
+
+      call czt_sa_casscf_gradients_nacs(mol, result%orbitals, 1, 2, 1, 1, result%ci_vectors, &
+                                        energies, WEIGHTS, [1, 2], pairs, gradients, &
+                                        couplings, interstates, csfs, ediffs, err)
+      call check(error, err%has_error(), "d_12 there must stay refused")
+
+      call mol%destroy()
+   end subroutine test_undivided
 
    subroutine test_fused(error)
       !! `czt_sa_casscf_nacs`, sharing one SA Hessian state across both pairs,

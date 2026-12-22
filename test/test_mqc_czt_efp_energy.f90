@@ -16,6 +16,9 @@ module test_mqc_czt_efp_energy
    use mqc_czt_efp_read, only: efp_fragment_t, read_efp_potential
    use mqc_czt_efp_energy, only: efp_energy_t, efp_interaction_energy
    use mqc_czt_efp_rotate, only: rotate_fragment
+   use mqc_czt_efp_pair, only: fragment_molecule
+   use mqc_czt_integrals, only: czt_molecule_t
+   use libcint_fortran, only: LIBCINT_ANG_OF, LIBCINT_NCTR_OF
    use mqc_error, only: error_t
    implicit none
    private
@@ -38,22 +41,27 @@ contains
       testsuite = [ &
                   new_unittest("efp_energy_breakdown", test_breakdown), &
                   new_unittest("efp_energy_single_fragment", test_single), &
-                  new_unittest("efp_energy_rotation_invariant", test_rotation) &
+                  new_unittest("efp_energy_rotation_invariant", test_rotation), &
+                  new_unittest("efp_energy_general_contractions", test_general_contractions) &
                   ]
    end subroutine collect_mqc_czt_efp_energy_tests
 
-   subroutine water_fragment(frag, err)
+   subroutine water_fragment(frag, err, basis)
       type(efp_fragment_t), intent(out) :: frag
       type(error_t), intent(inout) :: err
+      character(len=*), intent(in), optional :: basis   !! 6-31G* without it, and only that is cached
 
       type(efp_potential_t) :: pot
       real(dp) :: c(3, 3)
       integer :: z(3)
       character(len=2) :: symbols(3)
       character(len=*), parameter :: path = "test_efp_energy.efp"
+      character(len=:), allocatable :: basis_name
       integer :: unit, stat
 
-      if (cached_ready) then
+      basis_name = "6-31g*"
+      if (present(basis)) basis_name = basis
+      if (cached_ready .and. .not. present(basis)) then
          frag = cached_water
          return
       end if
@@ -63,7 +71,7 @@ contains
                    0.00000000000000_dp, 0.77250895271063_dp, -0.46780199741728_dp, &
                    0.00000000000000_dp, -0.77250895280218_dp, -0.46780199748881_dp], &
                   [3, 3])*ANG
-      call make_efp_potential(z, symbols, c, "6-31g*", "WATER", pot, err)
+      call make_efp_potential(z, symbols, c, basis_name, "WATER", pot, err)
       if (err%has_error()) return
       call write_efp_potential(pot, path, err)
       if (err%has_error()) return
@@ -71,7 +79,7 @@ contains
       call pot%destroy()
       open (newunit=unit, file=path, status="old", iostat=stat)
       if (stat == 0) close (unit, status="delete")
-      if (.not. err%has_error()) then
+      if (.not. err%has_error() .and. .not. present(basis)) then
          cached_water = frag
          cached_ready = .true.
       end if
@@ -240,6 +248,117 @@ contains
          call spun(k)%destroy()
       end do
    end subroutine test_rotation
+
+   subroutine test_general_contractions(error)
+      !! cc-pVDZ, whose two oxygen p columns share their exponents
+      !!
+      !! The potential writes them as two `P` shells over the same four
+      !! exponents, and the molecule built from it holds one shell of two
+      !! contractions. 6-31G* has no such shell, so nothing above reaches it.
+      !!
+      !! Two checks on every term. The rotated dimer gives the energy of the
+      !! plain one. And both give the energy of the same potential with the
+      !! zero-coefficient primitives taken out, which leaves the two p shells
+      !! different exponents: the same functions, never merged.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(efp_fragment_t) :: plain(2), spun(2), split(2)
+      type(error_t) :: err
+      type(czt_molecule_t) :: mol
+      type(efp_energy_t) :: e_plain, e_spun, e_split
+      real(dp) :: shifts(3, 2), turned(3, 2), rot(3, 3)
+      integer :: k
+
+      call water_fragment(plain(1), err, basis="cc-pvdz")
+      call check(error,.not. err%has_error(), "building the fragment failed: "//err%get_full_trace())
+      if (allocated(error)) return
+      plain(2) = plain(1)
+      spun = plain
+      split = plain
+
+      call fragment_molecule(plain(1), [0.0_dp, 0.0_dp, 0.0_dp], mol, err)
+      call check(error, any(mol%bas(LIBCINT_NCTR_OF, :) > 1 .and. mol%bas(LIBCINT_ANG_OF, :) == 1), &
+                 "no p shell was merged, so this tests nothing")
+      if (allocated(error)) return
+      call mol%destroy()
+
+      do k = 1, 2
+         call drop_zero_primitives(split(k))
+      end do
+      call fragment_molecule(split(1), [0.0_dp, 0.0_dp, 0.0_dp], mol, err)
+      call check(error, all(mol%bas(LIBCINT_NCTR_OF, :) == 1 .or. mol%bas(LIBCINT_ANG_OF, :) == 0), &
+                 "a p shell is still merged in the potential meant to have none")
+      if (allocated(error)) return
+      call mol%destroy()
+
+      rot = general_rotation()
+      shifts = 0.0_dp
+      shifts(1, 2) = 3.0_dp*ANG
+      do k = 1, 2
+         call rotate_fragment(spun(k), rot, err)
+         call rotate_fragment(split(k), rot, err)
+         turned(:, k) = matmul(rot, shifts(:, k))
+      end do
+      call check(error,.not. err%has_error(), "rotating the fragments failed: "//err%get_full_trace())
+      if (allocated(error)) return
+
+      e_plain = efp_interaction_energy(plain, shifts, err)
+      e_spun = efp_interaction_energy(spun, turned, err)
+      e_split = efp_interaction_energy(split, turned, err)
+      call check(error,.not. err%has_error(), "the interaction energy failed: "//err%get_full_trace())
+      if (allocated(error)) return
+
+      call check_same_terms(error, e_spun, e_plain, "is not rotation invariant")
+      if (allocated(error)) return
+      call check_same_terms(error, e_split, e_plain, "depends on whether shells were merged")
+
+      do k = 1, 2
+         call plain(k)%destroy()
+         call spun(k)%destroy()
+         call split(k)%destroy()
+      end do
+   end subroutine test_general_contractions
+
+   subroutine check_same_terms(error, got, want, what)
+      !! Every term of two interaction energies, to rounding
+      type(error_type), allocatable, intent(out) :: error
+      type(efp_energy_t), intent(in) :: got, want
+      character(len=*), intent(in) :: what
+
+      real(dp), parameter :: ROUNDING = 1.0e-12_dp
+
+      call check(error, got%electrostatics, want%electrostatics, thr=ROUNDING, &
+                 message="electrostatics "//what)
+      if (allocated(error)) return
+      call check(error, got%polarization, want%polarization, thr=ROUNDING, &
+                 message="polarization "//what)
+      if (allocated(error)) return
+      call check(error, got%exchange_repulsion, want%exchange_repulsion, thr=ROUNDING, &
+                 message="exchange repulsion "//what)
+      if (allocated(error)) return
+      call check(error, got%dispersion, want%dispersion, thr=ROUNDING, &
+                 message="dispersion "//what)
+      if (allocated(error)) return
+      call check(error, got%charge_transfer, want%charge_transfer, thr=ROUNDING, &
+                 message="charge transfer "//what)
+   end subroutine check_same_terms
+
+   subroutine drop_zero_primitives(frag)
+      !! Take the zero-coefficient primitives out of a fragment's basis
+      type(efp_fragment_t), intent(inout) :: frag
+
+      integer, allocatable :: kept(:)
+      integer :: sh, first, last, k
+
+      do sh = 1, frag%n_shells
+         first = frag%shell_first(sh)
+         last = first + frag%shell_nprim(sh) - 1
+         kept = pack([(k, k=first, last)], frag%prim_coef(first:last) /= 0.0_dp)
+         frag%prim_expo(first:first + size(kept) - 1) = frag%prim_expo(kept)
+         frag%prim_coef(first:first + size(kept) - 1) = frag%prim_coef(kept)
+         frag%shell_nprim(sh) = size(kept)
+      end do
+   end subroutine drop_zero_primitives
 
    pure function general_rotation() result(rot)
       !! A rotation about no coordinate axis, so every Cartesian block is mixed

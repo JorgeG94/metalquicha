@@ -622,6 +622,8 @@ Geometry Optimization
   refuses it on the first step, with its own message
 - **Output**: optimized structure, a trajectory, and a machine-readable record of
   the run
+- **Conical intersections**: the lowest point where two SA-CASSCF states meet,
+  by gradient projection or a penalty function
 - See :doc:`geometry_optimization`
 
 Molecular Dynamics

@@ -911,6 +911,9 @@ addtest(mqc_acknowledgements)
 addtest(mqc_optimizer_types)
 # The integrator on springs, and its files. No quantum chemistry.
 addtest(mqc_molecular_dynamics)
+# Conical intersection search on a two-state model with a known answer. The pure
+# functions run on any build; the searches themselves need DL-FIND.
+addtest(mqc_conical_intersection)
 # The term list a frozen optimization is built on. Fragment layer, so this runs
 # regardless of MQC_ENABLE_DLFIND.
 addtest(mqc_term_list)

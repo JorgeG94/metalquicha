@@ -37,6 +37,7 @@ module mqc_czt_iao
    public :: ibo_populations
    public :: print_ibo_report
    public :: IBO_DEFAULT_EXPONENT
+   public :: lowdin_orthonormalize
 
    character(len=*), parameter :: MINAO_BASIS = "minao/iao"
       !! Knizia's MINAO, the leading cc-pVTZ contractions. **Not**
@@ -436,7 +437,7 @@ contains
       gram = 0.5_dp*(gram + transpose(gram))
       call pic_syev(gram, val, jobz="V", uplo="U", info=info)
       if (info /= 0 .or. minval(val) <= OVERLAP_FLOOR*maxval(val)) then
-         call error%set(ERROR_VALIDATION, "intrinsic orbitals: a set of vectors is "// &
+         call error%set(ERROR_VALIDATION, "Lowdin orthonormalisation: a set of vectors is "// &
                         "linearly dependent and cannot be orthonormalised")
          return
       end if

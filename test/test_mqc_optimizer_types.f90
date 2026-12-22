@@ -23,6 +23,11 @@ module test_mqc_optimizer_types
                                   target_from_string, target_to_string, &
                                   algorithm_finds_saddle, &
                                   OPT_TARGET_MINIMUM, OPT_TARGET_SADDLE, &
+                                  OPT_TARGET_CONICAL, algorithm_finds_conical, &
+                                  conical_method_from_string, conical_method_to_string, &
+                                  CONICAL_METHOD_UNKNOWN, CONICAL_METHOD_PENALTY, &
+                                  CONICAL_METHOD_PROJECTION, &
+                                  CONICAL_METHOD_LAGRANGE_NEWTON, &
                                   neb_ends_from_string, neb_ends_to_string, &
                                   NEB_ENDS_FROZEN, NEB_ENDS_PERPENDICULAR, &
                                   NEB_ENDS_FREE, MIN_NEB_IMAGES, &
@@ -60,9 +65,52 @@ contains
                   new_unittest("neb_defaults_are_off", test_neb_defaults), &
                   new_unittest("saddle_method_parses", test_saddle_method), &
                   new_unittest("connect_defaults_off", test_connect_defaults), &
-                  new_unittest("mode_handling_defaults", test_mode_handling) &
+                  new_unittest("mode_handling_defaults", test_mode_handling), &
+                  new_unittest("conical_vocabulary", test_conical_vocabulary) &
                   ]
    end subroutine collect_mqc_optimizer_types_tests
+
+   subroutine test_conical_vocabulary(error)
+      !! The conical intersection target, its methods and its algorithms
+      !!
+      !! Lagrange-Newton is recognised so that it can be refused by name; a
+      !! spelling nobody recognises must not become one of the methods.
+      type(error_type), allocatable, intent(out) :: error
+      type(optimizer_settings_t) :: settings
+      integer :: method
+
+      call check(error, target_from_string("conical_intersection") == OPT_TARGET_CONICAL)
+      if (allocated(error)) return
+      call check(error, target_from_string("MECI") == OPT_TARGET_CONICAL)
+      if (allocated(error)) return
+      call check(error, target_from_string(target_to_string(OPT_TARGET_CONICAL)) == &
+                 OPT_TARGET_CONICAL)
+      if (allocated(error)) return
+
+      do method = CONICAL_METHOD_PENALTY, CONICAL_METHOD_LAGRANGE_NEWTON
+         call check(error, conical_method_from_string(conical_method_to_string(method)), method)
+         if (allocated(error)) return
+      end do
+      call check(error, conical_method_from_string("banana"), CONICAL_METHOD_UNKNOWN)
+      if (allocated(error)) return
+      call check(error, conical_method_from_string("gradient_projection"), &
+                 CONICAL_METHOD_PROJECTION)
+      if (allocated(error)) return
+
+      ! The ones DL-FIND would otherwise end the whole process over.
+      call check(error, algorithm_finds_conical(OPT_ALGO_LBFGS) .and. &
+                 algorithm_finds_conical(OPT_ALGO_CG) .and. &
+                 algorithm_finds_conical(OPT_ALGO_CG_AUTO) .and. &
+                 algorithm_finds_conical(OPT_ALGO_SD))
+      if (allocated(error)) return
+      call check(error,.not. algorithm_finds_conical(OPT_ALGO_PRFO) .and. &
+                 .not. algorithm_finds_conical(OPT_ALGO_NR) .and. &
+                 .not. algorithm_finds_conical(OPT_ALGO_DAMPED))
+      if (allocated(error)) return
+
+      call check(error, all(settings%conical_states == 0), &
+                 "no pair of states until a deck names one")
+   end subroutine test_conical_vocabulary
 
    subroutine test_mode_handling(error)
       !! Zero and soft modes default to the engine's own choice

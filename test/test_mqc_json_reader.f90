@@ -137,6 +137,7 @@ contains
                   new_unittest("full_valence_space", test_full_valence), &
                   new_unittest("optimization_hess_end", test_hess_end), &
                   new_unittest("optimization_target", test_opt_target), &
+                  new_unittest("conical_intersection_keys", test_conical_keys), &
                   new_unittest("scf_diis_controls", test_diis_keywords), &
                   new_unittest("scf_stability_controls", test_stability_keywords), &
                   new_unittest("scf_gdm_controls", test_gdm_keywords), &
@@ -3938,6 +3939,69 @@ contains
       call check(error, parse_error%has_error(), &
                  "a misspelled optimization key should be refused")
    end subroutine test_opt_target
+
+   subroutine test_conical_keys(error)
+      !! The five keys of a conical intersection search, through both gates
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+      character(len=*), parameter :: MODEL = '"method": "casscf", "basis": "sto-3g"'
+      character(len=*), parameter :: ACTIVE = '"mcscf": {"n_active_electrons": 2, '// &
+                                     '"n_active_orbitals": 2, "n_states": 2}, '
+      character(len=*), parameter :: HEAD = ACTIVE// &
+                                     '"optimization": {"target": "conical_intersection"'
+
+      call write_deck(MODEL, "Optimize", HEAD//', "states": [1, 2], '// &
+                      '"conical_method": "penalty", "penalty_strength": 12.5, '// &
+                      '"penalty_width": 4, "gap_tolerance": 1e-4}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, allocated(config%opt_conical_states), "states should be read")
+      if (allocated(error)) return
+      call check(error, all(config%opt_conical_states == [1, 2]))
+      if (allocated(error)) return
+      call check(error, trim(config%opt_conical_method) == "penalty")
+      if (allocated(error)) return
+      call check(error, config%opt_penalty_strength, 12.5_dp)
+      if (allocated(error)) return
+      call check(error, config%opt_penalty_width, 4.0_dp)
+      if (allocated(error)) return
+      call check(error, config%opt_gap_tolerance, 1.0e-4_dp)
+      if (allocated(error)) return
+
+      ! Absent: each stays at the value that means "not asked for".
+      call write_deck(MODEL, "Optimize", ACTIVE//'"optimization": {"max_steps": 5}', "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error,.not. allocated(config%opt_conical_states) .and. &
+                 .not. allocated(config%opt_conical_method) .and. &
+                 config%opt_penalty_strength < 0.0_dp .and. &
+                 config%opt_penalty_width < 0.0_dp .and. config%opt_gap_tolerance < 0.0_dp, &
+                 "a deck that never asked should read none of the keys")
+      if (allocated(error)) return
+
+      ! Malformed values, refused by the reader.
+      call write_deck(MODEL, "Optimize", HEAD//', "states": [1, 2, 3]}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "three states are not a pair")
+      if (allocated(error)) return
+      ! The JSON library would read either of these as [1, 2].
+      call write_deck(MODEL, "Optimize", HEAD//', "states": [1.5, 2]}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "a fractional state should be refused")
+      if (allocated(error)) return
+      call write_deck(MODEL, "Optimize", HEAD//', "states": ["1", "2"]}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "states given as strings should be refused")
+      if (allocated(error)) return
+      call write_deck(MODEL, "Optimize", HEAD//', "states": [1, 2], "gap_tolerance": 0}', "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "a gap tolerance of zero can never be met")
+   end subroutine test_conical_keys
 
    subroutine test_full_valence(error)
       !! `keywords.mcscf.full_valence`, and that it is the only space named
