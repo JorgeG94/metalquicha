@@ -197,8 +197,8 @@ is the largest the process held during that step:
    * - C\ :sub:`8`\ H\ :sub:`18`
      - 0.4
      - 1.8
-     - 
-     - 
+     -
+     -
    * - C\ :sub:`16`\ H\ :sub:`34`
      - 4.7
      - 8.7
@@ -222,23 +222,23 @@ is the largest the process held during that step:
    * - (H\ :sub:`2`\ O)\ :sub:`8`
      - 0.3
      - 1.3
-     - 
-     - 
+     -
+     -
    * - (H\ :sub:`2`\ O)\ :sub:`16`
      - 4.8
      - 8.2
-     - 
-     - 
+     -
+     -
    * - (H\ :sub:`2`\ O)\ :sub:`27`
      - 56
      - 35
-     - 
-     - 
+     -
+     -
    * - (H\ :sub:`2`\ O)\ :sub:`40`
      - 313
      - 81
-     - 
-     - 
+     -
+     -
 
 The canonical step grows as the power 4.4 of the length over the last three
 alkanes and the local one as the power 1.3. Compact clusters are harder than
