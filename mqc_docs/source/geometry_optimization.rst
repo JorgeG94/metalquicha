@@ -66,6 +66,9 @@ which backends have gradients, not about the optimizer:
      - yes
      - Closed shell over a reference with exact integrals; see
        :doc:`capabilities`
+   * - terco (GPU ``ri-ccsd``, ``ri-ccsd(t)``)
+     - yes
+     - As on the CPU backend, without ECPs
    * - cenzontle (CPU ``ccsd``, ``ccsd(t)``)
      - **no**
      - Refused: the coupled cluster gradient is implemented for fitted

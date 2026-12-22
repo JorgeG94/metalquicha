@@ -64,7 +64,8 @@ scrolling past two hundred files::
    |-- cpu/mqc/rhf/            the cenzontle CPU backend, one directory per method
    |   |-- df-hf/  uhf/  mp2/  ri-mp2/  ccsd/  ccsd-t/  ri-ccsd/  ...
    |-- cpu/tblite/gfn1/        the semi-empirical backend
-   `-- gpu/cuest/dft/          the GPU backend
+   |-- gpu/cuest/dft/          the cuEST GPU backend
+   `-- gpu/terco/ri-ccsd-t/    the terco GPU backend
 
 The geometries deliberately stay at the top, shared: a deck three levels down
 reaches one with ``../../../sample_inputs/``. Paths inside a deck are resolved
