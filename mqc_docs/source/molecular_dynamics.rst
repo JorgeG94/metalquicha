@@ -85,7 +85,8 @@ Everything under ``keywords.aimd``. Only ``steps`` has to be given.
      - Fragmented runs only: keep the starting geometry's list of terms
 
 Setting ``thermostat_temperature`` or ``relaxation_time`` without a ``thermostat``
-is an error, since neither would be used.
+is an error, since neither would be used. So is a negative temperature, or a
+relaxation time that is not positive.
 
 Constant energy and constant temperature
 ----------------------------------------
@@ -163,8 +164,11 @@ The deck may differ from the one that wrote the file, to equilibrate with a chea
 method and sample with a better one. The program notices that the energy has
 changed, says so, and measures the conserved energy from there.
 
-If a gradient fails partway, the last complete step is saved to the restart file
-before the run stops.
+If a gradient fails partway through an unfragmented run, the last complete step is
+saved to the restart file before the run stops. A fragmented run cannot do this: a
+fragment whose SCF does not converge ends the program at once, and the steps since the
+last restart file are lost. Give ``restart_frequency`` a value smaller than the default
+100 there, small enough that the steps in between are cheap to repeat.
 
 Fragmented systems
 ------------------

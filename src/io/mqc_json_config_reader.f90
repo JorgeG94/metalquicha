@@ -546,9 +546,10 @@ contains
       call optional_int(json, "keywords.aimd.output_frequency", config%aimd_output_frequency)
       call optional_int(json, "keywords.aimd.output_freq", config%aimd_output_frequency)
       call optional_string(json, "keywords.aimd.thermostat", config%aimd_thermostat)
-      call optional_real(json, "keywords.aimd.thermostat_temperature", &
-                         config%aimd_thermostat_temperature)
-      call optional_real(json, "keywords.aimd.relaxation_time", config%aimd_relaxation_time)
+      call optional_real_or_absent(json, "keywords.aimd.thermostat_temperature", &
+                                   config%aimd_thermostat_temperature)
+      call optional_real_or_absent(json, "keywords.aimd.relaxation_time", &
+                                   config%aimd_relaxation_time)
       call optional_int(json, "keywords.aimd.seed", config%aimd_seed)
       call optional_string(json, "keywords.aimd.restart", config%aimd_restart)
       call optional_int(json, "keywords.aimd.restart_frequency", config%aimd_restart_frequency)
@@ -2959,6 +2960,19 @@ contains
       call json%get(path, found_value, found)
       if (found) value = found_value
    end subroutine optional_real
+
+   subroutine optional_real_or_absent(json, path, value)
+      !! Fetch a real if present, leaving `value` unallocated otherwise
+      type(json_file), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      real(dp), allocatable, intent(out) :: value
+
+      real(dp) :: found_value
+      logical :: found
+
+      call json%get(path, found_value, found)
+      if (found) value = found_value
+   end subroutine optional_real_or_absent
 
    subroutine resolve_gpu_request(config, backend_named, error)
       !! Settle `system.gpu` against `backend`, then refuse a request nothing can honour

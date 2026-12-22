@@ -889,6 +889,9 @@ contains
       if (allocated(error)) return
       call check(error, config%aimd_thermostat, "langevin")
       if (allocated(error)) return
+      call check(error, allocated(config%aimd_thermostat_temperature) .and. &
+                 allocated(config%aimd_relaxation_time), "the thermostat settings should be read")
+      if (allocated(error)) return
       call check(error, close_enough(config%aimd_thermostat_temperature, 400.0_dp))
       if (allocated(error)) return
       call check(error, close_enough(config%aimd_relaxation_time, 50.0_dp))
@@ -900,6 +903,14 @@ contains
       call check(error, config%aimd_restart_frequency, 20)
       if (allocated(error)) return
       call check(error,.not. config%aimd_freeze_terms, "freeze_terms should be read")
+      if (allocated(error)) return
+
+      call write_deck('"method": "XTB-GFN2"', "Energy", '"aimd": {"steps": 5}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. (parse_error%has_error() .or. &
+                              allocated(config%aimd_thermostat_temperature) .or. &
+                              allocated(config%aimd_relaxation_time)), &
+                 "settings the deck leaves out have to read as absent")
    end subroutine test_aimd
 
    subroutine test_fragmentation(error)

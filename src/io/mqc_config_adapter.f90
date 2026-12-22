@@ -659,10 +659,10 @@ contains
          end if
 
          md%thermostat_temperature = md%initial_temperature
-         if (mqc_config%aimd_thermostat_temperature >= 0.0_dp) then
+         if (allocated(mqc_config%aimd_thermostat_temperature)) then
             md%thermostat_temperature = mqc_config%aimd_thermostat_temperature
          end if
-         if (mqc_config%aimd_relaxation_time >= 0.0_dp) then
+         if (allocated(mqc_config%aimd_relaxation_time)) then
             md%relaxation_time = mqc_config%aimd_relaxation_time
          end if
 
@@ -672,13 +672,19 @@ contains
             call error%set(ERROR_VALIDATION, "Unknown keywords.aimd.thermostat: '"// &
                            trim(mqc_config%aimd_thermostat)//"'. Use none, langevin or bussi.")
          else if (md%thermostat == MD_THERMOSTAT_NONE .and. &
-                  (mqc_config%aimd_thermostat_temperature >= 0.0_dp .or. &
-                   mqc_config%aimd_relaxation_time >= 0.0_dp)) then
+                  (allocated(mqc_config%aimd_thermostat_temperature) .or. &
+                   allocated(mqc_config%aimd_relaxation_time))) then
             ! Dropped silently, the run would be at constant energy with a
             ! deck that reads as constant temperature.
             call error%set(ERROR_VALIDATION, "keywords.aimd sets thermostat_temperature or "// &
                            "relaxation_time and names no thermostat, so neither would be "// &
                            "used. Set keywords.aimd.thermostat to langevin or bussi.")
+         else if (allocated(mqc_config%aimd_thermostat_temperature) .and. &
+                  md%thermostat_temperature < 0.0_dp) then
+            call error%set(ERROR_VALIDATION, "keywords.aimd.thermostat_temperature cannot be "// &
+                           "negative.")
+         else if (md%thermostat /= MD_THERMOSTAT_NONE .and. md%relaxation_time <= 0.0_dp) then
+            call error%set(ERROR_VALIDATION, "keywords.aimd.relaxation_time has to be positive.")
          end if
       end associate
    end subroutine set_thermostat

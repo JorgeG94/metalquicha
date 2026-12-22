@@ -177,9 +177,6 @@ module mqc_calculation_defaults
    integer, parameter, public :: DEFAULT_AIMD_SEED = 1
    !! Fixed, so that a deck run twice is the same trajectory.
    real(dp), parameter, public :: DEFAULT_AIMD_RELAXATION_TIME = 100.0_dp  !! fs
-   real(dp), parameter, public :: AIMD_UNSET = -1.0_dp
-   !! A thermostat setting the deck did not give. Negative, which neither a
-   !! temperature nor a time can be.
 
    ! =========================================================================
    ! Geometry optimization

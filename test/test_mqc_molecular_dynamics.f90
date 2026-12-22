@@ -571,6 +571,21 @@ contains
       call check(error, driver%aimd%relaxation_time > 0.0_dp, "and to a usable time")
       if (allocated(error)) return
 
+      ! A negative value is a mistake in the deck, not a request for the default.
+      config%aimd_thermostat_temperature = -50.0_dp
+      call config_to_driver(config, driver, error=refusal)
+      call check(error, refusal%has_error(), "a negative thermostat temperature must be refused")
+      if (allocated(error)) return
+      call refusal%clear()
+      deallocate (config%aimd_thermostat_temperature)
+
+      config%aimd_relaxation_time = -10.0_dp
+      call config_to_driver(config, driver, error=refusal)
+      call check(error, refusal%has_error(), "a negative relaxation time must be refused")
+      if (allocated(error)) return
+      call refusal%clear()
+      deallocate (config%aimd_relaxation_time)
+
       config%aimd_thermostat = "nose-hoover"
       call config_to_driver(config, driver, error=refusal)
       call check(error, refusal%has_error(), "an unknown thermostat must be refused")

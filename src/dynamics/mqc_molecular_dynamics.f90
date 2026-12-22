@@ -266,7 +266,11 @@ contains
       !! Step to the end of the trajectory, writing as it goes
       !!
       !! A step whose gradient fails is taken back: `state` is returned as it
-      !! was before the step, and is what the restart file then holds.
+      !! was before the step, and is what the restart file then holds. That
+      !! takes a gradient that returns: a fragment whose SCF fails ends the
+      !! program inside the fragment code instead.
+      ! TODO(mqc): so a fragmented run loses the steps since its last restart
+      ! file. The expansions would have to return the failure on every rank.
       type(step_engine_t), intent(inout) :: engine
       type(md_state_t), intent(inout) :: state
       type(md_propagator_t), intent(in) :: propagator
@@ -364,9 +368,8 @@ contains
 
       call engine%compute(CALC_TYPE_GRADIENT, state%coordinates, result, quiet=.true.)
 
-      ! A fragment that failed leaves the driver going, and the gradient array
-      ! then carries whatever had accumulated, which reads as a plausible
-      ! small gradient.
+      ! The gradient array can carry whatever had accumulated before the
+      ! failure, which reads as a plausible small gradient.
       if (result%has_error) then
          call error%set(ERROR_GENERIC, "the gradient after step "//to_char(state%step)// &
                         " failed: "//result%error%get_message())
