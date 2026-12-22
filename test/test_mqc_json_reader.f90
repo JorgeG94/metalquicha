@@ -3783,6 +3783,15 @@ contains
       call read_deck(config, parse_error)
       call check(error, parse_error%has_error(), "three states are not a pair")
       if (allocated(error)) return
+      ! The JSON library would read either of these as [1, 2].
+      call write_deck(MODEL, "Optimize", HEAD//', "states": [1.5, 2]}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "a fractional state should be refused")
+      if (allocated(error)) return
+      call write_deck(MODEL, "Optimize", HEAD//', "states": ["1", "2"]}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "states given as strings should be refused")
+      if (allocated(error)) return
       call write_deck(MODEL, "Optimize", HEAD//', "states": [1, 2], "gap_tolerance": 0}', "", &
                       two_atoms())
       call read_deck(config, parse_error)

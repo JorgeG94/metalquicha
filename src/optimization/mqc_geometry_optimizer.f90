@@ -329,8 +329,10 @@ contains
                               "an avoided crossing. The last geometry was still written.")
             else if (.not. converged .and. .not. error%has_error()) then
                call error%set(ERROR_GENERIC, &
-                              "Geometry optimization did not converge in "// &
-                              to_char(config%optimization%max_steps)//" steps. "// &
+                              "Geometry optimization did not converge. It stopped after "// &
+                              to_char(ctx_n_steps)//" accepted steps, with "// &
+                              "keywords.optimization.max_steps at "// &
+                              to_char(config%optimization%max_steps)//". "// &
                               "Largest gradient component "// &
                               to_char(ctx_last_gradient_max)//" Hartree/Bohr against a "// &
                               "target of "//to_char(config%optimization%gradient_tolerance)// &

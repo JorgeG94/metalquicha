@@ -1875,22 +1875,32 @@ contains
 
       character(len=*), parameter :: BLOCK = "keywords.optimization."
       logical :: found
+      integer :: i, kind, n
+      integer :: states(2)
 
       if (error%has_error()) return
       call optional_string(json, BLOCK//"conical_method", config%opt_conical_method)
 
-      call json%info(BLOCK//"states", found=found)
+      call json%info(BLOCK//"states", found=found, n_children=n)
       if (found) then
-         call json%get(BLOCK//"states", config%opt_conical_states, found)
-         if (.not. found .or. .not. allocated(config%opt_conical_states)) then
-            call error%set(ERROR_PARSE, BLOCK//"states is not a list of two states")
-            return
-         end if
-         if (size(config%opt_conical_states) /= 2) then
+         if (n /= 2) then
             call error%set(ERROR_VALIDATION, BLOCK//"states must be [state_i, state_j], "// &
                            "the two states to intersect.")
             return
          end if
+         ! The type is checked because the library converts: 1.5 and "1" would
+         ! both be read as 1.
+         do i = 1, 2
+            call json%info(BLOCK//"states("//int_to_key(i)//")", found=found, var_type=kind)
+            if (.not. found .or. kind /= json_integer) then
+               call error%set(ERROR_VALIDATION, BLOCK//"states must be two integers, "// &
+                              "for example [1, 2].")
+               return
+            end if
+            call require_int(json, BLOCK//"states("//int_to_key(i)//")", states(i), error)
+            if (error%has_error()) return
+         end do
+         config%opt_conical_states = states
       end if
 
       call optional_positive_real(json, BLOCK//"penalty_strength", &

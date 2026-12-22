@@ -889,7 +889,7 @@ contains
       type(error_t) :: parse_error
       character(len=:), allocatable :: expected
       integer :: i
-      integer, parameter :: N_CASES = 18
+      integer, parameter :: N_CASES = 23
 
       do i = 1, N_CASES
          call conical_config(config)
@@ -948,6 +948,24 @@ contains
          case (18)
             config%opt_frozen_atoms = [1]
             expected = "frozen_atoms"
+         case (19)
+            config%mcscf_nac_pairs = reshape([1, 2], [2, 1])
+            expected = "nac_pairs"
+         case (20)
+            config%opt_endpoint = "product.xyz"
+            expected = "endpoint"
+         case (21)
+            config%opt_constraint_kinds = [1]
+            config%opt_constraint_atoms = reshape([1, 2, 0, 0], [4, 1])
+            expected = "constraints"
+         case (22)
+            allocate (config%fragments(2))
+            config%nfrag = 2
+            config%frag_level = 2
+            expected = "fragmented calculation"
+         case (23)
+            config%opt_connect = .true.
+            expected = "target is 'conical_intersection'"
          end select
          call parse_error%clear()
          call config_to_driver(config, driver_config, error=parse_error)

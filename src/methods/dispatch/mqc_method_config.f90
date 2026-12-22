@@ -954,6 +954,9 @@ contains
       if (allocated(this%mcscf%gradient_roots)) deallocate (this%mcscf%gradient_roots)
       if (allocated(this%mcscf%nac_pairs)) deallocate (this%mcscf%nac_pairs)
       if (allocated(this%mcscf%initial_orbitals)) deallocate (this%mcscf%initial_orbitals)
+      this%mcscf%interstate_pair = 0
+      this%mcscf%keep_orbitals = .false.
+      this%mcscf%initial_space = 0
       this%mcscf%max_macro_iter = 100
       this%mcscf%max_micro_iter = 50
       this%mcscf%orbital_convergence = 1.0e-6_dp

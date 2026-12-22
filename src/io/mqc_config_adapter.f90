@@ -22,6 +22,7 @@ module mqc_config_adapter
                                   saddle_method_from_string, SADDLE_METHOD_PRFO, &
                                   MIN_NEB_IMAGES, OPT_TARGET_CONICAL, &
                                   algorithm_finds_conical, conical_method_from_string, &
+                                  target_to_string, &
                                   CONICAL_METHOD_UNKNOWN, CONICAL_METHOD_PENALTY, &
                                   CONICAL_METHOD_LAGRANGE_NEWTON
    use mqc_method_config, only: method_config_t
@@ -796,8 +797,9 @@ contains
          if (present(error)) then
             call error%set(ERROR_VALIDATION, &
                            "keywords.optimization.connect asks for the minima on either "// &
-                           "side of a transition state, but target is 'minimum'. Set "// &
-                           "target to 'saddle'.")
+                           "side of a transition state, but target is '"// &
+                           target_to_string(driver_config%optimization%target)// &
+                           "'. Set target to 'saddle'.")
          end if
          return
       end if
