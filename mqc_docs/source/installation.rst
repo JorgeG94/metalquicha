@@ -159,8 +159,20 @@ What terco runs:
   are checked against mqc's own table for the same functional.
 - Continuum solvation (``keywords.pcm``, C-PCM and IEF-PCM), on a cavity built
   from mqc's own radii, so it is the cavity the CPU backend builds.
+- RI-CCSD and RI-CCSD(T) over closed-shell Hartree-Fock, over
+  ``model.aux_basis``.
 - Analytic gradients for all of the above except RI-MP2, the double hybrids,
-  the continuum and a fitted spherical basis, on one rank.
+  the continuum and a fitted spherical basis, on one rank. The RI-CCSD and
+  RI-CCSD(T) gradients need a closed shell with exact integrals in the
+  reference, and a terco of ABI 1.41 or later. When a gradient
+  follows, the correlation energy is converged to 1e-10 hartree and the
+  amplitudes to 1e-8, or tighter if ``keywords.cc.tolerance`` asks for it.
+  The SCF stays at ``keywords.scf.tolerance``, and at its default of 1e-8 that is
+  the larger error: up to 2.5e-7 hartree/bohr on HCN, methanol and a water
+  dimer. That is enough for an optimization. A Hessian differences the gradient
+  and magnifies it, so tighten the SCF for frequencies: water at
+  RI-CCSD(T)/6-31G moves by 0.35 cm\ :sup:`-1` between the default and
+  ``1e-12``.
 - The ``sad``, ``sap``, ``core`` and ``gwh`` guesses, which terco builds itself,
   and ``minao`` and ``sac``, which mqc builds and hands over.
 - ``keywords.scf.level_shift``, which terco applies only until DIIS takes over.
@@ -174,9 +186,11 @@ What the backend covers is narrower than the CPU path, and each limit is
 **refused** rather than worked around, because every one of them would otherwise
 return a plausible number to a different question:
 
-- **No exact MP2, coupled cluster, excited states, stability analysis, second-
+- **No exact MP2, conventional coupled cluster, excited states, stability analysis, second-
   order SCF or accelerator other than DIIS.**
-- **No gradient through RI-MP2, a double hybrid or the continuum.**
+- **No gradient through RI-MP2, a double hybrid or the continuum.** Nor through
+  RI-CCSD or RI-CCSD(T) over a density-fitted or unrestricted reference, or
+  with every occupied orbital frozen.
 - **No effective core potentials.**
 - **An ABI check.** A libterco whose ABI is not the one mqc was compiled
   against is refused before any other call.

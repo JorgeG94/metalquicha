@@ -11,13 +11,17 @@ module mqc_optimizer_types
                                        DEFAULT_OPT_ENERGY_TOLERANCE, &
                                        DEFAULT_OPT_MAX_STEP, &
                                        DEFAULT_OPT_LBFGS_MEMORY, &
-                                       DEFAULT_OPT_PRINT_LEVEL
+                                       DEFAULT_OPT_PRINT_LEVEL, &
+                                       DEFAULT_CONICAL_PENALTY_STRENGTH, &
+                                       DEFAULT_CONICAL_PENALTY_WIDTH, &
+                                       DEFAULT_CONICAL_GAP_TOLERANCE
    implicit none
    private
 
    public :: optimizer_settings_t
    public :: opt_constraint_t
    public :: energy_gradient_i
+   public :: state_pair_gradients_i
    public :: hessian_i
    public :: step_callback_i
    public :: OPT_COORDS_UNKNOWN, OPT_COORDS_CARTESIAN, OPT_COORDS_HDLC, OPT_COORDS_DLC
@@ -32,7 +36,11 @@ module mqc_optimizer_types
    public :: algorithm_from_string, algorithm_to_string
    public :: hessian_update_from_string, hessian_update_to_string
    public :: constraint_from_string, constraint_atom_count
-   public :: OPT_TARGET_MINIMUM, OPT_TARGET_SADDLE
+   public :: OPT_TARGET_MINIMUM, OPT_TARGET_SADDLE, OPT_TARGET_CONICAL
+   public :: CONICAL_METHOD_PENALTY, CONICAL_METHOD_PROJECTION
+   public :: CONICAL_METHOD_LAGRANGE_NEWTON, CONICAL_METHOD_UNKNOWN
+   public :: conical_method_from_string, conical_method_to_string
+   public :: algorithm_finds_conical
    public :: target_from_string, target_to_string, algorithm_finds_saddle
    public :: NEB_ENDS_FROZEN, NEB_ENDS_PERPENDICULAR, NEB_ENDS_FREE, MIN_NEB_IMAGES
    public :: neb_ends_from_string, neb_ends_to_string
@@ -84,6 +92,23 @@ module mqc_optimizer_types
       !! A first-order saddle: one imaginary frequency, and exactly one. Zero
       !! means the search fell off the ridge into a basin; two or more means it
       !! is a higher-order stationary point and not a transition state.
+   integer, parameter :: OPT_TARGET_CONICAL = 2
+      !! The lowest point of the seam where two states have the same energy.
+      !! Not a stationary point of either state, so nothing that reads a
+      !! vanishing gradient or a Hessian applies to it.
+
+   ! How two states are brought together, once `target` asks for that.
+   integer, parameter :: CONICAL_METHOD_UNKNOWN = 0
+   integer, parameter :: CONICAL_METHOD_PENALTY = 1
+      !! Minimise the mean energy plus a penalty on the gap. Gradients only,
+      !! and the gap it stops at is small rather than zero.
+   integer, parameter :: CONICAL_METHOD_PROJECTION = 2
+      !! Close the gap along the gradient difference and follow the energy in
+      !! the space orthogonal to the branching plane. Needs the interstate
+      !! coupling, which spans that plane with the gradient difference.
+   integer, parameter :: CONICAL_METHOD_LAGRANGE_NEWTON = 3
+      !! Recognised so that it can be refused by name. DL-FIND has it; this
+      !! program does not offer it.
 
    ! How a saddle is hunted, once `target` says one is wanted. Not the same
    ! axis as `algorithm`: the dimer is a way of *searching*, and the algorithm
@@ -163,6 +188,19 @@ module mqc_optimizer_types
       integer :: target = OPT_TARGET_MINIMUM
          !! Whether this run is looking for a minimum or a first-order saddle.
          !! Independent of `algorithm` on purpose -- see `OPT_TARGET_SADDLE`.
+      integer :: conical_method = CONICAL_METHOD_PROJECTION
+      integer :: conical_states(2) = 0
+         !! The two states to intersect, 1-based in ascending energy, lower
+         !! first. Zero unless `target` is `OPT_TARGET_CONICAL`.
+      real(dp) :: conical_penalty_strength = DEFAULT_CONICAL_PENALTY_STRENGTH
+         !! Penalty function only, 1/(kcal/mol): DL-FIND's `pf_c1`. The gap left
+         !! at convergence is inversely proportional to it.
+      real(dp) :: conical_penalty_width = DEFAULT_CONICAL_PENALTY_WIDTH
+         !! Penalty function only, kcal/mol: DL-FIND's `pf_c2`, the gap at which
+         !! the penalty turns from quadratic to logarithmic.
+      real(dp) :: conical_gap_tolerance = DEFAULT_CONICAL_GAP_TOLERANCE
+         !! Hartree. A search that stops with the states further apart than this
+         !! has not found an intersection, whatever its gradient says.
       character(len=:), allocatable :: endpoint
          !! Path to a second geometry: the product, for a chain-of-states run.
          !! Unallocated is the ordinary single-structure optimization.
@@ -277,6 +315,28 @@ module mqc_optimizer_types
          real(dp), intent(out) :: gradient(3, n_atoms)
          integer, intent(out) :: status
       end subroutine energy_gradient_i
+   end interface
+
+   abstract interface
+      subroutine state_pair_gradients_i(n_atoms, coords, energies, gradients, coupling, &
+                                        need_coupling, status)
+         !! Two states' energies and gradients at a geometry, in atomic units
+         !!
+         !! The lower state comes first. `coupling` is the undivided interstate
+         !! coupling `h_IJ`, Hartree/Bohr, and is zero unless `need_coupling`.
+         !! Its sign is arbitrary and may change from call to call.
+         !!
+         !! `status` is 0 for success, as in `energy_gradient_i`.
+         import :: dp
+         implicit none
+         integer, intent(in) :: n_atoms
+         real(dp), intent(in) :: coords(3, n_atoms)
+         real(dp), intent(out) :: energies(2)
+         real(dp), intent(out) :: gradients(3, n_atoms, 2)
+         real(dp), intent(out) :: coupling(3, n_atoms)
+         logical, intent(in) :: need_coupling
+         integer, intent(out) :: status
+      end subroutine state_pair_gradients_i
    end interface
 
    abstract interface
@@ -494,6 +554,8 @@ contains
          want = OPT_TARGET_MINIMUM
       case ("saddle", "ts", "transition_state", "transition-state")
          want = OPT_TARGET_SADDLE
+      case ("conical_intersection", "conical-intersection", "meci")
+         want = OPT_TARGET_CONICAL
       case default
          want = -2   ! not a spelling anybody recognises
       end select
@@ -509,10 +571,59 @@ contains
          text = "minimum"
       case (OPT_TARGET_SADDLE)
          text = "saddle"
+      case (OPT_TARGET_CONICAL)
+         text = "conical_intersection"
       case default
          text = "unknown"
       end select
    end function target_to_string
+
+   pure function algorithm_finds_conical(algorithm) result(can)
+      !! Whether this algorithm can follow either conical intersection method
+      !!
+      !! The minimisers that take a gradient and nothing else. DL-FIND ends the
+      !! process on damped dynamics; P-RFO climbs a mode; and Newton-Raphson
+      !! needs the Hessian of an objective the projection method does not have.
+      integer, intent(in) :: algorithm
+      logical :: can
+
+      can = algorithm == OPT_ALGO_LBFGS .or. algorithm == OPT_ALGO_CG .or. &
+            algorithm == OPT_ALGO_CG_AUTO .or. algorithm == OPT_ALGO_SD
+   end function algorithm_finds_conical
+
+   pure function conical_method_from_string(text) result(method)
+      !! Parse how a deck wants the two states brought together
+      character(len=*), intent(in) :: text
+      integer :: method
+
+      select case (lowercase(text))
+      case ("penalty", "penalty_function", "penalty-function")
+         method = CONICAL_METHOD_PENALTY
+      case ("gradient_projection", "gradient-projection", "projection")
+         method = CONICAL_METHOD_PROJECTION
+      case ("lagrange_newton", "lagrange-newton")
+         method = CONICAL_METHOD_LAGRANGE_NEWTON
+      case default
+         method = CONICAL_METHOD_UNKNOWN
+      end select
+   end function conical_method_from_string
+
+   pure function conical_method_to_string(method) result(text)
+      !! Name a conical intersection method, for the log and the output document
+      integer, intent(in) :: method
+      character(len=:), allocatable :: text
+
+      select case (method)
+      case (CONICAL_METHOD_PENALTY)
+         text = "penalty"
+      case (CONICAL_METHOD_PROJECTION)
+         text = "gradient_projection"
+      case (CONICAL_METHOD_LAGRANGE_NEWTON)
+         text = "lagrange_newton"
+      case default
+         text = "unknown"
+      end select
+   end function conical_method_to_string
 
    pure function hessian_update_from_string(text) result(update)
       !! Parse the Hessian update scheme a deck asked for

@@ -357,12 +357,13 @@ write(*,*) "Debug info"          ! can't be silenced, clutters output
 - This is **critical**: pic-mpi abstracts the MPI backend, allowing seamless switching between `mpi_f08` and legacy `mpi` modules
 - Some compilers/systems only support one or the other - pic-mpi handles this automatically
 - Direct MPI calls break this portability and will cause build failures on some systems
+- End a run with `abort_run` from `mqc_abort`, never `abort_comm` directly: MPI_ABORT discards whatever is still buffered, so a message logged just before it is lost whenever stdout is not a terminal
 
 ```fortran
 ! Good - use pic-mpi wrappers
 use pic_mpi_lib, only: comm_t, send, recv, bcast, allgather, &
                        isend, irecv, wait, iprobe, request_t, &
-                       MPI_Status, MPI_ANY_SOURCE, MPI_ANY_TAG, abort_comm
+                       MPI_Status, MPI_ANY_SOURCE, MPI_ANY_TAG
 
 type(comm_t) :: comm
 call bcast(comm, data, root=0)

@@ -84,7 +84,8 @@ report() {
 report mpi \
     '(^[[:space:]]*use[[:space:]]+(mpi|mpi_f08)\b|^[[:space:]]*include[[:space:]]+.[[:space:]]*mpif\.h|\bcall[[:space:]]+MPI_[A-Za-z_]+)' \
     "direct MPI is banned. Use pic_mpi_lib (comm_t, send, recv, bcast,
-       allgather, isend, irecv, wait, iprobe, abort_comm). pic-mpi is what
+       allgather, isend, irecv, wait, iprobe), and abort_run from
+       mqc_abort to end a run. pic-mpi is what
        lets the mpi_f08 and legacy mpi backends be swapped; a direct call
        builds here and fails on a compiler that ships only the other one.
        See FORTRAN_STYLE.md, 'No Naked MPI or BLAS Calls'." \

@@ -147,8 +147,9 @@ is GAMESS. The work is threaded with OpenMP throughout.
 - **Scalar relativity**: ``model.relativistic: "sfx2c1e"``, the spin-free
   one-electron X2C core Hamiltonian, all-electron. Energies from Hartree-Fock,
   Kohn-Sham, MP2 and coupled cluster, alone or in a many-body expansion;
-  analytic gradients for Hartree-Fock and Kohn-Sham, restricted and
-  unrestricted, and their Hessian by central differences of that gradient;
+  analytic gradients wherever there is one without it (Hartree-Fock, Kohn-Sham,
+  double hybrids, MP2, RI-CCSD and RI-CCSD(T)), and their Hessian by central
+  differences of that gradient;
   TDA and RPA excited states, restricted and unrestricted (not spin-flip).
 - **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling.
   The same- and opposite-spin components are kept separately. ``freeze_core``
@@ -272,11 +273,11 @@ Two GPU backends, both optional and both narrower than the CPU path:
   whole Hartree-Fock or Kohn-Sham SCF, restricted or unrestricted, on the
   device, exact or density-fitted, with RI-MP2, double hybrids, closed-shell
   RI-CCSD and RI-CCSD(T) over Hartree-Fock, and C-PCM or IEF-PCM. Analytic
-  gradients run on one rank, except through RI-MP2, a double hybrid, coupled
-  cluster or the continuum. ``keywords.scf.gdm`` is forwarded to terco's own
-  geometric direct minimisation. It takes Cartesian or spherical shells up to the
-  linked build's angular momentum ceiling, and has no ECPs. See
-  :doc:`installation`.
+  gradients run on one rank, RI-CCSD and RI-CCSD(T) included, except through
+  RI-MP2, a double hybrid or the continuum. ``keywords.scf.gdm`` is forwarded
+  to terco's own geometric direct minimisation. It takes Cartesian or spherical
+  shells up to the linked build's angular momentum ceiling, and has no ECPs.
+  See :doc:`installation`.
 
 Implicit Solvation
 ------------------
@@ -401,13 +402,12 @@ What has a gradient on the CPU backend, at a glance:
      - yes
      - ``model.relativistic: "sfx2c1e"``. Energies from Hartree-Fock,
        Kohn-Sham, MP2 and coupled cluster, all-electron only. Analytic
-       gradients for Hartree-Fock and Kohn-Sham, restricted and unrestricted;
-       their Hessian by central differences of that gradient (the analytic
+       gradients wherever there is one without it, coupled cluster and double
+       hybrids included; their Hessian by central differences of that gradient (the analytic
        Hessian needs the second derivative of the X2C core Hamiltonian, which
        is not built); and excited states (the transition moments are not
-       transformed to the X2C picture). Correlated gradients and Hessians, the
-       double hybrids' gradient and response properties are refused, as are an
-       ECP and the paths that build their own molecules (MCSCF, SAPT, FMO,
+       transformed to the X2C picture). Response properties and anything over
+       Hirshfeld's free atoms are refused, as are an ECP and the paths that build their own molecules (MCSCF, SAPT, FMO,
        EFMO, EFP)
    * - Kohn-Sham: range-separated hybrid
      - yes
@@ -446,7 +446,8 @@ What has a gradient on the CPU backend, at a glance:
        to 1e-10 hartree in the energy when a gradient follows, whatever the
        deck's tolerance. The gradient costs about as much again as the energy
        for CCSD, and the triples' part two and a half to four and a half times
-       the triples' energy
+       the triples' energy. terco has both on the GPU, under the same
+       restrictions and with no ECPs
    * - Any other coupled cluster
      - no
      - Conventional integrals, an open shell, the spin-orbital formulation
@@ -615,12 +616,14 @@ Geometry Optimization
 - **Fragmented systems**: MBE and GMBE gradients drive it unchanged. The term list
   is frozen at the starting geometry so distance screening cannot change the energy
   expression mid-run
-- **Backends**: any method with a gradient -- xTB, cuEST, and the CPU ab initio
-  backend, whose coverage and refusals are the table above. There is no
+- **Backends**: any method with a gradient -- xTB, cuEST, terco, and the CPU ab
+  initio backend, whose coverage and refusals are the table above. There is no
   optimizer-level restriction on the backend: whatever refuses a gradient
   refuses it on the first step, with its own message
 - **Output**: optimized structure, a trajectory, and a machine-readable record of
   the run
+- **Conical intersections**: the lowest point where two SA-CASSCF states meet,
+  by gradient projection or a penalty function
 - See :doc:`geometry_optimization`
 
 Hessian Calculations
@@ -1013,8 +1016,7 @@ for one gets an error naming what is missing, not a number from a formula that
 does not apply.
 
 1. **Relativistic Hamiltonians**: scalar relativity only, through
-   ``model.relativistic: "sfx2c1e"``: energies, and gradients for
-   Hartree-Fock and Kohn-Sham. Spin-orbit coupling exists only as a state
+   ``model.relativistic: "sfx2c1e"``: energies and gradients. Spin-orbit coupling exists only as a state
    interaction between TDA roots (:doc:`excited_states`); there is no
    two-component X2C, and no ZORA or DKH; each is refused by name. The second
    derivative of the X2C Hamiltonian, and property operators in its picture,
@@ -1072,10 +1074,10 @@ does not apply.
    are refused there, as is MP2 across an AFO cut. PIEDA is FMO only. See :doc:`fmo`
 10. **GPU backends**: cuEST covers Hartree-Fock and Kohn-Sham energies and
     gradients. terco covers Hartree-Fock and Kohn-Sham energies and gradients,
-    density fitting, RI-MP2, double-hybrid, RI-CCSD and RI-CCSD(T) energies,
-    continuum solvation and Fukui indices. Exact MP2, conventional coupled
-    cluster, every correlated gradient, excited states and ECPs are CPU
-    only. See `Ab Initio (GPU)`_ above
+    density fitting, RI-MP2 and double-hybrid energies, closed-shell RI-CCSD
+    and RI-CCSD(T) energies and gradients, continuum solvation and Fukui
+    indices. Exact MP2, conventional coupled cluster, the MP2 and double-hybrid
+    gradients, excited states and ECPs are CPU only. See `Ab Initio (GPU)`_ above
 
 ..
    Hidden until the feature is announced:

@@ -3,7 +3,8 @@ module mqc_calculation_interface
    !! Energies and forces for a geometry, in the shape an optimizer, an MD
    !! integrator or an MC sampler wants them.
    use pic_types, only: int32, dp
-   use pic_mpi_lib, only: comm_t, bcast, abort_comm
+   use pic_mpi_lib, only: comm_t, bcast
+   use mqc_abort, only: abort_run
    use pic_logger, only: logger => global_logger
    use mqc_physical_fragment, only: system_geometry_t
    use mqc_config_types, only: bond_t
@@ -76,14 +77,14 @@ contains
             gradient = result%gradient
          else if (need_gradient) then
             call logger%error("Gradient requested but not computed!")
-            call abort_comm(resources%mpi_comms%world_comm, 1)
+            call abort_run(resources%mpi_comms%world_comm, 1)
          end if
 
          if (need_hessian .and. result%has_hessian) then
             hessian = result%hessian
          else if (need_hessian) then
             call logger%error("Hessian requested but not computed!")
-            call abort_comm(resources%mpi_comms%world_comm, 1)
+            call abort_run(resources%mpi_comms%world_comm, 1)
          end if
 
          ! Clean up

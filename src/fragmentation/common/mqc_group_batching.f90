@@ -2,7 +2,8 @@
 module mqc_group_batching
    use pic_types, only: int32, int64
    use pic_timer, only: timer_type
-   use pic_mpi_lib, only: comm_t, isend, irecv, recv, wait, iprobe, MPI_Status, request_t, MPI_ANY_SOURCE, abort_comm
+   use pic_mpi_lib, only: comm_t, isend, irecv, recv, wait, iprobe, MPI_Status, request_t, MPI_ANY_SOURCE
+   use mqc_abort, only: abort_run
    use pic_logger, only: logger => global_logger
    use pic_io, only: to_char
    use mqc_mpi_tags, only: TAG_WORKER_SCALAR_RESULT, TAG_NODE_SCALAR_RESULT, TAG_GROUP_RESULT, TAG_GROUP_DONE
@@ -84,7 +85,7 @@ contains
          if (worker_map(worker_source) == 0) then
             call logger%error("Received result from worker "//to_char(worker_source)// &
                               " but no item was assigned!")
-            call abort_comm(world_comm, 1)
+            call abort_run(world_comm, 1)
          end if
 
          call result_irecv(worker_result, node_comm, worker_source, TAG_WORKER_SCALAR_RESULT, req)
@@ -94,7 +95,7 @@ contains
             call logger%error("Item "//to_char(worker_map(worker_source))// &
                               " calculation failed: "// &
                               worker_result%error%get_message())
-            call abort_comm(world_comm, 1)
+            call abort_run(world_comm, 1)
          end if
 
          item_idx = worker_map(worker_source)
@@ -139,7 +140,7 @@ contains
          if (node_result%has_error) then
             call logger%error("Item "//to_char(item_idx)//" calculation failed: "// &
                               node_result%error%get_message())
-            call abort_comm(world_comm, 1)
+            call abort_run(world_comm, 1)
          end if
 
          if (batch_count >= size(batch_ids)) then
@@ -196,7 +197,7 @@ contains
             if (results(batch_ids(i))%has_error) then
                call logger%error(trim(item_label)//" "//to_char(batch_ids(i))//" calculation failed: "// &
                                  results(batch_ids(i))%error%get_message())
-               call abort_comm(world_comm, 1)
+               call abort_run(world_comm, 1)
             end if
 
             results_received = results_received + 1

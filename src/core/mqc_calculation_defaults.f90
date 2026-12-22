@@ -191,6 +191,15 @@ module mqc_calculation_defaults
    real(dp), parameter, public :: DEFAULT_OPT_MAX_STEP = -1.0_dp
    integer, parameter, public :: DEFAULT_OPT_LBFGS_MEMORY = -1
    integer, parameter, public :: DEFAULT_OPT_PRINT_LEVEL = -1
+   ! DL-FIND's own two values, written here because the convergence report
+   ! rebuilds the objective they enter and has to use what the engine used.
+   real(dp), parameter, public :: DEFAULT_CONICAL_PENALTY_STRENGTH = 5.0_dp
+      !! 1/(kcal/mol)
+   real(dp), parameter, public :: DEFAULT_CONICAL_PENALTY_WIDTH = 5.0_dp
+      !! kcal/mol
+   real(dp), parameter, public :: DEFAULT_CONICAL_GAP_TOLERANCE = 1.0e-3_dp
+      !! Hartree. The penalty function's own residual gap, about 1e-4 Hartree at
+      !! the default strength, passes; an avoided crossing does not.
 
    ! =========================================================================
    ! EFP / MAKEFP

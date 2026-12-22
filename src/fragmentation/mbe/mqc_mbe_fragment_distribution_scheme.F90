@@ -6,7 +6,8 @@ module mqc_mbe_fragment_distribution_scheme
    use pic_timer, only: timer_type
    use pic_blas_interfaces, only: pic_gemm, pic_dot
    use pic_mpi_lib, only: comm_t, send, recv, isend, irecv, wait, iprobe, MPI_Status, &
-                          request_t, MPI_ANY_SOURCE, MPI_ANY_TAG, abort_comm, comm_world
+                          request_t, MPI_ANY_SOURCE, MPI_ANY_TAG, comm_world
+   use mqc_abort, only: abort_run
    use mqc_resources, only: resources_t
    use pic_logger, only: logger => global_logger, verbose_level, info_level
    use pic_io, only: to_char

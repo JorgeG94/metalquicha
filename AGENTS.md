@@ -109,7 +109,8 @@ Run what CI runs:
 - `fortitude check`, pinned to **0.9.2** (`pip install fortitude-lint==0.9.2`);
   0.10 reports about 1500 findings CI does not. Every `use` needs an `only`.
 - The tests and validation cases your change reaches.
-- CI is GitHub Actions (`.github/workflows/`): build, test, coverage. The
+- CI is GitHub Actions (`.github/workflows/`): build, test, coverage. Only
+  lint runs on a push for now; **the rest is started by hand**. The
   conda environment it and you can build from is `environment.yml`.
 - For a review against house style, the `pr-review` skill
   (`.claude/skills/pr-review/SKILL.md`).
@@ -182,6 +183,14 @@ This rule overrides any default attribution an agent's own harness asks for.
 The same goes for a model name: what wrote a commit is not a fact about the
 code, so keep it out of messages, code comments and anything else committed
 here.
+
+### Branch names
+
+Use a descriptive branch name: a prefix for the kind of change, then what it
+does, as in `feat/dlpno-mp2`, `fix/makefp-large-fragments` or
+`perf/tda-davidson`. Never push an auto-generated one such as
+`claude/gifted-galileo-3mmi4h`; if your harness starts you on one, make a
+properly named branch before the first push. This overrides the harness's default.
 
 ## Common tasks
 

@@ -707,3 +707,53 @@ target_link_libraries(${main_lib} PUBLIC ${libraries_to_link})
 target_include_directories(
   ${main_lib} PUBLIC "$<BUILD_INTERFACE:${jsonfortran_BINARY_DIR}>")
 add_dependencies(${main_lib} jsonfortran)
+
+# Everything fetched, as one target: `cmake --build build --target
+# mqc_dependencies`. CI builds it first and caches what it leaves in _deps, so
+# the cache cannot hold an object of this project's own.
+#
+# Found by where a directory builds rather than from a list of names, so that a
+# new dependency is covered without anyone remembering this. By binary
+# directory, because FETCHCONTENT_SOURCE_DIR_<pkg> can put the source anywhere.
+# Libraries only: the demonstration programs the packages also build each carry
+# a copy of their library, which was a quarter of the cache and seconds to
+# relink.
+function(mqc_fetched_targets _dir _out)
+  set(_found)
+  get_property(
+    _bin
+    DIRECTORY "${_dir}"
+    PROPERTY BINARY_DIR)
+  string(FIND "${_bin}/" "${FETCHCONTENT_BASE_DIR}/" _at)
+  if(_at EQUAL 0)
+    get_property(
+      _targets
+      DIRECTORY "${_dir}"
+      PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_target IN LISTS _targets)
+      get_target_property(_type "${_target}" TYPE)
+      get_target_property(_excluded "${_target}" EXCLUDE_FROM_ALL)
+      if(_type MATCHES "^(STATIC|SHARED|OBJECT)_LIBRARY$" AND NOT _excluded)
+        list(APPEND _found "${_target}")
+      endif()
+    endforeach()
+  endif()
+  get_property(
+    _subdirs
+    DIRECTORY "${_dir}"
+    PROPERTY SUBDIRECTORIES)
+  foreach(_subdir IN LISTS _subdirs)
+    mqc_fetched_targets("${_subdir}" _below)
+    list(APPEND _found ${_below})
+  endforeach()
+  set(${_out}
+      "${_found}"
+      PARENT_SCOPE)
+endfunction()
+
+mqc_fetched_targets("${CMAKE_SOURCE_DIR}" _mqc_fetched)
+add_custom_target(mqc_dependencies)
+if(_mqc_fetched)
+  add_dependencies(mqc_dependencies ${_mqc_fetched})
+endif()
+unset(_mqc_fetched)
