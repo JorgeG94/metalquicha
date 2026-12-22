@@ -62,12 +62,38 @@ contains
       testsuite = [ &
                   new_unittest("expansion_points_are_atoms_and_midpoints", test_points), &
                   new_unittest("bond_labels_past_nine_atoms_read_back", test_wide_labels), &
+                  new_unittest("atom_labels_past_ninety_nine_keep_their_index", &
+                               test_long_labels), &
                   new_unittest("site_charges_sum_to_the_molecular_charge", test_charge_sum), &
                   new_unittest("sites_reproduce_the_molecular_dipole", test_dipole_sum), &
                   new_unittest("thread_count_does_not_change_the_multipoles", &
                                test_thread_invariance) &
                   ]
    end subroutine collect_mqc_czt_dma_tests
+
+   subroutine test_long_labels(error)
+      !! Atom 100 is `A100H`, where a two-digit field printed `A**H`
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: N_ATOMS = 101
+      type(error_t) :: err
+      integer :: atoms(N_ATOMS), i
+      real(dp) :: c(3, N_ATOMS)
+      real(dp), allocatable :: points(:, :), nuclear(:)
+      character(len=8), allocatable :: labels(:)
+
+      atoms = 1
+      c = 0.0_dp
+      c(3, :) = [(10.0_dp*real(i, dp), i=1, N_ATOMS)]
+      call expansion_points(atoms, c, points, labels, nuclear, err)
+      call check(error,.not. err%has_error(), "the expansion points failed")
+      if (allocated(error)) return
+      call check(error, labels(1) == "A01H" .and. labels(99) == "A99H", &
+                 "a short atom label changed")
+      if (allocated(error)) return
+      call check(error, labels(100) == "A100H" .and. labels(101) == "A101H", &
+                 "an atom label past 99 lost its index")
+   end subroutine test_long_labels
 
    subroutine geometry(c)
       real(dp), intent(out) :: c(3, 3)

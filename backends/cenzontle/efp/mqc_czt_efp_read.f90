@@ -373,8 +373,7 @@ contains
       type(efp_fragment_t), intent(inout) :: frag
       type(error_t), intent(inout) :: error
 
-      integer, parameter :: WIDTH = 15
-      integer :: at, i, stat, col, filled, pos, n_occ, n_mo
+      integer :: at, i, stat, filled, n_occ, n_mo
       character(len=MAX_LINE) :: text
       real(dp) :: value
 
@@ -398,31 +397,8 @@ contains
       frag%n_occ_ct = n_occ
       frag%n_mo_ct = n_mo
       allocate (frag%ctvec_gamess(frag%nao_proj, n_mo))
-      frag%ctvec_gamess = 0.0_dp
-
-      col = 0
-      filled = 0
-      do i = at + 1, n_lines
-         text = lines(i)
-         if (len_trim(text) == 0) cycle
-         if (trim(adjustl(text)) == "STOP") exit
-         read (text(1:2), *, iostat=stat) col
-         if (stat /= 0 .or. col < 1 .or. col > n_mo) exit
-         if (filled >= frag%nao_proj) filled = 0
-         pos = 6
-         do while (pos + WIDTH - 1 <= len_trim(text))
-            read (text(pos:pos + WIDTH - 1), *, iostat=stat) value
-            if (stat /= 0) exit
-            filled = filled + 1
-            if (filled > frag%nao_proj) then
-               call error%set(ERROR_VALIDATION, "efp: CTVEC carries more coefficients "// &
-                              "than there are basis functions")
-               return
-            end if
-            frag%ctvec_gamess(filled, col) = value
-            pos = pos + WIDTH
-         end do
-      end do
+      call read_orbital_rows(lines, n_lines, at, "CTVEC", frag%ctvec_gamess, error)
+      if (error%has_error()) return
       frag%has_ctvec = .true.
 
       ! CTFOK: the occupied orbital energies, unlabelled.
@@ -560,10 +536,8 @@ contains
       type(efp_fragment_t), intent(inout) :: frag
       type(error_t), intent(inout) :: error
 
-      integer, parameter :: WIDTH = 15
-      integer :: at, i, stat, lmo, filled, pos, n_lmo, nao
+      integer :: at, i, stat, n_lmo, nao
       character(len=MAX_LINE) :: text
-      real(dp) :: value
 
       at = 0
       do i = 1, n_lines
@@ -585,37 +559,87 @@ contains
       frag%n_lmo_proj = n_lmo
       frag%nao_proj = nao
       allocate (frag%lmo_gamess(nao, n_lmo))
-      frag%lmo_gamess = 0.0_dp
+      call read_orbital_rows(lines, n_lines, at, "PROJECTION WAVEFUNCTION", &
+                             frag%lmo_gamess, error)
+      if (error%has_error()) return
+      frag%has_lmo = .true.
+   end subroutine read_projection_wavefunction
 
-      lmo = 0
+   subroutine read_orbital_rows(lines, n_lines, header, name, coefficients, error)
+      !! The coefficient rows behind a `PROJECTION WAVEFUNCTION` or `CTVEC` header
+      !!
+      !! Each row is a two-column orbital index, a three-column chunk index, then
+      !! up to five coefficients in fixed columns. The index wraps at 100, so it
+      !! cannot name the orbital: orbitals are taken in order, each ending once
+      !! it is full, and the index is only checked against that order.
+      !!
+      !! Fewer coefficients than `coefficients` has room for is an error. An
+      !! orbital left at zero would drop out of the energy without a trace.
+      character(len=*), intent(in) :: lines(:)
+      integer, intent(in) :: n_lines
+      integer, intent(in) :: header                 !! The header's own line
+      character(len=*), intent(in) :: name          !! For the messages
+      real(dp), intent(out) :: coefficients(:, :)   !! (nao, n_orbitals)
+      type(error_t), intent(inout) :: error
+
+      integer, parameter :: WIDTH = 15
+      integer :: i, stat, orbital, filled, pos, nao, n_orb, printed
+      character(len=MAX_LINE) :: text
+      character(len=64) :: where_at
+
+      nao = size(coefficients, 1)
+      n_orb = size(coefficients, 2)
+      coefficients = 0.0_dp
+      orbital = 1
       filled = 0
-      do i = at + 1, n_lines
+      do i = header + 1, n_lines
+         if (filled == nao) then
+            if (orbital == n_orb) exit
+            orbital = orbital + 1
+            filled = 0
+         end if
          text = lines(i)
          if (len_trim(text) == 0) cycle
          if (trim(adjustl(text)) == "STOP") exit
-         ! A row belongs to the orbital its first token names, so a new orbital is
-         ! recognised from the data rather than by counting lines per orbital -- the
-         ! last row of each is short.
-         read (text(1:2), *, iostat=stat) lmo
-         if (stat /= 0 .or. lmo < 1 .or. lmo > n_lmo) exit
-         if (lmo == 1 .and. filled >= nao) exit
-         if (filled >= nao) filled = 0
-         pos = 6
-         do while (pos + WIDTH - 1 <= len_trim(text))
-            read (text(pos:pos + WIDTH - 1), *, iostat=stat) value
+         write (where_at, "(A,I0,A,I0)") " at orbital ", orbital, " of ", n_orb
+
+         ! Files written here before the index wrapped carry `**` past 99. Their
+         ! coefficients are sound and in order, so they are still read.
+         if (text(1:2) /= "**") then
+            read (text(1:2), *, iostat=stat) printed
             if (stat /= 0) exit
-            filled = filled + 1
-            if (filled > nao) then
-               call error%set(ERROR_VALIDATION, "efp: PROJECTION WAVEFUNCTION carries "// &
-                              "more coefficients than its header declares")
+            if (printed /= mod(orbital, 100)) then
+               call error%set(ERROR_VALIDATION, "efp: "//name//" has a row out of "// &
+                              "order"//trim(where_at))
                return
             end if
-            frag%lmo_gamess(filled, lmo) = value
+         end if
+
+         pos = 6
+         do while (pos + WIDTH - 1 <= len_trim(text))
+            filled = filled + 1
+            if (filled > nao) then
+               call error%set(ERROR_VALIDATION, "efp: "//name//" carries more "// &
+                              "coefficients than there are basis functions"// &
+                              trim(where_at))
+               return
+            end if
+            read (text(pos:pos + WIDTH - 1), *, iostat=stat) coefficients(filled, orbital)
+            if (stat /= 0) then
+               call error%set(ERROR_VALIDATION, "efp: "//name//" has a coefficient "// &
+                              "that is not a number"//trim(where_at))
+               return
+            end if
             pos = pos + WIDTH
          end do
       end do
-      frag%has_lmo = .true.
-   end subroutine read_projection_wavefunction
+
+      if (orbital /= n_orb .or. filled /= nao) then
+         write (where_at, "(A,I0,A,I0)") " at orbital ", orbital, " of ", n_orb
+         call error%set(ERROR_VALIDATION, "efp: "//name//" ends before the orbitals "// &
+                        "its header declares,"//trim(where_at))
+      end if
+   end subroutine read_orbital_rows
 
    subroutine read_projection_basis(lines, n_lines, frag, error)
       !! `PROJECTION BASIS SET`, with GAMESS's normalization taken back out
@@ -638,13 +662,11 @@ contains
       type(efp_fragment_t), intent(inout) :: frag
       type(error_t), intent(inout) :: error
 
-      integer, parameter :: MAX_SHELLS = 512, MAX_PRIMS = 4096
       integer :: start, finish, i, atom, nprim, k, ncol, col, stat, l
       integer :: first_of(2)
-      integer :: n_sh, n_pr
-      integer :: sh_atom(MAX_SHELLS), sh_l(MAX_SHELLS), sh_first(MAX_SHELLS)
-      integer :: sh_n(MAX_SHELLS)
-      real(dp) :: expo(MAX_PRIMS), coef(MAX_PRIMS)
+      integer :: n_sh, n_pr, room
+      integer, allocatable :: sh_atom(:), sh_l(:), sh_first(:), sh_n(:)
+      real(dp), allocatable :: expo(:), coef(:)
       real(dp) :: values(3)
       character(len=MAX_LINE) :: text
       character(len=:), allocatable :: rest
@@ -663,6 +685,11 @@ contains
          if (trim(adjustl(lines(i))) == "STOP") exit
          finish = i
       end do
+
+      ! A shell or a primitive takes a line and, in an `L` shell, counts twice.
+      room = 2*(finish - start + 1)
+      allocate (sh_atom(room), sh_l(room), sh_first(room), sh_n(room))
+      allocate (expo(room), coef(room))
 
       atom = 0
       n_sh = 0
@@ -694,9 +721,9 @@ contains
          end if
          ncol = 1
          if (letter == "L") ncol = 2
-         if (n_sh + ncol > MAX_SHELLS .or. n_pr + ncol*nprim > MAX_PRIMS) then
-            call error%set(ERROR_VALIDATION, "efp: the projection basis is larger "// &
-                           "than this reader allows")
+         if (nprim < 1 .or. nprim > finish - i) then
+            call error%set(ERROR_VALIDATION, "efp: a projection basis shell is "// &
+                           "short of its primitives")
             return
          end if
          do col = 1, ncol
@@ -709,11 +736,6 @@ contains
          end do
          i = i + 1
          do k = 1, nprim
-            if (i > finish) then
-               call error%set(ERROR_VALIDATION, "efp: a projection basis shell is "// &
-                              "short of its primitives")
-               return
-            end if
             ! index, exponent, then one coefficient per column
             rest = strip_tokens(lines(i), 1)
             do col = 1, ncol + 1
@@ -854,9 +876,9 @@ contains
          call join_dynamic(lines, i, finish, joined)
          if (len_trim(joined) == 0) cycle
          lmo = lmo + 1
-         ! Two label tokens then the centroid, which the dipole section already
+         ! The label then the centroid, which the dipole section already
          ! carries, so only the tensor values are kept here.
-         rest = strip_tokens(joined, 5)
+         rest = strip_tokens(strip_dynamic_label(joined), 3)
          do k = 1, per_record
             call next_number(rest, value, stat)
             if (stat /= 0) then
@@ -1023,9 +1045,8 @@ contains
          call join_dynamic(lines, i, finish, joined)
          if (len_trim(joined) == 0) cycle
          lmo = lmo + 1
-         ! The label is two tokens, `CT` and its index, so three coordinates and
-         ! nine tensor components follow from the third.
-         rest = strip_tokens(joined, 2)
+         ! Three coordinates and nine tensor components follow the label.
+         rest = strip_dynamic_label(joined)
          do k = 1, N_DYNAMIC_RECORD
             call next_number(rest, values(k), stat)
             if (stat /= 0) then
@@ -1089,6 +1110,21 @@ contains
       end do
       joined = adjustl(joined)
    end subroutine join_dynamic
+
+   function strip_dynamic_label(text) result(rest)
+      !! A dynamic record without its label
+      !!
+      !! The index is three columns wide, so the label is two tokens up to
+      !! `CT 99` and one from `CT100`.
+      character(len=*), intent(in) :: text
+      character(len=:), allocatable :: rest
+
+      if (index(adjustl(text), "CT ") == 1) then
+         rest = strip_tokens(text, 2)
+      else
+         rest = strip_tokens(text, 1)
+      end if
+   end function strip_dynamic_label
 
    function strip_tokens(text, n) result(rest)
       !! `text` with its first `n` whitespace-separated tokens removed

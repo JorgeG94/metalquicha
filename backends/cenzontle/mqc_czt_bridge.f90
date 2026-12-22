@@ -1691,15 +1691,11 @@ contains
             character(len=:), allocatable :: what
 
             what = ""
-            ! A Hessian of Hartree-Fock or DFT is not refused: the analytic one
+            ! No gradient and no Hessian is refused here: the analytic Hessian
             ! declines below (it needs the second derivative of the X2C core
             ! Hamiltonian, which is not built) and the caller differences the
-            ! analytic gradient, which is. A correlated one has no gradient to
-            ! difference, so it is refused here with the gradient.
-            if ((do_gradient .or. do_hessian) .and. (settings%run_mp2 .or. settings%run_cc)) then
-               what = "a correlated gradient or Hessian (the X2C core Hamiltonian "// &
-                      "derivative is built for Hartree-Fock and DFT only so far)"
-            else if (settings%nmr_shielding .or. settings%spin_spin_coupling) then
+            ! analytic gradient, which is.
+            if (settings%nmr_shielding .or. settings%spin_spin_coupling) then
                what = "NMR properties (the magnetic operators are not transformed "// &
                       "to the X2C picture)"
             else if (settings%polarizability .or. settings%raman) then
@@ -1718,6 +1714,15 @@ contains
                if (trim(settings%charges_scheme) == "hirshfeld") then
                   what = "Hirshfeld charges (the free-atom densities are "// &
                          "non-relativistic)"
+               end if
+            end if
+            ! Apart from the chain above, since both can be asked for at once
+            ! and the Fukui indices take Hirshfeld by default.
+            if (len(what) == 0 .and. allocated(settings%fukui_population)) then
+               if (trim(settings%fukui_population) == "hirshfeld") then
+                  what = "Fukui indices over Hirshfeld populations (the free-atom "// &
+                         "densities are non-relativistic; 'chelpg' and 'mulliken' "// &
+                         "use none)"
                end if
             end if
             if (len(what) > 0) then
@@ -1904,21 +1909,6 @@ contains
                                   "with a double hybrid: the perturbative term would "// &
                                   "run on a reference converged with a different "// &
                                   "exchange. Set keywords.scf.exchange to 'exact'.")
-            result%has_error = .true.
-            if (kohn_sham) call xc%destroy()
-            call mol%destroy()
-            return
-         end if
-         ! A double hybrid's gradient is the Kohn-Sham part plus its PT2 term's,
-         ! and the PT2 term's is differentiated with the non-relativistic
-         ! dT + dV. Its Hessian is differenced from that gradient. Refused here,
-         ! before the SCF, rather than after it has converged.
-         if ((do_gradient .or. do_hessian) .and. xc%pt2_fraction /= 0.0_dp .and. &
-             trim(settings%relativistic) == "sfx2c1e") then
-            call result%error%set(ERROR_VALIDATION, "a double hybrid gradient with "// &
-                                  "model.relativistic 'sfx2c1e' is not implemented: "// &
-                                  "its MP2 term would differentiate the "// &
-                                  "non-relativistic core Hamiltonian.")
             result%has_error = .true.
             if (kohn_sham) call xc%destroy()
             call mol%destroy()

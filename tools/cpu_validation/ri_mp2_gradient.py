@@ -32,9 +32,16 @@ from pyscf import df, gto, lib, scf
 # gradient claims to
 # --------------------------------------------------------------------------
 
-def ri_mp2_energy(mol, auxmol, conv_tol=1e-13, frozen=0):
-    """Exact-ERI RHF plus a fitted MP2 correlation energy."""
+def ri_mp2_energy(mol, auxmol, conv_tol=1e-13, frozen=0, x2c=False):
+    """Exact-ERI RHF plus a fitted MP2 correlation energy.
+
+    `x2c` makes the reference `.sfx2c1e()`. The gradient below takes its core
+    Hamiltonian derivative from the mean field, so it follows with nothing
+    further asked. The caller sets the speed of light, for both.
+    """
     mf = scf.RHF(mol)
+    if x2c:
+        mf = mf.sfx2c1e()
     mf.conv_tol = conv_tol
     mf.kernel()
     if not mf.converged:

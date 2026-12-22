@@ -50,13 +50,16 @@ from pyscf.cc import ccsd_rdm, ccsd_t_lambda_slow, ccsd_t_rdm_slow, dfccsd
 # gradient claims to
 # --------------------------------------------------------------------------
 
-def run_ri_ccsd(mol, auxbasis, frozen=0, with_lambda=False, triples=False):
+def run_ri_ccsd(mol, auxbasis, frozen=0, with_lambda=False, triples=False, x2c=False):
     """Exact-ERI RHF, then CCSD over fitted integrals, and (T) when asked.
 
     With `triples` the Lambda equations carry the two source terms the
     perturbative correction adds, and `mycc.e_triples` holds the correction.
+    `x2c` makes the reference `.sfx2c1e()`; the caller sets the speed of light.
     """
     mf = scf.RHF(mol)
+    if x2c:
+        mf = mf.sfx2c1e()
     mf.conv_tol = 1e-13
     mf.kernel()
     if not mf.converged:
@@ -86,8 +89,8 @@ def run_ri_ccsd(mol, auxbasis, frozen=0, with_lambda=False, triples=False):
     return mf, mycc
 
 
-def ri_ccsd_energy(mol, auxbasis, frozen=0, triples=False):
-    mf, mycc = run_ri_ccsd(mol, auxbasis, frozen, triples=triples)
+def ri_ccsd_energy(mol, auxbasis, frozen=0, triples=False, x2c=False):
+    mf, mycc = run_ri_ccsd(mol, auxbasis, frozen, triples=triples, x2c=x2c)
     return mycc.e_tot + mycc.e_triples
 
 
@@ -137,8 +140,8 @@ def generalised_fock(fock, g_mo, gamma, big, v_gamma, n_occ):
     return x
 
 
-def ri_ccsd_gradient(mol, auxbasis, frozen=0, checks=None, triples=False):
-    mf, mycc = run_ri_ccsd(mol, auxbasis, frozen, with_lambda=True, triples=triples)
+def ri_ccsd_gradient(mol, auxbasis, frozen=0, checks=None, triples=False, x2c=False):
+    mf, mycc = run_ri_ccsd(mol, auxbasis, frozen, with_lambda=True, triples=triples, x2c=x2c)
     c = mf.mo_coeff
     n = c.shape[0]
     n_occ = mol.nelectron // 2
