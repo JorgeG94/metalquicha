@@ -225,6 +225,11 @@ module mqc_czt_integrals
    ! modes than the SCF's would not differentiate the energy the SCF converged.
    public :: three_centre
    public :: two_centre
+   public :: aux_shell_bounds
+   public :: screened_pair_list
+   public :: fit_metric_factor
+   public :: df_three_centre_optimizer
+   public :: df_three_centre_block
    public :: metric_inverse_sqrt
    public :: FIT_METRIC_THRESHOLD
    public :: subshell_layout

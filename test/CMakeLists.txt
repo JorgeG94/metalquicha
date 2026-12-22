@@ -549,6 +549,11 @@ if(MQC_ENABLE_CZT)
   addtest(mqc_czt_mp2)
   target_link_libraries(test_mqc_czt_mp2 PRIVATE ${MQC_INTEGRALS_LIBS})
 
+  # Local MP2 against canonical RI-MP2: equal with every threshold at zero, and
+  # converging to it as each threshold is lowered by itself.
+  addtest(mqc_czt_dlpno_mp2)
+  target_link_libraries(test_mqc_czt_dlpno_mp2 PRIVATE ${MQC_INTEGRALS_LIBS})
+
   # The unrestricted RI-MP2 gradient, against central differences of the energy
   # it differentiates and against the restricted gradient.
   addtest(mqc_czt_uri_mp2_gradient)
