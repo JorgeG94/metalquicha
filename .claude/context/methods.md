@@ -282,9 +282,11 @@ An `efp2` run is rigid fragments only, on rank zero, and takes neither the
 fragmented nor the unfragmented path, so `check_efp_support` is what refuses a
 driver it cannot answer.
 
-- **The gradient is analytic for electrostatics and polarization**
-  (`mqc_czt_efp_multipole_gradient`) and by differences for the three terms with
-  integrals in them, 24 energies per pair. `efp_numerical_gradient` differences
+- **The gradient is analytic but for the charge transfer**, which is by
+  differences, 24 energies per pair. Electrostatics and polarization are in
+  `mqc_czt_efp_multipole_gradient`; exchange repulsion and dispersion, in
+  `mqc_czt_efp_overlap_gradient`, leave weights on the overlap and kinetic
+  matrices that are contracted once a pair. `efp_numerical_gradient` differences
   the whole energy, term by term, and is what an analytic term is tested against.
   Everything is `dE/dx`; force and torque are minus it.
 - **The per-atom `gradient` is a spreading** of a fragment's six numbers, not a
@@ -300,8 +302,9 @@ driver it cannot answer.
   has the same trouble more faintly. Differences converge slowly near a crossing
   and stop at first order on one. At a step of 1e-3 a tight trimer's torque is
   off by 2e-10; in a cluster of eight waters one pair sits on a crossing and is
-  off by 6e-9 at any usable step. Neither is a bug in the gradient. An analytic
-  derivative has no such limit, so compare it at more than one step.
+  off by several 1e-9 at a step of 5e-4. Neither is a bug: the analytic gradient
+  has no such limit, and on that pair the differences do reach it, to 1e-12, but
+  only from a step of 1e-4 down. Compare at more than one step.
 
 ## The terco backend
 

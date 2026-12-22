@@ -1083,9 +1083,9 @@ does not apply.
    Hidden until the feature is announced:
 
    11. **EFP**: an EFP run covers systems made entirely of effective fragments. A
-       mixed quantum/EFP system is refused. The gradient is analytic for
-       electrostatics and polarization and by differences for the other three
-       terms, 24 energies per pair of fragments; Hessians and optimizations are
+       mixed quantum/EFP system is refused. The gradient is analytic but
+       for the charge transfer, which is by differences, 24 energies per pair of
+       fragments; Hessians and optimizations are
        refused
 
 11. **Periodic boundaries**: not implemented

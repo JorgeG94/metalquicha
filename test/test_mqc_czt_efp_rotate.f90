@@ -18,7 +18,8 @@ module test_mqc_czt_efp_rotate
    use mqc_czt_efp_potential, only: efp_potential_t, make_efp_potential, &
                                     write_efp_potential, from_gamess_ao_order
    use mqc_czt_efp_read, only: efp_fragment_t, read_efp_potential
-   use mqc_czt_efp_rotate, only: superpose, rotate_fragment, cartesian_rotation
+   use mqc_czt_efp_rotate, only: superpose, rotate_fragment, cartesian_rotation, &
+                                 turned_coefficients
    use mqc_czt_efp_pair, only: fragment_molecule
    use mqc_czt_integrals, only: czt_molecule_t
    use pic_blas_interfaces, only: pic_gemm
@@ -46,6 +47,7 @@ contains
                   new_unittest("rotate_superpose_refuses_degenerate", test_degenerate), &
                   new_unittest("rotate_cartesian_is_a_representation", test_representation), &
                   new_unittest("rotate_cartesian_p_is_the_rotation", test_p_shell), &
+                  new_unittest("rotate_turned_coefficients", test_turned), &
                   new_unittest("rotate_fragment_keeps_invariants", test_invariants), &
                   new_unittest("rotate_fragment_keeps_orbitals_orthonormal", test_orbitals) &
                   ]
@@ -69,6 +71,54 @@ contains
                     0.0_dp, 0.0_dp, 1.0_dp], [3, 3])
       rot = matmul(rz, matmul(ry, rx))
    end function sample_rotation
+
+   subroutine test_turned(error)
+      !! `turned_coefficients` against differences of `cartesian_rotation`, p to g
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: H = 1.0e-3_dp
+      type(czt_molecule_t) :: shell
+      type(error_t) :: err
+      real(dp), allocatable :: unit(:, :), turned(:, :, :), slope(:, :), d(:, :)
+      real(dp), parameter :: WEIGHT(-2:2) = [1.0_dp, -8.0_dp, 0.0_dp, 8.0_dp, -1.0_dp]/12.0_dp
+      integer :: l, dim, k, axis, p
+      real(dp) :: angle(3)
+
+      do l = 1, 4
+         dim = (l + 1)*(l + 2)/2
+         ! Only the shell list is read, so one bare shell is a molecule enough.
+         shell%nbas = 1
+         shell%cartesian = .true.
+         if (allocated(shell%bas)) deallocate (shell%bas, shell%shell_offset)
+         allocate (shell%bas(8, 1), shell%shell_offset(1))
+         shell%bas = 0
+         shell%bas(2, 1) = l
+         shell%bas(4, 1) = 1
+         shell%shell_offset = 0
+         if (allocated(unit)) deallocate (unit)
+         allocate (unit(dim, dim))
+         unit = 0.0_dp
+         do k = 1, dim
+            unit(k, k) = 1.0_dp
+         end do
+         call turned_coefficients(shell, unit, turned, err)
+         call check(error,.not. err%has_error(), "turning a shell failed: "//err%get_full_trace())
+         if (allocated(error)) return
+         do axis = 1, 3
+            slope = 0.0_dp*unit
+            do p = -2, 2
+               if (p == 0) cycle
+               angle = 0.0_dp
+               angle(axis) = p*H
+               call cartesian_rotation(l, sample_rotation(angle(1), angle(2), angle(3)), d)
+               slope = slope + WEIGHT(p)/H*d
+            end do
+            call check(error, maxval(abs(slope - turned(:, :, axis))), 0.0_dp, thr=1.0e-9_dp, &
+                       message="the turn of a shell is not the derivative of its rotation")
+            if (allocated(error)) return
+         end do
+      end do
+   end subroutine test_turned
 
    subroutine water_fragment(frag, err)
       type(efp_fragment_t), intent(out) :: frag

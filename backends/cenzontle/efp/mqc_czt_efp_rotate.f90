@@ -39,6 +39,7 @@ module mqc_czt_efp_rotate
    public :: superpose
    public :: rotate_fragment
    public :: cartesian_rotation
+   public :: turned_coefficients
 
    ! Highest angular momentum a projection basis is handled at.
    ! `mqc_czt_efp_potential` refuses to write anything higher, so a shell beyond this
@@ -329,6 +330,61 @@ contains
          deallocate (d)
       end do
    end subroutine spin_coefficients
+
+   subroutine turned_coefficients(mol, coefficients, turned, error)
+      !! How orbital coefficients change as the orbitals turn: `dC/dw`
+      !!
+      !! The derivative of `spin_coefficients` at the identity, for a
+      !! right-handed turn about each axis. Turning `x^a y^b z^c` about `z`
+      !! gives `a x^(a-1) y^(b+1) z^c - b x^(a+1) y^(b-1) z^c`, and the other
+      !! two axes follow in cyclic order.
+      type(czt_molecule_t), intent(in) :: mol      !! Cartesian
+      real(dp), intent(in) :: coefficients(:, :)   !! (nao, n)
+      real(dp), allocatable, intent(out) :: turned(:, :, :)   !! (nao, n, 3)
+      type(error_t), intent(inout) :: error
+
+      integer, allocatable :: expo(:, :)
+      integer :: moved(3)
+      integer :: ish, l, off, dim, p, q, axis, i, j
+
+      allocate (turned(size(coefficients, 1), size(coefficients, 2), 3))
+      turned = 0.0_dp
+      do ish = 1, mol%nbas
+         l = mol%bas(LIBCINT_ANG_OF, ish)
+         if (l == 0) cycle                    ! an s function is invariant
+         off = mol%shell_offset(ish)
+         dim = shell_dim(mol%cartesian, ish - 1, mol%bas)
+         call cartesian_exponents(l, expo)
+         if (size(expo, 2) /= dim) then
+            call error%set(ERROR_VALIDATION, "efp: a shell's size does not match "// &
+                           "its angular momentum, so the basis is spherical where "// &
+                           "this code assumes Cartesian")
+            return
+         end if
+         do axis = 1, 3
+            i = modulo(axis, 3) + 1
+            j = modulo(axis + 1, 3) + 1
+            do p = 1, dim
+               if (expo(i, p) > 0) then
+                  moved = expo(:, p)
+                  moved(i) = moved(i) - 1
+                  moved(j) = moved(j) + 1
+                  q = exponent_slot(l, moved, expo)
+                  turned(off + q, :, axis) = turned(off + q, :, axis) &
+                                             + expo(i, p)*coefficients(off + p, :)
+               end if
+               if (expo(j, p) > 0) then
+                  moved = expo(:, p)
+                  moved(j) = moved(j) - 1
+                  moved(i) = moved(i) + 1
+                  q = exponent_slot(l, moved, expo)
+                  turned(off + q, :, axis) = turned(off + q, :, axis) &
+                                             - expo(j, p)*coefficients(off + p, :)
+               end if
+            end do
+         end do
+      end do
+   end subroutine turned_coefficients
 
    pure function rank2(a, rot) result(b)
       !! `B = R A R^T`

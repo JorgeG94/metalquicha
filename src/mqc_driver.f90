@@ -1509,9 +1509,8 @@ contains
 
       want_gradient = config%calc_type == CALC_TYPE_GRADIENT
       if (want_gradient) then
-         call logger%info("EFP gradient: electrostatics and polarization are analytic; "// &
-                          "exchange repulsion, dispersion and charge transfer are by "// &
-                          "differences, "//to_char(12*n*(n - 1))//" pair energies")
+         call logger%info("EFP gradient: analytic, but for the charge transfer, which is "// &
+                          "by differences, "//to_char(12*n*(n - 1))//" pair energies")
          call run_czt_efp(config%fragment_potentials, sys_geom%fragment_sizes, &
                           sys_geom%fragment_atoms, sys_geom%coordinates, terms, err, &
                           gradient=gradient, atom_gradient=atom_gradient)
