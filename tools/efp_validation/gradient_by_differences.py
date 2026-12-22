@@ -59,6 +59,9 @@ def main():
     parser.add_argument("deck", type=pathlib.Path)
     parser.add_argument("--mqc", default=str(REPO / "build" / "mqc"))
     parser.add_argument("--jobs", type=int, default=4)
+    # Exchange repulsion is not smooth where an orbital overlap crosses zero, so
+    # a close cluster needs less than a dimer 3 Angstrom apart does.
+    parser.add_argument("--step", type=float, default=STEP, help="Bohr and radian")
     args = parser.parse_args()
 
     deck = json.loads(args.deck.read_text())
@@ -85,10 +88,10 @@ def main():
                     for point, weight in STENCIL:
                         moved = coords.copy()
                         if kind == "shift":
-                            moved[atoms] += point * STEP * unit
+                            moved[atoms] += point * args.step * unit
                         else:
                             arms = coords[atoms] - centre
-                            moved[atoms] = centre + arms @ turn(unit, point * STEP).T
+                            moved[atoms] = centre + arms @ turn(unit, point * args.step).T
                         name = f"d{f}{kind}{axis}{point + 2}"
                         jobs[f, kind, axis, point] = weight, pool.submit(
                             energy, args.mqc, deck, symbols, moved, pathlib.Path(scratch), name
@@ -99,7 +102,7 @@ def main():
     for f, atoms in enumerate(fragments):
         vectors = {
             kind: np.array(
-                [sum(value[f, kind, axis, p] for p, _ in STENCIL) / STEP for axis in range(3)]
+                [sum(value[f, kind, axis, p] for p, _ in STENCIL) / args.step for axis in range(3)]
             )
             for kind in ("shift", "turn")
         }

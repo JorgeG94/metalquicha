@@ -411,7 +411,7 @@ contains
       use mqc_czt_efp_read, only: efp_fragment_t, read_efp_potential
       use mqc_czt_efp_energy, only: efp_interaction_energy, place_fragment
       use mqc_czt_efp_rotate, only: rotate_fragment
-      use mqc_czt_efp_gradient, only: efp_numerical_gradient, efp_term_values
+      use mqc_czt_efp_gradient, only: efp_gradient, efp_term_values
       use mqc_rigid_gradient, only: rigid_gradient_t, shift_rotational_gradient, &
                                     spread_over_atoms
       character(len=*), intent(in) :: potentials(:)    !! One path per fragment
@@ -472,7 +472,7 @@ contains
       if (error%has_error()) return
 
       if (present(gradient) .or. present(atom_gradient)) then
-         call efp_numerical_gradient(frags, shifts, by_term, by_term_turned, error)
+         call efp_gradient(frags, shifts, by_term, by_term_turned, error)
          if (error%has_error()) return
          allocate (rigid%translational(3, n), rigid%rotational(3, n), rigid%reference(3, n))
          allocate (spread_gradient(3, size(coordinates, 2)))

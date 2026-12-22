@@ -3,9 +3,14 @@ module mqc_czt_efp_gradient
    !! What each rigid fragment feels, as the derivative of the energy with
    !! respect to shifting it and turning it.
    !!
-   !! **By differences of the energy.** Every term is differenced at once and
-   !! kept apart, in the slot order `N_EFP_TERMS` fixes, so an analytic
-   !! derivative of one term has a reference of its own.
+   !! `efp_gradient` is the one to call. Electrostatics and polarization are
+   !! analytic (`mqc_czt_efp_multipole_gradient`); exchange repulsion, dispersion
+   !! and charge transfer, which are sums over fragment pairs, are differenced
+   !! one pair at a time.
+   !!
+   !! `efp_numerical_gradient` differences the whole energy and is the reference
+   !! the rest is held to. Both keep the terms apart, in the slot order
+   !! `N_EFP_TERMS` fixes.
    !!
    !! Both kinds of derivative are taken about the point the fragment's
    !! translation puts the potential's origin at, since a placed point is
@@ -13,18 +18,36 @@ module mqc_czt_efp_gradient
    !! `mqc_rigid_gradient` moves the result to another point.
    use pic_types, only: dp
    use mqc_error, only: error_t, ERROR_VALIDATION
+   use mqc_math_utils, only: cross_product
    use mqc_program_limits, only: N_EFP_TERMS
    use mqc_czt_efp_read, only: efp_fragment_t
    use mqc_czt_efp_rotate, only: rotate_fragment
-   use mqc_czt_efp_energy, only: efp_energy_t, efp_interaction_energy
+   use mqc_czt_efp_energy, only: efp_energy_t, efp_interaction_energy, &
+                                 efp_pair_energy_t, efp_pair_terms
+   use mqc_czt_efp_interaction, only: efp_system_t, build_efp_system
+   use mqc_czt_efp_multipole_gradient, only: electrostatic_gradient, polarization_gradient
    implicit none
    private
 
+   public :: efp_gradient
    public :: efp_numerical_gradient
    public :: efp_term_values
 
-   real(dp), parameter, public :: EFP_GRADIENT_STEP = 1.0e-3_dp
+   real(dp), parameter, public :: EFP_GRADIENT_STEP = 5.0e-4_dp
       !! Bohr for a shift and radian for a turn
+   ! Exchange repulsion sets it: `S^2 sqrt(-ln|S|)` has no bounded higher
+   ! derivative where an orbital overlap passes through zero. Three waters
+   ! 4.5 Bohr apart lose 2e-10 to that at 1e-3, 1e-11 here, and rounding
+   ! takes over below 2.5e-4.
+
+   integer, parameter :: N_POINTS = 4
+   real(dp), parameter :: OFFSET(N_POINTS) = [-2.0_dp, -1.0_dp, 1.0_dp, 2.0_dp]
+   real(dp), parameter :: WEIGHT(N_POINTS) = [1.0_dp, -8.0_dp, 8.0_dp, -1.0_dp]/12.0_dp
+      !! The four-point central difference, per step
+
+   integer, parameter :: ELECTROSTATICS = 1
+   integer, parameter :: POLARIZATION = 2
+      !! The two slots of `N_EFP_TERMS` that are analytic
 
 contains
 
@@ -36,6 +59,116 @@ contains
       terms = [energy%electrostatics, energy%polarization, energy%exchange_repulsion, &
                energy%dispersion, energy%charge_transfer, energy%total]
    end function efp_term_values
+
+   subroutine efp_gradient(fragments, translations, translational, rotational, error)
+      !! The gradient of every term of `efp_interaction_energy`
+      type(efp_fragment_t), intent(in) :: fragments(:)
+         !! Already turned into place, as `efp_interaction_energy` takes them
+      real(dp), intent(in) :: translations(:, :)   !! (3, n_fragments), Bohr
+      real(dp), allocatable, intent(out) :: translational(:, :, :)
+         !! (3, N_EFP_TERMS, n_fragments), Hartree/Bohr
+      real(dp), allocatable, intent(out) :: rotational(:, :, :)
+         !! (3, N_EFP_TERMS, n_fragments), Hartree/radian, about `translations`
+      type(error_t), intent(inout) :: error
+
+      type(efp_system_t) :: system
+      real(dp) :: shift(3, N_EFP_TERMS), turn(3, N_EFP_TERMS), apart(3)
+      integer :: n, a, b, term
+
+      n = size(fragments)
+      if (size(translations, 1) /= 3 .or. size(translations, 2) /= n) then
+         call error%set(ERROR_VALIDATION, "efp: one translation per fragment is "// &
+                        "needed, as (3, n_fragments)")
+         return
+      end if
+      allocate (translational(3, N_EFP_TERMS, n), rotational(3, N_EFP_TERMS, n))
+      translational = 0.0_dp
+      rotational = 0.0_dp
+      if (n < 2) return      ! a single fragment interacts with nothing
+
+      call build_efp_system(fragments, translations, system, error)
+      if (error%has_error()) return
+      call electrostatic_gradient(system, translational(:, ELECTROSTATICS, :), &
+                                  rotational(:, ELECTROSTATICS, :))
+      call polarization_gradient(system, fragments, translational(:, POLARIZATION, :), &
+                                 rotational(:, POLARIZATION, :), error)
+      call system%destroy()
+      if (error%has_error()) return
+
+      do a = 1, n - 1
+         do b = a + 1, n
+            call numerical_pair_gradient(fragments(a), fragments(b), translations(:, a), &
+                                         translations(:, b), shift, turn, error)
+            if (error%has_error()) return
+            ! Moving the pair as a whole changes nothing, which gives `b` its
+            ! half without a second set of differences.
+            apart = translations(:, a) - translations(:, b)
+            translational(:, :, a) = translational(:, :, a) + shift
+            translational(:, :, b) = translational(:, :, b) - shift
+            rotational(:, :, a) = rotational(:, :, a) + turn
+            do term = 1, N_EFP_TERMS
+               rotational(:, term, b) = rotational(:, term, b) - turn(:, term) &
+                                        - cross_product(apart, shift(:, term))
+            end do
+         end do
+      end do
+
+      translational(:, N_EFP_TERMS, :) = sum(translational(:, 1:N_EFP_TERMS - 1, :), dim=2)
+      rotational(:, N_EFP_TERMS, :) = sum(rotational(:, 1:N_EFP_TERMS - 1, :), dim=2)
+   end subroutine efp_gradient
+
+   subroutine numerical_pair_gradient(frag_a, frag_b, translation_a, translation_b, &
+                                      shift, turn, error)
+      !! What the first fragment of a pair feels through the terms that have no
+      !! analytic derivative, by moving it alone: 24 pair energies
+      type(efp_fragment_t), intent(in) :: frag_a, frag_b
+      real(dp), intent(in) :: translation_a(3), translation_b(3)   !! Bohr
+      real(dp), intent(out) :: shift(3, N_EFP_TERMS), turn(3, N_EFP_TERMS)
+         !! Zero in the analytic slots and in the total
+      type(error_t), intent(inout) :: error
+
+      real(dp), parameter :: H = EFP_GRADIENT_STEP
+      type(efp_fragment_t) :: pair(2)
+      real(dp) :: shifts(3, 2)
+      integer :: axis, p
+
+      shift = 0.0_dp
+      turn = 0.0_dp
+      pair(1) = frag_a
+      pair(2) = frag_b
+      shifts(:, 1) = translation_a
+      shifts(:, 2) = translation_b
+      do axis = 1, 3
+         do p = 1, N_POINTS
+            shifts(axis, 1) = translation_a(axis) + OFFSET(p)*H
+            call add_displaced(shift(axis, :), WEIGHT(p)/H)
+            shifts(axis, 1) = translation_a(axis)
+            if (error%has_error()) return
+
+            call rotate_fragment(pair(1), axis_rotation(axis, OFFSET(p)*H), error)
+            if (error%has_error()) return
+            call add_displaced(turn(axis, :), WEIGHT(p)/H)
+            pair(1) = frag_a
+            if (error%has_error()) return
+         end do
+      end do
+
+   contains
+
+      subroutine add_displaced(row, factor)
+         !! Add the displaced pair's energies to one row, `(N_EFP_TERMS)`
+         real(dp), intent(inout) :: row(:)
+         real(dp), intent(in) :: factor
+
+         type(efp_pair_energy_t), allocatable :: e(:)
+
+         e = efp_pair_terms(pair, shifts, reshape([1, 2], [2, 1]), error)
+         if (error%has_error()) return
+         row = row + factor*[0.0_dp, 0.0_dp, e(1)%exchange_repulsion, e(1)%dispersion, &
+                             e(1)%charge_transfer, 0.0_dp]
+      end subroutine add_displaced
+
+   end subroutine numerical_pair_gradient
 
    subroutine efp_numerical_gradient(fragments, translations, translational, rotational, &
                                      error, step)
@@ -55,9 +188,6 @@ contains
       real(dp), intent(in), optional :: step
          !! Default `EFP_GRADIENT_STEP`
 
-      integer, parameter :: N_POINTS = 4
-      real(dp), parameter :: OFFSET(N_POINTS) = [-2.0_dp, -1.0_dp, 1.0_dp, 2.0_dp]
-      real(dp), parameter :: WEIGHT(N_POINTS) = [1.0_dp, -8.0_dp, 8.0_dp, -1.0_dp]/12.0_dp
       type(efp_fragment_t), allocatable :: moved(:)
       real(dp), allocatable :: shifts(:, :)
       real(dp) :: h

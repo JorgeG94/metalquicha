@@ -250,7 +250,7 @@ is GAMESS. The work is threaded with OpenMP throughout.
      The potential has multipoles, polarizabilities, dispersion, exchange-repulsion
      and charge transfer. An EFP run evaluates the EFP2 interaction energy of a
      system made entirely of such fragments, and its gradient with respect to
-     shifting and turning each one, by differences. A mixed quantum/EFP system is not
+     shifting and turning each one. A mixed quantum/EFP system is not
      supported. EFMO uses both on the fly; see the makefp page and the efmo page.
 
 Basis sets come from the Basis Set Exchange data shipped in ``basis_sets/``, and
@@ -1083,8 +1083,9 @@ does not apply.
    Hidden until the feature is announced:
 
    11. **EFP**: an EFP run covers systems made entirely of effective fragments. A
-       mixed quantum/EFP system is refused. The gradient is by differences of
-       the energy, 24 energies per fragment; Hessians and optimizations are
+       mixed quantum/EFP system is refused. The gradient is analytic for
+       electrostatics and polarization and by differences for the other three
+       terms, 24 energies per pair of fragments; Hessians and optimizations are
        refused
 
 11. **Periodic boundaries**: not implemented

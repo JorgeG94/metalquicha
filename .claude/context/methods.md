@@ -282,17 +282,26 @@ An `efp2` run is rigid fragments only, on rank zero, and takes neither the
 fragmented nor the unfragmented path, so `check_efp_support` is what refuses a
 driver it cannot answer.
 
-- **The gradient is by differences**, 24 energies per fragment, kept per term in
-  `mqc_czt_efp_gradient` so an analytic term has a reference of its own.
+- **The gradient is analytic for electrostatics and polarization**
+  (`mqc_czt_efp_multipole_gradient`) and by differences for the three terms with
+  integrals in them, 24 energies per pair. `efp_numerical_gradient` differences
+  the whole energy, term by term, and is what an analytic term is tested against.
   Everything is `dE/dx`; force and torque are minus it.
 - **The per-atom `gradient` is a spreading** of a fragment's six numbers, not a
   derivative per atom. Its reference point is the centre of mass; inside the
   backend it is the image of the potential's origin.
 - The stored polarizabilities are not symmetric, so `-1/2 mu.F` is not
-  variational in the induced dipoles: an analytic gradient needs a second solve
-  with the transposed ones. With `mu` alone it is wrong in the second figure.
-- The four-point differences are good to about 5e-13, so hold an analytic term to
-  1e-10. The dimer in the decks has gradients of only 1e-4.
+  variational in the induced dipoles, and the gradient needs a second solve with
+  the transposed ones. With `mu` alone it is wrong in the second figure.
+- Hold an analytic term to 1e-10, and test it on a close cluster: the dimer in
+  the decks has gradients of only 1e-4.
+- **Exchange repulsion is not smooth**: `S^2 sqrt(-ln|S|)` has no third
+  derivative where an orbital overlap crosses zero, and the dispersion damping
+  has the same trouble more faintly. Differences converge slowly near a crossing
+  and stop at first order on one. At a step of 1e-3 a tight trimer's torque is
+  off by 2e-10; in a cluster of eight waters one pair sits on a crossing and is
+  off by 6e-9 at any usable step. Neither is a bug in the gradient. An analytic
+  derivative has no such limit, so compare it at more than one step.
 
 ## The terco backend
 
