@@ -2052,6 +2052,10 @@ contains
       call refused('"method": "dlpno-mp2"', '{"local": {"pno_threshold": -1e-8}}', &
                    "pno_threshold")
       if (allocated(error)) return
+      ! A null arrives as NaN, which compares false with everything.
+      call refused('"method": "dlpno-mp2"', '{"local": {"pno_threshold": null}}', &
+                   "pno_threshold")
+      if (allocated(error)) return
       call refused('"method": "dlpno-mp2"', '{"local": {"max_iter": 0}}', "max_iter")
       if (allocated(error)) return
       call refused('"method": "dlpno-mp2"', '{"local": {"tcutpno": 1e-8}}', "tcutpno")

@@ -1411,13 +1411,25 @@ contains
       type(driver_config_t), intent(in) :: driver_config
       type(error_t), intent(inout) :: error
 
+      if (driver_config%method_config%neo%active) then
+         ! The nuclear-electronic path reads neither key, so it would ignore them.
+         if (driver_config%method_config%corr%local%enabled) then
+            call error%set(ERROR_VALIDATION, "DLPNO-MP2 (keywords.correlation.local) is not "// &
+                           "implemented with keywords.neo. Remove one of them.")
+         else if (len_trim(driver_config%method_config%corr%aux_basis_set) > 0) then
+            call error%set(ERROR_VALIDATION, "keywords.correlation.aux_basis does nothing "// &
+                           "with keywords.neo, which fits no correlation. Remove it.")
+         end if
+         if (error%has_error()) return
+      end if
       if (.not. driver_config%method_config%corr%local%enabled) return
       if (driver_config%nlevel > 0) then
          call error%set(ERROR_VALIDATION, "DLPNO-MP2 (keywords.correlation.local) is not "// &
                         "implemented under fragmentation: each fragment would choose its "// &
                         "own domains and pairs, and the errors of those choices do not "// &
                         "cancel between a fragment and the terms it is subtracted from. "// &
-                        "Run it unfragmented, or use 'ri-mp2' for the fragments.")
+                        "Run it unfragmented (keywords.fragmentation.level 0), or use "// &
+                        "'ri-mp2' for the fragments.")
       else if (driver_config%calc_type /= CALC_TYPE_ENERGY) then
          call error%set(ERROR_VALIDATION, "DLPNO-MP2 (keywords.correlation.local) has an "// &
                         "energy only: no gradient of it is implemented, so nothing built "// &

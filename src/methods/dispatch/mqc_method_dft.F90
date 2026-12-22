@@ -209,6 +209,13 @@ contains
       end if
       select case (settings%backend)
       case (BACKEND_CUEST)
+         if (len_trim(settings%corr_aux_basis_set) > 0) then
+            call result%error%set(ERROR_VALIDATION, "keywords.correlation.aux_basis was "// &
+                                  "given, and backend 'cuest' fits no correlation. Remove "// &
+                                  "it, or ask for backend 'libcint'.")
+            result%has_error = .true.
+            return
+         end if
          if (settings%cartesian) then
             call result%error%set(ERROR_VALIDATION, "backend 'cuest' was asked for, but "// &
                                   "'model.cartesian' is on and the GPU path builds its "// &

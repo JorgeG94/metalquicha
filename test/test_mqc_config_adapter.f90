@@ -678,6 +678,23 @@ contains
                  parse_error%get_message())
       if (allocated(error)) return
 
+      ! The nuclear-electronic path would read neither key and say nothing.
+      call parse_error%clear()
+      config%calc_type = CALC_TYPE_ENERGY
+      config%neo_active = .true.
+      call config_to_driver(config, driver_config, error=parse_error)
+      call check(error, index(parse_error%get_message(), "keywords.neo") > 0, &
+                 "local MP2 with quantum nuclei should be refused")
+      if (allocated(error)) return
+      call parse_error%clear()
+      config%corr_local%enabled = .false.
+      call config_to_driver(config, driver_config, error=parse_error)
+      call check(error, index(parse_error%get_message(), "correlation.aux_basis") > 0, &
+                 "a fitting set quantum nuclei would ignore should be refused")
+      if (allocated(error)) return
+      config%corr_local%enabled = .true.
+      config%neo_active = .false.
+
       call parse_error%clear()
       config%calc_type = CALC_TYPE_ENERGY
       config%nfrag = 2

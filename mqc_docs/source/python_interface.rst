@@ -305,6 +305,9 @@ format accepts is reachable here by name:
    mqc.MBE(water, level=0, method="ri-mp2", basis="cc-pvdz",
            aux_basis="cc-pvdz-rifit").run()
 
+``dlpno-mp2`` needs ``level=0``, given explicitly because the default is 2: it
+runs one whole molecule on one rank, and is refused for fragments.
+
 .. list-table::
    :header-rows: 1
    :widths: 30 22 48

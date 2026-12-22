@@ -134,9 +134,10 @@ contains
          character(len=*), intent(in) :: key
 
          if (error%has_error()) return
-         if (value < 0.0_dp) then
+         ! Written so that a NaN, which is how a JSON null arrives, fails too.
+         if (.not. value >= 0.0_dp) then
             call error%set(ERROR_VALIDATION, "keywords.correlation.local."//key// &
-                           " must not be negative; zero is the exact limit")
+                           " must be a number, zero or above; zero is the exact limit")
          end if
       end subroutine not_negative
 

@@ -30,7 +30,8 @@ module mqc_session
    use mqc_config_types, only: mqc_config_t
    use mqc_json_config_reader, only: read_json_config_text
    use mqc_config_adapter, only: driver_config_t, config_to_driver, get_logger_level, &
-                                 check_counterpoise_support, functional_ignored_warning
+                                 check_counterpoise_support, check_local_correlation_support, &
+                                 functional_ignored_warning
    use mqc_calc_types, only: CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS
    use mqc_method_factory, only: method_backend_built
    use mqc_method_types, only: method_type_to_string
@@ -283,6 +284,17 @@ contains
       ! list is not one: the driver builds its ghosted rows.
       call check_counterpoise_support(driver, error)
       if (error%has_error()) return
+
+      ! Asked here because the driver's own check aborts, which would take the
+      ! caller's process with it.
+      call check_local_correlation_support(driver, error)
+      if (error%has_error()) return
+      if (driver%method_config%corr%local%enabled .and. &
+          this%resources%mpi_comms%world_comm%size() > 1) then
+         call error%set(ERROR_VALIDATION, "DLPNO-MP2 (keywords.correlation.local) does not "// &
+                        "share its pairs between MPI ranks. Run one rank, with threads.")
+         return
+      end if
 
       call validate_system(sys_geom,.not. config%unchecked_input, error, &
                            check_bonds=allocated(sys_geom%bonds))
