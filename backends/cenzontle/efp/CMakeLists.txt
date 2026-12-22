@@ -7,7 +7,9 @@ target_sources(
           mqc_czt_efp_rotate.f90
           mqc_czt_efp_energy.f90
           mqc_czt_efp_multipole_gradient.f90
+          mqc_czt_efp_orbital_pair.f90
           mqc_czt_efp_overlap_gradient.f90
+          mqc_czt_efp_transfer_gradient.f90
           mqc_czt_efp_gradient.f90
           mqc_czt_efp_convert.f90
           mqc_czt_efp_serialize.f90)

@@ -282,13 +282,17 @@ An `efp2` run is rigid fragments only, on rank zero, and takes neither the
 fragmented nor the unfragmented path, so `check_efp_support` is what refuses a
 driver it cannot answer.
 
-- **The gradient is analytic but for the charge transfer**, which is by
-  differences, 24 energies per pair. Electrostatics and polarization are in
-  `mqc_czt_efp_multipole_gradient`; exchange repulsion and dispersion, in
-  `mqc_czt_efp_overlap_gradient`, leave weights on the overlap and kinetic
-  matrices that are contracted once a pair. `efp_numerical_gradient` differences
-  the whole energy, term by term, and is what an analytic term is tested against.
-  Everything is `dE/dx`; force and torque are minus it.
+- **The gradient is analytic.** Electrostatics and polarization are in
+  `mqc_czt_efp_multipole_gradient`. The other three share the integrals of
+  `mqc_czt_efp_orbital_pair`: each is differentiated with respect to the overlap
+  and kinetic matrices first, and only then the geometry, by moving one fragment
+  of the pair. Charge transfer moves the *donor*, so that the acceptor's
+  multipoles stay put; its potential needs `ipipiprinv` and `ipiprinvip`, which
+  libfint has but does not export, so `multipole_bra_slopes` takes them from
+  `cint_gen_deriv3` directly.
+- `efp_numerical_gradient` differences the whole energy, term by term, and is
+  what each analytic term is tested against. Everything is `dE/dx`; force and
+  torque are minus it.
 - **The per-atom `gradient` is a spreading** of a fragment's six numbers, not a
   derivative per atom. Its reference point is the centre of mass; inside the
   backend it is the image of the potential's origin.

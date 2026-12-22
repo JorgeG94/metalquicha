@@ -7,75 +7,37 @@ module mqc_czt_efp_overlap_gradient
    !! Each is differentiated with respect to the matrices first and the geometry
    !! last. A term leaves its explicit distance dependence as forces at points,
    !! and `dE/dS` and `dE/dT`, which `matrix_pull` turns into a force and a
-   !! torque; so the derivative integrals are made once a pair, whatever the
-   !! number of terms.
+   !! torque.
    !!
-   !! Only the first fragment is moved. The energy of a pair does not change
-   !! when both move together, which gives the caller the other half.
-   !!
-   !! Everything is `dE/dx`, not a force, and a turn is about the point the
-   !! first fragment's translation puts its potential's origin at.
+   !! Only the first fragment is moved, and everything is `dE/dx`, not a force;
+   !! `mqc_czt_efp_orbital_pair` says what that leaves out.
    use pic_types, only: dp
-   use pic_blas_interfaces, only: pic_gemm
    use mqc_physical_constants, only: PI
    use mqc_error, only: error_t, ERROR_VALIDATION
-   use mqc_math_utils, only: cross_product
-   use mqc_czt_integrals, only: czt_molecule_t
-   use mqc_czt_gradient, only: one_electron_deriv, DERIV_OVLP, DERIV_KIN
    use mqc_czt_cphf, only: casimir_polder_weights, N_CASIMIR_POLDER
    use mqc_czt_efp_read, only: efp_fragment_t
-   use mqc_czt_efp_pair, only: two_fragment_molecule, padded_lmo, overlap_damping, &
+   use mqc_czt_efp_pair, only: padded_lmo, overlap_damping, &
                                valence_charges, fragment_potential, isotropic_alpha, &
                                isotropic_quadquad, dq_pairs, t_tensors, LOG_MIN_OVERLAP, &
                                N_QUAD_PAIR, N_DQ_SLOTS, N_QQ_SLOTS
-   use mqc_czt_efp_rotate, only: turned_coefficients
+   use mqc_czt_efp_orbital_pair, only: ao_pair_t, orbital_pair_t, pull_t, project_pair, &
+                                       matrix_pull
    implicit none
    private
 
    public :: overlap_term_gradients
 
-   type :: pull_t
-      !! What the first fragment feels
-      real(dp) :: shift(3) = 0.0_dp    !! `dE/dX`, Hartree/Bohr
-      real(dp) :: turn(3) = 0.0_dp     !! `dE/dw`, Hartree/radian
-      real(dp) :: origin(3) = 0.0_dp   !! The point turned about, Bohr
-   contains
-      procedure :: add_at => pull_add_at
-   end type pull_t
-
-   type :: orbital_pair_t
-      !! The localized orbitals of two fragments and the integrals between them
-      real(dp), allocatable :: s(:, :), t(:, :)       !! (n_lmo_a, n_lmo_b)
-      real(dp), allocatable :: orbitals_a(:, :)
-         !! (n_ao_a, n_lmo_a), over the first fragment's own functions
-      real(dp), allocatable :: turned_a(:, :, :)
-         !! (n_ao_a, n_lmo_a, 3), `d orbitals_a / dw`
-      real(dp), allocatable :: s_half(:, :), t_half(:, :)
-         !! (n_ao_a, n_lmo_b), the functions of `a` against the orbitals of `b`
-      real(dp), allocatable :: ds_half(:, :, :), dt_half(:, :, :)
-         !! (n_ao_a, n_lmo_b, 3), the same with each function moved
-      real(dp), allocatable :: arm(:, :)
-         !! (3, n_ao_a), each function's atom from the first fragment's origin
-   end type orbital_pair_t
-
 contains
 
-   pure subroutine pull_add_at(self, point, slope)
-      !! Add an energy's derivative with respect to a point that `a` carries
-      class(pull_t), intent(inout) :: self
-      real(dp), intent(in) :: point(3), slope(3)
-
-      self%shift = self%shift + slope
-      self%turn = self%turn + cross_product(point - self%origin, slope)
-   end subroutine pull_add_at
-
-   subroutine overlap_term_gradients(frag_a, frag_b, offset_a, offset_b, exchange_shift, &
-                                     exchange_turn, dispersion_shift, dispersion_turn, error)
+   subroutine overlap_term_gradients(ao, frag_a, frag_b, offset_a, offset_b, &
+                                     exchange_shift, exchange_turn, &
+                                     dispersion_shift, dispersion_turn, error)
       !! The gradient of a pair's exchange repulsion and of its damped dispersion,
       !! with respect to the first fragment
       !!
       !! A term whose data either potential lacks is zero, as its energy is in
       !! `efp_interaction_energy`.
+      type(ao_pair_t), intent(in) :: ao                  !! Of these two, so placed
       type(efp_fragment_t), intent(in) :: frag_a, frag_b
       real(dp), intent(in) :: offset_a(3), offset_b(3)   !! Bohr
       real(dp), intent(out) :: exchange_shift(3), dispersion_shift(3)
@@ -86,6 +48,7 @@ contains
 
       type(orbital_pair_t) :: pair
       type(pull_t) :: exchange, dispersion
+      real(dp), allocatable :: lmo_a(:, :), lmo_b(:, :)
 
       exchange_shift = 0.0_dp
       exchange_turn = 0.0_dp
@@ -93,7 +56,11 @@ contains
       dispersion_turn = 0.0_dp
       if (.not. (frag_a%has_lmo .and. frag_b%has_lmo)) return
 
-      call build_orbital_pair(frag_a, frag_b, offset_a, offset_b, pair, error)
+      call padded_lmo(frag_a, ao%mol, 0, ao%n_a, lmo_a, error)
+      if (error%has_error()) return
+      call padded_lmo(frag_b, ao%mol, ao%n_a, ao%mol%nao - ao%n_a, lmo_b, error)
+      if (error%has_error()) return
+      call project_pair(ao, lmo_a, lmo_b, pair, error)
       if (error%has_error()) return
 
       exchange%origin = offset_a
@@ -109,100 +76,6 @@ contains
       dispersion_shift = dispersion%shift
       dispersion_turn = dispersion%turn
    end subroutine overlap_term_gradients
-
-   subroutine build_orbital_pair(frag_a, frag_b, offset_a, offset_b, pair, error)
-      !! The integrals between two fragments, and their derivatives
-      type(efp_fragment_t), intent(in) :: frag_a, frag_b
-      real(dp), intent(in) :: offset_a(3), offset_b(3)   !! Bohr
-      type(orbital_pair_t), intent(out) :: pair
-      type(error_t), intent(inout) :: error
-
-      type(czt_molecule_t) :: mol
-      real(dp), allocatable :: ao(:, :), dao(:, :, :), lmo_a(:, :), lmo_b(:, :)
-      real(dp), allocatable :: turned(:, :, :)
-      integer :: n_atom_ao(frag_a%n_atoms)
-      integer :: n_a, sh, at, mu
-
-      call two_fragment_molecule(frag_a, frag_b, offset_a, offset_b, mol, n_a, error)
-      if (error%has_error()) return
-      call padded_lmo(frag_a, mol, 0, n_a, lmo_a, error)
-      if (error%has_error()) return
-      call padded_lmo(frag_b, mol, n_a, mol%nao - n_a, lmo_b, error)
-      if (error%has_error()) return
-      call turned_coefficients(mol, lmo_a, turned, error)
-      if (error%has_error()) return
-      pair%orbitals_a = lmo_a(1:n_a, :)
-      pair%turned_a = turned(1:n_a, :, :)
-
-      call mol%overlap(ao)
-      call one_electron_deriv(mol, dao, DERIV_OVLP)
-      call halves(ao, dao, pair%s_half, pair%ds_half)
-      deallocate (ao)
-      call mol%kinetic(ao)
-      call one_electron_deriv(mol, dao, DERIV_KIN)
-      call halves(ao, dao, pair%t_half, pair%dt_half)
-      pair%s = matmul(transpose(pair%orbitals_a), pair%s_half)
-      pair%t = matmul(transpose(pair%orbitals_a), pair%t_half)
-
-      ! Which atom each function of `a` sits on: the basis lists them atom by
-      ! atom, shell by shell.
-      n_atom_ao = 0
-      do sh = 1, frag_a%n_shells
-         at = frag_a%shell_atom(sh)
-         n_atom_ao(at) = n_atom_ao(at) + (frag_a%shell_l(sh) + 1)*(frag_a%shell_l(sh) + 2)/2
-      end do
-      allocate (pair%arm(3, n_a))
-      mu = 0
-      do at = 1, frag_a%n_atoms
-         pair%arm(:, mu + 1:mu + n_atom_ao(at)) = spread(frag_a%points(:, at), 2, n_atom_ao(at))
-         mu = mu + n_atom_ao(at)
-      end do
-      call mol%destroy()
-
-   contains
-
-      subroutine halves(matrix, slopes, half, dhalf)
-         !! The off-diagonal block, with `b`'s orbitals put in
-         real(dp), intent(in) :: matrix(:, :), slopes(:, :, :)
-         real(dp), allocatable, intent(out) :: half(:, :), dhalf(:, :, :)
-
-         integer :: x
-
-         half = matmul(matrix(1:n_a, n_a + 1:), lmo_b(n_a + 1:, :))
-         allocate (dhalf(n_a, size(lmo_b, 2), 3))
-         do x = 1, 3
-            ! The integral differentiates the function in the electron's
-            ! coordinate, which is minus moving its centre.
-            dhalf(:, :, x) = -matmul(slopes(1:n_a, n_a + 1:, x), lmo_b(n_a + 1:, :))
-         end do
-      end subroutine halves
-
-   end subroutine build_orbital_pair
-
-   subroutine matrix_pull(pair, weight, half, dhalf, pull)
-      !! What `a` feels through one of the matrices, given `dE/d(matrix)`
-      !!
-      !! `M_ij = C_a^T <mu|O|j>`. Moving `a` moves its functions, which is a
-      !! force on each at its atom; turning it also turns `C_a`.
-      type(orbital_pair_t), intent(in) :: pair
-      real(dp), intent(in) :: weight(:, :)      !! (n_lmo_a, n_lmo_b)
-      real(dp), intent(in) :: half(:, :)        !! `s_half` or `t_half`
-      real(dp), intent(in) :: dhalf(:, :, :)    !! Its derivative, to match
-      type(pull_t), intent(inout) :: pull
-
-      real(dp) :: back(size(half, 1), size(half, 2)), slope(3)
-      integer :: mu, x
-
-      back = matmul(pair%orbitals_a, weight)
-      do mu = 1, size(half, 1)
-         slope = [(dot_product(back(mu, :), dhalf(mu, :, x)), x=1, 3)]
-         pull%shift = pull%shift + slope
-         pull%turn = pull%turn + cross_product(pair%arm(:, mu), slope)
-      end do
-      do x = 1, 3
-         pull%turn(x) = pull%turn(x) + sum(matmul(pair%turned_a(:, :, x), weight)*half)
-      end do
-   end subroutine matrix_pull
 
    subroutine add_exchange(frag_a, frag_b, offset_a, offset_b, pair, pull, error)
       !! The gradient of `exchange_repulsion`, whose three sums these follow

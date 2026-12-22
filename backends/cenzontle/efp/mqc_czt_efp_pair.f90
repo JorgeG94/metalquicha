@@ -37,11 +37,14 @@ module mqc_czt_efp_pair
    ! Slot counts of the two higher dispersion records, exposed because anything
    ! unpacking one needs the same number.
    public :: N_DQ_SLOTS, N_QQ_SLOTS
-   ! What the gradients of the exchange repulsion and the dispersion share with
-   ! the energies here.
+   ! What the gradients of the pair terms share with the energies here.
    public :: LOG_MIN_OVERLAP
    public :: N_QUAD_PAIR
    public :: padded_lmo
+   public :: padded_ctvec
+   public :: project
+   public :: multipole_potential
+   public :: traceless_quadrupole
    public :: overlap_damping
    public :: valence_charges
    public :: fragment_potential

@@ -3,10 +3,10 @@ module mqc_czt_efp_gradient
    !! What each rigid fragment feels, as the derivative of the energy with
    !! respect to shifting it and turning it.
    !!
-   !! `efp_gradient` is the one to call. Electrostatics and polarization
-   !! (`mqc_czt_efp_multipole_gradient`), exchange repulsion and dispersion
-   !! (`mqc_czt_efp_overlap_gradient`) are analytic; charge transfer is
-   !! differenced one fragment pair at a time.
+   !! `efp_gradient` is the one to call, and is analytic. Electrostatics and
+   !! polarization are in `mqc_czt_efp_multipole_gradient`; exchange repulsion
+   !! and dispersion in `mqc_czt_efp_overlap_gradient` and charge transfer in
+   !! `mqc_czt_efp_transfer_gradient`, one pair of fragments at a time.
    !!
    !! `efp_numerical_gradient` differences the whole energy and is the reference
    !! the rest is held to. Both keep the terms apart, in the slot order
@@ -23,10 +23,11 @@ module mqc_czt_efp_gradient
    use mqc_czt_efp_read, only: efp_fragment_t
    use mqc_czt_efp_rotate, only: rotate_fragment
    use mqc_czt_efp_energy, only: efp_energy_t, efp_interaction_energy
-   use mqc_czt_efp_pair, only: charge_transfer
    use mqc_czt_efp_interaction, only: efp_system_t, build_efp_system
    use mqc_czt_efp_multipole_gradient, only: electrostatic_gradient, polarization_gradient
    use mqc_czt_efp_overlap_gradient, only: overlap_term_gradients
+   use mqc_czt_efp_transfer_gradient, only: transfer_gradient
+   use mqc_czt_efp_orbital_pair, only: ao_pair_t, build_ao_pair
    implicit none
    private
 
@@ -76,6 +77,7 @@ contains
       type(error_t), intent(inout) :: error
 
       type(efp_system_t) :: system
+      type(ao_pair_t) :: ao
       real(dp) :: shift(3, N_EFP_TERMS), turn(3, N_EFP_TERMS), apart(3)
       integer :: n, a, b, term
 
@@ -101,17 +103,23 @@ contains
 
       do a = 1, n - 1
          do b = a + 1, n
+            ! Without a basis on both there are no orbitals and none of these terms.
+            if (.not. (fragments(a)%has_basis .and. fragments(b)%has_basis)) cycle
             shift = 0.0_dp
             turn = 0.0_dp
-            call overlap_term_gradients(fragments(a), fragments(b), translations(:, a), &
+            call build_ao_pair(fragments(a), fragments(b), translations(:, a), &
+                               translations(:, b), ao, error)
+            if (error%has_error()) return
+            call overlap_term_gradients(ao, fragments(a), fragments(b), translations(:, a), &
                                         translations(:, b), shift(:, EXCHANGE), &
                                         turn(:, EXCHANGE), shift(:, DISPERSION), &
                                         turn(:, DISPERSION), error)
             if (error%has_error()) return
-            call numerical_transfer_gradient(fragments(a), fragments(b), translations(:, a), &
-                                             translations(:, b), shift(:, TRANSFER), &
-                                             turn(:, TRANSFER), error)
+            call transfer_gradient(ao, fragments(a), fragments(b), translations(:, a), &
+                                   translations(:, b), shift(:, TRANSFER), &
+                                   turn(:, TRANSFER), error)
             if (error%has_error()) return
+            call ao%destroy()
             ! Moving the pair as a whole changes nothing, which gives `b` its
             ! half from that of `a`.
             apart = translations(:, a) - translations(:, b)
@@ -128,43 +136,6 @@ contains
       translational(:, N_EFP_TERMS, :) = sum(translational(:, 1:N_EFP_TERMS - 1, :), dim=2)
       rotational(:, N_EFP_TERMS, :) = sum(rotational(:, 1:N_EFP_TERMS - 1, :), dim=2)
    end subroutine efp_gradient
-
-   subroutine numerical_transfer_gradient(frag_a, frag_b, translation_a, translation_b, &
-                                          shift, turn, error)
-      !! What the first fragment of a pair feels through the charge transfer, by
-      !! moving it alone: 24 energies
-      type(efp_fragment_t), intent(in) :: frag_a, frag_b
-      real(dp), intent(in) :: translation_a(3), translation_b(3)   !! Bohr
-      real(dp), intent(out) :: shift(3)   !! `dE/dX`, Hartree/Bohr
-      real(dp), intent(out) :: turn(3)    !! `dE/dw`, Hartree/radian
-      type(error_t), intent(inout) :: error
-
-      real(dp), parameter :: H = EFP_GRADIENT_STEP
-      type(efp_fragment_t) :: turned
-      real(dp) :: at(3)
-      integer :: axis, p
-
-      shift = 0.0_dp
-      turn = 0.0_dp
-      if (.not. (frag_a%has_ctvec .and. frag_b%has_ctvec .and. &
-                 frag_a%has_ctfok .and. frag_b%has_ctfok)) return
-      do axis = 1, 3
-         do p = 1, N_POINTS
-            at = translation_a
-            at(axis) = at(axis) + OFFSET(p)*H
-            shift(axis) = shift(axis) + WEIGHT(p)/H &
-                          *charge_transfer(frag_a, frag_b, at, translation_b, error)
-            if (error%has_error()) return
-
-            turned = frag_a
-            call rotate_fragment(turned, axis_rotation(axis, OFFSET(p)*H), error)
-            if (error%has_error()) return
-            turn(axis) = turn(axis) + WEIGHT(p)/H &
-                         *charge_transfer(turned, frag_b, translation_a, translation_b, error)
-            if (error%has_error()) return
-         end do
-      end do
-   end subroutine numerical_transfer_gradient
 
    subroutine efp_numerical_gradient(fragments, translations, translational, rotational, &
                                      error, step)
