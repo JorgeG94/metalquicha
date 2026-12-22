@@ -1,0 +1,19 @@
+{
+    "schema": {
+        "name": "refused-coincident-atoms",
+        "version": "1.0"
+    },
+    "molecules": [
+        {
+            "symbols": ["He", "He"],
+            "geometry": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            "molecular_charge": 0,
+            "molecular_multiplicity": 1
+        }
+    ],
+    "model": {
+        "method": "hf",
+        "basis": "sto-3g"
+    },
+    "driver": "Energy"
+}
