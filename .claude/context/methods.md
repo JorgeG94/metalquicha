@@ -276,6 +276,19 @@ The methods:
   equal to 1e-11. Validate on molecules without degenerate orbitals. Refused by name: CASPT2, PC- and QD-NEVPT2, `n_states > 1`,
   ORMAS, a gradient.
 
+### The `.efp` format past ninety-nine orbitals
+
+Water cannot show any of this: every field below is wide enough until it is not.
+
+- **The index on an orbital row wraps.** `PROJECTION WAVEFUNCTION` and `CTVEC`
+  give it two columns, and orbital 100 is written `0`, 127 is `27`. That is how
+  GAMESS documents the same rows in `$VEC`; no MAKEFP output that large has been
+  compared. So the index checks the order and never names the orbital. Files
+  written here before it wrapped carry `**` there and are still read.
+- **`CT  2` is two tokens and `CT100` is one**, in the dynamic sections only.
+- A block with fewer coefficients than its header declares is refused. It used
+  to read as zeros, which is a charge-transfer energy missing a few orbitals.
+
 ## The terco backend
 
 **The terco backend runs RI-CCSD and RI-CCSD(T) too** (`trc_run_rccsd`,

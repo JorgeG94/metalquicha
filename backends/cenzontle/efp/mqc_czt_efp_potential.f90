@@ -65,6 +65,7 @@ module mqc_czt_efp_potential
    ! Its inverse, for anything that changes an orbital and must hand the result
    ! back to a fragment still storing GAMESS's order.
    public :: to_gamess_ao_order
+   public :: projection_basis_lines
    public :: frozen_core
 
    integer, parameter :: MAX_LINE = 160
@@ -1346,7 +1347,15 @@ contains
       call build_molecular_basis_json(path, symbols, basis, error)
       if (error%has_error()) return
 
-      allocate (buffer(4096))
+      ! At most a header and a blank per atom, and per shell a header and its
+      ! primitives; an `L` shell only shortens that.
+      n = 2*natm
+      do iatom = 1, natm
+         do ish = 1, basis%elements(iatom)%nshells
+            n = n + 1 + size(basis%elements(iatom)%shells(ish)%exponents)
+         end do
+      end do
+      allocate (buffer(n))
       n = 0
       primitive = 0
       do iatom = 1, natm
@@ -1622,7 +1631,7 @@ contains
       write (unit, "(A)") " LMO CENTROIDS"
       do k = 1, pot%n_lmo
          write (label, "(A,I0)") "CT", k
-         write (unit, "(A3,3F15.10)") adjustl(label), pot%centroids(:, k)
+         write (unit, "(A,3F15.10)") trim(label), pot%centroids(:, k)
       end do
       write (unit, "(A)") " STOP"
 
@@ -1764,6 +1773,9 @@ contains
       !!
       !! The line carries the orbital index and a chunk counter, which is what
       !! GAMESS's reader keys on, so the chunk counter restarts with each orbital.
+      !!
+      !! Both wrap rather than overflow their fields, as they do in GAMESS's
+      !! `$VEC`: orbital 100 is labelled 0 and orbital 127 is labelled 27.
       integer, intent(in) :: unit
       real(dp), intent(in) :: orbitals(:, :)
 
@@ -1780,7 +1792,7 @@ contains
             last = min(start + 4, nao)
             chunk = chunk + 1
             line = ""
-            write (line(1:5), "(I2,I3)") i, chunk
+            write (line(1:5), "(I2,I3)") mod(i, 100), mod(chunk, 1000)
             at = 6
             do k = start, last
                write (line(at:at + 14), "(ES15.8E2)") orbitals(k, i)
