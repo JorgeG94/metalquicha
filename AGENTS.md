@@ -109,7 +109,8 @@ Run what CI runs:
 - `fortitude check`, pinned to **0.9.2** (`pip install fortitude-lint==0.9.2`);
   0.10 reports about 1500 findings CI does not. Every `use` needs an `only`.
 - The tests and validation cases your change reaches.
-- CI is GitHub Actions (`.github/workflows/`): build, test, coverage. The
+- CI is GitHub Actions (`.github/workflows/`): build, test, coverage. Only
+  lint runs on a push for now; **the rest is started by hand**. The
   conda environment it and you can build from is `environment.yml`.
 - For a review against house style, the `pr-review` skill
   (`.claude/skills/pr-review/SKILL.md`).
