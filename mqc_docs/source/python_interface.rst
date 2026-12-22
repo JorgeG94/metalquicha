@@ -327,6 +327,9 @@ format accepts is reachable here by name:
    * - ``ri-mp2`` / ``df-mp2``
      - ``basis``, ``aux_basis``
      - The prefix is the request; the type is the same
+   * - ``dlpno-mp2``
+     - ``basis``, ``aux_basis``
+     - Closed shell, energy only; see :doc:`dlpno_mp2`
    * - ``ccsd``, ``ccsd(t)``
      - ``basis``
      - Spin-adapted by default; ``cc={"spin_adapted": False}`` for spin orbitals

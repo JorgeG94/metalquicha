@@ -43,6 +43,7 @@ The API docs for the code itself can be found here: https://jorgeg94.github.io/m
    interaction_energy
    continuum_solvation
    rijcosx
+   dlpno_mp2
    charges_and_bond_orders
    nmr_shielding
    spin_spin_coupling
