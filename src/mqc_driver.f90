@@ -4,7 +4,8 @@ module mqc_driver
    !! unfragmented path, and holds the run types that take neither: MAKEFP, EFP
    !! and SAPT.
    use pic_types, only: int32, int64, dp, default_int
-   use pic_mpi_lib, only: comm_t, abort_comm, bcast, allgather
+   use pic_mpi_lib, only: comm_t, bcast, allgather
+   use mqc_abort, only: abort_run
    use mqc_resources, only: resources_t
    use pic_logger, only: logger => global_logger
    use pic_io, only: to_char
@@ -51,7 +52,6 @@ module mqc_driver
    use mqc_json, only: merge_multi_molecule_json
    use mqc_json_output_types, only: json_output_data_t, OUTPUT_MODE_NONE
    use mqc_json_writer, only: write_json_output
-   use, intrinsic :: iso_fortran_env, only: output_unit
    implicit none
    private
 
@@ -128,7 +128,7 @@ contains
             if (resources%mpi_comms%world_comm%rank() == 0) then
                call logger%error(path_error%get_message())
             end if
-            call abort_comm(resources%mpi_comms%world_comm, 1)
+            call abort_run(resources%mpi_comms%world_comm, 1)
          end if
       end block
 
@@ -157,10 +157,7 @@ contains
          if (resources%mpi_comms%world_comm%rank() == 0) then
             call logger%error(geometry_error%get_message())
          end if
-         ! `abort_comm` rather than `error stop`: under MPI the latter reaches
-         ! MPI_ABORT before anything written above it is flushed, so the run
-         ! dies with a rank number and no reason.
-         call abort_comm(resources%mpi_comms%world_comm, 1)
+         call abort_run(resources%mpi_comms%world_comm, 1)
       end if
 
       ! An optimization is a loop over calculations and is driven from above
@@ -177,7 +174,7 @@ contains
                               "not from a")
             call logger%error("  multi-molecule deck, a session or the C API.")
          end if
-         call abort_comm(resources%mpi_comms%world_comm, 1)
+         call abort_run(resources%mpi_comms%world_comm, 1)
       end if
 
       if (config%calc_type == CALC_TYPE_OPTIMIZE) then
@@ -189,7 +186,7 @@ contains
                               "deck, a session")
             call logger%error("  or the C API.")
          end if
-         call abort_comm(resources%mpi_comms%world_comm, 1)
+         call abort_run(resources%mpi_comms%world_comm, 1)
       end if
 
       ! Before any of the branches below, several of which -- NEO, EFP, EFMO,
@@ -247,7 +244,7 @@ contains
             if (resources%mpi_comms%world_comm%rank() == 0) then
                call logger%error(support_error%get_message())
             end if
-            call abort_comm(resources%mpi_comms%world_comm, 1)
+            call abort_run(resources%mpi_comms%world_comm, 1)
          end if
       end block
 
@@ -389,10 +386,13 @@ contains
    end subroutine run_calculation
 
    subroutine result_from_json(json_data, result_out)
-      !! Take a fragmented run's headline numbers back to the caller
+      !! Take the headline numbers of a run back to the caller
       !!
-      !! The total, and the gradient and dipole when the run produced them. The
-      !! per-fragment detail stays in the CSV.
+      !! For the runs whose only product is `json_data`: an expansion, and an
+      !! unfragmented Hessian distributed over the ranks. The total, and the
+      !! gradient, Hessian and dipole when the run produced them. The
+      !! per-fragment detail stays in the CSV. `json_data` is filled on rank 0
+      !! alone, so on any other rank nothing comes back.
       type(json_output_data_t), intent(in) :: json_data
       type(calculation_result_t), intent(inout) :: result_out
 
@@ -404,6 +404,10 @@ contains
       if (allocated(json_data%gradient)) then
          result_out%gradient = json_data%gradient
          result_out%has_gradient = .true.
+      end if
+      if (allocated(json_data%hessian)) then
+         result_out%hessian = json_data%hessian
+         result_out%has_hessian = .true.
       end if
       if (allocated(json_data%dipole)) result_out%dipole = json_data%dipole
    end subroutine result_from_json
@@ -418,7 +422,9 @@ contains
       type(system_geometry_t), intent(in) :: sys_geom  !! Complete system geometry
       type(driver_config_t), intent(in) :: config  !! Driver configuration (includes method_config, calc_type, etc.)
       type(calculation_result_t), intent(out), optional :: result_out  !! Optional result output
-      type(json_output_data_t), intent(out), optional :: json_data  !! JSON output data
+      type(json_output_data_t), intent(out) :: json_data
+         !! JSON output data. Required, because a distributed Hessian has no
+         !! other route back to `result_out`.
 
       ! For Hessian calculations with multiple ranks, use distributed approach
       ! Not with `properties.raman`: the distributed form is a queue of displaced
@@ -437,6 +443,7 @@ contains
             call logger%large_info(" ")
          end if
          call distributed_unfragmented_hessian(world_comm, sys_geom, config, json_data)
+         if (present(result_out)) call result_from_json(json_data, result_out)
          return
       end if
 
@@ -556,15 +563,7 @@ contains
                               declared_bonds=bonds)
          if (validation_error%has_error()) then
             call logger%error("invalid system: "//validation_error%get_message())
-            ! Before the abort, not after: MPI_ABORT kills the process without
-            ! unwinding and discards whatever is still in the stdout buffer.
-            ! A refusal nobody can read is the failure this check exists to
-            ! stop, one layer up.
-            ! TODO(mqc): every other `abort_comm` in this file loses its
-            ! message the same way, including `check_system_geometry` above,
-            ! whose comment says `abort_comm` avoids that. It does not.
-            flush (output_unit)
-            call abort_comm(resources%mpi_comms%world_comm, 1)
+            call abort_run(resources%mpi_comms%world_comm, 1)
          end if
 
          ! Ahead of the branch, because each of the three expansions below
@@ -573,7 +572,7 @@ contains
          call check_counterpoise_support(config, validation_error)
          if (validation_error%has_error()) then
             call logger%error(validation_error%get_message())
-            call abort_comm(resources%mpi_comms%world_comm, 1)
+            call abort_run(resources%mpi_comms%world_comm, 1)
          end if
       end if
 
@@ -596,7 +595,7 @@ contains
                   call logger%error("invalid fragment list: a term names more than "// &
                                     to_char(max_level)//" monomers, which is the level "// &
                                     "this expansion was configured for")
-                  call abort_comm(resources%mpi_comms%world_comm, 1)
+                  call abort_run(resources%mpi_comms%world_comm, 1)
                end if
                supplied_width = max_level
             end if
@@ -615,7 +614,7 @@ contains
             call supplied_check%destroy()
             if (validation_error%has_error()) then
                call logger%error("invalid fragment list: "//validation_error%get_message())
-               call abort_comm(resources%mpi_comms%world_comm, 1)
+               call abort_run(resources%mpi_comms%world_comm, 1)
             end if
 
             ! A screened list is closed under subsets -- just checked -- which is
@@ -683,7 +682,7 @@ contains
                                           pie_atom_sets, pie_coefficients, n_pie_terms, pie_error)
             if (pie_error%has_error()) then
                call logger%error("GMBE PIE enumeration failed: "//pie_error%get_message())
-               call abort_comm(resources%mpi_comms%world_comm, 1)
+               call abort_run(resources%mpi_comms%world_comm, 1)
             end if
 
          call logger%large_info("GMBE PIE enumeration complete: "//to_char(n_pie_terms)//" unique subsystems to evaluate")
@@ -739,7 +738,7 @@ contains
          if (resources%mpi_comms%world_comm%rank() == 0) then
             call logger%error("Both global_groups and nodes_per_group are set; only one may be specified")
          end if
-         call abort_comm(resources%mpi_comms%world_comm, 1)
+         call abort_run(resources%mpi_comms%world_comm, 1)
       end if
 
       if (nodes_per_group > 0) then
@@ -1015,7 +1014,7 @@ contains
             ! energies would be spliced into this one and the total would come
             ! out converged and meaningless.
             call logger%error(checkpoint_error%get_message())
-            call abort_comm(resources%mpi_comms%world_comm, 1)
+            call abort_run(resources%mpi_comms%world_comm, 1)
          end if
       end if
 
@@ -1177,7 +1176,7 @@ contains
                if (my_rank == 0) then
                   call logger%error("Error converting geometry for "//mol_name//": "//error%get_full_trace())
                end if
-               call abort_comm(resources%mpi_comms%world_comm, 1)
+               call abort_run(resources%mpi_comms%world_comm, 1)
             end if
 
             ! Set output filename suffix for this molecule
@@ -1225,7 +1224,7 @@ contains
                if (error%has_error()) then
                   call error%add_context("mqc_driver:run_multi_molecule_calculation")
   call logger%error("Rank "//to_char(my_rank)//": Error converting geometry for "//mol_name//": "//error%get_full_trace())
-                  call abort_comm(resources%mpi_comms%world_comm, 1)
+                  call abort_run(resources%mpi_comms%world_comm, 1)
                end if
 
                ! Set output filename suffix for this molecule

@@ -8,7 +8,8 @@ program main
    !! and dispatches to appropriate calculation routines (fragmented or unfragmented).
    use pic_logger, only: logger => global_logger, info_level
    use pic_io, only: to_char
-   use pic_mpi_lib, only: pic_mpi_init, comm_world, abort_comm, pic_mpi_finalize
+   use pic_mpi_lib, only: pic_mpi_init, comm_world, pic_mpi_finalize
+   use mqc_abort, only: abort_run
    use mqc_resources, only: resources_t
    use mqc_driver, only: run_calculation, run_multi_molecule_calculations
    use mqc_geometry_optimizer, only: run_geometry_optimization
@@ -28,7 +29,6 @@ program main
    use mqc_memory, only: set_memory_budget, set_memory_sharers
    use pic_types, only: dp
    use pic_knowledge, only: get_knowledge
-   use, intrinsic :: iso_fortran_env, only: output_unit
    implicit none
 
    type(timer_type) :: my_timer      !! Execution timing
@@ -63,14 +63,14 @@ program main
       if (resources%mpi_comms%world_comm%rank() == 0) then
          call logger%error("No input file specified. Usage: mqc input_file.json")
       end if
-      call abort_comm(resources%mpi_comms%world_comm, 1)
+      call abort_run(resources%mpi_comms%world_comm, 1)
    else if (command_argument_count() == 1) then
       call get_command_argument(1, input_file, status=stat)
       if (stat /= 0) then
          if (resources%mpi_comms%world_comm%rank() == 0) then
             call logger%error("Error reading command line argument")
          end if
-         call abort_comm(resources%mpi_comms%world_comm, 1)
+         call abort_run(resources%mpi_comms%world_comm, 1)
       end if
       input_file = trim(input_file)
 
@@ -90,13 +90,13 @@ program main
          if (resources%mpi_comms%world_comm%rank() == 0) then
             call logger%error("Invalid input file extension. Expected .json")
          end if
-         call abort_comm(resources%mpi_comms%world_comm, 1)
+         call abort_run(resources%mpi_comms%world_comm, 1)
       end if
    else
       if (resources%mpi_comms%world_comm%rank() == 0) then
          call logger%error("Too many arguments. Usage: metalquicha [input_file.json]")
       end if
-      call abort_comm(resources%mpi_comms%world_comm, 1)
+      call abort_run(resources%mpi_comms%world_comm, 1)
    end if
 
    ! Parse the input file
@@ -109,7 +109,7 @@ program main
       if (resources%mpi_comms%world_comm%rank() == 0) then
          call logger%error("Error reading input file: "//error%get_message())
       end if
-      call abort_comm(resources%mpi_comms%world_comm, 1)
+      call abort_run(resources%mpi_comms%world_comm, 1)
    end if
 
    ! Configure logger
@@ -154,14 +154,14 @@ program main
          if (resources%mpi_comms%world_comm%rank() == 0) then
             call logger%error("Error reading settings: "//error%get_message())
          end if
-         call abort_comm(resources%mpi_comms%world_comm, 1)
+         call abort_run(resources%mpi_comms%world_comm, 1)
       end if
       call config_to_system_geometry(mqc_config, sys_geom, error)
       if (error%has_error()) then
          if (resources%mpi_comms%world_comm%rank() == 0) then
             call logger%error("Error converting geometry: "//error%get_message())
          end if
-         call abort_comm(resources%mpi_comms%world_comm, 1)
+         call abort_run(resources%mpi_comms%world_comm, 1)
       end if
 
       ! An optimization is a loop over calculations rather than one of them, so
@@ -173,14 +173,7 @@ program main
             if (resources%mpi_comms%world_comm%rank() == 0) then
                call logger%error("Geometry optimization failed: "//error%get_message())
             end if
-            ! Before the abort, not after. `abort_comm` reaches MPI_ABORT,
-            ! which kills the process without unwinding -- whatever is sitting
-            ! in the stdout buffer is discarded with it. An optimization that
-            ! ran out of steps was exiting 1 having printed its diagnosis into
-            ! a buffer nobody ever read, which from the outside is an exit code
-            ! and silence.
-            flush (output_unit)
-            call abort_comm(resources%mpi_comms%world_comm, 1)
+            call abort_run(resources%mpi_comms%world_comm, 1)
          end if
       else if (config%calc_type == CALC_TYPE_CONFORMERS) then
          ! A conformer search is a sampling run wrapped around tens of
@@ -191,8 +184,7 @@ program main
             if (resources%mpi_comms%world_comm%rank() == 0) then
                call logger%error("Conformer sampling failed: "//error%get_message())
             end if
-            flush (output_unit)
-            call abort_comm(resources%mpi_comms%world_comm, 1)
+            call abort_run(resources%mpi_comms%world_comm, 1)
          end if
       else
          ! TODO(mqc): `run_calculation` hands back no status, so a refusal

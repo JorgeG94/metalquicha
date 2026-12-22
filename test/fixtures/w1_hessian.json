@@ -1,0 +1,18 @@
+{
+    "schema": {
+        "name": "w1-hessian",
+        "version": "1.0"
+    },
+    "molecules": [
+        {
+            "xyz": "../../validation/inputs/sample_inputs/w1.xyz",
+            "molecular_charge": 0,
+            "molecular_multiplicity": 1
+        }
+    ],
+    "model": {
+        "method": "hf",
+        "basis": "sto-3g"
+    },
+    "driver": "Hessian"
+}

@@ -144,7 +144,12 @@ contains
 
       ! Process work requests and collect results
       call coord_timer%start()
-      do while (finished_workers < n_ranks - 1)
+      ! Until every result is in, and not only until every worker is dismissed. A
+      ! worker's last result and the request after it carry different tags, so
+      ! the request can be seen by a probe while the result was missed by the
+      ! one before it; leaving then assembles the Hessian with a zero gradient.
+      do while (finished_workers < n_ranks - 1 .or. &
+                forward_received < n_displacements .or. backward_received < n_displacements)
 
          ! Check for incoming gradient results
          call iprobe(world_comm, MPI_ANY_SOURCE, TAG_WORKER_SCALAR_RESULT, has_pending, status)
@@ -211,13 +216,6 @@ contains
       call coord_timer%stop()
       call logger%info("All gradient calculations completed in "//to_char(coord_timer%get_elapsed_time())//" s")
 
-      ! Verify all gradients were received
-      call logger%info("  Gradients received - Forward: "//to_char(forward_received)//"/"//to_char(n_displacements)// &
-                       "  Backward: "//to_char(backward_received)//"/"//to_char(n_displacements))
-      if (forward_received /= n_displacements .or. backward_received /= n_displacements) then
-         call logger%error("ERROR: Missing gradients! Expected "//to_char(n_displacements)//" each.")
-      end if
-
       ! Assemble Hessian from finite differences
       call logger%info("  Assembling Hessian matrix...")
       call coord_timer%start()
@@ -237,6 +235,13 @@ contains
       allocate (calculator, source=create_method(local_config))
       call calculator%calc_gradient(full_system, result)
       deallocate (calculator)
+      ! As the workers do for a displaced geometry: the Hessian would be reported
+      ! beside an energy that was never converged.
+      if (result%has_error) then
+         call logger%error("Gradient calculation error at the reference geometry: "// &
+                           result%error%get_message())
+         call abort_run(world_comm, 1)
+      end if
 
       ! Store Hessian in result
       if (allocated(result%hessian)) deallocate (result%hessian)
@@ -306,7 +311,8 @@ contains
       finished_workers = 0
 
       call coord_timer%start()
-      do while (finished_workers < n_ranks - 1)
+      ! Until every result is in: see the same loop in `hessian_coordinator`.
+      do while (finished_workers < n_ranks - 1 .or. n_received < n_tasks)
 
          ! Check for incoming energies: the task number, then the whole result
          call iprobe(world_comm, MPI_ANY_SOURCE, TAG_WORKER_SCALAR_RESULT, has_pending, status)
@@ -369,7 +375,7 @@ contains
 
       if (n_received /= n_tasks) then
          call logger%error("ERROR: Missing energies! Expected "//to_char(n_tasks)//", received "//to_char(n_received))
-         call abort_comm(world_comm, 1)
+         call abort_run(world_comm, 1)
       end if
 
       call logger%info("  Assembling Hessian matrix...")
@@ -493,7 +499,8 @@ contains
                n_modes = size(vib_freqs)
                call compute_thermochemistry(sys_geom%coordinates, sys_geom%element_numbers, &
                                             vib_freqs, n_at, n_modes, thermo_result, &
-                                            temperature=config%hessian%temperature, pressure=config%hessian%pressure)
+                                            temperature=config%hessian%temperature, pressure=config%hessian%pressure, &
+                                            spin_multiplicity=sys_geom%multiplicity)
 
                ! Print vibrational analysis to log
                if (allocated(ir_intensities)) then
@@ -503,7 +510,9 @@ contains
                                                   ir_intensities=ir_intensities, &
                                                   coordinates=sys_geom%coordinates, &
                                                   electronic_energy=result%energy%total(), &
-                                                 temperature=config%hessian%temperature, pressure=config%hessian%pressure)
+                                                  temperature=config%hessian%temperature, &
+                                                  pressure=config%hessian%pressure, &
+                                                  spin_multiplicity=sys_geom%multiplicity)
 
                   ! Populate json_data
                   if (present(json_data)) then
@@ -517,7 +526,9 @@ contains
                                                   force_constants_mdyne=fc_mdyne, &
                                                   coordinates=sys_geom%coordinates, &
                                                   electronic_energy=result%energy%total(), &
-                                                 temperature=config%hessian%temperature, pressure=config%hessian%pressure)
+                                                  temperature=config%hessian%temperature, &
+                                                  pressure=config%hessian%pressure, &
+                                                  spin_multiplicity=sys_geom%multiplicity)
 
                   ! Populate json_data
                   if (present(json_data)) then
@@ -604,11 +615,11 @@ contains
          if (grad_result%has_error) then
             call logger%error("Worker gradient calculation error for forward displacement "// &
                               to_char(disp_idx)//": "//grad_result%error%get_message())
-            call abort_comm(world_comm, 1)
+            call abort_run(world_comm, 1)
          end if
          if (.not. grad_result%has_gradient) then
             call logger%error("Worker failed gradient for forward displacement "//to_char(disp_idx))
-            call abort_comm(world_comm, 1)
+            call abort_run(world_comm, 1)
          end if
 
          ! Send: displacement index, gradient type (1=forward), gradient data, dipole flag, dipole
@@ -633,11 +644,11 @@ contains
          if (grad_result%has_error) then
             call logger%error("Worker gradient calculation error for backward displacement "// &
                               to_char(disp_idx)//": "//grad_result%error%get_message())
-            call abort_comm(world_comm, 1)
+            call abort_run(world_comm, 1)
          end if
          if (.not. grad_result%has_gradient) then
             call logger%error("Worker failed gradient for backward displacement "//to_char(disp_idx))
-            call abort_comm(world_comm, 1)
+            call abort_run(world_comm, 1)
          end if
 
          ! Send: displacement index, gradient type (2=backward), gradient data, dipole flag, dipole
@@ -720,7 +731,7 @@ contains
          if (point%has_error) then
             call logger%error("Worker energy calculation error for task "// &
                               to_char(task)//": "//point%error%get_message())
-            call abort_comm(world_comm, 1)
+            call abort_run(world_comm, 1)
          end if
 
          call isend(world_comm, task, 0, TAG_WORKER_SCALAR_RESULT, req)

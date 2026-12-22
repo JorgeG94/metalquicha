@@ -384,6 +384,12 @@ contains
       if (allocated(config%mcscf%nac_pairs)) then
          m%options%nac_pairs = config%mcscf%nac_pairs
       end if
+      m%options%interstate_pair = config%mcscf%interstate_pair
+      m%options%keep_orbitals = config%mcscf%keep_orbitals
+      if (allocated(config%mcscf%initial_orbitals)) then
+         m%options%initial_orbitals = config%mcscf%initial_orbitals
+         m%options%initial_space = config%mcscf%initial_space
+      end if
 
       ! Convergence
       m%options%max_macro_iter = config%mcscf%max_macro_iter

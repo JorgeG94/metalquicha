@@ -26,11 +26,11 @@ module mqc_czt_efp_rotate
    !! in and out.
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
+   use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_math_utils, only: cross_product
    use mqc_czt_efp_read, only: efp_fragment_t, N_QUADRUPOLE, N_OCTUPOLE
-   use mqc_czt_integrals, only: czt_molecule_t, shell_dim
-   use libcint_fortran, only: LIBCINT_ANG_OF
+   use mqc_czt_integrals, only: czt_molecule_t, subshell_layout
    use mqc_czt_efp_potential, only: from_gamess_ao_order, to_gamess_ao_order
    use mqc_czt_efp_pair, only: fragment_molecule, N_DQ_SLOTS, N_QQ_SLOTS
    implicit none
@@ -266,6 +266,14 @@ contains
 
       call fragment_molecule(frag, [0.0_dp, 0.0_dp, 0.0_dp], mol, error)
       if (error%has_error()) return
+      if (frag%nao_proj /= mol%nao) then
+         call error%set(ERROR_VALIDATION, "efp: this fragment's orbitals have "// &
+                        to_char(frag%nao_proj)//" coefficients each, and its projection "// &
+                        "basis has "//to_char(mol%nao)//" Cartesian functions. A "// &
+                        "potential over a spherical basis is not supported.")
+         call mol%destroy()
+         return
+      end if
 
       if (frag%has_lmo) then
          call from_gamess_ao_order(mol, frag%lmo_gamess, ours, error)
@@ -295,8 +303,9 @@ contains
    subroutine spin_coefficients(mol, coefficients, rot, spun, error)
       !! Apply the AO rotation to a set of coefficient columns
       !!
-      !! Block diagonal over shells: a rotation preserves the radial part, so a shell
-      !! maps onto itself and never onto another with the same angular momentum.
+      !! Block diagonal over contractions: a rotation preserves the radial part, so
+      !! one maps onto itself and never onto another with the same angular momentum,
+      !! not even one sharing its libcint shell.
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: coefficients(:, :)
       real(dp), intent(in) :: rot(3, 3)
@@ -304,20 +313,22 @@ contains
       type(error_t), intent(inout) :: error
 
       real(dp), allocatable :: d(:, :)
-      integer :: ish, l, off, dim
+      integer, allocatable :: ang(:), first(:), ncomp(:)
+      integer :: isub, n_sub, l, off, dim
 
       allocate (spun(size(coefficients, 1), size(coefficients, 2)))
       spun = coefficients
-      do ish = 1, mol%nbas
-         l = mol%bas(LIBCINT_ANG_OF, ish)
+      call subshell_layout(mol, ang, first, ncomp, n_sub)
+      do isub = 1, n_sub
+         l = ang(isub)
          if (l == 0) cycle                    ! an s function is invariant
          if (l > MAX_L) then
             call error%set(ERROR_VALIDATION, "efp: a projection basis shell above "// &
                            "g cannot be rotated by this code")
             return
          end if
-         off = mol%shell_offset(ish)
-         dim = shell_dim(mol%cartesian, ish - 1, mol%bas)
+         off = first(isub)
+         dim = ncomp(isub)
          call cartesian_rotation(l, rot, d)
          if (size(d, 1) /= dim) then
             call error%set(ERROR_VALIDATION, "efp: a shell's size does not match "// &

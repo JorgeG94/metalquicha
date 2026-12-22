@@ -1,0 +1,73 @@
+{
+    "schema": {
+        "name": "cpu-ethylene-sto-3g-meci",
+        "version": "1.0"
+    },
+    "molecules": [
+        {
+            "symbols": [
+                "C",
+                "C",
+                "H",
+                "H",
+                "H",
+                "H"
+            ],
+            "geometry": [
+                0.256,
+                -0.369,
+                0.365,
+                -0.401,
+                -0.015,
+                -0.843,
+                0.089,
+                0.238,
+                1.272,
+                0.983,
+                -1.176,
+                0.479,
+                0.301,
+                0.907,
+                -0.535,
+                -1.228,
+                0.716,
+                -0.739
+            ],
+            "molecular_charge": 0,
+            "molecular_multiplicity": 1
+        }
+    ],
+    "model": {
+        "method": "casscf",
+        "basis": "sto-3g"
+    },
+    "keywords": {
+        "scf": {
+            "maxiter": 200,
+            "tolerance": 1e-10
+        },
+        "mcscf": {
+            "n_active_electrons": 2,
+            "n_active_orbitals": 2,
+            "max_macro_iter": 200,
+            "orbital_convergence": 1e-06,
+            "n_states": 2
+        },
+        "optimization": {
+            "target": "conical_intersection",
+            "states": [
+                1,
+                2
+            ],
+            "conical_method": "gradient_projection",
+            "gradient_tolerance": 1e-05,
+            "max_steps": 100
+        }
+    },
+    "system": {
+        "logger": {
+            "level": "Verbose"
+        }
+    },
+    "driver": "Optimize"
+}

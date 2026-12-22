@@ -8,29 +8,20 @@
 # `run_czt_uhf` at 496 lines took `fort2` down with signal 11.
 #
 # A *build*, deliberately, and not a test run. The point is to find out that a
-# change does not compile within the hour rather than when someone next picks up
-# a GPU machine, and a compile is what catches every failure above. tblite does
-# not build under nvfortran at all, so it is off; DL-FIND is on because it is
-# the dependency most likely to be built this way in earnest.
+# change does not compile soon after it merges rather than when someone next
+# picks up a GPU machine, and a compile is what catches every failure above.
+# tblite does not build under nvfortran at all, so it is off; DL-FIND is on
+# because it is the dependency most likely to be built this way in earnest.
 name: nvfortran build
 
-# `push` only. With `pull_request` here as well, every push to a branch with an
-# open PR started this job twice over -- once for each event, on the same commit,
-# with no concurrency group to collapse them. The other build jobs here are
-# push-only, so this matches them rather than introducing a second convention.
-# The cost is that a PR from a fork does not build here.
+# By hand only, for now: the runners could not keep up with a run per push.
+# Actions tab, "Run workflow", pick the branch; or
+# `gh workflow run nvfortran-build.yml --ref <branch>`.
+#
+# If the others go back to running on a push, keep this one to `main`: it is the
+# longest job here, an hour and a half, a quarter of what a push used to cost.
 on:
-  push:
-    # Documentation alone builds nothing and tests nothing, so a change that
-    # touches only these does not start this workflow. Anything else does,
-    # including a file type nobody listed here -- the list names what is safe to
-    # skip, not what is needed to build.
-    paths-ignore:
-      - "**/*.md"
-      - "**/*.rst"
-      - "mqc_docs/**"
-      - "**/*.png"
-      - "LICENSE"
+  workflow_dispatch:
 
 # One build per branch, superseding the one before it. `github.ref` and not the
 # workflow name, or every branch cancels every other one.
@@ -68,6 +59,18 @@ jobs:
           # a throwaway container, so there is no environment to protect.
           pip3 install --quiet --upgrade --break-system-packages "cmake>=3.28" ninja
           cmake --version
+
+      # As in local_conda_env.yml. No CPU in the key: nothing built here is run.
+      # The image tag, which is the compiler, is in this file and so in its hash.
+      - name: Restore the built dependencies
+        id: deps
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/_deps
+            build/.ninja_log
+            build/.ninja_deps
+          key: deps-nvfortran-${{ hashFiles('cmake/**', 'CMakeLists.txt', '.github/workflows/nvfortran-build.yml') }}
 
       - name: Configure
         # CMake's FindMPI does not discover the SDK's MPI from the environment
@@ -119,6 +122,30 @@ jobs:
       #
       # So: if a `ctest` step is ever added below, pass
       # `-DMQC_ARCH_FLAGS="-fast -tp=haswell"` -- both, not just the -tp.
+      - name: Build the dependencies
+        run: cmake --build build --target mqc_dependencies -j 2
+
+      # json-fortran keeps its published documentation on a branch, 229 MB that
+      # does not compress and would be most of the smaller caches. The checked-out
+      # tag is all the build reads.
+      - name: Drop the dependencies' other branches
+        if: github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
+        run: |
+          cd build/_deps/jsonfortran-src
+          git for-each-ref --format='delete %(refname)' refs/remotes | git update-ref --no-deref --stdin
+          git reflog expire --expire=now --all
+          git gc --quiet --prune=now
+
+      - name: Save the built dependencies
+        if: github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/_deps
+            build/.ninja_log
+            build/.ninja_deps
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+
       - name: Build
         # Two jobs rather than the runner's full width: nvfortran holds a lot of
         # memory per translation unit on the generated integral kernels, and a
