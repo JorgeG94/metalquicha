@@ -1,0 +1,482 @@
+!! The covalent bond graph, formal charges, and which bonds may be cut.
+module frg_bonding
+   !! Everything the fragmenter decides from the geometry alone.
+   !!
+   !! Bonds come from covalent radii. Formal charges come from an octet count
+   !! over a Lewis structure found by matching. A bond may be cut only when it
+   !! belongs to a named class; every other bond is fixed.
+   use pic_types, only: dp, default_int
+   use pic_error, only: error_t
+   use pic_csr, only: csr_t
+   use pic_graph, only: connected_components
+   use frg_elements, only: covalent_radius, valence_electrons, is_metal, is_ionic_metal
+   use frg_structure, only: structure_t
+   use frg_spatial, only: neighbour_pairs
+   implicit none
+   private
+
+   public :: bond_graph_t, chemistry_t
+   public :: build_bond_graph, assign_chemistry, bond_class_name
+   public :: BOND_FIXED, BOND_CC_SP3, BOND_CC_SP3_SP2, BOND_SI_O, BOND_SI_C, BOND_SI_SI, BOND_C_HETERO
+   public :: N_BOND_CLASSES
+
+   integer(default_int), parameter :: BOND_FIXED = 0
+      !! Never cut
+   integer(default_int), parameter :: BOND_CC_SP3 = 1
+      !! Between two four-coordinate carbons
+   integer(default_int), parameter :: BOND_CC_SP3_SP2 = 2
+      !! Between a four-coordinate carbon and an unsaturated one
+   integer(default_int), parameter :: BOND_SI_O = 3
+      !! Between four-coordinate silicon and two-coordinate oxygen
+   integer(default_int), parameter :: BOND_SI_C = 4
+      !! Between four-coordinate silicon and four-coordinate carbon
+   integer(default_int), parameter :: BOND_SI_SI = 5
+      !! Between two four-coordinate silicons
+   integer(default_int), parameter :: BOND_C_HETERO = 6
+      !! Between a four-coordinate carbon and a saturated N, O or S; cut only on request
+   integer(default_int), parameter :: N_BOND_CLASSES = 6
+      !! Number of cuttable classes
+
+   ! Cost of cutting one bond of each class, in thousandths. Integers so that
+   ! two partitions compare exactly and the choice between them cannot turn on
+   ! rounding.
+   integer(default_int), parameter :: CLASS_COST(N_BOND_CLASSES) = &
+                                      [1000, 1500, 2000, 1500, 1000, 3000]
+
+   integer(default_int), parameter :: SMALL_RING = 8
+      !! A carbon-carbon bond in a ring of at most this many atoms is fixed
+   integer(default_int), parameter :: MAX_PI_PER_BOND = 2
+      !! A bond carries at most a triple
+
+   type :: bond_graph_t
+      !! Covalent bonds of a structure.
+      integer(default_int) :: n_atoms = 0
+         !! Number of atoms
+      integer(default_int) :: n_bonds = 0
+         !! Number of bonds
+      integer(default_int), allocatable :: bond(:, :)
+         !! Atoms of each bond, shape `(2, n_bonds)`, lower index first, 1-based
+      real(dp), allocatable :: length(:)
+         !! Length of each bond in Angstrom
+      type(csr_t) :: adjacency
+         !! Symmetric atom adjacency; the stored value is the bond's index
+      integer(default_int), allocatable :: degree(:)
+         !! Number of bonded neighbours of each atom
+      integer(default_int) :: n_molecules = 0
+         !! Number of connected components
+      integer(default_int), allocatable :: molecule(:)
+         !! Molecule of each atom, numbered by each molecule's lowest atom
+   end type bond_graph_t
+
+   type :: chemistry_t
+      !! What the rules concluded about each atom and bond.
+      integer(default_int), allocatable :: n_pi(:)
+         !! Pi bonds at each atom in the Lewis structure found
+      integer(default_int), allocatable :: formal_charge(:)
+         !! Formal charge of each atom; zero where `octet_applies` is false
+      logical, allocatable :: octet_applies(:)
+         !! Whether the octet count means anything for each atom: false for a
+         !! transition metal, and for H, B, C, N, O or F with more neighbours
+         !! than two-electron bonds allow
+      integer(default_int), allocatable :: bond_class(:)
+         !! Class of each bond, `BOND_FIXED` or one of the cuttable classes
+      integer(default_int), allocatable :: bond_cost(:)
+         !! Cost of cutting each bond in thousandths; zero for a fixed bond
+   end type chemistry_t
+
+contains
+
+   pure function bond_class_name(bond_kind) result(name)
+      !! Human-readable name of a bond class.
+      integer(default_int), intent(in) :: bond_kind
+      character(len=:), allocatable :: name
+
+      select case (bond_kind)
+      case (BOND_CC_SP3)
+         name = "C(sp3)-C(sp3)"
+      case (BOND_CC_SP3_SP2)
+         name = "C(sp3)-C(unsaturated)"
+      case (BOND_SI_O)
+         name = "Si-O"
+      case (BOND_SI_C)
+         name = "Si-C(sp3)"
+      case (BOND_SI_SI)
+         name = "Si-Si"
+      case (BOND_C_HETERO)
+         name = "C(sp3)-N/O/S"
+      case default
+         name = "fixed"
+      end select
+   end function bond_class_name
+
+   subroutine build_bond_graph(structure, bond_scale, graph, err)
+      !! Bond two atoms closer than `bond_scale` times the sum of their covalent radii.
+      !!
+      !! Two metals are bonded only inside the plain sum of their radii, and an
+      !! alkali or alkaline-earth atom is never bonded: it is a bare ion.
+      type(structure_t), intent(in) :: structure
+      real(dp), intent(in) :: bond_scale
+         !! Tolerance on the sum of the covalent radii, dimensionless
+      type(bond_graph_t), intent(out) :: graph
+      type(error_t), intent(inout) :: err
+
+      integer(default_int), allocatable :: pair_i(:), pair_j(:), rows(:), cols(:)
+      real(dp), allocatable :: distance(:), vals(:)
+      logical, allocatable :: keep(:)
+      integer(default_int) :: n, k, b, zi, zj
+      real(dp) :: max_radius, limit
+      type(error_t) :: local
+
+      n = structure%n_atoms
+      graph%n_atoms = n
+      max_radius = 0.0_dp
+      do k = 1, n
+         max_radius = max(max_radius, covalent_radius(structure%z(k)))
+      end do
+
+      call neighbour_pairs(structure%xyz, 2.0_dp*bond_scale*max_radius, pair_i, pair_j, distance)
+      allocate (keep(size(pair_i)))
+      do k = 1, int(size(pair_i), default_int)
+         zi = structure%z(pair_i(k))
+         zj = structure%z(pair_j(k))
+         limit = covalent_radius(zi) + covalent_radius(zj)
+         if (.not. (is_metal(zi) .and. is_metal(zj))) limit = bond_scale*limit
+         keep(k) = distance(k) < limit .and. .not. (is_ionic_metal(zi) .or. is_ionic_metal(zj))
+      end do
+
+      graph%n_bonds = int(count(keep), default_int)
+      allocate (graph%bond(2, graph%n_bonds), graph%length(graph%n_bonds), graph%degree(n))
+      allocate (rows(2*graph%n_bonds), cols(2*graph%n_bonds), vals(2*graph%n_bonds))
+      graph%degree = 0
+      b = 0
+      do k = 1, int(size(pair_i), default_int)
+         if (.not. keep(k)) cycle
+         b = b + 1
+         graph%bond(:, b) = [pair_i(k), pair_j(k)]
+         graph%length(b) = distance(k)
+         graph%degree(pair_i(k)) = graph%degree(pair_i(k)) + 1
+         graph%degree(pair_j(k)) = graph%degree(pair_j(k)) + 1
+         rows(2*b - 1) = pair_i(k)
+         cols(2*b - 1) = pair_j(k)
+         rows(2*b) = pair_j(k)
+         cols(2*b) = pair_i(k)
+         vals(2*b - 1:2*b) = real(b, dp)
+      end do
+
+      call graph%adjacency%build_from_coo(n, n, rows, cols, vals, local)
+      if (.not. local%has_error()) then
+         call connected_components(graph%adjacency, graph%molecule, graph%n_molecules, local)
+      end if
+      if (local%has_error()) err = local
+   end subroutine build_bond_graph
+
+   subroutine assign_chemistry(structure, graph, allow_polar_cuts, chem)
+      !! Find a Lewis structure, the formal charges it implies, and the cuttable bonds.
+      type(structure_t), intent(in) :: structure
+      type(bond_graph_t), intent(in) :: graph
+      logical, intent(in) :: allow_polar_cuts
+         !! Whether a bond of class `BOND_C_HETERO` may be cut
+      type(chemistry_t), intent(out) :: chem
+
+      integer(default_int), allocatable :: deficiency(:), capacity(:)
+      integer(default_int) :: n, i, b, z, nb, need, bond_kind
+
+      n = graph%n_atoms
+      allocate (deficiency(n), capacity(n))
+      do i = 1, n
+         call pi_capacity(structure%z(i), graph%degree(i), deficiency(i), capacity(i))
+      end do
+      call match_pi_bonds(graph, deficiency, capacity, chem%n_pi)
+
+      allocate (chem%formal_charge(n), chem%octet_applies(n))
+      chem%octet_applies = .true.
+      do i = 1, n
+         z = structure%z(i)
+         nb = graph%degree(i)
+         if (is_ionic_metal(z)) then
+            chem%formal_charge(i) = merge(1, 2, any(z == [3, 11, 19, 37, 55]))
+         else if (is_metal(z) .or. (z == 1 .and. nb > 1) .or. (z >= 5 .and. z <= 9 .and. nb > 4)) then
+            ! A bridging hydrogen or a five-coordinate carbon is a multi-centre
+            ! bond, which a count of electron pairs gets wrong.
+            chem%formal_charge(i) = 0
+            chem%octet_applies(i) = .false.
+         else
+            ! Electrons the atom wants around it: a duet for H and He, a sextet
+            ! for three-coordinate B and Al, otherwise an octet or, past four
+            ! neighbours, a pair per bond.
+            if (z <= 2) then
+               need = 2
+            else if ((z == 5 .or. z == 13) .and. nb <= 3) then
+               need = 6
+            else
+               need = max(8, 2*nb)
+            end if
+            chem%formal_charge(i) = valence_electrons(z) - need + nb + chem%n_pi(i)
+         end if
+      end do
+
+      allocate (chem%bond_class(graph%n_bonds), chem%bond_cost(graph%n_bonds))
+      do b = 1, graph%n_bonds
+         bond_kind = classify_bond(structure, graph, chem%n_pi, deficiency, b)
+         if (bond_kind == BOND_C_HETERO .and. .not. allow_polar_cuts) bond_kind = BOND_FIXED
+         chem%bond_class(b) = bond_kind
+         chem%bond_cost(b) = 0
+         if (bond_kind /= BOND_FIXED) chem%bond_cost(b) = CLASS_COST(bond_kind)
+      end do
+   end subroutine assign_chemistry
+
+   pure subroutine pi_capacity(z, nb, deficiency, capacity)
+      !! How many pi bonds an atom needs to reach its normal valence, and how many it can hold.
+      !!
+      !! The capacity exceeds the deficiency by one for an atom with a lone pair
+      !! to give: an amide nitrogen, the oxygen of a nitro group.
+      integer(default_int), intent(in) :: z
+      integer(default_int), intent(in) :: nb
+         !! Number of bonded neighbours
+      integer(default_int), intent(out) :: deficiency, capacity
+      integer(default_int) :: normal
+      logical :: donor
+
+      select case (z)
+      case (6)
+         normal = 4
+         donor = .false.
+      case (7)
+         normal = 3
+         donor = .true.
+      case (8)
+         normal = 2
+         donor = .true.
+      case (15)
+         normal = 3
+         donor = .false.
+      case (16)
+         normal = 2
+         donor = .true.
+      case default
+         normal = 0
+         donor = .false.
+      end select
+      deficiency = max(0, normal - nb)
+      capacity = deficiency
+      if (donor .and. nb <= normal) capacity = capacity + 1
+   end subroutine pi_capacity
+
+   subroutine match_pi_bonds(graph, deficiency, capacity, n_pi)
+      !! Place as many pi bonds as the deficient atoms can take.
+      !!
+      !! A pi bond needs a deficient atom at one end at least, and each atom
+      !! holds no more than its capacity. The count is the largest that uses
+      !! the fewest lone pairs.
+      ! TODO(mqc): the augmenting search ignores blossoms, so on an odd ring it
+      ! can stop one pi bond short of the maximum; the molecule's formal charge
+      ! then comes out two too negative and the total-charge check rejects the run.
+      type(bond_graph_t), intent(in) :: graph
+      integer(default_int), intent(in) :: deficiency(:), capacity(:)
+      integer(default_int), allocatable, intent(out) :: n_pi(:)
+
+      integer(default_int), allocatable :: order(:), limit(:)
+      logical, allocatable :: visited(:)
+      integer(default_int) :: i, phase
+
+      allocate (n_pi(graph%n_atoms), order(graph%n_bonds), visited(graph%n_atoms))
+      n_pi = 0
+      order = 0
+      ! Deficient atoms pair with each other first. Only an atom still short
+      ! after that draws on a neighbour's lone pair, which is what keeps an
+      ! aromatic ring from being written as a set of iminium ions.
+      do phase = 1, 2
+         if (phase == 1) then
+            limit = deficiency
+         else
+            limit = capacity
+         end if
+         do i = 1, graph%n_atoms
+            do while (n_pi(i) < deficiency(i))
+               visited = .false.
+               if (.not. augment(i)) exit
+               n_pi(i) = n_pi(i) + 1
+            end do
+         end do
+      end do
+
+   contains
+
+      recursive function augment(atom) result(found)
+         !! Give `atom` one more pi bond, rearranging the others if need be.
+         !!
+         !! On success some bond at `atom` has gained a pi bond and the atom at
+         !! the far end of the rearrangement has had its count raised; the
+         !! caller raises the count of `atom` itself.
+         integer(default_int), intent(in) :: atom
+         logical :: found
+         integer(default_int) :: p, q, other, b, b2, third
+
+         found = .false.
+         visited(atom) = .true.
+         ! First an atom with room, so a rearrangement happens only when needed.
+         do p = graph%adjacency%row_ptr(atom), graph%adjacency%row_ptr(atom + 1) - 1
+            other = graph%adjacency%col_idx(p)
+            b = nint(graph%adjacency%values(p), default_int)
+            if (visited(other) .or. .not. may_hold_pi(atom, other, b)) cycle
+            if (n_pi(other) < limit(other)) then
+               order(b) = order(b) + 1
+               n_pi(other) = n_pi(other) + 1
+               found = .true.
+               return
+            end if
+         end do
+         do p = graph%adjacency%row_ptr(atom), graph%adjacency%row_ptr(atom + 1) - 1
+            other = graph%adjacency%col_idx(p)
+            b = nint(graph%adjacency%values(p), default_int)
+            if (visited(other) .or. .not. may_hold_pi(atom, other, b)) cycle
+            visited(other) = .true.
+            do q = graph%adjacency%row_ptr(other), graph%adjacency%row_ptr(other + 1) - 1
+               third = graph%adjacency%col_idx(q)
+               b2 = nint(graph%adjacency%values(q), default_int)
+               if (visited(third) .or. order(b2) == 0) cycle
+               ! Take the pi bond `other` has with `third`, if `third` can find another.
+               if (augment(third)) then
+                  order(b2) = order(b2) - 1
+                  order(b) = order(b) + 1
+                  found = .true.
+                  return
+               end if
+            end do
+         end do
+      end function augment
+
+      pure function may_hold_pi(a, c, b) result(ok)
+         !! Whether bond `b` between atoms `a` and `c` can take one more pi bond.
+         integer(default_int), intent(in) :: a, c, b
+         logical :: ok
+
+         ok = limit(a) > 0 .and. limit(c) > 0 .and. order(b) < MAX_PI_PER_BOND &
+              .and. (deficiency(a) > 0 .or. deficiency(c) > 0)
+      end function may_hold_pi
+
+   end subroutine match_pi_bonds
+
+   function classify_bond(structure, graph, n_pi, deficiency, b) result(bond_kind)
+      !! The class of bond `b`: a cuttable one only when it matches a named pattern.
+      type(structure_t), intent(in) :: structure
+      type(bond_graph_t), intent(in) :: graph
+      integer(default_int), intent(in) :: n_pi(:), deficiency(:)
+      integer(default_int), intent(in) :: b
+      integer(default_int) :: bond_kind
+
+      integer(default_int) :: i, j, zi, zj, tmp
+      logical :: sat_i, sat_j, unsat_i, unsat_j
+
+      bond_kind = BOND_FIXED
+      i = graph%bond(1, b)
+      j = graph%bond(2, b)
+      ! Order the pair so the lighter element comes first.
+      if (structure%z(i) > structure%z(j)) then
+         tmp = i
+         i = j
+         j = tmp
+      end if
+      zi = structure%z(i)
+      zj = structure%z(j)
+
+      ! A terminal atom has nothing to be a fragment with.
+      if (graph%degree(i) < 2 .or. graph%degree(j) < 2) return
+
+      unsat_i = n_pi(i) > 0 .or. deficiency(i) > 0
+      unsat_j = n_pi(j) > 0 .or. deficiency(j) > 0
+      sat_i = saturated(zi, graph%degree(i)) .and. .not. unsat_i
+      sat_j = saturated(zj, graph%degree(j)) .and. .not. unsat_j
+
+      if (zi == 6 .and. zj == 6) then
+         if (sat_i .and. sat_j) then
+            bond_kind = BOND_CC_SP3
+         else if ((sat_i .and. unsat_j .and. graph%degree(j) == 3) .or. &
+                  (sat_j .and. unsat_i .and. graph%degree(i) == 3)) then
+            bond_kind = BOND_CC_SP3_SP2
+         end if
+         if (bond_kind /= BOND_FIXED) then
+            if (in_small_ring(graph, i, j)) bond_kind = BOND_FIXED
+         end if
+      else if (zi == 6 .and. sat_i .and. sat_j .and. any(zj == [7, 8, 16])) then
+         bond_kind = BOND_C_HETERO
+         if (in_small_ring(graph, i, j)) bond_kind = BOND_FIXED
+      else if (zi == 6 .and. zj == 14 .and. sat_i .and. sat_j) then
+         bond_kind = BOND_SI_C
+      else if (zi == 8 .and. zj == 14 .and. sat_i .and. sat_j) then
+         bond_kind = BOND_SI_O
+      else if (zi == 14 .and. zj == 14 .and. sat_i .and. sat_j) then
+         bond_kind = BOND_SI_SI
+      end if
+   end function classify_bond
+
+   pure function saturated(z, nb) result(full)
+      !! Whether an atom has exactly the neighbours of its normal, neutral valence.
+      integer(default_int), intent(in) :: z, nb
+      logical :: full
+
+      select case (z)
+      case (6, 14)
+         full = nb == 4
+      case (7)
+         full = nb == 3
+      case (8, 16)
+         full = nb == 2
+      case default
+         full = .false.
+      end select
+   end function saturated
+
+   function in_small_ring(graph, i, j) result(ring)
+      !! Whether bonded atoms `i` and `j` share a ring of at most `SMALL_RING` atoms.
+      type(bond_graph_t), intent(in) :: graph
+      integer(default_int), intent(in) :: i, j
+      logical :: ring
+
+      integer(default_int), allocatable :: queue(:), depth(:)
+      integer(default_int) :: head, tail, u, v, p
+
+      ! Breadth-first from i, not along the bond itself; j within SMALL_RING - 1
+      ! steps closes a ring that small. The search touches a neighbourhood, so
+      ! the visited set is a short list rather than an array over every atom.
+      allocate (queue(64), depth(64))
+      ring = .false.
+      queue(1) = i
+      depth(1) = 0
+      head = 1
+      tail = 1
+      do while (head <= tail)
+         u = queue(head)
+         if (depth(head) < SMALL_RING - 1) then
+            do p = graph%adjacency%row_ptr(u), graph%adjacency%row_ptr(u + 1) - 1
+               v = graph%adjacency%col_idx(p)
+               if (u == i .and. v == j) cycle
+               if (v == j) then
+                  ring = .true.
+                  return
+               end if
+               if (any(queue(1:tail) == v)) cycle
+               if (tail == size(queue)) then
+                  call grow(queue)
+                  call grow(depth)
+               end if
+               tail = tail + 1
+               queue(tail) = v
+               depth(tail) = depth(head) + 1
+            end do
+         end if
+         head = head + 1
+      end do
+   end function in_small_ring
+
+   pure subroutine grow(array)
+      !! Double the capacity of an integer array, keeping its contents.
+      integer(default_int), allocatable, intent(inout) :: array(:)
+      integer(default_int), allocatable :: bigger(:)
+
+      allocate (bigger(2*size(array)))
+      bigger(1:size(array)) = array
+      call move_alloc(bigger, array)
+   end subroutine grow
+
+end module frg_bonding

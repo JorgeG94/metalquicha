@@ -1,0 +1,82 @@
+# mqc-fragmenter
+
+Reads a geometry, decides what the fragments are, and writes a metalquicha
+deck. It is its own CMake project: it builds without metalquicha, and its only
+dependency is [pic](https://github.com/JorgeG94/pic).
+
+```bash
+cmake -S tools/fragmenter -B build-fragmenter && cmake --build build-fragmenter
+ctest --test-dir build-fragmenter
+
+build-fragmenter/mqc-fragmenter cluster.xyz                    # one fragment per molecule
+build-fragmenter/mqc-fragmenter cluster.xyz --fragments 20     # group molecules into 20 fragments
+build-fragmenter/mqc-fragmenter protein.xyz --max-atoms 40     # cut covalent bonds, at most 40 atoms each
+build-fragmenter/mqc-fragmenter particle.xyz -m 110 -g 110     # cut the big molecule, group the solvent
+build-fragmenter/mqc-fragmenter --help
+```
+
+The deck is written to `fragments.json` unless `-o` says otherwise. `-v` lists
+every bond cut and every atom that carries a formal charge.
+
+## What it does
+
+1. **Bonds** from covalent radii (Pyykko single-bond radii, scaled by
+   `--bond-scale`). Two metals bond only inside the unscaled sum, and an alkali
+   or alkaline-earth atom is never bonded: it is a bare ion.
+2. **Molecules** are the connected components. With no size given, each is a
+   fragment and nothing is cut.
+3. **Formal charges** from an octet count over a Lewis structure. Pi bonds are
+   placed by matching: atoms short of their valence pair up first, and only one
+   still short draws on a neighbour's lone pair. A fragment's charge is the sum
+   over its atoms.
+4. **Cuts.** A bond may be cut only if it belongs to a named class; every
+   other bond is fixed, and the atoms fixed bonds join are a unit no cut
+   separates.
+
+   | Class | Cost | |
+   |---|---|---|
+   | C(sp3)-C(sp3) | 1.0 | not in a ring of 8 atoms or fewer |
+   | C(sp3)-C(unsaturated) | 1.5 | the C-alpha to C=O cut of a peptide |
+   | Si-O | 2.0 | four-coordinate Si, two-coordinate O |
+   | Si-C(sp3) | 1.5 | |
+   | Si-Si | 1.0 | |
+   | C(sp3)-N/O/S | 3.0 | only with `--allow-polar-cuts` |
+
+   A molecule larger than `--max-atoms` is split into connected pieces within
+   the bound at the lowest total cost, and among equally cheap splits the most
+   even one. When the units form a tree, which they do for most organic
+   molecules, the answer is exact (dynamic programming). When they form rings,
+   as in silica, parts are merged greedily and boundary units then moved; the
+   summary says which was used.
+5. **Groups.** `--group-atoms` merges whole molecules that touch, closest
+   first, up to that many atoms. `--fragments N` finds the smallest size bound
+   that gives at most N fragments, cutting and grouping as needed.
+
+Costs are whole numbers internally and every tie is broken by atom order, so
+the same input always gives the same fragments.
+
+## What it refuses
+
+- **A charge it cannot know.** The octet count means nothing for a transition
+  metal or a multi-centre bond (a bridging hydrogen, a five-coordinate carbon).
+  One such fragment takes whatever charge the rest leave over, and the summary
+  says so; with two or more the run stops and asks for `--fragment-charge
+  atom:charge`.
+- **Charges that do not add up** to `--charge`.
+- **An odd electron count**, unless `--allow-open-shell`.
+- **A cut outside the table.** A unit larger than the bound stays whole and is
+  reported as oversized; it is never broken to fit.
+
+## Not there yet
+
+- Bond orders and charges from tblite, to replace the classes and the octet
+  count with computed numbers.
+- Adjusted frozen orbitals: the deck asks for `bond_breaking: "caps"`.
+- Any input but xyz, and overlapping fragments.
+- Cutting a bond to a metal. A polyoxometalate is one fragment.
+- The pi matching ignores blossoms, so an odd ring can come out one pi bond
+  short; the charge check catches it as a total that is off by two.
+
+`frg_spatial` (fixed-radius neighbour search), `frg_disjoint_set` (union-find)
+and `frg_partition` (size-bounded graph partitioning) know nothing about
+chemistry and are written to move into pic.
