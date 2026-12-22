@@ -55,7 +55,7 @@ contains
             call build_fragment_from_indices(sys_geom, polymers(f, 1:fragment_size), frag, error, sys_geom%bonds)
             if (error%has_error()) then
                call logger%error("build_hessian_task_table: "//error%get_full_trace())
-               call abort_comm(world_comm, 1)
+               call abort_run(world_comm, 1)
             end if
             frag_natoms(f) = frag%n_atoms
             call frag%destroy()
@@ -288,7 +288,7 @@ contains
       call build_fragment_from_indices(sys_geom, polymers(f, 1:fragment_size), frag, error, sys_geom%bonds)
       if (error%has_error()) then
          call logger%error("assemble_one_fragment_hessian: "//error%get_full_trace())
-         call abort_comm(world_comm, 1)
+         call abort_run(world_comm, 1)
       end if
 
       allocate (fwd_grad(n_disp, 3, n_atoms), bwd_grad(n_disp, 3, n_atoms))
@@ -302,7 +302,7 @@ contains
              .not. task_results(base + 2*k)%has_gradient) then
             call logger%error("Missing gradient for displacement "//to_char(k)// &
                               " of fragment "//to_char(f))
-            call abort_comm(world_comm, 1)
+            call abort_run(world_comm, 1)
          end if
          fwd_grad(k, :, :) = task_results(base + 2*k - 1)%gradient
          bwd_grad(k, :, :) = task_results(base + 2*k)%gradient
@@ -408,7 +408,7 @@ contains
          call global_coordinator_impl(ctx, json_data)
       class default
          call logger%error("global_coordinator: expected mbe_context_t")
-         call abort_comm(comm_world(), 1)
+         call abort_run(comm_world(), 1)
       end select
    end subroutine global_coordinator
 
@@ -740,7 +740,7 @@ contains
             end if
             if (next_frag <= ctx%total_fragments) then
                call logger%error("Fragment "//to_char(next_frag)//" never received all its displacements")
-               call abort_comm(ctx%resources%mpi_comms%world_comm, 1)
+               call abort_run(ctx%resources%mpi_comms%world_comm, 1)
             end if
             call move_alloc(frag_results, results)
             call coord_timer%stop()
@@ -757,14 +757,14 @@ contains
          if (calc_type_local == CALC_TYPE_HESSIAN) then
             if (.not. ctx%has_geometry()) then
                call logger%error("sys_geom required for Hessian calculation in global_coordinator")
-               call abort_comm(ctx%resources%mpi_comms%world_comm, 1)
+               call abort_run(ctx%resources%mpi_comms%world_comm, 1)
             end if
             call mbe_result%allocate_gradient(ctx%sys_geom%total_atoms)
             call mbe_result%allocate_hessian(ctx%sys_geom%total_atoms)
          else if (calc_type_local == CALC_TYPE_GRADIENT) then
             if (.not. ctx%has_geometry()) then
                call logger%error("sys_geom required for gradient calculation in global_coordinator")
-               call abort_comm(ctx%resources%mpi_comms%world_comm, 1)
+               call abort_run(ctx%resources%mpi_comms%world_comm, 1)
             end if
             call mbe_result%allocate_gradient(ctx%sys_geom%total_atoms)
          end if
@@ -930,7 +930,7 @@ contains
          if (worker_fragment_map(worker_source) == 0) then
             call logger%error("Received result from worker "//to_char(worker_source)// &
                               " but no fragment was assigned!")
-            call abort_comm(ctx%resources%mpi_comms%world_comm, 1)
+            call abort_run(ctx%resources%mpi_comms%world_comm, 1)
          end if
 
         call result_irecv(results(worker_fragment_map(worker_source)), ctx%resources%mpi_comms%node_comm, worker_source, &
@@ -946,7 +946,7 @@ contains
             call logger%error("Fragment "//to_char(worker_fragment_map(worker_source))// &
                               " calculation failed: "// &
                               results(worker_fragment_map(worker_source))%error%get_message())
-            call abort_comm(ctx%resources%mpi_comms%world_comm, 1)
+            call abort_run(ctx%resources%mpi_comms%world_comm, 1)
          end if
 
          worker_fragment_map(worker_source) = 0
@@ -994,7 +994,7 @@ contains
          if (results(fragment_idx)%has_error) then
             call logger%error("Fragment "//to_char(fragment_idx)//" calculation failed: "// &
                               results(fragment_idx)%error%get_message())
-            call abort_comm(ctx%resources%mpi_comms%world_comm, 1)
+            call abort_run(ctx%resources%mpi_comms%world_comm, 1)
          end if
 
          results_received = results_received + 1
@@ -1033,7 +1033,7 @@ contains
       call get_group_leader_rank(ctx, ctx%resources%mpi_comms%world_comm%rank(), group_leader_rank, group_id)
       if (group_leader_rank /= ctx%resources%mpi_comms%world_comm%rank()) then
          call logger%error("group_global_coordinator_impl called on non-group leader rank")
-         call abort_comm(ctx%resources%mpi_comms%world_comm, 1)
+         call abort_run(ctx%resources%mpi_comms%world_comm, 1)
       end if
       group_node_count = count(ctx%group_ids == group_id)
 
@@ -1143,7 +1143,7 @@ contains
          call node_coordinator_impl(ctx)
       class default
          call logger%error("node_coordinator: expected many_body_expansion_t")
-         call abort_comm(comm_world(), 1)
+         call abort_run(comm_world(), 1)
       end select
    end subroutine node_coordinator
 
@@ -1191,7 +1191,7 @@ contains
             if (worker_fragment_map(worker_source) == 0) then
                call logger%error("Node coordinator received result from worker "//to_char(worker_source)// &
                                  " but no fragment was assigned!")
-               call abort_comm(ctx%resources%mpi_comms%world_comm, 1)
+               call abort_run(ctx%resources%mpi_comms%world_comm, 1)
             end if
 
             ! Receive result from worker
@@ -1203,7 +1203,7 @@ contains
                call logger%error("Fragment "//to_char(worker_fragment_map(worker_source))// &
                                  " calculation failed on worker "//to_char(worker_source)//": "// &
                                  worker_result%error%get_message())
-               call abort_comm(ctx%resources%mpi_comms%world_comm, 1)
+               call abort_run(ctx%resources%mpi_comms%world_comm, 1)
             end if
 
             ! Forward results to global coordinator with fragment index
@@ -1296,7 +1296,7 @@ call result_isend(worker_result, ctx%resources%mpi_comms%world_comm, group_leade
          call node_worker_impl(ctx)
       class default
          call logger%error("node_worker: expected many_body_expansion_t")
-         call abort_comm(comm_world(), 1)
+         call abort_run(comm_world(), 1)
       end select
    end subroutine node_worker
 
@@ -1356,7 +1356,7 @@ call result_isend(worker_result, ctx%resources%mpi_comms%world_comm, group_leade
 
                if (error%has_error()) then
                   call logger%error(error%get_full_trace())
-                  call abort_comm(ctx%resources%mpi_comms%world_comm, 1)
+                  call abort_run(ctx%resources%mpi_comms%world_comm, 1)
                end if
 
                if (disp_code == DISP_WHOLE_FRAGMENT) then
@@ -1402,7 +1402,7 @@ call result_isend(worker_result, ctx%resources%mpi_comms%world_comm, group_leade
             ! Unexpected MPI tag - this should not happen in normal operation
             call logger%error("Worker received unexpected MPI tag: "//to_char(status%MPI_TAG))
             call logger%error("Expected TAG_WORKER_FRAGMENT or TAG_WORKER_FINISH")
-            call abort_comm(ctx%resources%mpi_comms%world_comm, 1)
+            call abort_run(ctx%resources%mpi_comms%world_comm, 1)
          end select
       end do
    end subroutine node_worker_impl
