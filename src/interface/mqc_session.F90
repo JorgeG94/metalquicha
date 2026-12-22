@@ -30,7 +30,8 @@ module mqc_session
    use mqc_config_types, only: mqc_config_t
    use mqc_json_config_reader, only: read_json_config_text
    use mqc_config_adapter, only: driver_config_t, config_to_driver, get_logger_level, &
-                                 check_counterpoise_support, functional_ignored_warning
+                                 check_counterpoise_support, check_efp_support, &
+                                 functional_ignored_warning
    use mqc_calc_types, only: CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS
    use mqc_method_factory, only: method_backend_built
    use mqc_method_types, only: method_type_to_string
@@ -278,6 +279,9 @@ contains
                         "through the mqc executable.")
          return
       end if
+
+      call check_efp_support(driver, error)
+      if (error%has_error()) return
 
       ! A counterpoise setting the expansion cannot honour. A caller's own term
       ! list is not one: the driver builds its ghosted rows.

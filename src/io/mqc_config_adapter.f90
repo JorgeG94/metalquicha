@@ -9,7 +9,7 @@ module mqc_config_adapter
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_string_utils, only: int_to_text
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE, &
-                             CALC_TYPE_INTERACTION_ENERGY, calc_type_to_string
+                             CALC_TYPE_INTERACTION_ENERGY, CALC_TYPE_CONFORMERS, calc_type_to_string
    use mqc_calculation_keywords, only: hessian_keywords_t, aimd_keywords_t, scf_keywords_t
    use mqc_optimizer_types, only: optimizer_settings_t, &
                                   coordinates_from_string, algorithm_from_string, &
@@ -40,6 +40,7 @@ module mqc_config_adapter
    public :: check_counterpoise_support  !! Refuse a counterpoise this expansion cannot honour
    public :: check_pieda_support  !! Refuse a PIEDA request this expansion or driver cannot honour
    public :: check_interaction_energy_support
+   public :: check_efp_support
    public :: check_property_support
    public :: check_raman_support
       !! Refuse an interaction-energy run the reduced expansion cannot honour
@@ -581,6 +582,7 @@ contains
          end if
       end if
       if (present(error)) then
+         if (.not. error%has_error()) call check_efp_support(driver_config, error)
          if (.not. error%has_error()) call check_property_support(driver_config, error)
          if (.not. error%has_error()) call check_raman_support(driver_config, error)
          if (.not. error%has_error()) call check_bond_order_support(driver_config, error)
@@ -1351,6 +1353,28 @@ contains
          return
       end if
    end subroutine check_interaction_energy_support
+
+   subroutine check_efp_support(driver_config, error)
+      !! Refuse a driver the EFP2 run has no answer for
+      !!
+      !! The EFP path returns before the driver is looked at, so without this a
+      !! run asked for a derivative ends successfully with an energy alone.
+      !! Called by `config_to_driver` for a deck, and again by the driver and
+      !! the session for a configuration built some other way. Silent for every
+      !! other method.
+      type(driver_config_t), intent(in) :: driver_config
+      type(error_t), intent(inout) :: error
+
+      if (driver_config%method_config%method_type /= METHOD_TYPE_EFP2) return
+      select case (driver_config%calc_type)
+      case (CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS)
+         call error%set(ERROR_VALIDATION, "driver '"// &
+                        calc_type_to_string(driver_config%calc_type)// &
+                        "' is not available for EFP (method 'efp2'), which computes "// &
+                        "an interaction energy only. Use driver 'Energy'.")
+      case default
+      end select
+   end subroutine check_efp_support
 
    subroutine copy_fragment_potentials(mqc_config, driver_config, molecule_index)
       !! The per-fragment potential paths, in fragment order
