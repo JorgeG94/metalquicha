@@ -174,7 +174,12 @@ contains
       end do
       if (frag%n_oversized > 0) then
          call global_logger%warning(to_string(frag%n_oversized)//" fragments exceed the size bound: "// &
-                                    "no bond the rules allow would make them smaller")
+                                    "the rules allow no cut that would make them smaller")
+      end if
+
+      if (frag%n_shared_caps > 0) then
+         call global_logger%warning(to_string(frag%n_shared_caps)//" atoms carry more than one cut bond; "// &
+                                    "their caps will sit close together where both neighbours meet")
       end if
 
       n_charged = int(count(frag%charge /= 0), default_int)

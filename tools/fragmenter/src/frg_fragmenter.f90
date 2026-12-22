@@ -60,7 +60,9 @@ module frg_fragmenter
       integer(default_int) :: n_molecules_exact = 0
          !! Of those, how many were cut provably at the lowest cost
       integer(default_int) :: n_oversized = 0
-         !! Fragments above the bound because no allowed cut could shrink them
+         !! Fragments above the bound
+      integer(default_int) :: n_shared_caps = 0
+         !! Atoms left carrying more than one cut bond, which no move could resolve
       integer(default_int) :: charge_by_difference = 0
          !! Fragment whose charge was set from the total, or zero
    end type fragmentation_t
@@ -217,6 +219,11 @@ contains
             frag%fragment(v) = unit_fragment(unit_of(v))
          end do
 
+         if (max_atoms > 0) then
+            call limit_cuts_per_atom(graph, unit_of, max_atoms, frag%fragment, frag%n_shared_caps, k)
+            ! A unit moved afterwards means the cut is no longer the one proved cheapest.
+            if (k > 0) frag%n_molecules_exact = 0
+         end if
          if (group_atoms > 0) call group_molecules(group_atoms, whole, molecule_atoms, n_total)
          call renumber(frag%fragment, n_found)
          frag%n_fragments = n_found
@@ -307,6 +314,240 @@ contains
       call unit_graph%build_from_coo(n_units, n_units, rows(1:n), cols(1:n), vals(1:n), local)
       if (local%has_error()) err = local
    end subroutine build_unit_graph
+
+   subroutine limit_cuts_per_atom(graph, unit_of, max_atoms, fragment, n_left, n_changed)
+      !! Move units between fragments until no atom carries more than one cut bond.
+      !!
+      !! An atom with two cut bonds is replaced by two caps, a fraction of a
+      !! bond apart, in any fragment or union of fragments that holds both of
+      !! its severed neighbours. A unit is moved only if that lowers the number
+      !! of such atoms and the fragment left behind stays in one piece. The
+      !! receiving fragment stays within the bound unless nothing else works.
+      type(bond_graph_t), intent(in) :: graph
+      integer(default_int), intent(in) :: unit_of(:)
+         !! Uncuttable unit of each atom
+      integer(default_int), intent(in) :: max_atoms
+      integer(default_int), intent(inout) :: fragment(:)
+         !! Fragment of each atom
+      integer(default_int), intent(out) :: n_left
+         !! Atoms still carrying more than one cut bond when no move helps
+      integer(default_int), intent(out) :: n_changed
+         !! Atoms that ended in a different fragment
+
+      integer(default_int), parameter :: MAX_PASSES = 50
+      integer(default_int), parameter :: TABU_PASSES = 5
+      integer(default_int), allocatable :: size_of(:), start(:), members(:), fill(:)
+      integer(default_int), allocatable :: last_moved(:), best_fragment(:), original(:)
+      integer(default_int) :: pass, x, n_units, n_moved, u, stage, bound, clock, best_total
+
+      n_units = maxval(unit_of)
+      allocate (start(n_units + 1), members(graph%n_atoms))
+      start = 0
+      do x = 1, graph%n_atoms
+         start(unit_of(x) + 1) = start(unit_of(x) + 1) + 1
+      end do
+      start(1) = 1
+      do u = 1, n_units
+         start(u + 1) = start(u) + start(u + 1)
+      end do
+      fill = start(1:n_units)
+      do x = 1, graph%n_atoms
+         members(fill(unit_of(x))) = x
+         fill(unit_of(x)) = fill(unit_of(x)) + 1
+      end do
+
+      allocate (size_of(maxval(fragment)))
+      size_of = 0
+      do x = 1, graph%n_atoms
+         size_of(fragment(x)) = size_of(fragment(x)) + 1
+      end do
+
+      allocate (last_moved(n_units))
+      last_moved = -TABU_PASSES
+      clock = 0
+
+      ! Three stages. Moves that help, within the bound. Then moves that help,
+      ! letting a fragment outgrow the bound: colliding caps break the
+      ! calculation, a few atoms too many only slow it. Then moves that merely
+      ! shift the problem to a neighbour, from where it can often be resolved;
+      ! a unit just moved is held still for a while so these cannot cycle, and
+      ! the best arrangement seen is the one kept.
+      original = fragment
+      best_fragment = fragment
+      best_total = total_excess()
+      do stage = 1, 3
+         bound = merge(max_atoms, huge(max_atoms) - graph%n_atoms, stage == 1)
+         do pass = 1, MAX_PASSES
+            clock = clock + 1
+            n_moved = 0
+            do x = 1, graph%n_atoms
+               if (excess(x) == 0) cycle
+               call improve(x, merge(0, 1, stage == 3))
+            end do
+            if (total_excess() < best_total) then
+               best_total = total_excess()
+               best_fragment = fragment
+            end if
+            if (n_moved == 0 .or. best_total == 0) exit
+         end do
+         if (best_total == 0) exit
+      end do
+      fragment = best_fragment
+      n_left = best_total
+      n_changed = int(count(fragment /= original), default_int)
+
+   contains
+
+      function total_excess() result(total)
+         !! Cut bonds beyond one per atom, summed over every atom.
+         integer(default_int) :: total
+         integer(default_int) :: atom
+
+         total = 0
+         do atom = 1, graph%n_atoms
+            total = total + excess(atom)
+         end do
+      end function total_excess
+
+      subroutine improve(x, least_gain)
+         !! Make the best allowed move around atom `x`, if one gains at least `least_gain`.
+         integer(default_int), intent(in) :: x, least_gain
+         integer(default_int) :: y, p, best_unit, best_to, best_gain, gain, trial, candidate, destination
+
+         best_gain = least_gain - 1
+         best_unit = 0
+         best_to = 0
+         do p = graph%adjacency%row_ptr(x), graph%adjacency%row_ptr(x + 1) - 1
+            y = graph%adjacency%col_idx(p)
+            if (fragment(y) == fragment(x)) cycle
+            do trial = 1, 2
+               ! Either the severed neighbour's unit comes over, or this atom's unit goes to it.
+               candidate = merge(unit_of(y), unit_of(x), trial == 1)
+               destination = merge(fragment(x), fragment(y), trial == 1)
+               if (clock - last_moved(candidate) < TABU_PASSES) cycle
+               if (.not. may_move(candidate, destination)) cycle
+               gain = gain_of_move(candidate, destination)
+               if (gain > best_gain) then
+                  best_gain = gain
+                  best_unit = candidate
+                  best_to = destination
+               end if
+            end do
+         end do
+         if (best_unit == 0) return
+         call move_unit(best_unit, best_to)
+         last_moved(best_unit) = clock
+         n_moved = n_moved + 1
+      end subroutine improve
+
+      pure function excess(atom) result(n)
+         !! Cut bonds at `atom` beyond the one allowed.
+         integer(default_int), intent(in) :: atom
+         integer(default_int) :: n
+         integer(default_int) :: r
+
+         n = -1
+         do r = graph%adjacency%row_ptr(atom), graph%adjacency%row_ptr(atom + 1) - 1
+            if (fragment(graph%adjacency%col_idx(r)) /= fragment(atom)) n = n + 1
+         end do
+         n = max(n, 0_default_int)
+      end function excess
+
+      function local_excess(moved) result(total)
+         !! Summed excess over the atoms of unit `moved` and their neighbours.
+         integer(default_int), intent(in) :: moved
+         integer(default_int) :: total
+         integer(default_int) :: k, r, atom, other
+
+         total = 0
+         do k = start(moved), start(moved + 1) - 1
+            atom = members(k)
+            total = total + excess(atom)
+            do r = graph%adjacency%row_ptr(atom), graph%adjacency%row_ptr(atom + 1) - 1
+               other = graph%adjacency%col_idx(r)
+               ! A neighbour inside the unit is counted in its own turn.
+               if (unit_of(other) /= moved) total = total + excess(other)
+            end do
+         end do
+      end function local_excess
+
+      function may_move(moved, destination) result(ok)
+         !! Whether unit `moved` fits in `destination` and leaves its own fragment in one piece.
+         integer(default_int), intent(in) :: moved, destination
+         logical :: ok
+
+         ok = size_of(destination) + start(moved + 1) - start(moved) <= bound
+         if (ok) ok = stays_connected(moved, fragment(members(start(moved))))
+      end function may_move
+
+      function gain_of_move(moved, destination) result(gained)
+         !! How far moving unit `moved` to `destination` lowers the excess; negative if it raises it.
+         integer(default_int), intent(in) :: moved, destination
+         integer(default_int) :: gained
+         integer(default_int) :: source, before
+
+         source = fragment(members(start(moved)))
+         before = local_excess(moved)
+         call move_unit(moved, destination)
+         gained = before - local_excess(moved)
+         call move_unit(moved, source)
+      end function gain_of_move
+
+      subroutine move_unit(moved, destination)
+         !! Put every atom of unit `moved` in fragment `destination`.
+         integer(default_int), intent(in) :: moved, destination
+         integer(default_int) :: k, source
+
+         source = fragment(members(start(moved)))
+         do k = start(moved), start(moved + 1) - 1
+            fragment(members(k)) = destination
+         end do
+         size_of(source) = size_of(source) - (start(moved + 1) - start(moved))
+         size_of(destination) = size_of(destination) + (start(moved + 1) - start(moved))
+      end subroutine move_unit
+
+      function stays_connected(moved, home) result(connected)
+         !! Whether fragment `home` is non-empty and in one piece without unit `moved`.
+         integer(default_int), intent(in) :: moved, home
+         logical :: connected
+         integer(default_int), allocatable :: queue(:)
+         logical, allocatable :: seen(:)
+         integer(default_int) :: head, tail, a, b, r, n_rest, k
+
+         n_rest = size_of(home) - (start(moved + 1) - start(moved))
+         connected = .false.
+         if (n_rest < 1) return
+         allocate (queue(n_rest), seen(graph%n_atoms))
+         seen = .false.
+         tail = 0
+         ! Any atom of the fragment next to the unit is a place to start from.
+         seed: do k = start(moved), start(moved + 1) - 1
+            do r = graph%adjacency%row_ptr(members(k)), graph%adjacency%row_ptr(members(k) + 1) - 1
+               b = graph%adjacency%col_idx(r)
+               if (fragment(b) == home .and. unit_of(b) /= moved) then
+                  tail = 1
+                  queue(1) = b
+                  seen(b) = .true.
+                  exit seed
+               end if
+            end do
+         end do seed
+         head = 1
+         do while (head <= tail)
+            a = queue(head)
+            do r = graph%adjacency%row_ptr(a), graph%adjacency%row_ptr(a + 1) - 1
+               b = graph%adjacency%col_idx(r)
+               if (seen(b) .or. fragment(b) /= home .or. unit_of(b) == moved) cycle
+               seen(b) = .true.
+               tail = tail + 1
+               queue(tail) = b
+            end do
+            head = head + 1
+         end do
+         connected = tail == n_rest
+      end function stays_connected
+
+   end subroutine limit_cuts_per_atom
 
    pure subroutine renumber(label, n_labels)
       !! Renumber labels densely, in the order of each label's lowest atom.

@@ -48,6 +48,12 @@ every bond cut and every atom that carries a formal charge.
    molecules, the answer is exact (dynamic programming). When they form rings,
    as in silica, parts are merged greedily and boundary units then moved; the
    summary says which was used.
+   No atom is left with more than one cut bond. An atom with two would be
+   replaced by two caps a fraction of a bond apart in any dimer that holds
+   both of its severed neighbours, and that calculation does not converge.
+   Units are moved between fragments until the rule holds, past the size
+   bound if nothing else works; the claim of an exact answer is dropped when
+   that moved anything.
 5. **Groups.** `--group-atoms` merges whole molecules that touch, closest
    first, up to that many atoms. `--fragments N` finds the smallest size bound
    that gives at most N fragments, cutting and grouping as needed.
