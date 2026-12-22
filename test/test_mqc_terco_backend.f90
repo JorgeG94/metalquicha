@@ -20,9 +20,9 @@ module test_mqc_terco_backend
    use mqc_cuest_iface, only: parse_backend_name, cuest_scf_settings_t, &
                               BACKEND_AUTO, BACKEND_CUEST, BACKEND_CZT, BACKEND_TERCO
    use mqc_terco_bridge, only: run_terco_scf, terco_backend_available
-   use mqc_czt_bridge, only: run_czt_hf
+   use mqc_czt_bridge, only: run_czt_hf, xc_available
    use mqc_physical_fragment, only: physical_fragment_t
-   use mqc_result_types, only: calculation_result_t
+   use mqc_result_types, only: calculation_result_t, STATE_SPIN_SINGLET
    implicit none
    private
 
@@ -48,6 +48,28 @@ module test_mqc_terco_backend
                            -2.111892563630e-04_dp, 1.164630526188e-03_dp, 1.046507353717e-02_dp, &
                            1.985077906790e-04_dp, 1.271545279484e-03_dp, -5.175887999167e-03_dp], &
                           [3, 3])   !! hartree/bohr, (component, atom)
+
+   ! The same water, density-fitted Hartree-Fock over cc-pvdz and
+   ! cc-pvtz-jkfit, PySCF's `density_fit().TDHF()`: five RPA singlets. The CPU
+   ! backend refuses a fitted reference, so there is nothing here to compare
+   ! terco with but this.
+   real(dp), parameter :: E_FITTED_REFERENCE = -76.026622913516_dp   !! hartree
+   real(dp), parameter :: OMEGA_FITTED_REFERENCE(5) = &
+                          [0.335536473494_dp, 0.400152854141_dp, 0.432245834121_dp, &
+                           0.496842088591_dp, 0.549010342525_dp]   !! hartree
+   real(dp), parameter :: F_FITTED_REFERENCE(5) = &
+                          [2.889571391629e-02_dp, 1.693502234846e-07_dp, 1.020716706961e-01_dp, &
+                           8.439485424107e-02_dp, 2.994006468288e-01_dp]
+
+   ! The same water's cation, unrestricted Hartree-Fock in 6-31G*: PySCF's
+   ! dipole in a field of 1e-3 and 2e-3 a.u., central differences,
+   ! extrapolated. The CPU backend refuses an open shell. The two halves of the
+   ! finite-field tensor agree with each other to 3e-7.
+   real(dp), parameter :: ALPHA_CATION_REFERENCE(3, 3) = reshape( &
+                          [2.664975516577_dp, 0.099914433144_dp, -0.024208423661_dp, &
+                           0.099914433144_dp, 4.582776378801_dp, -0.077044278679_dp, &
+                           -0.024208423661_dp, -0.077044278679_dp, 3.444160433889_dp], &
+                          [3, 3])   !! Bohr^3
 
 contains
 
@@ -81,7 +103,20 @@ contains
                   new_unittest("agrees_on_general_contraction", test_general_contraction), &
                   new_unittest("agrees_on_spherical_shells", test_spherical_matches_cpu), &
                   new_unittest("gradient_agrees_with_the_cpu_path", test_gradient_matches_cpu), &
-                  new_unittest("fitted_energy_agrees_with_the_cpu_path", test_fitted_matches_cpu) &
+                  new_unittest("fitted_energy_agrees_with_the_cpu_path", test_fitted_matches_cpu), &
+                  new_unittest("excited_states_agree_with_the_cpu_path", &
+                               test_excited_states_match_cpu), &
+                  new_unittest("b3lyp_excited_states_agree_with_the_cpu_path", &
+                               test_b3lyp_excited_states_match_cpu), &
+                  new_unittest("fitted_excited_states_match_pyscf", test_fitted_excited_states), &
+                  new_unittest("excited_states_out_of_scope_refused", &
+                               test_excited_states_refused), &
+                  new_unittest("polarizability_agrees_with_the_cpu_path", &
+                               test_polarizability_matches_cpu), &
+                  new_unittest("open_shell_polarizability_matches_pyscf", &
+                               test_cation_polarizability), &
+                  new_unittest("polarizability_out_of_scope_refused", &
+                               test_polarizability_refused) &
                   ]
    end subroutine collect_mqc_terco_backend_tests
 
@@ -786,6 +821,385 @@ contains
                  "terco and the CPU path disagree on fitted water/6-31G Hartree-Fock:"// &
                  trim(line))
    end subroutine test_fitted_matches_cpu
+
+   subroutine test_excited_states_match_cpu(error)
+      !! TDA and RPA singlets over Hartree-Fock, root by root
+      !!
+      !! **Only runs where terco is linked.** Spherical d shells and a
+      !! generally contracted basis on a molecule with no symmetry.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+
+      if (.not. terco_backend_available()) return
+
+      call excited_settings(settings, "tda")
+      call check_roots_against_cpu(error, settings, 5.0e-9_dp, "TDA")
+      if (allocated(error)) return
+      call excited_settings(settings, "rpa")
+      call check_roots_against_cpu(error, settings, 5.0e-9_dp, "RPA")
+   end subroutine test_excited_states_match_cpu
+
+   subroutine test_b3lyp_excited_states_match_cpu(error)
+      !! The same under B3LYP, for the exchange-correlation kernel
+      !!
+      !! **Only runs where terco is linked**, and the CPU side has libxc.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+
+      if (.not. terco_backend_available() .or. .not. xc_available()) return
+
+      call excited_settings(settings, "tda")
+      settings%functional = "b3lyp"
+      settings%grid_level = 3
+      call check_roots_against_cpu(error, settings, 1.0e-7_dp, "B3LYP TDA")
+      if (allocated(error)) return
+      settings%excited%method = "rpa"
+      call check_roots_against_cpu(error, settings, 1.0e-7_dp, "B3LYP RPA")
+   end subroutine test_b3lyp_excited_states_match_cpu
+
+   subroutine check_roots_against_cpu(error, settings, tolerance, label)
+      !! Energies, strengths and transition dipoles of every root, and that
+      !! what terco does not compute is absent rather than zero
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t), intent(in) :: settings
+      real(dp), intent(in) :: tolerance   !! On an excitation energy, hartree
+      character(len=*), intent(in) :: label
+
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: terco_result, cpu_result
+      integer :: k
+      character(len=32) :: worst
+
+      call bent_water(fragment)
+      call run_terco_scf(settings, fragment, terco_result)
+      call check(error, terco_result%has_excited_states, "terco returned no roots, "// &
+                 label//": "//terco_result%error%get_message())
+      if (allocated(error)) return
+      call run_czt_hf(settings, fragment, cpu_result)
+      call check(error, cpu_result%has_excited_states, "the CPU path returned no roots, "// &
+                 label//": "//cpu_result%error%get_message())
+      if (allocated(error)) return
+
+      call check(error, size(terco_result%excitation_energies) == &
+                 size(cpu_result%excitation_energies), "not the same number of roots, "//label)
+      if (allocated(error)) return
+      write (worst, "(es12.4)") maxval(abs(terco_result%excitation_energies &
+                                           - cpu_result%excitation_energies))
+      call check(error, maxval(abs(terco_result%excitation_energies &
+                                   - cpu_result%excitation_energies)) < tolerance, &
+                 "an excitation energy is "//trim(adjustl(worst))//" hartree from the CPU "// &
+                 "path's, "//label)
+      if (allocated(error)) return
+      call check(error, maxval(abs(terco_result%excited_total_energies &
+                                   - cpu_result%excited_total_energies)) < 1.0e-7_dp, &
+                 "an excited state's total energy is not the CPU path's, "//label)
+      if (allocated(error)) return
+      write (worst, "(es12.4)") maxval(abs(terco_result%oscillator_strengths &
+                                           - cpu_result%oscillator_strengths))
+      call check(error, maxval(abs(terco_result%oscillator_strengths &
+                                   - cpu_result%oscillator_strengths)) < 1.0e-6_dp, &
+                 "an oscillator strength is "//trim(adjustl(worst))//" from the CPU "// &
+                 "path's, "//label)
+      if (allocated(error)) return
+
+      ! A root's phase is arbitrary, so each dipole is compared up to one sign.
+      do k = 1, size(terco_result%excitation_energies)
+         call check(error, min(maxval(abs(terco_result%transition_dipoles(:, k) &
+                                          - cpu_result%transition_dipoles(:, k))), &
+                               maxval(abs(terco_result%transition_dipoles(:, k) &
+                                          + cpu_result%transition_dipoles(:, k)))) < 1.0e-5_dp, &
+                    "a transition dipole is not the CPU path's, "//label)
+         if (allocated(error)) return
+      end do
+      call check(error, all(terco_result%state_spin == STATE_SPIN_SINGLET), &
+                 "a singlet is not labelled one, "//label)
+      if (allocated(error)) return
+      call check(error,.not. allocated(terco_result%oscillator_strengths_velocity) .and. &
+                 .not. allocated(terco_result%transition_velocities) .and. &
+                 .not. allocated(terco_result%nto_leading_weight), &
+                 "terco has no velocity gauge and no NTO weights, and the result claims them")
+   end subroutine check_roots_against_cpu
+
+   subroutine test_fitted_excited_states(error)
+      !! RPA over a density-fitted reference, against PySCF
+      !!
+      !! **Only runs where terco is linked.** The exact-integral roots are 1e-4
+      !! away, so an unfitted response on the fitted reference fails.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+      character(len=32) :: worst
+
+      if (.not. terco_backend_available()) return
+
+      call bent_water(fragment)
+      call excited_settings(settings, "rpa")
+      settings%density_fitting = .true.
+      settings%aux_basis_set = "cc-pvtz-jkfit"
+      settings%aux_basis_named = .true.
+      call run_terco_scf(settings, fragment, result)
+      call check(error, result%has_excited_states, "terco returned no fitted roots: "// &
+                 result%error%get_message())
+      if (allocated(error)) return
+      call check(error, abs(result%energy%scf - E_FITTED_REFERENCE) < 1.0e-9_dp, &
+                 "the fitted reference energy is not PySCF's")
+      if (allocated(error)) return
+      write (worst, "(es12.4)") maxval(abs(result%excitation_energies - OMEGA_FITTED_REFERENCE))
+      call check(error, maxval(abs(result%excitation_energies - OMEGA_FITTED_REFERENCE)) &
+                 < 5.0e-9_dp, "a fitted excitation energy is "//trim(adjustl(worst))// &
+                 " hartree from PySCF's")
+      if (allocated(error)) return
+      call check(error, maxval(abs(result%oscillator_strengths - F_FITTED_REFERENCE)) &
+                 < 1.0e-6_dp, "a fitted oscillator strength is not PySCF's")
+   end subroutine test_fitted_excited_states
+
+   subroutine test_excited_states_refused(error)
+      !! Every excited-state request terco cannot answer, each by name
+      !!
+      !! All of them have an SCF energy, so a missing check would report the
+      !! ground state, or a spectrum from an operator with a term missing.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      character(len=6), parameter :: FUNCTIONALS(3) = ["wb97x ", "tpss  ", "b2plyp"]
+      character(len=15), parameter :: WORDS(3) = ["range-separated", "meta-GGA       ", &
+                                                  "double hybrid  "]
+      integer :: k
+
+      call bent_water(fragment)
+      call excited_settings(settings, "tda")
+      settings%excited%spin = "triplet"
+      call expect_property_refusal(error, settings, fragment, "triplet")
+      if (allocated(error)) return
+      settings%excited%spin = "both"
+      call expect_property_refusal(error, settings, fragment, "'both'")
+      if (allocated(error)) return
+
+      call excited_settings(settings, "tda")
+      settings%excited%spin_orbit = "somf"
+      call expect_property_refusal(error, settings, fragment, "spin_orbit")
+      if (allocated(error)) return
+
+      call excited_settings(settings, "rpa")
+      settings%unrestricted = .true.
+      call expect_property_refusal(error, settings, fragment, "unrestricted")
+      if (allocated(error)) return
+
+      call excited_settings(settings, "rpa")
+      settings%pcm%enabled = .true.
+      settings%pcm%dielectric = 78.3553_dp
+      call expect_property_refusal(error, settings, fragment, "keywords.pcm")
+      if (allocated(error)) return
+
+      call excited_settings(settings, "rpa")
+      settings%run_mp2 = .true.
+      settings%corr_density_fitting = .true.
+      settings%aux_basis_set = "cc-pvdz-rifit"
+      settings%aux_basis_named = .true.
+      call expect_property_refusal(error, settings, fragment, "correlated")
+      if (allocated(error)) return
+
+      ! terco's own refusals, whose words are its own.
+      do k = 1, size(FUNCTIONALS)
+         call excited_settings(settings, "rpa")
+         settings%functional = FUNCTIONALS(k)
+         settings%grid_level = 3
+         settings%aux_basis_set = "cc-pvdz-rifit"
+         settings%aux_basis_named = .true.
+         call expect_property_refusal(error, settings, fragment, trim(WORDS(k)))
+         if (allocated(error)) return
+      end do
+
+      call excited_settings(settings, "rpa")
+      call expect_property_refusal(error, settings, fragment, "gradient", want_gradient=.true.)
+      if (allocated(error)) return
+
+      settings%excited%n_states = 1000
+      call expect_property_refusal(error, settings, fragment, "only 95 single excitations")
+      if (allocated(error)) return
+
+      call excited_settings(settings, "rpa")
+      fragment%n_caps = 1
+      call expect_property_refusal(error, settings, fragment, "caps")
+      if (allocated(error)) return
+
+      call bent_water(fragment)
+      fragment%multiplicity = 3
+      call excited_settings(settings, "sf-tda")
+      settings%excited%spin = "spin-flip"
+      call expect_property_refusal(error, settings, fragment, "sf-tda")
+   end subroutine test_excited_states_refused
+
+   subroutine test_polarizability_matches_cpu(error)
+      !! The static tensor, Hartree-Fock and B3LYP, in Cartesian d shells
+      !!
+      !! **Only runs where terco is linked.** STO-3G is here for its form: with
+      !! nothing above p a basis is neither Cartesian nor spherical, and the
+      !! CPU side calls it spherical, which terco's response would refuse.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+
+      if (.not. terco_backend_available()) return
+
+      call polarizability_settings(settings)
+      call check_polarizability_against_cpu(error, settings, 1.0e-6_dp, "RHF/6-31G*")
+      if (allocated(error)) return
+      settings%basis_set = "sto-3g"
+      call check_polarizability_against_cpu(error, settings, 1.0e-6_dp, "RHF/STO-3G")
+      if (allocated(error)) return
+      if (.not. xc_available()) return
+      call polarizability_settings(settings)
+      settings%functional = "b3lyp"
+      settings%grid_level = 3
+      call check_polarizability_against_cpu(error, settings, 1.0e-5_dp, "B3LYP/6-31G*")
+   end subroutine test_polarizability_matches_cpu
+
+   subroutine check_polarizability_against_cpu(error, settings, tolerance, label)
+      !! One tensor, all nine elements
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t), intent(in) :: settings
+      real(dp), intent(in) :: tolerance   !! Bohr^3
+      character(len=*), intent(in) :: label
+
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: terco_result, cpu_result
+      character(len=32) :: worst
+
+      call bent_water(fragment)
+      call run_terco_scf(settings, fragment, terco_result)
+      call check(error, terco_result%has_polarizability, "terco returned no "// &
+                 "polarizability, "//label//": "//terco_result%error%get_message())
+      if (allocated(error)) return
+      call run_czt_hf(settings, fragment, cpu_result)
+      call check(error, cpu_result%has_polarizability, "the CPU path returned no "// &
+                 "polarizability, "//label)
+      if (allocated(error)) return
+      write (worst, "(es12.4)") maxval(abs(terco_result%polarizability &
+                                           - cpu_result%polarizability))
+      call check(error, maxval(abs(terco_result%polarizability - cpu_result%polarizability)) &
+                 < tolerance, "the polarizability is "//trim(adjustl(worst))// &
+                 " bohr^3 from the CPU path's, "//label)
+   end subroutine check_polarizability_against_cpu
+
+   subroutine test_cation_polarizability(error)
+      !! An open shell, which terco has over Hartree-Fock and the CPU has not
+      !!
+      !! **Only runs where terco is linked.** Against PySCF in a finite field.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+      character(len=32) :: worst
+
+      if (.not. terco_backend_available()) return
+
+      call bent_water(fragment)
+      fragment%charge = 1
+      fragment%multiplicity = 2
+      fragment%nelec = 9
+      call polarizability_settings(settings)
+      call run_terco_scf(settings, fragment, result)
+      call check(error, result%has_polarizability, "terco returned no polarizability for "// &
+                 "the cation: "//result%error%get_message())
+      if (allocated(error)) return
+      write (worst, "(es12.4)") maxval(abs(result%polarizability - ALPHA_CATION_REFERENCE))
+      call check(error, maxval(abs(result%polarizability - ALPHA_CATION_REFERENCE)) &
+                 < 2.0e-6_dp, "the cation's polarizability is "//trim(adjustl(worst))// &
+                 " bohr^3 from PySCF's")
+   end subroutine test_cation_polarizability
+
+   subroutine test_polarizability_refused(error)
+      !! What terco's response does not cover, each before the SCF and by name
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      call bent_water(fragment)
+      call polarizability_settings(settings)
+      settings%basis_set = "cc-pvdz"
+      call expect_property_refusal(error, settings, fragment, "spherical d shells")
+      if (allocated(error)) return
+
+      settings%density_fitting = .true.
+      settings%aux_basis_set = "cc-pvtz-jkfit"
+      settings%aux_basis_named = .true.
+      call expect_property_refusal(error, settings, fragment, "fitted")
+      if (allocated(error)) return
+
+      call polarizability_settings(settings)
+      settings%pcm%enabled = .true.
+      settings%pcm%dielectric = 78.3553_dp
+      call expect_property_refusal(error, settings, fragment, "surface charges")
+      if (allocated(error)) return
+
+      call polarizability_settings(settings)
+      settings%functional = "wb97x"
+      settings%grid_level = 3
+      call expect_property_refusal(error, settings, fragment, "range-separated")
+      if (allocated(error)) return
+      settings%functional = "tpss"
+      call expect_property_refusal(error, settings, fragment, "meta-GGA")
+      if (allocated(error)) return
+      settings%functional = "b3lyp"
+      settings%unrestricted = .true.
+      call expect_property_refusal(error, settings, fragment, "unrestricted Kohn-Sham")
+   end subroutine test_polarizability_refused
+
+   subroutine expect_property_refusal(error, settings, fragment, word, want_gradient)
+      !! A request that must come back with an error naming `word`, no energy
+      !! and nothing computed. The word is checked where terco is linked; a
+      !! stub build refuses everything.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      character(len=*), intent(in) :: word
+      logical, intent(in), optional :: want_gradient
+
+      type(calculation_result_t) :: result
+
+      call run_terco_scf(settings, fragment, result, want_gradient)
+      call check(error, result%has_error, "this was not refused: "//word)
+      if (allocated(error)) return
+      ! `scf_iterations` is set once the SCF has run, so zero says the refusal
+      ! came before it.
+      call check(error,.not. result%has_energy .and. .not. result%has_excited_states &
+                 .and. .not. result%has_polarizability .and. result%scf_iterations == 0, &
+                 "a refused run still computed something: "//word)
+      if (allocated(error)) return
+      if (.not. terco_backend_available()) return
+      call check(error, index(result%error%get_message(), word) > 0, &
+                 "the refusal does not name '"//word//"': "//result%error%get_message())
+   end subroutine expect_property_refusal
+
+   subroutine excited_settings(settings, method)
+      !! Five singlets over cc-pVDZ Hartree-Fock, converged far enough to
+      !! compare two programs
+      type(cuest_scf_settings_t), intent(out) :: settings
+      character(len=*), intent(in) :: method
+
+      settings%basis_set = "cc-pvdz"
+      settings%energy_tol = 1.0e-12_dp
+      settings%grad_tol = 1.0e-9_dp
+      settings%density_tol = 1.0e-9_dp
+      settings%excited%enabled = .true.
+      settings%excited%n_states = 5
+      settings%excited%method = method
+      settings%excited%spin = "singlet"
+      settings%excited%tolerance = 1.0e-8_dp
+      settings%excited%max_iter = 200
+   end subroutine excited_settings
+
+   subroutine polarizability_settings(settings)
+      !! 6-31G*, whose d shells this repository's file declares Cartesian
+      type(cuest_scf_settings_t), intent(out) :: settings
+
+      settings%basis_set = "6-31g*"
+      settings%energy_tol = 1.0e-12_dp
+      settings%grad_tol = 1.0e-9_dp
+      settings%density_tol = 1.0e-9_dp
+      settings%polarizability = .true.
+   end subroutine polarizability_settings
 
    subroutine bent_water(fragment)
       !! A water with no symmetry, oxygen second, in Bohr
