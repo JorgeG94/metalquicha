@@ -106,6 +106,7 @@ contains
                   new_unittest("excited_states_only_where_they_are_read", &
                                test_excited_states_run_gate), &
                   new_unittest("cc_spin_adapted_keyword", test_cc_spin_adapted), &
+                  new_unittest("cc_triples_routine_and_budget", test_cc_triples_routine), &
                   new_unittest("mcscf_keywords", test_mcscf_keywords), &
                   new_unittest("mcscf_pt2", test_mcscf_pt2), &
                   new_unittest("mcscf_state_averaging", test_mcscf_state_averaging), &
@@ -202,6 +203,52 @@ contains
       text = '"symbols": ["H", "H"], "geometry": [0.0, 0.0, 0.0, 0.7, 0.0, 0.0], '// &
              '"molecular_charge": 0, "molecular_multiplicity": 1'
    end function two_atoms
+
+   subroutine test_cc_triples_routine(error)
+      !! `keywords.cc.triples_routine` and `triples_budget_mib`: absent, both
+      !! stay at 0 (terco chooses); each name maps to terco's code, case
+      !! ignored; an unknown name and a negative budget are refused.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+      character(len=*), parameter :: names(4) = [character(len=9) :: "auto", "Reference", "TILED", "ijk"]
+      integer :: i
+
+      call write_deck('"method": "ri-ccsd(t)", "basis": "6-31g", "aux_basis": "cc-pvdz-rifit"', &
+                      "Energy", "", "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%cc_triples_routine == 0 .and. config%cc_triples_budget_mib == 0.0_dp, &
+                 "a deck that names neither key must leave the (T) routine and budget to terco")
+      if (allocated(error)) return
+
+      do i = 1, size(names)
+         call write_deck('"method": "ri-ccsd(t)", "basis": "6-31g", "aux_basis": "cc-pvdz-rifit"', &
+                         "Energy", '"cc": {"triples_routine": "'//trim(names(i))// &
+                         '", "triples_budget_mib": 512.5}', "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error,.not. parse_error%has_error(), parse_error%get_message())
+         if (allocated(error)) return
+         call check(error, config%cc_triples_routine == i - 1, &
+                    "cc.triples_routine '"//trim(names(i))//"' must map to terco's code")
+         if (allocated(error)) return
+         call check(error, config%cc_triples_budget_mib == 512.5_dp, "cc.triples_budget_mib was not read")
+         if (allocated(error)) return
+      end do
+
+      call write_deck('"method": "ri-ccsd(t)", "basis": "6-31g", "aux_basis": "cc-pvdz-rifit"', &
+                      "Energy", '"cc": {"triples_routine": "vblock"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "an unknown cc.triples_routine must be refused")
+      if (allocated(error)) return
+
+      call write_deck('"method": "ri-ccsd(t)", "basis": "6-31g", "aux_basis": "cc-pvdz-rifit"', &
+                      "Energy", '"cc": {"triples_budget_mib": -1}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "a negative cc.triples_budget_mib must be refused")
+   end subroutine test_cc_triples_routine
 
    subroutine test_scf_eri_path(error)
       !! `keywords.scf.eri_path`: absent leaves it unset, a spelling is kept

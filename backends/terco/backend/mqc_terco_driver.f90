@@ -53,7 +53,8 @@ module mqc_terco_driver
                                trc_set_pcm_radii, trc_abi_version, trc_functional_info, &
                                trc_functional_list, trc_nmo, trc_mo_occupations, trc_message, &
                                trc_select_device, trc_set_gdm, &
-                               trc_set_rccsd, trc_set_rccsd_convergence, trc_run_rccsd, &
+                               trc_set_rccsd, trc_set_rccsd_convergence, trc_set_rccsd_algorithm, &
+                               trc_run_rccsd, &
                                trc_rccsd_energy, trc_rccsd_energy_parts, &
                                trc_check_rccsd_gradient, &
                                TRC_ABI_MAJOR, TRC_ABI_MINOR, &
@@ -848,6 +849,15 @@ contains
                                            real(amplitude_tol, c_double), &
                                            int(settings%cc_max_iter, c_int), &
                                            int(settings%cc_diis_size, c_int))
+         end if
+         ! Only when a deck asked: (0, 0, 0) is terco's own default, so a deck
+         ! that names neither key runs exactly as before. Ladder 0 keeps terco's
+         ! choice by operation count.
+         if (rc == TRC_OK .and. (settings%cc_triples_routine /= 0 .or. &
+                                 settings%cc_triples_budget_mib > 0.0_dp)) then
+            rc = trc_set_rccsd_algorithm(session%handle, 0_c_int, &
+                                         int(settings%cc_triples_routine, c_int), &
+                                         real(settings%cc_triples_budget_mib, c_double))
          end if
          if (rc /= TRC_OK) then
             call set_terco_error(session, rc, "the RI-CCSD settings were refused", error)

@@ -76,6 +76,11 @@ module mqc_cuest_iface
       integer :: cc_max_iter = 100
       real(dp) :: cc_tolerance = 1.0e-8_dp
       integer :: cc_diis_size = 8
+      integer :: cc_triples_routine = 0
+         !! (T) routine on the terco backend: 0 its default, 1 reference,
+         !! 2 tiled (over virtual triples), 3 ijk (over occupied triples)
+      real(dp) :: cc_triples_budget_mib = 0.0_dp
+         !! Working tile of that routine in MiB; 0 keeps terco's default
       logical :: cc_spin_adapted = .true.
          !! Run coupled cluster in spatial orbitals rather than spin orbitals.
          !! CPU backend only; cuEST has no coupled cluster at all.

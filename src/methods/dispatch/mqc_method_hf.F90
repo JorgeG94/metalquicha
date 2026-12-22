@@ -43,6 +43,10 @@ module mqc_method_hf
       integer :: cc_max_iter = 100
       real(dp) :: cc_tolerance = 1.0e-8_dp
       integer :: cc_diis_size = 8
+      integer :: cc_triples_routine = 0
+         !! (T) routine on the terco backend, terco's code 0 to 3
+      real(dp) :: cc_triples_budget_mib = 0.0_dp
+         !! Working tile of that routine in MiB; 0 keeps terco's default
       logical :: cc_spin_adapted = .true.
          !! Spatial-orbital coupled cluster rather than spin orbitals
    end type hf_options_t
@@ -89,6 +93,8 @@ contains
       settings%cc_max_iter = options%cc_max_iter
       settings%cc_tolerance = options%cc_tolerance
       settings%cc_diis_size = options%cc_diis_size
+      settings%cc_triples_routine = options%cc_triples_routine
+      settings%cc_triples_budget_mib = options%cc_triples_budget_mib
       settings%cc_spin_adapted = options%cc_spin_adapted
       settings%scs_ss = options%scs_ss
       settings%scs_os = options%scs_os

@@ -619,6 +619,8 @@ contains
       call allow(keys, "maxiter")
       call allow(keys, "tolerance")
       call allow(keys, "triples")
+      call allow(keys, "triples_routine")
+      call allow(keys, "triples_budget_mib")
       call allow(keys, "diis")
       call allow(keys, "diis_size")
       call allow(keys, "spin_adapted")

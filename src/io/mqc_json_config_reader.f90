@@ -432,6 +432,8 @@ contains
       ! which `optional_logical` alone cannot tell from an absent key.
       call optional_logical_seen(json, "keywords.cc.triples", config%cc_triples, &
                                  config%cc_triples_set)
+      call read_cc_triples_routine(json, config, error)
+      if (error%has_error()) return
       call read_avas_orbitals(json, config, error)
       call read_ormas_partition(json, config, error)
       if (error%has_error()) return
@@ -1565,6 +1567,50 @@ contains
                         "'. Accepted: rys, rotaxis, hgp, hybrid, auto")
       end select
    end subroutine read_scf_eri_path
+
+   subroutine read_cc_triples_routine(json, config, error)
+      !! `keywords.cc.triples_routine` and `keywords.cc.triples_budget_mib`
+      !!
+      !! The routine is a name -- auto, reference, tiled or ijk -- stored as
+      !! terco's code 0 to 3; the budget is a non-negative number of MiB.
+      !! Absent, the defaults on the type stand, and terco chooses.
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=:), allocatable :: text
+      character(len=:), allocatable :: lowered
+      integer :: i
+
+      call optional_real(json, "keywords.cc.triples_budget_mib", config%cc_triples_budget_mib)
+      if (.not. (config%cc_triples_budget_mib >= 0.0_dp .and. config%cc_triples_budget_mib <= 1.0e12_dp)) then
+         call error%set(ERROR_VALIDATION, "keywords.cc.triples_budget_mib must be between 0 "// &
+                        "(terco's default) and 1e12 MiB")
+         return
+      end if
+
+      call optional_string(json, "keywords.cc.triples_routine", text)
+      if (.not. allocated(text)) return
+      lowered = trim(adjustl(text))
+      do i = 1, len(lowered)
+         if (lowered(i:i) >= "A" .and. lowered(i:i) <= "Z") then
+            lowered(i:i) = achar(iachar(lowered(i:i)) + 32)
+         end if
+      end do
+      select case (lowered)
+      case ("auto")
+         config%cc_triples_routine = 0
+      case ("reference")
+         config%cc_triples_routine = 1
+      case ("tiled")
+         config%cc_triples_routine = 2
+      case ("ijk")
+         config%cc_triples_routine = 3
+      case default
+         call error%set(ERROR_VALIDATION, "unknown keywords.cc.triples_routine '"//trim(text)// &
+                        "'. Accepted: auto, reference, tiled, ijk")
+      end select
+   end subroutine read_cc_triples_routine
 
    subroutine read_raman_method(json, config, error)
       !! `properties.raman.method`, as a `RAMAN_METHOD_*` code, or a refusal

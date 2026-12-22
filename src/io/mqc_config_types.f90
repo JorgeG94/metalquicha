@@ -293,6 +293,13 @@ module mqc_config_types
       logical :: cc_triples = .false.
       logical :: cc_diis = .true.
       integer :: cc_diis_size = 8
+      integer :: cc_triples_routine = 0
+         !! Which routine computes (T) on the terco backend: 0 the build's
+         !! default, 1 the host reference, 2 the tiled routine over virtual
+         !! triples, 3 the ijk routine over occupied triples. The energy is the
+         !! same whichever runs; the memory is not. Ignored by the CPU backend.
+      real(dp) :: cc_triples_budget_mib = 0.0_dp
+         !! Working tile of that (T) routine, in MiB; 0 keeps terco's default.
       logical :: cc_spin_adapted = .true.
          !! Which coupled-cluster formulation runs: spin-adapted (spatial
          !! orbitals) when true, spin orbitals when false.

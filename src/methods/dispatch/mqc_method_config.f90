@@ -676,6 +676,11 @@ module mqc_method_config
          !! Use DIIS for amplitude equations
       integer :: diis_size = 8
          !! DIIS subspace size
+      integer :: triples_routine = 0
+         !! (T) routine on the terco backend: 0 its default, 1 reference,
+         !! 2 tiled (over virtual triples), 3 ijk (over occupied triples)
+      real(dp) :: triples_budget_mib = 0.0_dp
+         !! Working tile of that routine in MiB; 0 keeps terco's default
       logical :: spin_adapted = .true.
          !! Spatial-orbital (spin-adapted) formulation rather than spin orbitals.
          !! See mqc_config_types for why this is the default.
@@ -968,6 +973,8 @@ contains
       this%cc%perturbative_triples = .true.
       this%cc%use_diis = .true.
       this%cc%diis_size = 8
+      this%cc%triples_routine = 0
+      this%cc%triples_budget_mib = 0.0_dp
 
       ! Excited-state defaults
       this%excited%enabled = .false.
