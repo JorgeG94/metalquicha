@@ -193,6 +193,14 @@ contains
       else if (mol%natm /= aux%natm) then
          call error%set(ERROR_VALIDATION, "DLPNO-MP2: the fitting basis is on a different "// &
                         "set of atoms from the orbital basis")
+      else if (mol%cartesian .neqv. aux%cartesian) then
+         ! All three centres of a fitting integral are built in the orbital
+         ! basis's form, into a block sized by the fitting basis's own.
+         call error%set(ERROR_VALIDATION, "DLPNO-MP2: the orbital basis is "// &
+                        merge("Cartesian", "spherical", mol%cartesian)// &
+                        " and the auxiliary basis is "// &
+                        merge("Cartesian", "spherical", aux%cartesian)// &
+                        ". The two must agree; choose an auxiliary basis of the same kind.")
       end if
    end subroutine check_request
 
@@ -238,6 +246,9 @@ contains
          eu(:, i) = reference%eps(first:reference%n_occ)*u(:, i)
       end do
       call pic_gemm(u, eu, fock_occ, transa="T")
+      ! Symmetric to the bit: the amplitude equations compare each triangle with
+      ! a threshold, and a coupling seen from one side only has no partner.
+      fock_occ = 0.5_dp*(fock_occ + transpose(fock_occ))
 
    contains
 

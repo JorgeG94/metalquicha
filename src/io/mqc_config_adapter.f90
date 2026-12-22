@@ -43,7 +43,7 @@ module mqc_config_adapter
    public :: check_fragment_overlap  !! Check for overlapping fragments (for testing)
    public :: check_counterpoise_support  !! Refuse a counterpoise this expansion cannot honour
    public :: check_pieda_support  !! Refuse a PIEDA request this expansion or driver cannot honour
-   public :: check_interaction_energy_support
+   public :: check_interaction_energy_support, check_local_correlation_support
    public :: check_property_support
    public :: check_raman_support
       !! Refuse an interaction-energy run the reduced expansion cannot honour

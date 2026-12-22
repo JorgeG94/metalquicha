@@ -13,6 +13,7 @@
 module test_mqc_czt_dlpno_mp2_suite
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
+   use mqc_czt_lmp2, only: local_pair_t, lmp2_controls_t, lmp2_result_t, solve_lmp2
    use mqc_error, only: error_t
    use mqc_local_correlation, only: local_correlation_t
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
@@ -78,7 +79,10 @@ contains
                   new_unittest("rotating_the_molecule_leaves_the_energy", test_rotation), &
                   new_unittest("reordering_the_atoms_leaves_the_energy", test_order), &
                   new_unittest("unconverged_amplitudes_are_an_error", test_unconverged), &
-                  new_unittest("freezing_every_orbital_is_refused", test_all_frozen) &
+                  new_unittest("freezing_every_orbital_is_refused", test_all_frozen), &
+                  new_unittest("a_pair_out_of_reach_is_solved", test_far_apart), &
+                  new_unittest("mixed_angular_forms_are_refused", test_angular_forms), &
+                  new_unittest("too_many_amplitudes_are_refused", test_too_many) &
                   ]
    end subroutine collect_mqc_czt_dlpno_mp2_tests
 
@@ -480,6 +484,54 @@ contains
       call run_czt_dlpno_mp2(fix%mol, fix%aux, fix%reference, settings, local, err)
       call check(error, err%has_error(), "freezing every occupied orbital should be refused")
    end subroutine test_all_frozen
+
+   subroutine test_far_apart(error)
+      !! Occupied Fock elements that are zero up to rounding couple both ways or neither
+      type(error_type), allocatable, intent(out) :: error
+
+      type(fixture_t) :: fix
+
+      call prepare(DIMER_Z, DIMER_S, dimer(400.0_dp), 2, 2, fix, error)
+      if (allocated(error)) return
+      call check_exact(fix, exact_settings(), error)
+   end subroutine test_far_apart
+
+   subroutine test_angular_forms(error)
+      !! A Cartesian orbital basis beside a spherical fitting basis
+      type(error_type), allocatable, intent(out) :: error
+
+      type(fixture_t) :: fix
+      type(mp2_result_t) :: local
+      type(error_t) :: err
+
+      call prepare(DIMER_Z(1:3), DIMER_S(1:3), reshape(dimer(9.0_dp), [3, 3]), 1, 1, fix, error)
+      if (allocated(error)) return
+      fix%mol%cartesian = .not. fix%aux%cartesian
+      call run_czt_dlpno_mp2(fix%mol, fix%aux, fix%reference, exact_settings(), local, err)
+      call check(error, err%has_error(), "the two forms cannot be fitted together")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "auxiliary basis") > 0, err%get_message())
+   end subroutine test_angular_forms
+
+   subroutine test_too_many(error)
+      !! More amplitudes than a default integer counts, refused before they are touched
+      type(error_type), allocatable, intent(out) :: error
+
+      type(local_pair_t) :: pairs(1)
+      type(lmp2_controls_t) :: controls
+      type(lmp2_result_t) :: solved
+      type(error_t) :: err
+      real(dp) :: nothing(1, 1)
+
+      nothing = 0.0_dp
+      pairs(1)%i = 1
+      pairs(1)%j = 1
+      pairs(1)%n_virtual = 50000
+      call solve_lmp2(pairs, nothing, nothing, controls, solved, err)
+      call check(error, err%has_error(), "2.5e9 amplitudes should be refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "pno_threshold") > 0, err%get_message())
+   end subroutine test_too_many
 
 end module test_mqc_czt_dlpno_mp2_suite
 

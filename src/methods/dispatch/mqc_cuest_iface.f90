@@ -18,6 +18,7 @@ module mqc_cuest_iface
    private
 
    public :: cuest_scf_settings_t
+   public :: pt2_is_fitted, correlation_fitting_set
    public :: apply_scf_settings
    public :: apply_properties_settings
    public :: BACKEND_AUTO, BACKEND_CUEST, BACKEND_CZT, BACKEND_TERCO
@@ -400,5 +401,29 @@ contains
       offloadable = (method_type == METHOD_TYPE_HF .or. &
                      method_type == METHOD_TYPE_DFT)
    end function method_runs_on_cuest
+
+   pure function pt2_is_fitted(settings) result(fitted)
+      !! Whether a double hybrid's perturbative term is density-fitted
+      !!
+      !! It is when the deck named a set to fit it with, and exact otherwise.
+      !! The energy and everything differentiated from it have to agree, so
+      !! each asks here.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      logical :: fitted
+
+      fitted = settings%aux_basis_named .or. len_trim(settings%corr_aux_basis_set) > 0
+   end function pt2_is_fitted
+
+   pure function correlation_fitting_set(settings) result(name)
+      !! The basis the correlation is fitted in, blank when there is none
+      !!
+      !! `keywords.correlation.aux_basis` when it was given, `model.aux_basis`,
+      !! the reference's, when it was not.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      character(len=:), allocatable :: name
+
+      name = trim(settings%aux_basis_set)
+      if (len_trim(settings%corr_aux_basis_set) > 0) name = trim(settings%corr_aux_basis_set)
+   end function correlation_fitting_set
 
 end module mqc_cuest_iface

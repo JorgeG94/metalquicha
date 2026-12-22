@@ -25,7 +25,8 @@ module mqc_czt_bridge
    use mqc_program_limits, only: MAX_ELEMENT_SYMBOL_LEN, MAX_LINE_LENGTH, &
                                  ERI_CORE_BUDGET_CAP, ERI_CORE_BUDGET_SHARE, &
                                  ERI_CORE_BUDGET_BLIND, SAPT_CORE_BUDGET_SHARE
-   use mqc_cuest_iface, only: cuest_scf_settings_t
+   use mqc_cuest_iface, only: cuest_scf_settings_t, pt2_is_fitted, &
+                              correlation_fitting_set
    use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, RAMAN_METHOD_ANALYTIC, &
                                        RAMAN_METHOD_DISPLACEMENTS
    use mqc_czt_ecp, only: ecp_refuses_auto_frozen_core
@@ -2669,7 +2670,7 @@ contains
             ! Fitted exactly when the energy's own PT2 term is fitted, so the
             ! IP and the total energy do not come from different correlation
             ! treatments.
-            fukui_fitted = fukui_pt2 /= 0.0_dp .and. settings%aux_basis_named
+            fukui_fitted = fukui_pt2 /= 0.0_dp .and. pt2_is_fitted(settings)
             if (fukui_fitted) then
                call correlation_aux_basis(settings, fragment, symbols, fukui_aux, fukui_error)
                if (fukui_error%has_error()) then
@@ -3135,7 +3136,7 @@ contains
                     .and. .not. settings%freeze_core
       ! Asked before the reference Hessian is built, so a declined metric costs
       ! one two-centre build rather than a whole coupled-perturbed solve.
-      if (do_hessian .and. dh_analytic .and. settings%aux_basis_named &
+      if (do_hessian .and. dh_analytic .and. pt2_is_fitted(settings) &
           .and. mol%necpbas == 0 &
           .and. settings%hessian_method == HESSIAN_METHOD_ANALYTIC) then
          call fitted_hessian_declined(settings, fragment, symbols, hessian_fallback, error)
@@ -3270,7 +3271,7 @@ contains
             ! both is the error.
             if (dh_analytic .and. .not. error%has_error()) then
                call logger%info("  computing the perturbative term's Hessian")
-               if (settings%aux_basis_named) then
+               if (pt2_is_fitted(settings)) then
                   ! The energy above was fitted, so its Hessian is the fitted
                   ! block's: the same auxiliary basis, an exact reference, and
                   ! the PT2 coefficient applied once inside.
@@ -4028,7 +4029,7 @@ contains
                ! not an occupied count for an open shell, so the unrestricted
                ! calls take the SCF's own per-spin counts rather than deriving
                ! one.
-               if (settings%aux_basis_named .or. len_trim(settings%corr_aux_basis_set) > 0) then
+               if (pt2_is_fitted(settings)) then
                   call correlation_aux_basis(settings, fragment, symbols, corr_aux, error)
                   if (error%has_error()) then
                      call result%error%set(ERROR_VALIDATION, error%get_message())
@@ -4108,7 +4109,7 @@ contains
                      ! fitted. Rebuilt here because the SCF's copy was destroyed
                      ! above.
                      dh_aux_arg => null()
-                     if (settings%aux_basis_named .or. settings%density_fitting) then
+                     if (pt2_is_fitted(settings) .or. settings%density_fitting) then
                         call correlation_aux_basis(settings, fragment, symbols, dh_aux, error)
                         if (error%has_error()) then
                            call result%error%set(ERROR_VALIDATION, error%get_message())
@@ -4119,7 +4120,7 @@ contains
                         end if
                         dh_aux_arg => dh_aux
                      end if
-                     if (settings%aux_basis_named) then
+                     if (pt2_is_fitted(settings)) then
                         call czt_ri_mp2_gradient(mol, dh_aux, scf%orbitals, &
                                                  scf%orbital_energies, &
                                                  nelec/2, dh_grad, error, &
@@ -4531,6 +4532,9 @@ contains
       else if (do_gradient .or. do_hessian) then
          reason = LEAD//"has an energy only: no gradient or Hessian of it is implemented. "// &
                   "Set driver to 'Energy', or use 'ri-mp2'."
+      else if (.not. settings%run_mp2 .and. .not. pt2_is_fitted(settings)) then
+         reason = LEAD//"has no unfitted form, and this double hybrid names no fitting "// &
+                  "basis. Set model.aux_basis or keywords.correlation.aux_basis."
       else if (settings%run_cc) then
          reason = LEAD//"is an MP2: there is no local coupled cluster here."
       else if (settings%pcm%enabled) then
@@ -4619,6 +4623,9 @@ contains
       else if (settings%natural_orbitals .or. trim(settings%properties_density) == "relaxed") then
          ! The relaxed density's response equations rebuild the exchange.
          reason = "natural orbitals or a relaxed density"
+      else if (settings%pcm%enabled .and. trim(settings%pcm%correlation) == "ptd") then
+         ! The same relaxed density, handed to the continuum.
+         reason = "keywords.pcm.correlation 'ptd', which needs a relaxed density"
       else if (settings%run_cc) then
          reason = "coupled cluster"
       else if (settings%excited%n_states > 0) then
@@ -6086,8 +6093,7 @@ contains
 
       character(len=:), allocatable :: name
 
-      name = trim(settings%aux_basis_set)
-      if (len_trim(settings%corr_aux_basis_set) > 0) name = trim(settings%corr_aux_basis_set)
+      name = correlation_fitting_set(settings)
       if (len_trim(name) == 0) then
          call error%set(ERROR_VALIDATION, "density-fitted correlation needs an "// &
                         "auxiliary basis: set model.aux_basis")

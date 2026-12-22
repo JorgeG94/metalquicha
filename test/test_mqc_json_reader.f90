@@ -2055,6 +2055,12 @@ contains
       call refused('"method": "dlpno-mp2"', '{"local": {"max_iter": 0}}', "max_iter")
       if (allocated(error)) return
       call refused('"method": "dlpno-mp2"', '{"local": {"tcutpno": 1e-8}}', "tcutpno")
+      if (allocated(error)) return
+      ! Presence is the request, so a scalar would be read as one.
+      call refused('"method": "dlpno-mp2"', '{"local": "tight"}', "must be an object")
+      if (allocated(error)) return
+      call refused('"method": "dft", "functional": "b2plyp"', '{"local": false}', &
+                   "must be an object")
 
    contains
 

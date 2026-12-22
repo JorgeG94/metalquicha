@@ -923,7 +923,7 @@ contains
       end if
       if (allocated(config%frag_method)) then
          select case (to_lower(trim(adjustl(config%frag_method))))
-         case ("fmo", "efmo")
+         case ("fmo", "efmo", "ee-mbe")
             call error%set(ERROR_VALIDATION, KEY//" is not implemented for "// &
                            "fragmentation method '"//trim(config%frag_method)// &
                            "', whose fragment SCF builds its own Fock matrix.")
@@ -2257,10 +2257,19 @@ contains
 
       character(len=*), parameter :: KEY = "keywords.correlation.local"
       character(len=:), allocatable :: text
+      integer :: kind
       logical :: given
 
       if (error%has_error()) return
-      call json%info(KEY, found=given)
+      call json%info(KEY, found=given, var_type=kind)
+      if (given) then
+         ! The block being there is the request, so `false` would turn it on.
+         if (kind /= json_object) then
+            call error%set(ERROR_VALIDATION, KEY//" must be an object, for example "// &
+                           '{"accuracy": "tight"}. Leave it out for the canonical energy.')
+            return
+         end if
+      end if
       if (given .and. .not. config%corr_local%enabled) then
          if (config%method /= METHOD_TYPE_DFT) then
             call error%set(ERROR_VALIDATION, KEY//" was given, and model.method is not a "// &

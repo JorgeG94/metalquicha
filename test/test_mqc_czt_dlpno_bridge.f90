@@ -41,7 +41,8 @@ contains
                   new_unittest("double_hybrid", test_double_hybrid), &
                   new_unittest("double_hybrid_on_chain_of_spheres", test_double_hybrid_cosx), &
                   new_unittest("what_it_cannot_do_is_refused_by_name", test_refusals), &
-                  new_unittest("fitting_sets_that_cannot_be_mixed_are_refused", test_basis_refusals) &
+                  new_unittest("fitting_sets_that_cannot_be_mixed_are_refused", test_basis_refusals), &
+                  new_unittest("either_fitting_set_gives_one_gradient", test_double_hybrid_gradient) &
                   ]
    end subroutine collect_mqc_czt_dlpno_bridge_tests
 
@@ -262,6 +263,12 @@ contains
       settings%run_mp2 = .false.
       settings%functional = "pbe"
       call refused(settings, "no second-order term", error)
+      if (allocated(error)) return
+      ! A default auxiliary basis is not one the deck asked for.
+      call b2plyp(settings)
+      settings%aux_basis_named = .false.
+      settings%local%enabled = .true.
+      call refused(settings, "no unfitted form", error)
    end subroutine test_refusals
 
    subroutine test_basis_refusals(error)
@@ -279,7 +286,45 @@ contains
       settings%corr_density_fitting = .false.
       settings%cosx = .true.
       call refused(settings, "conventional MP2", error)
+      if (allocated(error)) return
+
+      call ri_mp2(settings)
+      settings%density_fitting = .true.
+      settings%cosx = .true.
+      settings%pcm%enabled = .true.
+      settings%pcm%correlation = "ptd"
+      call refused(settings, "ptd", error)
    end subroutine test_basis_refusals
+
+   subroutine test_double_hybrid_gradient(error)
+      !! The gradient fits the perturbative term exactly when the energy does
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: shared, own
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: from_shared, from_own
+      integer :: threads
+
+      if (.not. xc_available()) return
+      call water(fragment)
+      call b2plyp(shared)
+      own = shared
+      own%aux_basis_named = .false.
+      own%corr_aux_basis_set = shared%aux_basis_set
+      threads = omp_get_max_threads()
+      call omp_set_num_threads(1)
+      call run_czt_hf(shared, fragment, from_shared, want_gradient=.true.)
+      call run_czt_hf(own, fragment, from_own, want_gradient=.true.)
+      call omp_set_num_threads(threads)
+      call check(error,.not. from_shared%has_error, from_shared%error%get_message())
+      if (allocated(error)) return
+      call check(error,.not. from_own%has_error, from_own%error%get_message())
+      if (allocated(error)) return
+      call check(error, from_own%energy%total(), from_shared%energy%total(), thr=AGREES)
+      if (allocated(error)) return
+      call check(error, maxval(abs(from_own%gradient - from_shared%gradient)) < AGREES, &
+                 "naming the set under correlation changed the gradient")
+   end subroutine test_double_hybrid_gradient
 
 end module test_mqc_czt_dlpno_bridge
 

@@ -24,6 +24,7 @@ module mqc_czt_lmp2
    use pic_types, only: dp, int64
    use pic_blas_interfaces, only: pic_gemm
    use pic_logger, only: logger => global_logger
+   use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_diis, only: diis_state_t
    use mqc_memory, only: memory_budget
@@ -115,10 +116,21 @@ contains
       real(dp) :: e_os, e_ss, e_last, largest
       character(len=MAX_LINE_LENGTH) :: line
       integer :: iter, p, n_flat
+      integer(int64) :: n_amplitudes
       logical :: ok
 
       if (size(pairs) == 0) then
          call error%set(ERROR_VALIDATION, "local MP2: there are no pairs to correlate")
+         return
+      end if
+
+      ! The amplitudes travel as one vector, whose length and offsets are
+      ! default integers here and in DIIS.
+      n_amplitudes = sum(int(pairs%n_virtual, int64)**2)
+      if (n_amplitudes > int(huge(n_flat), int64)) then
+         call error%set(ERROR_VALIDATION, "local MP2: "//to_char(n_amplitudes)// &
+                        " amplitudes are more than one vector can index. Raise "// &
+                        "keywords.correlation.local.pno_threshold, or use 'ri-mp2'.")
          return
       end if
 
