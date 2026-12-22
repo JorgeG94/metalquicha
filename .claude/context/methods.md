@@ -26,6 +26,12 @@ own names are `czt`. libfint's own test suite checks it against libcint value fo
 value, so this repository does not build against libcint. ECP integrals exist
 only in libfint.
 
+**A libcint shell is not one contraction.** Consecutive columns of a basis over
+the same exponents become one shell with `NCTR_OF` > 1, and `shell_dim` counts
+all of them. Code that acts on the components of one `l` loops over
+`subshell_layout`, not over `nbas`. The EFP rotation and its AO-order maps did
+not, and refused cc-pVDZ (p) and cc-pVTZ (d) while every Pople set passed.
+
 ## Effective core potentials
 
 **An ECP has an analytic gradient and no analytic Hessian.** Its first
@@ -84,17 +90,38 @@ JorgeG94/libfint#28 and first released in libfint v0.10.0.
 
 **The gradient replaces both halves of dh/dR.** `sfx2c1e_hcore_gradient`
 returns the whole `sum D dh_X2C/dR` -- Hellmann-Feynman and basis-function
-terms together -- so `czt_scf_gradient` skips `hellmann_feynman_gradient` and
-the `dT + dV` block when `relativistic_hcore` is allocated and keeps only the
-overlap term. It is PySCF's `sfx2c1e_grad.gen_sf_hfw` ported literally: full
-first-order perturbation theory over every solution of the modified Dirac
-equation, once per atom and direction, O(3 natm (2n)^3). It needs libfint's
-`ippnucp` and `ipprinvp`, exported for it in the same libfint PR. A correlated
-gradient would call the same routine with its relaxed density; until one does,
-MP2, CC and double-hybrid gradients are refused under X2C. Measured: HF, PBE,
+terms together -- so `core_hamiltonian_gradient` (`mqc_czt_gradient`) calls it
+alone when `relativistic_hcore` is allocated, and the Hellmann-Feynman and
+`dT + dV` terms otherwise. **Every gradient contracts its density with dh/dR
+through that one routine**, reference and relaxed alike; a new one must too,
+or it is silently non-relativistic (the MCSCF gradients still assemble their
+own, and are refused under X2C). It is the derivative of PySCF's
+`sfx2c1e_grad.gen_sf_hfw` taken in reverse: the density goes back through the
+decoupling once, giving one weight matrix each for dS, dT, dV and dW, and the
+integrals are contracted shell pair by shell pair. The matrix work is then
+O(n^3) whatever the atom count, and the coupling's degenerate denominators
+never arise: only the positronic rows contribute. It needs libfint's
+`ippnucp` and `ipprinvp`, exported for it in the same libfint PR. MP2
+gradients (conventional, RI, unrestricted RI), RI-CCSD, RI-CCSD(T) and double
+hybrids carry it, each pinned on HBr. **A fitted route is 4e-7 to 1e-6 from its
+reference with or without X2C** (the program fits the Z-vector operator, the
+reference does not), so do not hold one to the exact-integral bound. **An MPI run takes any Hessian as displaced gradients** without
+telling the bridge, so a gradient allowed there allows its Hessian: pin both.
+**Do not difference X2C total energies for a reference**: rounding in a heavy
+atom's X2C energy scatters HBr's differenced gradient by 6e-9 to 4e-8 at any
+step. Difference the correlation energy alone (good to 2e-10) on top of an
+analytic mean-field gradient. Measured: HF, PBE,
 B3LYP, UHF and CH3I gradients within 2e-10 of PySCF. **A DF reference is not
 in the suite** because the non-relativistic DF-HF gradient of HBr is already
 2.2e-8 from PySCF (with nothing relativistic in it), past the 1e-8 bound.
+
+**Properties: far from the nucleus is fine, at the nucleus is not.** The dipole
+carries no picture change, and against PySCF's `picture_change=True` that is
+9e-7 au on HBr and less on HI, CH3I and TeH2; ChElPG and PCM take the potential
+as far out. An electric field gradient, contact density or hyperfine coupling
+needs the transformed operator before it may be reported. The other trap is a
+non-relativistic *reference*: Hirshfeld's free atoms, refused for the charges
+and, since they are reached by a second road, for the Fukui indices.
 
 TDA and RPA excited states run on X2C orbitals unchanged. PySCF's `.sfx2c1e()`
 response pins closed-shell TDA (the TeH2 spin-orbit deck), RPA singlets (HBr)
@@ -148,8 +175,8 @@ The methods:
   solve is a Galerkin Krylov one and not conjugate gradients, because **an
   unrestricted reference is often a saddle** (triplet water in 6-31G is) and
   its gradient is still defined; and the reference's two-electron term and
-  the cross term come from `two_electron_gradient` called at
-  reference-plus-relaxed and at relaxed alone, the energy being quadratic.
+  the cross term come from one `two_electron_gradient` call, the relaxed
+  density going in as `response` (RI-MP2 over exact RHF does the same).
   PySCF has no analytic gradient for its fitted unrestricted MP2, so the
   validation references are its energy differenced and extrapolated
   (`pyscf_uri_mp2_gradient` in the generator), good to 1e-9. **Central
@@ -247,6 +274,26 @@ The methods:
   gradient takes the off-diagonal relaxed density in those blocks from the
   Lagrangian, divided by the orbital-energy gap, and skips degenerate pairs;
   using the amplitudes' value there is right for CCSD and wrong for (T).
+- **Conical intersection search** (`optimization.target:
+  "conical_intersection"`, SA-CASSCF only): DL-FIND's `imultistate` 1 and 2,
+  through `evaluate_state_pair` in `mqc_geometry_optimizer`.
+  - **It carries the CASSCF orbitals from step to step; an ordinary
+    optimization does not.** From a fresh RHF each time, two geometries 0.001
+    Bohr apart gave energies 8 mHartree apart, alternating, and L-BFGS never
+    converged. PySCF from its own fresh start stayed on one solution, so this
+    does not show up in a single-point comparison.
+  - `h_IJ` is taken without its CSF term, which is proportional to the gap and
+    is not translationally invariant. `divide=.false.` skips the refusal of a
+    degenerate pair, which stays for anyone asking for `d_IJ`.
+  - DL-FIND's own `gp_c3 = 1`, `gp_c4 = 0.9` scale the seam part of the
+    gradient by 0.1, so a tolerance on it means ten times that. The bridge sets
+    `c3 = 10`.
+  - For the penalty, DL-FIND passes a coupling array of **one** element with
+    `nvar` as its length. Writing to it corrupts the heap.
+  - DL-FIND ends the process, rather than returning, for damped dynamics and
+    for a declared `nzero`; the adapter refuses both first.
+  - The reference is `tools/sa_casscf/meci_ref.py`. Without `--optimize` it
+    evaluates the conditions at a geometry we found, from its own fresh start.
 - `NEVPT2` - `keywords.mcscf.pt2: "nevpt2"`, strongly contracted, single
   state, energy only (`mqc_czt_nevpt2`, densities in `mqc_nevpt_densities`).
   It transliterates PySCF's `mrpt/nevpt2.py` class by class, and every class

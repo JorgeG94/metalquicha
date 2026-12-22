@@ -28,9 +28,8 @@ module mqc_czt_mp2_gradient
    use pic_blas_interfaces, only: pic_gemm
    use mqc_czt_gemm_threads, only: gemm_over_inner
    use mqc_czt_gradient, only: nuclear_repulsion_gradient, one_electron_deriv, &
-                               nuclear_attraction_deriv_at, xc_potential_gradient, &
-                               fitted_reference_gradient, &
-                               DERIV_OVLP, DERIV_KIN, DERIV_NUC
+                               core_hamiltonian_gradient, xc_potential_gradient, &
+                               fitted_reference_gradient, DERIV_OVLP
    use mqc_czt_xc, only: xc_context_t, xc_kernel_apply
    use libcint_fortran, only: libcint_2e_ip1_sph_optimizer, libcint_2e_ip1_cart_optimizer, &
                               libcint_del_optimizer
@@ -140,8 +139,7 @@ contains
       real(dp), allocatable :: veff(:, :), xvo(:, :, :), zvec(:, :, :)
       real(dp), allocatable :: overlap(:, :), work(:, :), p_occ(:, :), vhf_s1occ(:, :)
       real(dp), allocatable :: zero_h(:, :)
-      real(dp), allocatable :: s1(:, :, :), h1(:, :, :), kin(:, :, :)
-      real(dp), allocatable :: vrinv(:, :, :), hcore_a(:, :, :)
+      real(dp), allocatable :: s1(:, :, :)
       real(dp), allocatable :: de2(:, :), vhf1(:, :, :, :)
       real(dp), allocatable :: three_ao(:, :), jm12(:, :), metric(:, :)
       real(dp), allocatable, target :: bref(:, :)
@@ -456,10 +454,6 @@ contains
       ! ---- the one-electron derivatives -------------------------------------
       call one_electron_deriv(mol, s1, DERIV_OVLP)
       s1 = -s1
-      call one_electron_deriv(mol, kin, DERIV_KIN)
-      call one_electron_deriv(mol, h1, DERIV_NUC)
-      h1 = -(kin + h1)
-      deallocate (kin)
 
       allocate (gradient(3, mol%natm))
       gradient = 0.0_dp
@@ -468,6 +462,8 @@ contains
       ! contribution.
       if (.not. dh) call nuclear_repulsion_gradient(mol, gradient)
       gradient = gradient + de2
+      call core_hamiltonian_gradient(mol, dm1_total, gradient, error)
+      if (error%has_error()) return
 
       ! The derivative of the exchange-correlation potential, contracted with
       ! the relaxed correlation density. No counterpart in the Hartree-Fock
@@ -494,7 +490,6 @@ contains
 
       allocate (offsets(mol%natm), counts(mol%natm))
       call atom_ao_blocks(mol, offsets, counts)
-      allocate (vrinv(n_ao, n_ao, 3), hcore_a(n_ao, n_ao, 3))
       allocate (im1_t(n_ao, n_ao), work_t(n_ao, n_ao))
       im1_t = transpose(im1)
       work_t = transpose(work)
@@ -509,14 +504,7 @@ contains
          p0 = offsets(iatom) + 1
          p1 = offsets(iatom) + counts(iatom)
 
-         call nuclear_attraction_deriv_at(mol, iatom, vrinv)
-         if (counts(iatom) > 0) then
-            vrinv(p0:p1, :, :) = vrinv(p0:p1, :, :) + h1(p0:p1, :, :)
-         end if
          do comp = 1, 3
-            hcore_a(:, :, comp) = vrinv(:, :, comp) + transpose(vrinv(:, :, comp))
-            gradient(comp, iatom) = gradient(comp, iatom) &
-                                    + sum(hcore_a(:, :, comp)*dm1_total)
             gradient(comp, iatom) = gradient(comp, iatom) &
                                     - sum(vhf1(:, :, comp, iatom)*dm1p)
          end do

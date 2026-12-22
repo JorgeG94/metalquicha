@@ -386,10 +386,13 @@ contains
    end subroutine run_calculation
 
    subroutine result_from_json(json_data, result_out)
-      !! Take a fragmented or distributed run's headline numbers back to the caller
+      !! Take the headline numbers of a run back to the caller
       !!
-      !! The total, and the gradient, Hessian and dipole when the run produced
-      !! them. The per-fragment detail stays in the CSV.
+      !! For the runs whose only product is `json_data`: an expansion, and an
+      !! unfragmented Hessian distributed over the ranks. The total, and the
+      !! gradient, Hessian and dipole when the run produced them. The
+      !! per-fragment detail stays in the CSV. `json_data` is filled on rank 0
+      !! alone, so on any other rank nothing comes back.
       type(json_output_data_t), intent(in) :: json_data
       type(calculation_result_t), intent(inout) :: result_out
 
@@ -419,7 +422,9 @@ contains
       type(system_geometry_t), intent(in) :: sys_geom  !! Complete system geometry
       type(driver_config_t), intent(in) :: config  !! Driver configuration (includes method_config, calc_type, etc.)
       type(calculation_result_t), intent(out), optional :: result_out  !! Optional result output
-      type(json_output_data_t), intent(out), optional :: json_data  !! JSON output data
+      type(json_output_data_t), intent(out) :: json_data
+         !! JSON output data. Required, because a distributed Hessian has no
+         !! other route back to `result_out`.
 
       ! For Hessian calculations with multiple ranks, use distributed approach
       ! Not with `properties.raman`: the distributed form is a queue of displaced

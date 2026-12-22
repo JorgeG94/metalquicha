@@ -110,6 +110,11 @@ end type
 - **Workers**: Compute individual fragments
 - Tags defined in `src/parallel/mqc_mpi_tags.f90`
 - **Hessian parallelization**: Finite difference displacements are distributed across MPI ranks, even for unfragmented systems
+- **A coordinator's loop ends on results received, not on workers dismissed.** A
+  worker's last result and its next request carry different tags, so a probe
+  can see the request after missing the result. The distributed Hessian once
+  left on the dismissal alone: about one two-rank water run in twenty was
+  assembled with a zero gradient, and a mode came out at 10594 cm-1.
 
 ## Output Format
 

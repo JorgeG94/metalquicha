@@ -33,7 +33,7 @@ module mqc_czt_efp_potential
    use mqc_cgto, only: molecular_basis_type
    use mqc_basis_utils, only: find_basis_file
    use mqc_json_basis_reader, only: build_molecular_basis_json
-   use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, shell_dim
+   use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, subshell_layout
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
    use mqc_czt_atomic_guess, only: build_restricted_guess, guess_display_name
    use mqc_czt_localize, only: boys_localize
@@ -1225,15 +1225,18 @@ contains
       real(dp), allocatable, intent(out) :: coefficients(:, :)
       type(error_t), intent(inout) :: error
 
-      integer :: ish, l, off, dim, slot
+      integer, allocatable :: ang(:), first(:), ncomp(:)
+      integer :: isub, n_sub, l, off, dim, slot
       real(dp) :: scale
 
       allocate (coefficients(size(mapped, 1), size(mapped, 2)))
       coefficients = mapped
-      do ish = 1, mol%nbas
-         l = mol%bas(LIBCINT_ANG_OF, ish)
-         off = mol%shell_offset(ish)
-         dim = shell_dim(mol%cartesian, ish - 1, mol%bas)
+      ! One contraction at a time: columns over the same exponents share a shell.
+      call subshell_layout(mol, ang, first, ncomp, n_sub)
+      do isub = 1, n_sub
+         l = ang(isub)
+         off = first(isub)
+         dim = ncomp(isub)
          if (l == 2 .and. dim == 6) then
             do slot = 1, 6
                scale = D_NORMALIZATION
@@ -1253,8 +1256,13 @@ contains
                coefficients(off + F_FROM_LIBCINT(slot), :) = mapped(off + slot, :)/scale
             end do
          else if (l >= 2) then
-            call error%set(ERROR_VALIDATION, "efp: this basis has g functions or "// &
-                           "higher, whose ordering against GAMESS is not mapped")
+            if (mol%cartesian) then
+               call error%set(ERROR_VALIDATION, "efp: this basis has g functions or "// &
+                              "higher, whose ordering against GAMESS is not mapped")
+            else
+               call error%set(ERROR_VALIDATION, "efp: this basis is spherical, and only "// &
+                              "Cartesian d and f functions are mapped to GAMESS's ordering")
+            end if
             return
          end if
       end do
@@ -1270,15 +1278,18 @@ contains
       real(dp), allocatable, intent(out) :: mapped(:, :)
       type(error_t), intent(inout) :: error
 
-      integer :: ish, l, off, dim, slot
+      integer, allocatable :: ang(:), first(:), ncomp(:)
+      integer :: isub, n_sub, l, off, dim, slot
       real(dp) :: scale
 
       allocate (mapped(size(coefficients, 1), size(coefficients, 2)))
       mapped = coefficients
-      do ish = 1, mol%nbas
-         l = mol%bas(LIBCINT_ANG_OF, ish)
-         off = mol%shell_offset(ish)
-         dim = shell_dim(mol%cartesian, ish - 1, mol%bas)
+      ! One contraction at a time: columns over the same exponents share a shell.
+      call subshell_layout(mol, ang, first, ncomp, n_sub)
+      do isub = 1, n_sub
+         l = ang(isub)
+         off = first(isub)
+         dim = ncomp(isub)
          if (l == 2 .and. dim == 6) then
             do slot = 1, 6
                scale = D_NORMALIZATION

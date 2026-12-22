@@ -65,6 +65,10 @@ contains
       touched%mcscf%optimize_orbitals = .false.
       allocate (touched%mcscf%ormas_subspaces(2))
       touched%mcscf%ormas_subspaces = [1, 3]
+      touched%mcscf%interstate_pair = [1, 2]
+      touched%mcscf%keep_orbitals = .true.
+      touched%mcscf%initial_space = [1, 2, 1, 1]
+      allocate (touched%mcscf%initial_orbitals(2, 2), source=1.0_dp)
       touched%xtb%solvent = "water"
       touched%xtb%cpcm_nang = 590
 
@@ -107,6 +111,15 @@ contains
       if (allocated(error)) return
       call check(error, touched%mcscf%optimize_orbitals .eqv. fresh%mcscf%optimize_orbitals, &
                  "mcscf%optimize_orbitals")
+      if (allocated(error)) return
+      call check(error, all(touched%mcscf%interstate_pair == fresh%mcscf%interstate_pair), &
+                 "mcscf%interstate_pair")
+      if (allocated(error)) return
+      call check(error, touched%mcscf%keep_orbitals .eqv. fresh%mcscf%keep_orbitals, &
+                 "mcscf%keep_orbitals")
+      if (allocated(error)) return
+      call check(error, all(touched%mcscf%initial_space == fresh%mcscf%initial_space) .and. &
+                 .not. allocated(touched%mcscf%initial_orbitals), "mcscf%initial_orbitals")
       if (allocated(error)) return
       ! The allocatable: left allocated, a later run inherits an active-space
       ! partition nobody asked for and the CI it solves is not the one the deck
