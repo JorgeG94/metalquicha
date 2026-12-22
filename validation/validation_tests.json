@@ -400,6 +400,33 @@
             ],
             "distance_tolerance": 0.001,
             "reference_note": "PySCF 2.15.1 with this repository's basis: tools/sa_casscf/meci_ref.py --optimize, an independent optimizer. Both states pinned to one energy is what says the gap closed."
+        },
+        {
+            "name": "RI-CCSD(T) gradient H2O cc-pvdz/cc-pvdz-rifit frozen 1 (terco)",
+            "input": "inputs/gpu/terco/ri-ccsd-t/grad_water_riccsdt.json",
+            "expected_energy": -76.240689531506,
+            "expected_gradient": [
+                [
+                    0.0,
+                    2.29e-10,
+                    -0.018130995754
+                ],
+                [
+                    0.0,
+                    0.001357799517,
+                    0.009065497963
+                ],
+                [
+                    0.0,
+                    -0.001357799746,
+                    0.009065497791
+                ]
+            ],
+            "tolerance": 1e-08,
+            "gradient_tolerance": 1e-08,
+            "check_translation": true,
+            "type": "unfragmented",
+            "requires": "terco"
         }
     ]
 }

@@ -130,6 +130,8 @@ contains
                   new_unittest("bonding_analysis_cube", test_bonding_cube), &
                   new_unittest("charges_property", test_charges_property), &
                   new_unittest("bond_orders_property", test_bond_orders_property), &
+                  new_unittest("property_requests_must_be_objects", test_property_objects), &
+                  new_unittest("property_names_are_lowered_and_checked", test_property_names), &
                   new_unittest("avas_orbital_labels", test_avas_keywords), &
                   new_unittest("ormas_partition", test_ormas_keywords), &
                   new_unittest("full_valence_space", test_full_valence), &
@@ -3214,6 +3216,192 @@ contains
       call check(error, parse_error%has_error(), &
                  "a misspelled key inside properties.charges should be refused")
    end subroutine test_charges_property
+
+   subroutine test_property_objects(error)
+      !! A `properties` request written as anything but an object is refused
+      !!
+      !! The reader takes the key's presence as the request, so
+      !! `"charges": "mbis"` used to compute Mulliken charges, and
+      !! `"nmr": false` used to compute the shieldings it was turning off.
+      type(error_type), allocatable, intent(out) :: error
+
+      character(len=18), parameter :: NAMES(10) = [character(len=18) :: &
+                                                   "charges", "fukui", "bond_orders", &
+                                                   "natural_orbitals", "intrinsic_orbitals", &
+                                                   "bonding_analysis", "raman", "nmr", &
+                                                   "spin_spin_coupling", "polarizability"]
+      character(len=8), parameter :: VALUES(6) = [character(len=8) :: &
+                                                  '"mbis"', "true", "false", "null", "4", &
+                                                  '["mbis"]']
+      character(len=8), parameter :: NOT_STRINGS(5) = [character(len=8) :: &
+                                                       "{}", "true", "null", "4", '["scf"]']
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+      character(len=:), allocatable :: request
+      integer :: iname, ivalue
+
+      do iname = 1, size(NAMES)
+         do ivalue = 1, size(VALUES)
+            request = '"'//trim(NAMES(iname))//'": '//trim(VALUES(ivalue))
+            call write_deck('"method": "hf", "basis": "sto-3g"', "Hessian", "", "", &
+                            two_atoms(), '"properties": {'//request//'}')
+            call read_deck(config, parse_error)
+            call check(error, parse_error%has_error(), request//" should be refused")
+            if (allocated(error)) return
+            ! By name, and showing the form that works.
+            call check(error, index(parse_error%get_message(), &
+                                    "properties."//trim(NAMES(iname))//" must be an object") > 0 &
+                       .and. index(parse_error%get_message(), &
+                                   '{"'//trim(NAMES(iname))//'": {') > 0, &
+                       request//" was refused with: "//parse_error%get_message())
+            if (allocated(error)) return
+         end do
+      end do
+
+      ! The same bare values one level up, which used to run and compute
+      ! nothing.
+      do ivalue = 1, size(VALUES)
+         request = '"properties": '//trim(VALUES(ivalue))
+         call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                         two_atoms(), request)
+         call read_deck(config, parse_error)
+         call check(error, parse_error%has_error(), request//" should be refused")
+         if (allocated(error)) return
+         call check(error, index(parse_error%get_message(), &
+                                 "properties must be an object") > 0, &
+                    request//" was refused with: "//parse_error%get_message())
+         if (allocated(error)) return
+      end do
+
+      ! No properties at all is still a deck.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {}')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+
+      ! `density` is the other way round: a string, and nothing else.
+      do ivalue = 1, size(NOT_STRINGS)
+         request = '"density": '//trim(NOT_STRINGS(ivalue))
+         call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                         two_atoms(), '"properties": {'//request//', "charges": {}}')
+         call read_deck(config, parse_error)
+         call check(error, parse_error%has_error(), request//" should be refused")
+         if (allocated(error)) return
+         call check(error, index(parse_error%get_message(), &
+                                 "properties.density is a string") > 0, &
+                    request//" was refused with: "//parse_error%get_message())
+         if (allocated(error)) return
+      end do
+   end subroutine test_property_objects
+
+   subroutine test_property_names(error)
+      !! The names a property request takes: any case, and unknown ones refused
+      !!
+      !! The backends compare the lowercase spelling after the SCF and only warn
+      !! when nothing matches, so a capital used to cost the whole run its
+      !! charges.
+      type(error_type), allocatable, intent(out) :: error
+
+      character(len=9), parameter :: SCHEMES(5) = [character(len=9) :: &
+                                                   "Mulliken", "LOWDIN", "ChElPG", &
+                                                   "Hirshfeld", "MBIS"]
+      character(len=9), parameter :: LOWER_SCHEMES(5) = [character(len=9) :: &
+                                                         "mulliken", "lowdin", "chelpg", &
+                                                         "hirshfeld", "mbis"]
+      character(len=9), parameter :: POPULATIONS(3) = [character(len=9) :: &
+                                                       "CHELPG", "Mulliken", "Hirshfeld"]
+      character(len=9), parameter :: LOWER_POPULATIONS(3) = [character(len=9) :: &
+                                                             "chelpg", "mulliken", "hirshfeld"]
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+      integer :: i
+
+      do i = 1, size(SCHEMES)
+         call read_request('"charges": {"scheme": "'//trim(SCHEMES(i))//'"}')
+         call check(error,.not. parse_error%has_error(), parse_error%get_message())
+         if (allocated(error)) return
+         call check(error, config%charges_scheme, trim(LOWER_SCHEMES(i)))
+         if (allocated(error)) return
+      end do
+
+      do i = 1, size(POPULATIONS)
+         call read_request('"fukui": {"population": "'//trim(POPULATIONS(i))//'"}')
+         call check(error,.not. parse_error%has_error(), parse_error%get_message())
+         if (allocated(error)) return
+         call check(error, config%fukui_population, trim(LOWER_POPULATIONS(i)))
+         if (allocated(error)) return
+      end do
+
+      ! These two were already accepted in any case and then stored as written.
+      call read_request('"fukui": {"guess": "Independent"}, "bond_orders": {"scheme": "Mayer"}')
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%fukui_guess, "independent")
+      if (allocated(error)) return
+      call check(error, config%bond_order_scheme, "mayer")
+      if (allocated(error)) return
+
+      ! And these were refused for a capital.
+      call read_request('"raman": {"method": "Displacements"}', driver="Hessian")
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%raman_method, RAMAN_METHOD_DISPLACEMENTS)
+      if (allocated(error)) return
+      call read_request('"bonding_analysis": {"type": "GMS_QUAO", "no_sharing_ci": "Resolve"}')
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%bonding_analysis, "gms_quao")
+      if (allocated(error)) return
+      call check(error, config%bonding_no_sharing_ci, "resolve")
+      if (allocated(error)) return
+      call expect_refused('"raman": {"method": "resp"}', "properties.raman.method is 'resp'")
+      if (allocated(error)) return
+
+      call expect_refused('"charges": {"scheme": "resp"}', "properties.charges.scheme 'resp'")
+      if (allocated(error)) return
+      call expect_refused('"charges": {"scheme": ""}', "properties.charges.scheme")
+      if (allocated(error)) return
+      call expect_refused('"charges": {"scheme": 5}', "properties.charges.scheme")
+      if (allocated(error)) return
+      call expect_refused('"charges": {"scheme": {}}', "properties.charges.scheme")
+      if (allocated(error)) return
+      call expect_refused('"fukui": {"population": "resp"}', "properties.fukui.population 'resp'")
+      if (allocated(error)) return
+      call expect_refused('"fukui": {"population": {}}', "properties.fukui.population")
+      if (allocated(error)) return
+      ! Charges this code has and the indices do not take.
+      call expect_refused('"fukui": {"population": "lowdin"}', "properties.fukui.population")
+      if (allocated(error)) return
+      call expect_refused('"fukui": {"population": "MBIS"}', "share a partition")
+
+   contains
+
+      subroutine read_request(properties, driver)
+         character(len=*), intent(in) :: properties
+         character(len=*), intent(in), optional :: driver  !! "Energy" when absent
+
+         character(len=:), allocatable :: driver_name
+
+         driver_name = "Energy"
+         if (present(driver)) driver_name = driver
+         call write_deck('"method": "hf", "basis": "sto-3g"', driver_name, "", "", &
+                         two_atoms(), '"properties": {'//properties//'}')
+         call read_deck(config, parse_error)
+      end subroutine read_request
+
+      subroutine expect_refused(properties, named)
+         character(len=*), intent(in) :: properties
+         character(len=*), intent(in) :: named  !! What the message must contain
+
+         call read_request(properties)
+         call check(error, parse_error%has_error(), properties//" should be refused")
+         if (allocated(error)) return
+         call check(error, index(parse_error%get_message(), named) > 0, &
+                    properties//" was refused with: "//parse_error%get_message())
+      end subroutine expect_refused
+
+   end subroutine test_property_names
 
    subroutine test_bond_orders_property(error)
       !! `properties.bond_orders`, shaped like `charges` and refusing a

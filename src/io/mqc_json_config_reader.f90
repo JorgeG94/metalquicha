@@ -216,8 +216,10 @@ contains
          config%fukui_population = "hirshfeld"
          call optional_string(json, "properties.fukui.population", &
                               config%fukui_population)
+         config%fukui_population = to_lower(trim(adjustl(config%fukui_population)))
          config%fukui_guess = "neutral"
          call optional_string(json, "properties.fukui.guess", config%fukui_guess)
+         config%fukui_guess = to_lower(trim(adjustl(config%fukui_guess)))
          ! `properties.fukui.scf` is NOT read here. It is seeded from the
          ! resolved `keywords.scf`, which this routine has not reached yet, so
          ! it is read by `read_fukui_scf` below once those values exist.
@@ -229,6 +231,7 @@ contains
          config%charges_scheme = "mulliken"
          call optional_string(json, "properties.charges.scheme", &
                               config%charges_scheme)
+         config%charges_scheme = to_lower(trim(adjustl(config%charges_scheme)))
       end if
       ! And again: the object is the request, `scheme` only says which
       ! definition, defaulted here so the scheme the run used is a value in the
@@ -264,6 +267,7 @@ contains
          config%bond_order_scheme = "mayer"
          call optional_string(json, "properties.bond_orders.scheme", &
                               config%bond_order_scheme)
+         config%bond_order_scheme = to_lower(trim(adjustl(config%bond_order_scheme)))
       end if
       ! The object is the request; `method` is its one setting.
       call json%info("properties.raman", found=config%raman)
@@ -274,6 +278,9 @@ contains
       call json%info("properties.polarizability", found=config%polarizability)
       call optional_string(json, "properties.bonding_analysis.type", &
                            config%bonding_analysis)
+      if (allocated(config%bonding_analysis)) then
+         config%bonding_analysis = to_lower(trim(adjustl(config%bonding_analysis)))
+      end if
       call optional_real(json, "properties.bonding_analysis.energy_threshold", &
                          config%bonding_threshold)
       call optional_logical(json, "properties.bonding_analysis.energy_decomposition", &
@@ -282,6 +289,9 @@ contains
                             config%bonding_no_sharing)
       call optional_string(json, "properties.bonding_analysis.no_sharing_ci", &
                            config%bonding_no_sharing_ci)
+      if (allocated(config%bonding_no_sharing_ci)) then
+         config%bonding_no_sharing_ci = to_lower(trim(adjustl(config%bonding_no_sharing_ci)))
+      end if
       call optional_logical(json, "properties.bonding_analysis.restrict_localization", &
                             config%bonding_restrict_localization)
       call optional_int(json, "properties.bonding_analysis.orientation_max_sweeps", &
@@ -1570,7 +1580,7 @@ contains
 
       call optional_string(json, "properties.raman.method", name)
       if (.not. allocated(name)) return
-      select case (trim(name))
+      select case (to_lower(trim(adjustl(name))))
       case ("analytic")
          config%raman_method = RAMAN_METHOD_ANALYTIC
       case ("field")

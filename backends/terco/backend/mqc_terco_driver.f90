@@ -55,6 +55,7 @@ module mqc_terco_driver
                                trc_select_device, trc_set_gdm, &
                                trc_set_rccsd, trc_set_rccsd_convergence, trc_run_rccsd, &
                                trc_rccsd_energy, trc_rccsd_energy_parts, &
+                               trc_check_rccsd_gradient, &
                                TRC_ABI_MAJOR, TRC_ABI_MINOR, &
                                TRC_OK, TRC_ERR_NOCONV, TRC_ERR_UNSUPPORTED, &
                                TRC_GUESS_CORE, TRC_GUESS_GWH, TRC_GUESS_SAD, TRC_GUESS_GIVEN, &
@@ -68,6 +69,14 @@ module mqc_terco_driver
    integer, parameter :: AUX_BLOCK = 256
       !! Auxiliary functions per three-index block while terco builds the
       !! correlation integrals. The energy does not depend on it.
+
+   real(dp), parameter :: CC_GRADIENT_ENERGY_TOL = 1.0e-10_dp
+      !! The loosest change in the RI-CCSD correlation energy the iteration
+      !! may stop at when a gradient follows it, hartree. The CPU backend's
+      !! number.
+   real(dp), parameter :: CC_GRADIENT_AMPLITUDE_RATIO = 100.0_dp
+      !! The largest amplitude change allowed, over the energy threshold, when
+      !! a gradient follows. terco solves the Lambda equations to it too.
 
    real(dp), parameter :: DH_WEIGHT_AGREEMENT = 1.0e-12_dp
       !! How far terco's double-hybrid PT2 weights may sit from mqc's own
@@ -104,6 +113,11 @@ module mqc_terco_driver
          !! RI-CCSD runs after the SCF, with (T) when the method asked for it.
       logical :: wants_triples = .false.
          !! The method was `ri-ccsd(t)`: a result without (T) is a failure.
+      logical :: wants_gradient = .false.
+         !! A nuclear gradient follows the energy. Set before the session is
+         !! opened, because coupled cluster converges further for one.
+      integer :: n_frozen = 0
+         !! Frozen core orbitals of the correlated step, zero without one
    contains
       procedure :: close => session_close
       procedure :: message => session_message
@@ -155,15 +169,13 @@ contains
       type(terco_session_t) :: session
       type(terco_state_t) :: state
       type(error_t) :: error
-      logical :: wants_gradient
       character(len=128) :: line
 
-      wants_gradient = .false.
-      if (present(want_gradient)) wants_gradient = want_gradient
+      if (present(want_gradient)) session%wants_gradient = want_gradient
 
       call open_session(settings, fragment, session, error)
-      if (.not. error%has_error() .and. wants_gradient) then
-         call refuse_gradient(settings, session, error)
+      if (.not. error%has_error() .and. session%wants_gradient) then
+         call refuse_gradient(settings, fragment, session, error)
       end if
       if (.not. error%has_error()) then
          call set_guess(session, settings%guess, fragment%charge, fragment%multiplicity, error)
@@ -227,7 +239,7 @@ contains
          call logger%info(trim(line))
       end if
 
-      if (wants_gradient) then
+      if (session%wants_gradient) then
          call run_gradient(session, result, error)
          if (error%has_error()) then
             call refuse(result, "backend 'terco': "//error%get_message())
@@ -584,24 +596,24 @@ contains
       end if
    end subroutine describe_functional
 
-   subroutine refuse_gradient(settings, session, error)
+   subroutine refuse_gradient(settings, fragment, session, error)
       !! What terco's analytic gradient does not cover
       !!
       !! Refused rather than returned without the missing term: a gradient
       !! short of its correlation or solvent part is converged, plausible and
       !! wrong, and an optimiser steps on it.
       type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
       type(terco_session_t), intent(in) :: session
       type(error_t), intent(inout) :: error
 
       if (session%needs_rccsd) then
-         call error%set(ERROR_VALIDATION, "a gradient was asked for with RI-CCSD, and "// &
-                        "terco has no correlation gradient. Ask for backend 'libcint', "// &
-                        "or request an energy.")
+         call refuse_rccsd_gradient(settings, fragment, session, error)
       else if (session%needs_rimp2) then
          call error%set(ERROR_VALIDATION, "a gradient was asked for with RI-MP2 or a "// &
-                        "double hybrid, and terco has no correlation gradient. Ask for "// &
-                        "backend 'libcint', or request an energy.")
+                        "double hybrid, which the terco backend does not run here: "// &
+                        "RI-CCSD and RI-CCSD(T) are its only correlated gradients. Ask "// &
+                        "for backend 'libcint', or request an energy.")
       else if (settings%pcm%enabled) then
          call error%set(ERROR_VALIDATION, "a gradient was asked for under keywords.pcm, "// &
                         "and terco has no continuum gradient. Ask for backend 'cuest', "// &
@@ -609,8 +621,51 @@ contains
       end if
    end subroutine refuse_gradient
 
+   subroutine refuse_rccsd_gradient(settings, fragment, session, error)
+      !! What the RI-CCSD and RI-CCSD(T) gradients do not cover, before the SCF
+      !!
+      !! What the deck can change is named in the deck's own words. terco is
+      !! asked for the rest, such as an angular momentum its derivative
+      !! kernels stop below. What only a finished run knows, a degeneracy or
+      !! too little memory, comes back from the gradient itself.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(terco_session_t), intent(in) :: session
+      type(error_t), intent(inout) :: error
+
+      character(len=:), allocatable :: reason
+      integer :: n_occupied
+      integer(c_int) :: rc
+
+      n_occupied = (nint(sum(session%mol%charges)) - fragment%charge)/2
+      reason = ""
+      if (fragment%multiplicity /= 1 .or. settings%unrestricted) then
+         reason = "an open-shell or unrestricted reference"
+      else if (settings%density_fitting) then
+         reason = "a density-fitted reference (keywords.scf.density_fitting)"
+      else if (settings%pcm%enabled) then
+         reason = "a continuum (keywords.pcm)"
+      else if (session%n_frozen >= n_occupied) then
+         reason = "every occupied orbital frozen (keywords.correlation)"
+      end if
+      if (len(reason) > 0) then
+         call error%set(ERROR_VALIDATION, "the RI-CCSD and RI-CCSD(T) gradients are "// &
+                        "implemented for a closed-shell Hartree-Fock reference with exact "// &
+                        "integrals, in vacuum, and not with "//reason//". Request an "// &
+                        "energy, or change that.")
+         return
+      end if
+
+      rc = trc_check_rccsd_gradient(session%handle)
+      if (rc /= TRC_OK) call set_terco_error(session, rc, "the RI-CCSD gradient was refused", &
+                                             error)
+   end subroutine refuse_rccsd_gradient
+
    subroutine run_gradient(session, result, error)
       !! terco's analytic nuclear gradient of the state just converged
+      !!
+      !! Of the energy terco holds: the SCF's, or the RI-CCSD or RI-CCSD(T)
+      !! total once that has run, which is the total `result%energy` carries.
       !!
       !! `(3, n_atoms)` in hartree per bohr, in the fragment's atom order, caps
       !! included, as the CPU backend returns it. One rank: terco refuses more.
@@ -741,6 +796,7 @@ contains
       integer(c_int), allocatable :: aux_bas_c(:, :)
       integer(c_int) :: naux_bas_c, rc
       character(len=:), allocatable :: aux_name
+      real(dp) :: energy_tol, amplitude_tol
       integer :: frozen
 
       aux_name = trim(settings%aux_basis_set)
@@ -771,15 +827,26 @@ contains
       frozen = settings%n_frozen_core
       if (frozen < 0) frozen = core_orbital_count(fragment%real_element_numbers())
       if (.not. settings%freeze_core) frozen = 0
+      session%n_frozen = frozen
       if (session%needs_rccsd) then
          ! The amplitude threshold and anything the deck does not state are
-         ! left at terco's defaults, which a zero asks for.
+         ! left at terco's defaults, which a zero asks for. A gradient is first
+         ! order in the amplitudes' error where the energy is second, so both
+         ! thresholds are tightened for one: 2e-9 to 9e-11 hartree/bohr from
+         ! PySCF on water/cc-pVDZ.
+         energy_tol = settings%cc_tolerance
+         amplitude_tol = 0.0_dp
+         if (session%wants_gradient) then
+            energy_tol = min(energy_tol, CC_GRADIENT_ENERGY_TOL)
+            amplitude_tol = CC_GRADIENT_AMPLITUDE_RATIO*energy_tol
+         end if
          rc = trc_set_rccsd(session%handle, int(merge(1, 0, settings%cc_triples), c_int), &
                             int(frozen, c_int), int(AUX_BLOCK, c_int))
          if (rc == TRC_OK) then
             rc = trc_set_rccsd_convergence(session%handle, &
-                                           real(settings%cc_tolerance, c_double), &
-                                           0.0_c_double, int(settings%cc_max_iter, c_int), &
+                                           real(energy_tol, c_double), &
+                                           real(amplitude_tol, c_double), &
+                                           int(settings%cc_max_iter, c_int), &
                                            int(settings%cc_diis_size, c_int))
          end if
          if (rc /= TRC_OK) then
