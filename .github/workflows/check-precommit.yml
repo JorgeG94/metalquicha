@@ -1,6 +1,14 @@
 name: Check Pre-commit Hooks
 
-on: [push]
+# The one check that still runs on every push: it takes a minute, where the
+# builds are started by hand.
+#
+# `workflow_call` because the builds call this file and wait for it: `needs`
+# cannot name a job in another workflow.
+on:
+  push:
+  workflow_dispatch:
+  workflow_call:
 
 jobs:
   pre-commit:
