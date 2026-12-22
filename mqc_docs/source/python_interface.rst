@@ -541,7 +541,9 @@ one SAPT calculation per pair -- see :doc:`sapt`.
 
    The per-atom ``gradient`` in the output file carries the same force and torque
    spread over the fragment's atoms. It is **not** the derivative with respect to
-   moving one atom, which a rigid fragment does not have. The geometry has to
+   moving one atom, which a rigid fragment does not have. For a fragment
+   of one atom, or with its atoms on one line, the rows carry only the force:
+   take the torque from ``rotational_gradient``. The geometry has to
    stay rigid to 1e-6 Bohr, so an integrator should rebuild the atoms from each
    fragment's position and orientation rather than move them one by one.
 

@@ -468,7 +468,8 @@ contains
       subroutine blocks()
          !! The six integrals of one shell pair about one centre. A block libcint
          !! screens away is one it has zeroed.
-         integer :: ij(2), ji(2), ret(6)
+         integer, parameter :: N_INTEGRALS = 6
+         integer :: ij(2), ji(2), ret(N_INTEGRALS)
 
          ij = [ish - 1, jsh - 1]
          ji = [jsh - 1, ish - 1]

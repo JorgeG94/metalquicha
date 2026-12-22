@@ -199,11 +199,8 @@ option(MQC_ENABLE_TERCO "Link to terco for a device-resident SCF (HF/DFT)" OFF)
 set(MQC_LIBFINT_REPOSITORY
     "https://github.com/JorgeG94/libfint.git"
     CACHE STRING "Where to fetch libfint from")
-# TODO(mqc): pinned to the merge of JorgeG94/libfint#29, which exports the third
-# derivatives of 1/r the EFP gradient uses. Move back to a release tag once that
-# is tagged.
 set(MQC_LIBFINT_TAG
-    "97da85756ee84ce1b3ee9490093c64cf0de34acb"
+    "v0.11.0"
     CACHE STRING "libfint revision to build against")
 
 set(MQC_CREST_REPOSITORY
