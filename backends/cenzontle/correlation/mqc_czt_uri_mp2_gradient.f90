@@ -36,8 +36,8 @@ module mqc_czt_uri_mp2_gradient
    use mqc_czt_integrals, only: czt_molecule_t, atom_ao_blocks, build_df_mo_tensor, &
                                 three_centre, two_centre, metric_inverse_sqrt
    use mqc_czt_gradient, only: nuclear_repulsion_gradient, one_electron_deriv, &
-                               nuclear_attraction_deriv_at, two_electron_gradient, &
-                               DERIV_OVLP, DERIV_KIN, DERIV_NUC
+                               core_hamiltonian_gradient, two_electron_gradient, &
+                               DERIV_OVLP
    use mqc_czt_direct, only: schwarz_bounds
    use mqc_czt_response_product, only: response_mean_field_uhf, response_product_uhf
    use mqc_czt_ri_mp2_gradient, only: fitted_two_particle_gradient
@@ -114,9 +114,8 @@ contains
       real(dp), allocatable :: dens_a(:, :, :), dens_b(:, :, :), g_a(:, :, :), g_b(:, :, :)
       real(dp), allocatable :: x_a(:, :), x_b(:, :), z_a(:, :), z_b(:, :)
       real(dp), allocatable :: gamma_ao(:, :, :), gamma_pq(:, :)
-      real(dp), allocatable :: d_ref(:, :, :), d_rel(:, :, :), w_ao(:, :), cross(:, :)
-      real(dp), allocatable :: s1(:, :, :), h1(:, :, :), kin(:, :, :)
-      real(dp), allocatable :: vrinv(:, :, :), hcore(:, :), d_all(:, :)
+      real(dp), allocatable :: d_ref(:, :, :), d_rel(:, :, :), w_ao(:, :)
+      real(dp), allocatable :: s1(:, :, :)
       integer, allocatable :: offsets(:), counts(:)
       integer :: n_ao, n_mo, n_aux, frozen, s, i, a, f, iatom, comp, p0, p1
       real(dp) :: e2
@@ -263,22 +262,17 @@ contains
       if (present(relaxed_alpha)) relaxed_alpha = d_ref(:, :, 1) + d_rel(:, :, 1)
       if (present(relaxed_beta)) relaxed_beta = d_ref(:, :, 2) + d_rel(:, :, 2)
 
-      allocate (gradient(3, mol%natm), cross(3, mol%natm))
+      allocate (gradient(3, mol%natm))
       gradient = 0.0_dp
       call nuclear_repulsion_gradient(mol, gradient)
 
-      ! The reference's two-electron energy is quadratic in the densities, so
-      ! its gradient at reference-plus-relaxed, less its gradient at relaxed
-      ! alone, is the reference's own term and the cross term together.
-      call two_electron_gradient(mol, sum(d_ref, 3) + sum(d_rel, 3), gradient, error, &
-                                 density_alpha=d_ref(:, :, 1) + d_rel(:, :, 1), &
-                                 density_beta=d_ref(:, :, 2) + d_rel(:, :, 2))
+      ! The reference's own two-electron term and its cross term with the
+      ! relaxed density, in one pass.
+      call two_electron_gradient(mol, sum(d_ref, 3), gradient, error, &
+                                 density_alpha=d_ref(:, :, 1), density_beta=d_ref(:, :, 2), &
+                                 response=sum(d_rel, 3), response_alpha=d_rel(:, :, 1), &
+                                 response_beta=d_rel(:, :, 2))
       if (error%has_error()) return
-      cross = 0.0_dp
-      call two_electron_gradient(mol, sum(d_rel, 3), cross, error, &
-                                 density_alpha=d_rel(:, :, 1), density_beta=d_rel(:, :, 2))
-      if (error%has_error()) return
-      gradient = gradient - cross
 
       ! The fitted two-particle term. `fitted_two_particle_gradient` was
       ! written for a closed shell's density, which is twice a spin's, so
@@ -288,24 +282,14 @@ contains
 
       call one_electron_deriv(mol, s1, DERIV_OVLP)
       s1 = -s1
-      call one_electron_deriv(mol, kin, DERIV_KIN)
-      call one_electron_deriv(mol, h1, DERIV_NUC)
-      h1 = -(kin + h1)
-      deallocate (kin)
       allocate (offsets(mol%natm), counts(mol%natm))
       call atom_ao_blocks(mol, offsets, counts)
-      allocate (vrinv(n_ao, n_ao, 3), hcore(n_ao, n_ao), d_all(n_ao, n_ao))
-      d_all = sum(d_ref, 3) + sum(d_rel, 3)
+      call core_hamiltonian_gradient(mol, sum(d_ref, 3) + sum(d_rel, 3), gradient, error)
+      if (error%has_error()) return
       do iatom = 1, mol%natm
+         if (counts(iatom) == 0) cycle
          p0 = offsets(iatom) + 1
          p1 = offsets(iatom) + counts(iatom)
-         call nuclear_attraction_deriv_at(mol, iatom, vrinv)
-         if (counts(iatom) > 0) vrinv(p0:p1, :, :) = vrinv(p0:p1, :, :) + h1(p0:p1, :, :)
-         do comp = 1, 3
-            hcore = vrinv(:, :, comp) + transpose(vrinv(:, :, comp))
-            gradient(comp, iatom) = gradient(comp, iatom) + sum(hcore*d_all)
-         end do
-         if (counts(iatom) == 0) cycle
          do comp = 1, 3
             gradient(comp, iatom) = gradient(comp, iatom) &
                                     - 2.0_dp*sum(s1(p0:p1, :, comp)*w_ao(p0:p1, :))

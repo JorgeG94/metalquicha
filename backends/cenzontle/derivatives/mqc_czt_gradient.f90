@@ -74,6 +74,9 @@ module mqc_czt_gradient
       !! Exposed for the SA-CASSCF gradient, which contracts several densities.
    public :: gamma_fill_i   !! The Gamma callback `two_electron_deriv_many` takes
    public :: two_electron_gradient
+   public :: core_hamiltonian_gradient
+      !! The one place `D . dh/dR` is assembled, for the reference and the
+      !! correlated gradients alike
    public :: hellmann_feynman_gradient
       !! Steps of `czt_scf_gradient`, exposed for the unrestricted correlated
       !! gradients, which put a relaxed density through the two-electron
@@ -159,13 +162,12 @@ contains
          !! the Fock exchange derivative is not merely small but absent.
 
       real(dp), allocatable :: total_density(:, :), weighted(:, :)
-      real(dp), allocatable :: s1(:, :, :), h1(:, :, :), kin(:, :, :)
+      real(dp), allocatable :: s1(:, :, :)
       real(dp) :: exx
       integer, allocatable :: offsets(:), counts(:)
       integer :: nao, iatom, comp, p0, p1
       logical :: unrestricted
       logical :: fitted
-      logical :: relativistic
 
       unrestricted = present(density_beta)
       nao = mol%nao
@@ -208,17 +210,6 @@ contains
       ! the bra sits on is minus that.
       call one_electron_deriv(mol, s1, DERIV_OVLP)
       s1 = -s1
-      ! Under sf-X2C-1e the whole core Hamiltonian derivative comes from the
-      ! decoupling (below), so the non-relativistic dT + dV is not built.
-      relativistic = allocated(mol%relativistic_hcore)
-      if (relativistic) then
-         allocate (h1(nao, nao, 3), source=0.0_dp)
-      else
-         call one_electron_deriv(mol, kin, DERIV_KIN)
-         call one_electron_deriv(mol, h1, DERIV_NUC)
-         h1 = -(kin + h1)
-         deallocate (kin)
-      end if
 
       ! The fitted two-electron gradient does not factor into a `vhf` matrix
       ! the way the exact one does -- it contracts three- and two-centre
@@ -278,23 +269,8 @@ contains
          end if
       end if
 
-      ! dH/dR_A has two parts that look alike and are not. Moving atom A moves
-      ! the *nucleus*, which every electron feels wherever its orbital sits:
-      ! the Hellmann-Feynman term, with no basis-set derivative in it, and one
-      ! pass over the shell pairs for every atom at once. Moving atom A also
-      ! moves the basis functions centred on it, which is the `h1` block in the
-      ! per-atom loop below.
-      !
-      ! Under sf-X2C-1e the core Hamiltonian is not T + V, and its whole
-      ! derivative -- both parts -- comes from the decoupling instead, so the
-      ! two non-relativistic terms are left out (`h1` was left zero above) and
-      ! the per-atom loop keeps only the overlap's.
-      if (relativistic) then
-         call sfx2c1e_hcore_gradient(mol, total_density, gradient, error)
-         if (error%has_error()) return
-      else
-         call hellmann_feynman_gradient(mol, total_density, gradient)
-      end if
+      call core_hamiltonian_gradient(mol, total_density, gradient, error)
+      if (error%has_error()) return
 
       allocate (offsets(mol%natm), counts(mol%natm))
       call atom_ao_blocks(mol, offsets, counts)
@@ -309,7 +285,6 @@ contains
          ! rather than computed.
          do comp = 1, 3
             gradient(comp, iatom) = gradient(comp, iatom) &
-                                    + 2.0_dp*sum(h1(p0:p1, :, comp)*total_density(p0:p1, :)) &
                                     - 2.0_dp*sum(s1(p0:p1, :, comp)*weighted(p0:p1, :))
          end do
       end do
@@ -2137,6 +2112,61 @@ contains
       !$omp end parallel
    end subroutine iprinv_deriv_at
 
+   subroutine core_hamiltonian_gradient(mol, density, gradient, error)
+      !! Add `sum_ij D_ij dh_ij/dR` for the molecule's own core Hamiltonian
+      !!
+      !! The derivative of what `core_hamiltonian` returns: `T + V` with any
+      !! effective core potential, or the sf-X2C-1e matrix when the molecule
+      !! carries one. `density` is a reference density or a relaxed one, and
+      !! only its symmetric part contributes.
+      type(czt_molecule_t), intent(in) :: mol
+      real(dp), intent(in) :: density(:, :)       !! (nao, nao)
+      real(dp), intent(inout) :: gradient(:, :)   !! (3, natm), hartree/bohr, added to
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: symmetric(:, :), kin(:, :, :), h1(:, :, :)
+      integer, allocatable :: offsets(:), counts(:)
+      integer :: iatom, comp, p0, p1
+
+      ! Both routines below read a symmetric density, and an MP2 relaxed one is
+      ! symmetric only to the rounding of the transform that made it.
+      allocate (symmetric(mol%nao, mol%nao))
+      symmetric = 0.5_dp*(density + transpose(density))
+
+      ! Not T + V, so neither term below applies: the decoupling's derivative
+      ! is the whole of it.
+      if (allocated(mol%relativistic_hcore)) then
+         call sfx2c1e_hcore_gradient(mol, symmetric, gradient, error)
+         return
+      end if
+
+      ! dH/dR_A has two parts that look alike and are not. Moving atom A moves
+      ! the *nucleus*, which every electron feels wherever its orbital sits:
+      ! the Hellmann-Feynman term, with no basis-set derivative in it, and one
+      ! pass over the shell pairs for every atom at once. Moving atom A also
+      ! moves the basis functions centred on it, which is the `h1` block.
+      call hellmann_feynman_gradient(mol, symmetric, gradient)
+
+      ! Minus, because libcint's nabla is on the bra and the derivative with
+      ! respect to the atom the bra sits on is minus that.
+      call one_electron_deriv(mol, kin, DERIV_KIN)
+      call one_electron_deriv(mol, h1, DERIV_NUC)
+      h1 = -(kin + h1)
+      deallocate (kin)
+      allocate (offsets(mol%natm), counts(mol%natm))
+      call atom_ao_blocks(mol, offsets, counts)
+      do iatom = 1, mol%natm
+         if (counts(iatom) == 0) cycle
+         p0 = offsets(iatom) + 1
+         p1 = offsets(iatom) + counts(iatom)
+         ! Twice, for the ket: the same number by the symmetry of the integrals.
+         do comp = 1, 3
+            gradient(comp, iatom) = gradient(comp, iatom) &
+                                    + 2.0_dp*sum(h1(p0:p1, :, comp)*symmetric(p0:p1, :))
+         end do
+      end do
+   end subroutine core_hamiltonian_gradient
+
    subroutine hellmann_feynman_gradient(mol, density, gradient)
       !! The Hellmann-Feynman term of dE/dR, added into `gradient`
       !!
@@ -2792,7 +2822,9 @@ contains
    end subroutine two_electron_deriv_many
 
    subroutine two_electron_gradient(mol, density, gradient, error, density_alpha, density_beta, &
-                                    exx_fraction, screen_tol, omega, with_coulomb)
+                                    exx_fraction, screen_tol, omega, with_coulomb, &
+                                    response, response_alpha, response_beta, &
+                                    with_reference)
       !! The two-electron term of dE/dR, added into `gradient`
       !!
       !! `density` is the total density and drives the Coulomb term. Exchange
@@ -2828,14 +2860,28 @@ contains
          !! of a range-separated functional.
       logical, intent(in), optional :: with_coulomb
          !! Default true. False builds exchange alone, for the long-range pass.
+      real(dp), intent(in), optional :: response(:, :)
+         !! A relaxed density R, symmetric, for a correlated gradient. The
+         !! energy is quadratic in the density, and this adds the cross term
+         !! `D R + R D` to the reference's `D D` in the same pass: the
+         !! derivative of the reference's energy plus that of `tr(R F(D))`.
+      real(dp), intent(in), optional :: response_alpha(:, :), response_beta(:, :)
+         !! R by spin. Required with `response` when the densities are by spin.
+      logical, intent(in), optional :: with_reference
+         !! Default true. False leaves `D D` out and builds the cross term
+         !! alone, for a double hybrid. Meaningful only with `response`.
 
       real(dp), allocatable :: da(:, :), db(:, :), env_use(:)
+      real(dp), allocatable :: r(:, :), ra(:, :), rb(:, :)   !! R, in total and by spin
+      real(dp), allocatable :: p(:, :), pa(:, :), pb(:, :)   !! D + R, or R alone
+      real(dp), allocatable :: rsh(:, :), rsa(:, :), rsb(:, :), psh(:, :), psa(:, :), psb(:, :)
       real(dp), allocatable :: bounds(:, :), bq(:, :), dfac(:), dsh(:, :), dsa(:, :), dsb(:, :)
       real(dp), allocatable :: buf1(:), buf2(:), buf3(:), gam(:), gam2(:), gam3(:)
       real(dp), allocatable :: g_local(:, :)
       integer, allocatable :: dims(:), offs(:), atom_of(:), pair_i(:), pair_j(:), order(:)
       real(dp) :: kx, jx, tol, coef, deg, schwarz, gmax, weight, amax
       real(dp) :: f(3, 3)
+      logical :: cross
       logical :: do_j, unrestricted, have1, have2, have3, same_bra, same_pair
       type(c_ptr) :: opt
       type(eri_shell_table_t) :: tab
@@ -2850,6 +2896,15 @@ contains
          call error%set(ERROR_VALIDATION, "two_electron_gradient: the spin densities "// &
                         "come as a pair; one alone is not an unrestricted reference")
          return
+      end if
+
+      cross = present(response)
+      if (cross .and. unrestricted) then
+         if (.not. (present(response_alpha) .and. present(response_beta))) then
+            call error%set(ERROR_VALIDATION, "two_electron_gradient: the response "// &
+                           "density of an unrestricted reference is needed by spin")
+            return
+         end if
       end if
 
       call eri_shell_table(mol, tab)
@@ -2882,6 +2937,34 @@ contains
       else
          da = 0.5_dp*density
          db = da
+      end if
+
+      ! `D D + D R + R D` is taken as `D P + R D` with P = D + R, two products
+      ! per pair of densities rather than three. With no R it is `D D`.
+      p = density
+      pa = da
+      pb = db
+      if (cross) then
+         r = response
+         if (unrestricted) then
+            ra = response_alpha
+            rb = response_beta
+         else
+            ra = 0.5_dp*response
+            rb = ra
+         end if
+         if (present(with_reference)) then
+            if (.not. with_reference) then
+               p = 0.0_dp
+               pa = 0.0_dp
+               pb = 0.0_dp
+            end if
+         end if
+         p = p + r
+         pa = pa + ra
+         pb = pb + rb
+      else
+         allocate (r(0, 0), ra(0, 0), rb(0, 0))
       end if
 
       ! A copy, because `tab%env` is shared and an attenuated pass must not
@@ -2922,6 +3005,16 @@ contains
       call block_density_max(density, nbas, offs, dims, dsh)
       call block_density_max(da, nbas, offs, dims, dsa)
       call block_density_max(db, nbas, offs, dims, dsb)
+      call block_density_max(p, nbas, offs, dims, psh)
+      call block_density_max(pa, nbas, offs, dims, psa)
+      call block_density_max(pb, nbas, offs, dims, psb)
+      if (cross) then
+         call block_density_max(r, nbas, offs, dims, rsh)
+         call block_density_max(ra, nbas, offs, dims, rsa)
+         call block_density_max(rb, nbas, offs, dims, rsb)
+      else
+         allocate (rsh(nbas, nbas), rsa(nbas, nbas), rsb(nbas, nbas), source=0.0_dp)
+      end if
 
       ! The quartet loop flattened onto shell pairs, most expensive first, so
       ! `schedule(dynamic)` does not finish with every other thread idle behind
@@ -2941,7 +3034,8 @@ contains
       ! Each thread accumulates a (3, natm) of its own and adds it in once:
       ! the whole of what a quartet touches is four atoms.
       !$omp parallel default(none) &
-      !$omp    shared(mol, tab, density, da, db, opt, mx, nbas, disp, &
+      !$omp    shared(mol, tab, density, da, db, opt, mx, nbas, disp, cross, &
+      !$omp           r, ra, rb, p, pa, pb, rsh, rsa, rsb, psh, psa, psb, &
       !$omp           dims, offs, atom_of, bq, dfac, dsh, dsa, dsb, tol, env_use, jx, kx, &
       !$omp           pair_i, pair_j, order, npair, gradient) &
       !$omp    private(itask, ij, kl, s1, s2, s3, s4, d1, d2, d3, d4, o1, o2, o3, o4, &
@@ -2978,9 +3072,14 @@ contains
             ! contribution carries, so it belongs in the bound.
             deg = pair_degeneracy(s1, s2, s3, s4)
             schwarz = bq(s1, s2)*bq(s3, s4)
-            gmax = jx*dsh(s1, s2)*dsh(s3, s4) &
-                   + kx*(dsa(s1, s3)*dsa(s2, s4) + dsa(s1, s4)*dsa(s2, s3) &
-                         + dsb(s1, s3)*dsb(s2, s4) + dsb(s1, s4)*dsb(s2, s3))
+            gmax = jx*dsh(s1, s2)*psh(s3, s4) &
+                   + kx*(dsa(s1, s3)*psa(s2, s4) + dsa(s1, s4)*psa(s2, s3) &
+                         + dsb(s1, s3)*psb(s2, s4) + dsb(s1, s4)*psb(s2, s3))
+            if (cross) then
+               gmax = gmax + jx*rsh(s1, s2)*dsh(s3, s4) &
+                      + kx*(rsa(s1, s3)*dsa(s2, s4) + rsa(s1, s4)*dsa(s2, s3) &
+                            + rsb(s1, s3)*dsb(s2, s4) + rsb(s1, s4)*dsb(s2, s3))
+            end if
             weight = 0.5_dp*deg*schwarz*gmax
 
             ! One decision per integral. A skipped integral is zero on its own
@@ -3027,9 +3126,14 @@ contains
                      do a = 1, d1
                         ia = o1 + a
                         idx = a + d1*(b - 1 + d2*(c - 1 + d3*(d - 1)))
-                        gam(idx) = jx*density(ia, ib)*density(ic, id) &
-                                   - kx*(da(ia, ic)*da(ib, id) + da(ia, id)*da(ib, ic) &
-                                         + db(ia, ic)*db(ib, id) + db(ia, id)*db(ib, ic))
+                        gam(idx) = jx*density(ia, ib)*p(ic, id) &
+                                   - kx*(da(ia, ic)*pa(ib, id) + da(ia, id)*pa(ib, ic) &
+                                         + db(ia, ic)*pb(ib, id) + db(ia, id)*pb(ib, ic))
+                        if (cross) then
+                           gam(idx) = gam(idx) + jx*r(ia, ib)*density(ic, id) &
+                                      - kx*(ra(ia, ic)*da(ib, id) + ra(ia, id)*da(ib, ic) &
+                                            + rb(ia, ic)*db(ib, id) + rb(ia, id)*db(ib, ic))
+                        end if
                         gam2(b + d2*(a - 1 + d1*(c - 1 + d3*(d - 1)))) = gam(idx)
                         gam3(c + d3*(d - 1 + d4*(a - 1 + d1*(b - 1)))) = gam(idx)
                      end do

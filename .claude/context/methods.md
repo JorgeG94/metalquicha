@@ -84,17 +84,38 @@ JorgeG94/libfint#28 and first released in libfint v0.10.0.
 
 **The gradient replaces both halves of dh/dR.** `sfx2c1e_hcore_gradient`
 returns the whole `sum D dh_X2C/dR` -- Hellmann-Feynman and basis-function
-terms together -- so `czt_scf_gradient` skips `hellmann_feynman_gradient` and
-the `dT + dV` block when `relativistic_hcore` is allocated and keeps only the
-overlap term. It is PySCF's `sfx2c1e_grad.gen_sf_hfw` ported literally: full
-first-order perturbation theory over every solution of the modified Dirac
-equation, once per atom and direction, O(3 natm (2n)^3). It needs libfint's
-`ippnucp` and `ipprinvp`, exported for it in the same libfint PR. A correlated
-gradient would call the same routine with its relaxed density; until one does,
-MP2, CC and double-hybrid gradients are refused under X2C. Measured: HF, PBE,
+terms together -- so `core_hamiltonian_gradient` (`mqc_czt_gradient`) calls it
+alone when `relativistic_hcore` is allocated, and the Hellmann-Feynman and
+`dT + dV` terms otherwise. **Every gradient contracts its density with dh/dR
+through that one routine**, reference and relaxed alike; a new one must too,
+or it is silently non-relativistic (the MCSCF gradients still assemble their
+own, and are refused under X2C). It is the derivative of PySCF's
+`sfx2c1e_grad.gen_sf_hfw` taken in reverse: the density goes back through the
+decoupling once, giving one weight matrix each for dS, dT, dV and dW, and the
+integrals are contracted shell pair by shell pair. The matrix work is then
+O(n^3) whatever the atom count, and the coupling's degenerate denominators
+never arise: only the positronic rows contribute. It needs libfint's
+`ippnucp` and `ipprinvp`, exported for it in the same libfint PR. MP2
+gradients (conventional, RI, unrestricted RI), RI-CCSD, RI-CCSD(T) and double
+hybrids carry it, each pinned on HBr. **A fitted route is 4e-7 to 1e-6 from its
+reference with or without X2C** (the program fits the Z-vector operator, the
+reference does not), so do not hold one to the exact-integral bound. **An MPI run takes any Hessian as displaced gradients** without
+telling the bridge, so a gradient allowed there allows its Hessian: pin both.
+**Do not difference X2C total energies for a reference**: rounding in a heavy
+atom's X2C energy scatters HBr's differenced gradient by 6e-9 to 4e-8 at any
+step. Difference the correlation energy alone (good to 2e-10) on top of an
+analytic mean-field gradient. Measured: HF, PBE,
 B3LYP, UHF and CH3I gradients within 2e-10 of PySCF. **A DF reference is not
 in the suite** because the non-relativistic DF-HF gradient of HBr is already
 2.2e-8 from PySCF (with nothing relativistic in it), past the 1e-8 bound.
+
+**Properties: far from the nucleus is fine, at the nucleus is not.** The dipole
+carries no picture change, and against PySCF's `picture_change=True` that is
+9e-7 au on HBr and less on HI, CH3I and TeH2; ChElPG and PCM take the potential
+as far out. An electric field gradient, contact density or hyperfine coupling
+needs the transformed operator before it may be reported. The other trap is a
+non-relativistic *reference*: Hirshfeld's free atoms, refused for the charges
+and, since they are reached by a second road, for the Fukui indices.
 
 TDA and RPA excited states run on X2C orbitals unchanged. PySCF's `.sfx2c1e()`
 response pins closed-shell TDA (the TeH2 spin-orbit deck), RPA singlets (HBr)
@@ -148,8 +169,8 @@ The methods:
   solve is a Galerkin Krylov one and not conjugate gradients, because **an
   unrestricted reference is often a saddle** (triplet water in 6-31G is) and
   its gradient is still defined; and the reference's two-electron term and
-  the cross term come from `two_electron_gradient` called at
-  reference-plus-relaxed and at relaxed alone, the energy being quadratic.
+  the cross term come from one `two_electron_gradient` call, the relaxed
+  density going in as `response` (RI-MP2 over exact RHF does the same).
   PySCF has no analytic gradient for its fitted unrestricted MP2, so the
   validation references are its energy differenced and extrapolated
   (`pyscf_uri_mp2_gradient` in the generator), good to 1e-9. **Central
