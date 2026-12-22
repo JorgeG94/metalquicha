@@ -119,3 +119,22 @@ JSON output (`output_<basename>.json`) contains:
 - Hessian (if requested)
 - Vibrational frequencies and thermochemistry
 - GMBE coefficients and intersection terms
+
+## Choosing where to cut (learnt with `tools/fragmenter`)
+
+Measured on a 1721-atom silica nanoparticle, GFN2, MBE-2 with hydrogen caps,
+against the unfragmented energy. Six partitions, one hand-made over a year.
+
+- **One cut bond per atom, at most.** An atom with two is replaced by two caps
+  about 1 A apart in the dimer that holds both of its severed neighbours, and
+  that SCF does not converge. It shows only at level 2: every monomer is fine.
+- **The error follows the number of fragment pairs joined by a cut bond**, not
+  the number of bonds cut. A partition with 167 cuts and 60 such pairs was
+  twice as wrong as one with 196 cuts and 30.
+- **Fragment size is the large lever.** 82-atom fragments were about 220
+  kcal/mol off, 143-atom ones about 45, for hand-made and automatic alike.
+- **Slices along one coordinate beat compact blobs** for a rod or a ring:
+  each slice then touches two others. Recursive bisection turns to cut across
+  a weak link once a piece gets short and builds a brick pattern instead.
+- A fragment of a hydroxyl by itself is a cut that buys nothing; the
+  fragmenter fixes any bond that would leave one.
