@@ -1085,8 +1085,7 @@ does not apply.
 
    11. **EFP**: an EFP run covers systems made entirely of effective fragments. A
        mixed quantum/EFP system is refused. The gradient is analytic;
-       Hessians and optimizations are
-       refused
+       Hessians and optimizations are refused
 
 11. **Periodic boundaries**: not implemented
 12. **AIMD**: the ``keywords.aimd`` keys are accepted and reach the driver

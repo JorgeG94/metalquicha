@@ -571,8 +571,11 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(driver_config_t) :: driver
       type(error_t) :: err
-      integer(int32), parameter :: REFUSED(3) = [CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE, &
-                                                 CALC_TYPE_CONFORMERS]
+      ! The last is no driver there is: one added later has to be let in on
+      ! purpose, not by being forgotten here.
+      integer(int32), parameter :: REFUSED(5) = [CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE, &
+                                                 CALC_TYPE_CONFORMERS, &
+                                                 CALC_TYPE_INTERACTION_ENERGY, 999_int32]
       integer :: k
 
       driver%method_config%method_type = METHOD_TYPE_EFP2

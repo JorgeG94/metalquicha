@@ -101,6 +101,8 @@ contains
       call system%destroy()
       if (error%has_error()) return
 
+      ! TODO(mqc): the pairs are done one after another, here and in
+      ! `efp_interaction_energy`, so more threads hardly shorten a large cluster.
       do a = 1, n - 1
          do b = a + 1, n
             ! Without a basis on both there are no orbitals and none of these terms.

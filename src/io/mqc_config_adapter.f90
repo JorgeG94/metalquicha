@@ -9,7 +9,8 @@ module mqc_config_adapter
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_string_utils, only: int_to_text
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE, &
-                             CALC_TYPE_INTERACTION_ENERGY, CALC_TYPE_CONFORMERS, calc_type_to_string
+                             CALC_TYPE_INTERACTION_ENERGY, CALC_TYPE_CONFORMERS, CALC_TYPE_MAKEFP, &
+                             calc_type_to_string
    use mqc_calculation_keywords, only: hessian_keywords_t, aimd_keywords_t, scf_keywords_t
    use mqc_optimizer_types, only: optimizer_settings_t, &
                                   coordinates_from_string, algorithm_from_string, &
@@ -1572,13 +1573,14 @@ contains
 
       if (driver_config%method_config%method_type /= METHOD_TYPE_EFP2) return
       select case (driver_config%calc_type)
-      case (CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS)
+      case (CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_MAKEFP)
+         ! MakeFP builds a potential and never asks what the method is.
+      case default
          call error%set(ERROR_VALIDATION, "driver '"// &
                         calc_type_to_string(driver_config%calc_type)// &
                         "' is not available for EFP (method 'efp2'), which computes "// &
                         "the interaction energy of rigid fragments and its "// &
                         "gradient. Use driver 'Energy' or 'Gradient'.")
-      case default
       end select
    end subroutine check_efp_support
 

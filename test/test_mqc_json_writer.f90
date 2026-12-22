@@ -59,6 +59,8 @@ contains
                                test_spin_flip_states), &
                   new_unittest("polarizability_section_holds_the_tensor_and_its_invariants", &
                                test_polarizability_section), &
+                  new_unittest("efp_terms_and_fragment_gradients_are_written", &
+                               test_efp_section), &
                   new_unittest("bond_matrices_say_whether_they_were_assembled", &
                                test_bond_matrices) &
                   ]
@@ -225,6 +227,68 @@ contains
       call check(error, found .and. abs(value - sqrt(12.9_dp)) < 1.0e-12_dp, &
                  "the anisotropy is not the one the tensor's elements give")
    end subroutine test_polarizability_section
+
+   subroutine test_efp_section(error)
+      !! The `efp` section: five terms and a total by name, and a gradient per
+      !! fragment when there is one
+      !!
+      !! Every number is different, so a mislabelled term, two vectors exchanged
+      !! or a transposed array shows.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(json_output_data_t) :: data
+      type(json_file) :: json
+      character(len=*), parameter :: TERMS(6) = [character(len=18) :: "electrostatics", &
+                                                                                   "polarization", "exchange_repulsion", &
+                                                                                 "dispersion", "charge_transfer", "total"]
+      character(len=*), parameter :: VECTORS(3) = [character(len=22) :: "translational_gradient", &
+                                                                                 "rotational_gradient", "reference_point"]
+      character(len=80) :: path
+      real(dp) :: value
+      integer :: i, k, v, x
+      logical :: found
+
+      data%output_mode = OUTPUT_MODE_UNFRAGMENTED
+      data%total_energy = -0.6_dp
+      data%has_energy = .true.
+      data%efp_terms = [(-0.1_dp*i, i=1, 6)]
+      call written_document(data, json, "jw_efp_energy.json")
+      do i = 1, size(TERMS)
+         call json%get("jw_efp_energy.efp."//trim(TERMS(i)), value, found)
+         call check(error, found .and. abs(value + 0.1_dp*i) < 1.0e-12_dp, &
+                    "an EFP term is missing or under another's name: "//trim(TERMS(i)))
+         if (allocated(error)) return
+      end do
+      call json%info("jw_efp_energy.efp.fragments", found=found)
+      call check(error,.not. found, "fragment gradients were written with none computed")
+      if (allocated(error)) return
+      call json%destroy()
+
+      ! 100 for the vector, 10 for the fragment, 1 for the axis.
+      allocate (data%efp_gradient%translational(3, 2), data%efp_gradient%rotational(3, 2), &
+                data%efp_gradient%reference(3, 2))
+      do k = 1, 2
+         do x = 1, 3
+            data%efp_gradient%translational(x, k) = 100.0_dp + 10.0_dp*k + x
+            data%efp_gradient%rotational(x, k) = 200.0_dp + 10.0_dp*k + x
+            data%efp_gradient%reference(x, k) = 300.0_dp + 10.0_dp*k + x
+         end do
+      end do
+      call written_document(data, json, "jw_efp_gradient.json")
+      do v = 1, 3
+         do k = 1, 2
+            do x = 1, 3
+               write (path, "(A,I0,A,I0,A)") "jw_efp_gradient.efp.fragments(", k, &
+                  ")."//trim(VECTORS(v))//"(", x, ")"
+               call json%get(trim(path), value, found)
+               call check(error, found .and. &
+                          abs(value - (100.0_dp*v + 10.0_dp*k + x)) < 1.0e-10_dp, &
+                          "missing or not what was put there: "//trim(path))
+               if (allocated(error)) return
+            end do
+         end do
+      end do
+   end subroutine test_efp_section
 
    subroutine test_bond_matrices(error)
       !! The quasi-atomic bond index is written whole, as stored, beside the

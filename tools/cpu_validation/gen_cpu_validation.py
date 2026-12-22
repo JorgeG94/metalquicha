@@ -4081,7 +4081,7 @@ PRESERVED_TESTS = [
         "check_translation": True,
         "translation_tolerance": 1.0e-10,
         "type": "unfragmented",
-        "reference_note": "The gradient is differences of this program's own EFP2 energy, which is what GAMESS validated, made by tools/efp_validation/gradient_by_differences.py: it moves the deck's atoms and reruns the executable with driver Energy, and shares no code with driver Gradient. So it pins the displacement, the turn, the reference point and the spreading over atoms, and is not an external check of the physics; GAMESS's own fragment forces and torques have not been compared. The per-atom array is a rigid fragment's six numbers spread over its atoms, not a derivative per atom.",
+        "reference_note": "The gradient is differences of this program's own EFP2 energy, which is what GAMESS validated, made by tools/efp_validation/gradient_by_differences.py: it moves the deck's atoms and reruns the executable with driver Energy, and shares no code with driver Gradient. So it pins the displacement, the turn and the spreading over atoms, but not the reference point, which cancels out of a per-atom array (test_mqc_czt_efp_run holds that), and is not an external check of the physics; GAMESS's own fragment forces and torques have not been compared. The per-atom array is a rigid fragment's six numbers spread over its atoms, not a derivative per atom.",
     },
     {
         "name": "EFP2 gradient of two waters with different basis sets (CPU)",

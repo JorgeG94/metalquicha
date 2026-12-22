@@ -39,7 +39,7 @@ module test_mqc_czt_efp_gradient
    real(dp), parameter :: INVARIANCE_TOL = 1.0e-10_dp
       !! Of numbers of order 1e-3 to 1e-1
    real(dp), parameter :: ANALYTIC_TOL = 1.0e-10_dp
-      !! The differences themselves are good to a few 1e-12 here
+      !! The differences themselves are good to about 1e-11 here
 
 contains
 

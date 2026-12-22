@@ -856,6 +856,12 @@ contains
                         "matrix of both fragments")
          return
       end if
+      if (.not. (allocated(frag_a%pol_points) .and. allocated(frag_b%pol_points))) then
+         call error%set(ERROR_VALIDATION, "efp: exchange repulsion needs the orbital "// &
+                        "centroids of both fragments, which a potential carries in its "// &
+                        "POLARIZABLE POINTS")
+         return
+      end if
 
       call two_fragment_molecule(frag_a, frag_b, offset_a, offset_b, pair, n_ao_a, error)
       if (error%has_error()) return
