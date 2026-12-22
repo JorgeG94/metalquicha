@@ -9743,6 +9743,86 @@
             "excitation_tolerance": 5e-09,
             "oscillator_tolerance": 1e-07,
             "type": "unfragmented"
+        },
+        {
+            "name": "DLPNO-MP2 H2O cc-pvdz/cc-pvdz-rifit frozen 1, exact (CPU)",
+            "input": "inputs/cpu/mqc/dlpno-mp2/cpu_water_cc-pvdz_dlpnomp2_f1_exact.json",
+            "expected_energy": -76.227922438697,
+            "type": "unfragmented"
+        },
+        {
+            "name": "DLPNO-MP2 (H2O)2 cc-pvdz/cc-pvdz-rifit frozen 2, exact (CPU)",
+            "input": "inputs/cpu/mqc/dlpno-mp2/cpu_w2dimer_cc-pvdz_dlpnomp2_f2_exact.json",
+            "expected_energy": -152.466554123836,
+            "type": "unfragmented"
+        },
+        {
+            "name": "DLPNO-MP2 (H2O)2 cc-pvdz/cc-pvdz-rifit frozen 0, exact (CPU)",
+            "input": "inputs/cpu/mqc/dlpno-mp2/cpu_w2dimer_cc-pvdz_dlpnomp2_f0_exact.json",
+            "expected_energy": -152.471253435563,
+            "type": "unfragmented"
+        },
+        {
+            "name": "DLPNO-MP2 (H2O)2 def2-svp/def2-svp-rifit frozen 2, exact ibo (CPU)",
+            "input": "inputs/cpu/mqc/dlpno-mp2/cpu_w2dimer_def2-svp_dlpnomp2_f2_exact_ibo.json",
+            "expected_energy": -152.333678818486,
+            "type": "unfragmented"
+        },
+        {
+            "name": "DLPNO-MP2 (H2O)2 cc-pvdz/cc-pvdz-rifit frozen 2, loose (CPU)",
+            "input": "inputs/cpu/mqc/dlpno-mp2/cpu_w2dimer_cc-pvdz_dlpnomp2_f2_loose.json",
+            "expected_energy": -152.466440871569,
+            "type": "unfragmented",
+            "tolerance": 1e-08
+        },
+        {
+            "name": "DLPNO-MP2 (H2O)2 cc-pvdz/cc-pvdz-rifit frozen 2, normal (CPU)",
+            "input": "inputs/cpu/mqc/dlpno-mp2/cpu_w2dimer_cc-pvdz_dlpnomp2_f2_normal.json",
+            "expected_energy": -152.466500785475,
+            "type": "unfragmented",
+            "tolerance": 1e-08
+        },
+        {
+            "name": "DLPNO-MP2 (H2O)2 cc-pvdz/cc-pvdz-rifit frozen 0, normal (CPU)",
+            "input": "inputs/cpu/mqc/dlpno-mp2/cpu_w2dimer_cc-pvdz_dlpnomp2_f0_normal.json",
+            "expected_energy": -152.471200081472,
+            "type": "unfragmented",
+            "tolerance": 1e-08
+        },
+        {
+            "name": "DLPNO-MP2 (H2O)2 cc-pvdz/cc-pvdz-rifit frozen 2, tight (CPU)",
+            "input": "inputs/cpu/mqc/dlpno-mp2/cpu_w2dimer_cc-pvdz_dlpnomp2_f2_tight.json",
+            "expected_energy": -152.466514270211,
+            "type": "unfragmented",
+            "tolerance": 1e-08
+        },
+        {
+            "name": "DLPNO-MP2 (H2O)2 cc-pvdz/cc-pvdz-rifit frozen 2, exact pno1e-06 (CPU)",
+            "input": "inputs/cpu/mqc/dlpno-mp2/cpu_w2dimer_cc-pvdz_dlpnomp2_f2_exact_pno1e-06.json",
+            "expected_energy": -152.466176255449,
+            "type": "unfragmented",
+            "tolerance": 1e-08
+        },
+        {
+            "name": "DLPNO-MP2 (H2O)2 cc-pvdz/cc-pvdz-rifit frozen 2, exact domain5e-02 (CPU)",
+            "input": "inputs/cpu/mqc/dlpno-mp2/cpu_w2dimer_cc-pvdz_dlpnomp2_f2_exact_domain5e-02.json",
+            "expected_energy": -152.466544186626,
+            "type": "unfragmented",
+            "tolerance": 1e-08
+        },
+        {
+            "name": "DLPNO-MP2 (H2O)2 cc-pvdz/cc-pvdz-rifit frozen 2, exact fitting1e-02 (CPU)",
+            "input": "inputs/cpu/mqc/dlpno-mp2/cpu_w2dimer_cc-pvdz_dlpnomp2_f2_exact_fitting1e-02.json",
+            "expected_energy": -152.466452646374,
+            "type": "unfragmented",
+            "tolerance": 1e-08
+        },
+        {
+            "name": "DLPNO-MP2 (H2O)2 cc-pvdz/cc-pvdz-rifit frozen 2, exact pair1e-04 pair overlap1e-02 (CPU)",
+            "input": "inputs/cpu/mqc/dlpno-mp2/cpu_w2dimer_cc-pvdz_dlpnomp2_f2_exact_pair1e-04_pair_overlap1e-02.json",
+            "expected_energy": -152.466213265393,
+            "type": "unfragmented",
+            "tolerance": 1e-08
         }
     ]
 }
