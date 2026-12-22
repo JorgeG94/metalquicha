@@ -5195,6 +5195,8 @@ def x2c_correlated_entries(written, dry_run):
             entry["gradient_tolerance"] = tolerance
             entry["check_translation"] = True
         entry["type"] = "unfragmented"
+        if hybrid:
+            entry["requires"] = "libxc"
         entries.append(entry)
         print(f"{mol.label:6s} {basis:12s} x2c {theory:20s} {kind} "
               f"nao={nao:4d} E={energy:.12f}", flush=True)

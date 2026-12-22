@@ -9975,7 +9975,8 @@
             ],
             "gradient_tolerance": 1e-07,
             "check_translation": true,
-            "type": "unfragmented"
+            "type": "unfragmented",
+            "requires": "libxc"
         },
         {
             "name": "sf-X2C-1e DH B2PLYP with RI gradient HBr cc-pvdz (CPU)",
@@ -9995,7 +9996,8 @@
             ],
             "gradient_tolerance": 1e-05,
             "check_translation": true,
-            "type": "unfragmented"
+            "type": "unfragmented",
+            "requires": "libxc"
         },
         {
             "name": "sf-X2C-1e RI-CCSD frozen 9 Hessian HBr cc-pvdz, differenced gradients (CPU)",
@@ -10109,7 +10111,8 @@
                 ]
             ],
             "hessian_tolerance": 1e-06,
-            "type": "unfragmented"
+            "type": "unfragmented",
+            "requires": "libxc"
         }
     ]
 }
