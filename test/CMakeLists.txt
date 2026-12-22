@@ -909,6 +909,9 @@ addtest(mqc_acknowledgements)
 # compiled whether or not MQC_ENABLE_DLFIND is on, so this runs in CI, where the
 # optimizer backend is off.
 addtest(mqc_optimizer_types)
+# Conical intersection search on a two-state model with a known answer. The pure
+# functions run on any build; the searches themselves need DL-FIND.
+addtest(mqc_conical_intersection)
 # The term list a frozen optimization is built on. Fragment layer, so this runs
 # regardless of MQC_ENABLE_DLFIND.
 addtest(mqc_term_list)

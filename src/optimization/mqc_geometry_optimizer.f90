@@ -18,7 +18,9 @@ module mqc_geometry_optimizer
    use mqc_optimizer_types, only: optimizer_settings_t, &
                                   OPT_COORDS_CARTESIAN, OPT_COORDS_UNKNOWN, OPT_ALGO_UNKNOWN, &
                                   coordinates_to_string, algorithm_to_string, &
-                                  algorithm_needs_hessian
+                                  algorithm_needs_hessian, OPT_TARGET_CONICAL, &
+                                  CONICAL_METHOD_PROJECTION, conical_method_to_string
+   use mqc_conical_intersection, only: projection_gradient, penalty_gradient
    use mqc_physical_fragment, only: system_geometry_t, to_angstrom, to_bohr
    use mqc_bond_perception, only: connected_components
    use mqc_config_adapter, only: driver_config_t
@@ -103,6 +105,14 @@ module mqc_geometry_optimizer
       !! This is what says whether the run converged: DL-FIND reports
       !! geometries but not a verdict.
 
+   real(dp), save :: ctx_pair_energies(2) = 0.0_dp
+      !! Conical intersection search only: both states at the last geometry
+      !! evaluated, Hartree, lower first.
+   real(dp), allocatable, save :: ctx_orbitals(:, :)
+      !! Conical intersection search only: (n_ao, n_mo), the last converged
+      !! CASSCF orbitals, with the active space they are ordered for.
+   integer, save :: ctx_orbital_space(4) = 0
+
 contains
 
    subroutine run_geometry_optimization(resources, config, sys_geom, bonds, error)
@@ -157,6 +167,14 @@ contains
             call error%set(ERROR_VALIDATION, &
                            "Unknown keywords.optimization.algorithm. Use lbfgs, cg, cg-auto, "// &
                            "sd, prfo, nr or damped.")
+         else if (config%optimization%target == OPT_TARGET_CONICAL .and. &
+                  any(config%optimization%conical_states < 1)) then
+            ! The same backstop: the adapter leaves the pair unset when it
+            ! refused the search and had no `error` to say so with.
+            call error%set(ERROR_VALIDATION, &
+                           "This deck asks for a conical intersection search that cannot "// &
+                           "run. It needs a state-averaged CASSCF with equal weights, "// &
+                           "unfragmented, and keywords.optimization.states.")
          else if (n_atoms < 2) then
             call error%set(ERROR_VALIDATION, &
                            "Nothing to optimize: a single atom has no geometry.")
@@ -217,8 +235,14 @@ contains
          ctx_qc_accum = 0.0_dp
          ctx_last_print_wall = 0.0_dp
          call ctx_wall%start()
-         call convergence_header(.true., "optimization steps", &
-                                 "    step                 energy        |g|max     qc_time    opt_time", 69)
+         if (is_conical(config)) then
+            call convergence_header(.true., "conical intersection search", &
+                                    "    step            mean energy           gap        |g|max     qc_time"// &
+                                    "    opt_time", 83)
+         else
+            call convergence_header(.true., "optimization steps", &
+                                    "    step                 energy        |g|max     qc_time    opt_time", 69)
+         end if
          ! `endpoint_geom` stays unallocated for an ordinary optimization, and
          ! an unallocated allocatable is absent at an optional dummy, so one
          ! pair of call sites serves both the band and the single structure.
@@ -241,8 +265,12 @@ contains
          ! because the returns between the two would leave it open for the rest
          ! of the process and silence every later SCF.
          call lindep_collect_begin()
-         if (algorithm_needs_hessian(config%optimization%algorithm) .and. &
-             is_restricted_hf(config)) then
+         if (is_conical(config)) then
+            call dlfind_optimize(config%optimization, n_atoms, atomic_numbers, residues, &
+                                 coords, evaluate_energy_gradient, record_step, &
+                                 final_energy, error, state_pair=evaluate_state_pair)
+         else if (algorithm_needs_hessian(config%optimization%algorithm) .and. &
+                  is_restricted_hf(config)) then
             call dlfind_optimize(config%optimization, n_atoms, atomic_numbers, residues, &
                                  coords, evaluate_energy_gradient, record_step, &
                                  final_energy, error, hessian=evaluate_hessian, &
@@ -253,7 +281,7 @@ contains
                                  final_energy, error, endpoint=endpoint_geom)
          end if
          call lindep_collect_end(lindep)
-         call logger%info("  "//repeat("-", 69))
+         call logger%info("  "//repeat("-", merge(83, 69, is_conical(config))))
          ! After the table's closing rule, so the summary sits under the steps
          ! it describes rather than interrupting them. The final single point
          ! below is outside the window on purpose: it is one SCF on the
@@ -264,6 +292,10 @@ contains
             sys_geom%coordinates = coords
             converged = ctx_last_gradient_max <= config%optimization%gradient_tolerance
             call write_final_single_point(sys_geom)
+            if (is_conical(config)) then
+               final_energy = 0.5_dp*sum(ctx_pair_energies)
+               converged = converged .and. pair_gap() <= config%optimization%conical_gap_tolerance
+            end if
             call report_result(final_energy, converged, config%optimization%gradient_tolerance)
             ! Written either way: a run that ran out of steps still left the
             ! geometry closer to the minimum than it started.
@@ -281,10 +313,22 @@ contains
             if (config%optimization%hess_end .and. converged .and. .not. error%has_error()) then
                call run_final_hessian(sys_geom, config%optimization%target)
             end if
-            if (.not. converged .and. .not. error%has_error()) then
+            if (is_conical(config) .and. .not. converged .and. .not. error%has_error() .and. &
+                ctx_last_gradient_max <= config%optimization%gradient_tolerance) then
                call error%set(ERROR_GENERIC, &
-                              "Geometry optimization did not converge in "// &
-                              to_char(config%optimization%max_steps)//" steps. "// &
+                              "The conical intersection search stopped with the states "// &
+                              to_char(pair_gap())//" Hartree apart, more than "// &
+                              "keywords.optimization.gap_tolerance ("// &
+                              to_char(config%optimization%conical_gap_tolerance)//"). The "// &
+                              "penalty function leaves a gap inversely proportional to "// &
+                              "penalty_strength; a gap that a larger one does not close is "// &
+                              "an avoided crossing. The last geometry was still written.")
+            else if (.not. converged .and. .not. error%has_error()) then
+               call error%set(ERROR_GENERIC, &
+                              "Geometry optimization did not converge. It stopped after "// &
+                              to_char(ctx_n_steps)//" accepted steps, with "// &
+                              "keywords.optimization.max_steps at "// &
+                              to_char(config%optimization%max_steps)//". "// &
                               "Largest gradient component "// &
                               to_char(ctx_last_gradient_max)//" Hartree/Bohr against a "// &
                               "target of "//to_char(config%optimization%gradient_tolerance)// &
@@ -312,11 +356,6 @@ contains
       !! the same geometry and then every rank enters `run_calculation`
       !! together, which the fragmented path requires and the unfragmented one
       !! tolerates.
-      ! TODO(mqc): `run_calculation` is not referenced here, nor in
-      ! `worker_loop` or `write_final_single_point`; all three reach it through
-      ! `run_step`. Three imports that only make the dependency look wider than
-      ! it is.
-      use mqc_driver, only: run_calculation
       integer, intent(in) :: n_atoms
       real(dp), intent(in) :: coords(3, n_atoms)
       real(dp), intent(out) :: energy
@@ -324,23 +363,149 @@ contains
       integer, intent(out) :: status
 
       type(calculation_result_t) :: result
-      type(driver_config_t) :: gradient_config
-      integer :: saved_level
-      character(len=100) :: line
-      type(timer_type) :: step_clock
-      real(dp) :: step_time, now_wall, qc_time, opt_time
 
       energy = 0.0_dp
       gradient = 0.0_dp
+      call evaluate_step(coords, result, status)
+      if (status /= 0) return
+
+      energy = result%energy%total()
+      gradient = result%gradient
+      ctx_last_gradient_max = maxval(abs(gradient))
+      call report_step(energy)
+
+   end subroutine evaluate_energy_gradient
+
+   subroutine evaluate_state_pair(n_atoms, coords, energies, gradients, coupling, &
+                                  need_coupling, status)
+      !! The two states of a conical intersection search, at one geometry
+      !!
+      !! What `evaluate_energy_gradient` is to an ordinary optimization, with
+      !! the same MPI shape. `ctx_last_gradient_max` is the largest component of
+      !! the gradient the chosen method steps along, which is what DL-FIND tests
+      !! too: no state's own gradient vanishes at an intersection.
+      integer, intent(in) :: n_atoms
+      real(dp), intent(in) :: coords(3, n_atoms)
+      real(dp), intent(out) :: energies(2)
+      real(dp), intent(out) :: gradients(3, n_atoms, 2)
+      real(dp), intent(out) :: coupling(3, n_atoms)
+      logical, intent(in) :: need_coupling
+      integer, intent(out) :: status
+
+      type(calculation_result_t) :: result
+      integer :: k, slice
+
+      energies = 0.0_dp
+      gradients = 0.0_dp
+      coupling = 0.0_dp
+      call evaluate_step(coords, result, status)
+      if (status /= 0) return
+
+      associate (states => ctx_config%optimization%conical_states)
+         if (.not. allocated(result%mcscf_state_gradients) .or. &
+             .not. allocated(result%mcscf_state_energies) .or. &
+             (need_coupling .and. .not. allocated(result%mcscf_interstate_coupling))) then
+            call logger%error(step_label()//" did not return both states.")
+            ctx_failed = .true.
+            status = 1
+            return
+         end if
+         do k = 1, 2
+            slice = findloc(result%mcscf_gradient_roots, states(k), dim=1)
+            energies(k) = result%mcscf_state_energies(states(k))
+            gradients(:, :, k) = result%mcscf_state_gradients(:, :, slice)
+         end do
+      end associate
+      if (need_coupling) coupling = result%mcscf_interstate_coupling
+
+      ctx_pair_energies = energies
+      if (allocated(result%mcscf_orbitals)) then
+         ctx_orbitals = result%mcscf_orbitals
+         ctx_orbital_space = result%mcscf_orbital_space
+      end if
+      if (ctx_config%optimization%conical_method == CONICAL_METHOD_PROJECTION) then
+         ctx_last_gradient_max = maxval(abs(projection_gradient(energies, gradients, coupling)))
+      else
+         ctx_last_gradient_max = &
+            maxval(abs(penalty_gradient(energies, gradients, &
+                                        ctx_config%optimization%conical_penalty_strength, &
+                                        ctx_config%optimization%conical_penalty_width)))
+      end if
+      call report_step(0.5_dp*sum(energies))
+
+   end subroutine evaluate_state_pair
+
+   function step_configuration() result(config)
+      !! What one step computes: the deck's own calculation, as a gradient
+      !!
+      !! Every rank builds this from its own copy of the deck, so rank 0 and the
+      !! workers ask for the same thing. A copy rather than a change to the
+      !! context, which still says what the user asked for.
+      type(driver_config_t) :: config
+
+      config = ctx_config
+      config%calc_type = CALC_TYPE_GRADIENT
+      if (.not. is_conical(ctx_config)) return
+      call carry_orbitals(config)
+
+      associate (states => ctx_config%optimization%conical_states)
+         ! Absent means every root, and then the averaged gradient comes free.
+         if (config%method_config%mcscf%n_states > 2) then
+            config%method_config%mcscf%gradient_roots = states
+         end if
+         if (config%optimization%conical_method == CONICAL_METHOD_PROJECTION) then
+            config%method_config%mcscf%interstate_pair = states
+         end if
+      end associate
+   end function step_configuration
+
+   subroutine carry_orbitals(config)
+      !! Start the next CASSCF from the last one's orbitals, and keep its own
+      !!
+      !! A conical intersection search only. Every step from a fresh SCF can
+      !! land on a different CASSCF solution, and near a degeneracy it does.
+      !! Rank 0 alone has orbitals to carry, and alone runs an unfragmented
+      !! CASSCF.
+      type(driver_config_t), intent(inout) :: config
+
+      config%method_config%mcscf%keep_orbitals = .true.
+      if (.not. allocated(ctx_orbitals)) return
+      config%method_config%mcscf%initial_orbitals = ctx_orbitals
+      config%method_config%mcscf%initial_space = ctx_orbital_space
+   end subroutine carry_orbitals
+
+   pure function is_conical(config) result(conical)
+      !! Whether this run is looking for a conical intersection
+      type(driver_config_t), intent(in) :: config
+      logical :: conical
+
+      conical = config%optimization%target == OPT_TARGET_CONICAL
+   end function is_conical
+
+   function pair_gap() result(gap)
+      !! How far apart the two states are, Hartree
+      real(dp) :: gap
+
+      gap = ctx_pair_energies(2) - ctx_pair_energies(1)
+   end function pair_gap
+
+   subroutine evaluate_step(coords, result, status)
+      !! Bring every rank to `coords`, run one gradient there, and check it
+      real(dp), intent(in) :: coords(:, :)
+      type(calculation_result_t), intent(out) :: result
+      integer, intent(out) :: status   !! Non-zero when `result` cannot be used
+
+      type(driver_config_t) :: gradient_config
+      integer :: saved_level
+      type(timer_type) :: step_clock
+      real(dp) :: step_time
+
       status = 0
 
       ctx_sys_geom%coordinates = coords
       call send_geometry(ctx_resources%mpi_comms%world_comm, ctx_sys_geom)
 
-      ! The deck said "Optimize"; each step of one is a gradient. Copied rather
-      ! than mutated, so the caller's config still says what the user asked for.
-      gradient_config = ctx_config
-      gradient_config%calc_type = CALC_TYPE_GRADIENT
+      gradient_config = step_configuration()
 
       ! No files and no single-point report per step: `run_calculation` ends by
       ! logging its energy, dipole, HOMO-LUMO gap and gradient norm, which is
@@ -381,29 +546,38 @@ contains
                            "in this deck cannot produce one.")
          ctx_failed = .true.
          status = 1
-         return
       end if
 
-      energy = result%energy%total()
-      gradient = result%gradient
-      ctx_last_gradient_max = maxval(abs(gradient))
+   end subroutine evaluate_step
 
-      ! One row of the step table, the same shape as the SCF and CCSD tables.
-      ! Probe evaluations do not print: they are not steps.
+   subroutine report_step(energy)
+      !! One row of the step table, the same shape as the SCF and CCSD tables
+      !!
+      !! Probe evaluations do not print: they are not steps.
+      real(dp), intent(in) :: energy
+
+      character(len=LINE_LEN) :: line
+      real(dp) :: now_wall, qc_time, opt_time
+
       if (.not. ctx_probing) then
          now_wall = ctx_wall%get_elapsed_time()
          qc_time = ctx_qc_accum
          ! Whatever the interval was not spent doing quantum chemistry, DL-FIND
          ! spent on the step. Floored at zero against timer granularity.
          opt_time = max(0.0_dp, (now_wall - ctx_last_print_wall) - qc_time)
-         write (line, "(i8,f23.12,es14.3,f10.2,a,f10.2,a)") ctx_n_evaluations, energy, &
-            maxval(abs(gradient)), qc_time, " s", opt_time, " s"
+         if (is_conical(ctx_config)) then
+            write (line, "(i8,f23.12,2es14.3,f10.2,a,f10.2,a)") ctx_n_evaluations, energy, &
+               pair_gap(), ctx_last_gradient_max, qc_time, " s", opt_time, " s"
+         else
+            write (line, "(i8,f23.12,es14.3,f10.2,a,f10.2,a)") ctx_n_evaluations, energy, &
+               ctx_last_gradient_max, qc_time, " s", opt_time, " s"
+         end if
          call logger%info(trim(line))
          ctx_last_print_wall = now_wall
          ctx_qc_accum = 0.0_dp
       end if
 
-   end subroutine evaluate_energy_gradient
+   end subroutine report_step
 
    subroutine evaluate_hessian(n_atoms, coords, hessian, status)
       !! Second derivatives at a geometry, for an engine that climbs
@@ -454,9 +628,12 @@ contains
    subroutine worker_loop(comm)
       !! A worker's half of an optimization: compute what rank 0 asks for
       !!
-      !! **Keep this in step with `evaluate_energy_gradient` above.** The two
+      !! **Keep this in step with `evaluate_step` above.** The two
       !! are mirror images written twice rather than shared: a broadcast added
       !! to one and not the other hangs the job instead of failing it.
+      ! TODO(mqc): `run_calculation` is not referenced here, nor in
+      ! `write_final_single_point`; both reach it through `run_step`. Two
+      ! imports that only make the dependency look wider than it is.
       use mqc_driver, only: run_calculation
       type(comm_t), intent(in) :: comm
 
@@ -465,8 +642,7 @@ contains
       integer(int32) :: command
       integer :: saved_level
 
-      gradient_config = ctx_config
-      gradient_config%calc_type = CALC_TYPE_GRADIENT
+      gradient_config = step_configuration()
 
       do
          command = OPT_CMD_STOP
@@ -578,6 +754,7 @@ contains
       if (allocated(ctx_terms)) deallocate (ctx_terms)
       ctx_n_terms = 0
       ctx_terms_frozen = .false.
+      if (allocated(ctx_orbitals)) deallocate (ctx_orbitals)
       active = .true.
 
    end subroutine begin_context
@@ -589,6 +766,7 @@ contains
       if (allocated(ctx_trajectory_energies)) deallocate (ctx_trajectory_energies)
       if (allocated(ctx_terms)) deallocate (ctx_terms)
       ctx_terms_frozen = .false.
+      if (allocated(ctx_orbitals)) deallocate (ctx_orbitals)
       call ctx_sys_geom%destroy()
       ctx_has_bonds = .false.
       active = .false.
@@ -617,8 +795,14 @@ contains
 
       energy_config = ctx_config
       energy_config%calc_type = CALC_TYPE_ENERGY
+      if (is_conical(ctx_config)) call carry_orbitals(energy_config)
 
       call run_step(energy_config, result, write_output=.true.)
+
+      ! The gap reported is the one at the geometry kept, not at the last trial.
+      if (is_conical(ctx_config) .and. allocated(result%mcscf_state_energies)) then
+         ctx_pair_energies = result%mcscf_state_energies(ctx_config%optimization%conical_states)
+      end if
 
    end subroutine write_final_single_point
 
@@ -989,6 +1173,11 @@ contains
       record%n_steps = ctx_n_steps
       record%n_evaluations = ctx_n_evaluations
       record%final_energy = final_energy
+      if (is_conical(config)) then
+         record%conical_method = conical_method_to_string(config%optimization%conical_method)
+         record%conical_states = config%optimization%conical_states
+         record%conical_energies = ctx_pair_energies
+      end if
       record%final_gradient_max = ctx_last_gradient_max
       record%gradient_tolerance = config%optimization%gradient_tolerance
       record%coordinates = coordinates_to_string(config%optimization%coordinates)
@@ -1052,13 +1241,20 @@ contains
       integer, intent(out) :: status
 
       real(dp) :: energy
-      real(dp), allocatable :: gradient(:, :)
+      real(dp) :: energies(2)
+      real(dp), allocatable :: gradient(:, :), gradients(:, :, :)
 
-      allocate (gradient(3, n_atoms))
+      allocate (gradient(3, n_atoms), gradients(3, n_atoms, 2))
       ctx_probing = .true.
-      call evaluate_energy_gradient(n_atoms, coords, energy, gradient, status)
+      if (is_conical(ctx_config)) then
+         call evaluate_state_pair(n_atoms, coords, energies, gradients, gradient, &
+                                  ctx_config%optimization%conical_method == &
+                                  CONICAL_METHOD_PROJECTION, status)
+      else
+         call evaluate_energy_gradient(n_atoms, coords, energy, gradient, status)
+      end if
       ctx_probing = .false.
-      deallocate (gradient)
+      deallocate (gradient, gradients)
 
    end subroutine probe_gradient
 
@@ -1165,6 +1361,14 @@ contains
       call logger%large_info("  Max steps: "//to_char(config%optimization%max_steps))
       call logger%large_info("  Gradient tolerance: "// &
                              to_char(config%optimization%gradient_tolerance)//" Hartree/Bohr")
+      if (is_conical(config)) then
+         associate (opt => config%optimization)
+            call logger%large_info("  Conical intersection of states "// &
+                                   to_char(opt%conical_states(1))//" and "// &
+                                   to_char(opt%conical_states(2))//", method "// &
+                                   conical_method_to_string(opt%conical_method))
+         end associate
+      end if
       if (config%nlevel > 0) then
          call logger%large_info("  Energy and gradient from MBE("//to_char(config%nlevel)//")")
       end if
@@ -1267,7 +1471,12 @@ contains
       end if
       call logger%info("  Steps accepted: "//to_char(ctx_n_steps))
       call logger%info("  Energy evaluations: "//to_char(ctx_n_evaluations))
-      call logger%info("  Final energy: "//to_char(final_energy)//" Hartree")
+      if (is_conical(ctx_config)) then
+         call logger%info("  Mean energy of the two states: "//to_char(final_energy)//" Hartree")
+         call logger%info("  Gap between them: "//to_char(pair_gap())//" Hartree")
+      else
+         call logger%info("  Final energy: "//to_char(final_energy)//" Hartree")
+      end if
       call logger%info("  Largest gradient component: "// &
                        to_char(ctx_last_gradient_max)//" Hartree/Bohr")
       call logger%info("  Target: "//to_char(tolerance)//" Hartree/Bohr")

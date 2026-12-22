@@ -367,6 +367,9 @@ HAND_MAINTAINED = {
     # one, beside the two GFN2 optimizations it is the Hartree-Fock counterpart
     # to.
     "cpu/mqc/optimize/cpu_water_sto-3g_opt.json",
+    # A conical intersection search, kept by hand for the same reasons. Its
+    # reference is PySCF's, from tools/sa_casscf/meci_ref.py --optimize.
+    "cpu/mqc/optimize/cpu_ethylene_sto-3g_meci.json",
     # MAKEFP writes a fragment potential rather than returning an energy, so there
     # is no reference number for this script to generate or compare against. These
     # are examples of the deck shape, kept here so they are found where every other

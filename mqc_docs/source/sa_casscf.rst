@@ -190,7 +190,9 @@ The overall sign of a coupling depends on the arbitrary phases of the CI
 vectors, so it can differ from another code's by a factor of -1 per pair.
 The same refusals as for gradients apply: equal weights only, not under
 fragmentation. A pair whose energies agree to within :math:`10^{-8}` Hartree
-is refused as well, since :math:`d_{IJ}` divides by their difference. See :doc:`developer_sa_casscf`, "Nonadiabatic couplings",
+is refused as well, since :math:`d_{IJ}` divides by their difference. To *find*
+a geometry where two states meet, use the search in :ref:`conical-search`,
+which uses :math:`h_{IJ}` and never divides. See :doc:`developer_sa_casscf`, "Nonadiabatic couplings",
 for the equations. ``tools/sa_casscf/c2h4_twisted_sa2_nac_6-31gs.json`` is an
 example deck.
 
