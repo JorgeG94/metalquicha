@@ -4,27 +4,33 @@ module frg_partition
    !! cutting as little edge cost as possible.
    !!
    !! A tree is solved exactly by dynamic programming. A graph with cycles is
-   !! solved by merging parts greedily and then moving boundary nodes. Costs
+   !! solved by merging parts greedily and, given coordinates, by slicing with
+   !! planes; the result whose parts neighbour each other most like a tree is kept. Costs
    !! are whole numbers throughout, so equal inputs give equal partitions and
    !! no choice turns on rounding.
    !!
    !! Nothing here knows about chemistry.
-   use pic_types, only: dp, default_int, int32, int64
+   use pic_types, only: dp, default_int, int32, int64, int_index
    use pic_csr, only: csr_t
    use pic_heap, only: heap_t
+   use pic_graph, only: dijkstra
+   use pic_sorting, only: sort_index
    implicit none
    private
 
-   public :: partition_graph, partition_tree, partition_greedy, cut_cost
+   public :: partition_graph, partition_tree, partition_greedy, partition_inertial, partition_slabs
+   public :: cut_cost, adjacent_pairs, part_cycles
 
    integer(int64), parameter :: INFINITE = huge(1_int64)/4
       !! Cost of a state that cannot be reached
+   real(dp), parameter :: SLAB_FILL = 0.9_dp
+      !! Share of the bound a slab's pieces may reach before stragglers are absorbed
    real(dp), parameter :: TREE_WORK_LIMIT = 2.0e9_dp
       !! Above this many table updates the exact solver hands over to the greedy one
 
 contains
 
-   subroutine partition_graph(graph, weight, max_weight, part, n_parts, exact)
+   subroutine partition_graph(graph, weight, max_weight, part, n_parts, exact, position)
       !! Partition a connected graph, exactly when it is a tree of manageable size.
       type(csr_t), intent(in) :: graph
          !! Symmetric adjacency; the value of an entry is the cost of cutting that edge
@@ -37,9 +43,14 @@ contains
       integer(default_int), intent(out) :: n_parts
       logical, intent(out) :: exact
          !! Whether the cut is provably the cheapest
+      real(dp), intent(in), optional :: position(:, :)
+         !! Coordinates of each node, shape `(3, n)`; lets a graph with cycles be sliced by planes
 
-      integer(default_int) :: n
+      integer(default_int), allocatable :: other(:)
+      real(dp), allocatable :: along(:)
+      integer(default_int) :: n, n_other
       real(dp) :: work
+      logical :: feasible
 
       n = graph%n_rows()
       work = real(n, dp)*real(max_weight, dp)*real(min(max_weight, sum(weight)), dp)
@@ -50,8 +61,503 @@ contains
          call partition_greedy(graph, weight, max_weight, part, n_parts)
          call refine(graph, weight, max_weight, part)
          call relabel(part, n_parts)
+         ! With coordinates, two geometric partitions compete with the greedy
+         ! one. The winner is the one whose parts neighbour each other most like
+         ! a tree, and among equals the one that cuts least.
+         if (present(position)) then
+            along = axis_coordinate(weight, position)
+            call partition_slabs(graph, weight, along, max_weight, other, n_other, feasible)
+            if (feasible) call keep_better(other, n_other)
+            ! The same slicing, by distance along the edges from one end: it
+            ! follows a bent or closed shape that a straight axis cuts across.
+            along = geodesic_coordinate(graph, position, along)
+            call partition_slabs(graph, weight, along, max_weight, other, n_other, feasible)
+            if (feasible) call keep_better(other, n_other)
+            call partition_inertial(graph, weight, position, max_weight, other, n_other)
+            call keep_better(other, n_other)
+         end if
       end if
+
+   contains
+
+      subroutine keep_better(candidate, n_candidate)
+         !! Replace the current partition by `candidate` if that one is better.
+         integer(default_int), allocatable, intent(inout) :: candidate(:)
+         integer(default_int), intent(in) :: n_candidate
+         integer(default_int) :: cycles_now, cycles_new
+
+         cycles_now = part_cycles(graph, part)
+         cycles_new = part_cycles(graph, candidate)
+         if (cycles_new < cycles_now .or. &
+             (cycles_new == cycles_now .and. cut_cost(graph, candidate) < cut_cost(graph, part))) then
+            call move_alloc(candidate, part)
+            n_parts = n_candidate
+         end if
+      end subroutine keep_better
+
    end subroutine partition_graph
+
+   function part_cycles(graph, part) result(n_cycles)
+      !! Independent cycles in the graph whose nodes are the parts: zero when they form a tree.
+      type(csr_t), intent(in) :: graph
+         !! Connected
+      integer(default_int), intent(in) :: part(:)
+      integer(default_int) :: n_cycles
+
+      n_cycles = adjacent_pairs(graph, part) - maxval(part) + 1
+   end function part_cycles
+
+   function adjacent_pairs(graph, part) result(n_pairs)
+      !! Number of pairs of parts that share at least one edge.
+      type(csr_t), intent(in) :: graph
+      integer(default_int), intent(in) :: part(:)
+      integer(default_int) :: n_pairs
+
+      integer(default_int), allocatable :: start(:), members(:), fill(:), seen_from(:)
+      integer(default_int) :: n, n_parts, u, k, p, a, b
+
+      n = graph%n_rows()
+      n_parts = maxval(part)
+      allocate (start(n_parts + 1), members(n), seen_from(n_parts))
+      start = 0
+      do u = 1, n
+         start(part(u) + 1) = start(part(u) + 1) + 1
+      end do
+      start(1) = 1
+      do a = 1, n_parts
+         start(a + 1) = start(a) + start(a + 1)
+      end do
+      fill = start(1:n_parts)
+      do u = 1, n
+         members(fill(part(u))) = u
+         fill(part(u)) = fill(part(u)) + 1
+      end do
+
+      seen_from = 0
+      n_pairs = 0
+      do a = 1, n_parts
+         do k = start(a), start(a + 1) - 1
+            u = members(k)
+            do p = graph%row_ptr(u), graph%row_ptr(u + 1) - 1
+               b = part(graph%col_idx(p))
+               ! Each pair is counted from its lower-numbered part.
+               if (b <= a .or. seen_from(b) == a) cycle
+               seen_from(b) = a
+               n_pairs = n_pairs + 1
+            end do
+         end do
+      end do
+   end function adjacent_pairs
+
+   subroutine partition_inertial(graph, weight, position, max_weight, part, n_parts)
+      !! Split by planes: each piece too heavy is cut across its longest axis.
+      !!
+      !! A piece is divided into as many shares as the bound requires, half on
+      !! each side of a plane perpendicular to the axis its nodes spread along
+      !! most. On a rod or a ring that gives cross-section slices, each touching
+      !! only the slice before and after. The connected pieces of each share
+      !! are the parts, merged greedily afterwards to take up stragglers.
+      type(csr_t), intent(in) :: graph
+      integer(default_int), intent(in) :: weight(:)
+      real(dp), intent(in) :: position(:, :)
+         !! Coordinates of each node, shape `(3, n)`; only relative positions matter
+      integer(default_int), intent(in) :: max_weight
+      integer(default_int), allocatable, intent(out) :: part(:)
+      integer(default_int), intent(out) :: n_parts
+
+      real(dp), parameter :: FILL = 0.9_dp
+         !! Share of the bound a slice is aimed at, leaving room for stragglers
+      integer(default_int), allocatable :: nodes(:), parent(:)
+      integer(default_int) :: n, u, v, p, ru, rv
+
+      n = graph%n_rows()
+      allocate (part(n), nodes(n))
+      do u = 1, n
+         nodes(u) = u
+      end do
+      n_parts = 0
+      call split(nodes)
+
+      ! A plane can leave a share in several pieces; each piece is a part.
+      allocate (parent(n))
+      do u = 1, n
+         parent(u) = u
+      end do
+      do u = 1, n
+         do p = graph%row_ptr(u), graph%row_ptr(u + 1) - 1
+            v = graph%col_idx(p)
+            if (part(v) /= part(u)) cycle
+            ru = find(u)
+            rv = find(v)
+            if (ru /= rv) parent(max(ru, rv)) = min(ru, rv)
+         end do
+      end do
+      do u = 1, n
+         part(u) = find(u)
+      end do
+      call relabel(part, n_parts)
+      call merge_parts(graph, weight, max_weight, part, n_parts)
+
+   contains
+
+      recursive subroutine split(piece)
+         !! Label `piece` as one part, or divide it in two and split each.
+         integer(default_int), intent(in) :: piece(:)
+
+         integer(int_index), allocatable :: order(:)
+         real(dp), allocatable :: along(:)
+         real(dp) :: total, target, running
+         real(dp) :: centre(3), axis(3), covariance(3, 3)
+         integer(default_int) :: k, m, shares, cut
+
+         m = int(size(piece), default_int)
+         total = real(sum(weight(piece)), dp)
+         if (total <= real(max_weight, dp) .or. m == 1) then
+            n_parts = n_parts + 1
+            part(piece) = n_parts
+            return
+         end if
+
+         centre = 0.0_dp
+         do k = 1, m
+            centre = centre + real(weight(piece(k)), dp)*position(:, piece(k))
+         end do
+         centre = centre/total
+         covariance = 0.0_dp
+         do k = 1, m
+            axis = position(:, piece(k)) - centre
+            covariance = covariance + real(weight(piece(k)), dp)*spread(axis, 1, 3)*spread(axis, 2, 3)
+         end do
+         axis = longest_axis(covariance)
+
+         allocate (along(m), order(m))
+         do k = 1, m
+            along(k) = dot_product(position(:, piece(k)) - centre, axis)
+         end do
+         call sort_index(along, order)
+
+         ! As many shares as the bound asks for, the lower half of them on this side.
+         shares = max(2_default_int, ceiling(total/(FILL*real(max_weight, dp)), default_int))
+         target = total*real(shares/2, dp)/real(shares, dp)
+         running = 0.0_dp
+         cut = m - 1
+         do k = 1, m - 1
+            running = running + real(weight(piece(order(k))), dp)
+            if (running >= target) then
+               cut = k
+               exit
+            end if
+         end do
+         call split(piece(order(1:cut)))
+         call split(piece(order(cut + 1:m)))
+      end subroutine split
+
+      function find(node) result(top)
+         !! Root of the piece holding `node`, shortening the path on the way.
+         integer(default_int), intent(in) :: node
+         integer(default_int) :: top
+         integer(default_int) :: a, up
+
+         top = node
+         do while (parent(top) /= top)
+            top = parent(top)
+         end do
+         a = node
+         do while (parent(a) /= top)
+            up = parent(a)
+            parent(a) = top
+            a = up
+         end do
+      end function find
+
+   end subroutine partition_inertial
+
+   subroutine partition_slabs(graph, weight, coordinate, max_weight, part, n_parts, feasible)
+      !! Slice a connected graph into slabs along one coordinate.
+      !!
+      !! Every boundary is a level of `coordinate`, so a part shares edges only
+      !! with parts of the slabs before and after it. The parts are the
+      !! connected pieces of each slab, and the boundaries are placed where the
+      !! edges crossing them cost least.
+      type(csr_t), intent(in) :: graph
+      integer(default_int), intent(in) :: weight(:)
+      real(dp), intent(in) :: coordinate(:)
+         !! Where each node lies along the slicing direction
+      integer(default_int), intent(in) :: max_weight
+      integer(default_int), allocatable, intent(out) :: part(:)
+      integer(default_int), intent(out) :: n_parts
+      logical, intent(out) :: feasible
+         !! False when no slab, however thin, keeps every piece within the bound; `part` is then unset
+
+      integer(int_index), allocatable :: order(:)
+      integer(default_int), allocatable :: rank(:), parent(:), piece_weight(:), slab_start(:), slab_of(:)
+      integer(int64), allocatable :: crossing(:), best(:)
+      real(dp), allocatable :: along(:)
+      integer(default_int) :: n, u, v, p, k, i, j, ru, rv, slab_bound
+      logical :: fits
+
+      n = graph%n_rows()
+      ! Slabs are filled short of the bound, so a part has room to take up the
+      ! stragglers its boundaries leave.
+      slab_bound = max(1_default_int, int(SLAB_FILL*real(max_weight, dp), default_int))
+      allocate (order(n), rank(n))
+      along = coordinate
+      call sort_index(along, order)
+      do k = 1, n
+         rank (order(k)) = k
+      end do
+
+      ! crossing(k): cost of the edges from the first k nodes to the rest.
+      allocate (crossing(0:n))
+      crossing = 0
+      do u = 1, n
+         do p = graph%row_ptr(u), graph%row_ptr(u + 1) - 1
+            v = graph%col_idx(p)
+            if (rank(v) <= rank(u)) cycle
+            crossing(rank(u)) = crossing(rank(u)) + nint(graph%values(p), int64)
+            crossing(rank(v)) = crossing(rank(v)) - nint(graph%values(p), int64)
+         end do
+      end do
+      do k = 1, n
+         crossing(k) = crossing(k) + crossing(k - 1)
+      end do
+
+      ! best(j): cheapest way to end a slab after the first j nodes;
+      ! slab_start(j) is the first node, in rank, of that slab.
+      allocate (best(0:n), slab_start(n), parent(n), piece_weight(n))
+      best = INFINITE
+      best(0) = 0
+      slab_start = 0
+      do i = 0, n - 1
+         if (best(i) >= INFINITE) cycle
+         fits = .true.
+         do j = i + 1, n
+            ! Add the node of rank j to the slab begun at rank i + 1.
+            u = int(order(j), default_int)
+            parent(u) = u
+            piece_weight(u) = weight(u)
+            do p = graph%row_ptr(u), graph%row_ptr(u + 1) - 1
+               v = graph%col_idx(p)
+               if (rank(v) <= i .or. rank(v) >= j) cycle
+               ru = find(u)
+               rv = find(v)
+               if (ru == rv) cycle
+               parent(ru) = rv
+               piece_weight(rv) = piece_weight(rv) + piece_weight(ru)
+               if (piece_weight(rv) > slab_bound) fits = .false.
+            end do
+            ! A lone node above the bound may still stand as a slab by itself.
+            if (.not. fits .or. (weight(u) > slab_bound .and. j > i + 1)) exit
+            if (best(i) + crossing(j) < best(j)) then
+               best(j) = best(i) + crossing(j)
+               slab_start(j) = i + 1
+            end if
+            if (weight(u) > slab_bound) exit
+         end do
+      end do
+
+      feasible = best(n) < INFINITE
+      n_parts = 0
+      if (.not. feasible) return
+
+      allocate (slab_of(n))
+      j = n
+      do while (j > 0)
+         do k = slab_start(j), j
+            slab_of(order(k)) = j
+         end do
+         j = slab_start(j) - 1
+      end do
+
+      do u = 1, n
+         parent(u) = u
+      end do
+      do u = 1, n
+         do p = graph%row_ptr(u), graph%row_ptr(u + 1) - 1
+            v = graph%col_idx(p)
+            if (slab_of(v) /= slab_of(u)) cycle
+            ru = find(u)
+            rv = find(v)
+            if (ru /= rv) parent(max(ru, rv)) = min(ru, rv)
+         end do
+      end do
+      allocate (part(n))
+      do u = 1, n
+         part(u) = find(u)
+      end do
+      call relabel(part, n_parts)
+      call absorb_small(graph, weight, max_weight, part, n_parts)
+
+   contains
+
+      function find(node) result(top)
+         !! Root of the piece holding `node`, shortening the path on the way.
+         integer(default_int), intent(in) :: node
+         integer(default_int) :: top
+         integer(default_int) :: a, up
+
+         top = node
+         do while (parent(top) /= top)
+            top = parent(top)
+         end do
+         a = node
+         do while (parent(a) /= top)
+            up = parent(a)
+            parent(a) = top
+            a = up
+         end do
+      end function find
+
+   end subroutine partition_slabs
+
+   function axis_coordinate(weight, position) result(along)
+      !! Each node's position along the axis the nodes spread along most.
+      integer(default_int), intent(in) :: weight(:)
+      real(dp), intent(in) :: position(:, :)
+         !! Coordinates of each node, shape `(3, n)`
+      real(dp), allocatable :: along(:)
+
+      real(dp) :: centre(3), axis(3), covariance(3, 3)
+      integer(default_int) :: u, n
+
+      n = int(size(weight), default_int)
+      centre = matmul(position, real(weight, dp))/real(sum(weight), dp)
+      covariance = 0.0_dp
+      do u = 1, n
+         axis = position(:, u) - centre
+         covariance = covariance + real(weight(u), dp)*spread(axis, 1, 3)*spread(axis, 2, 3)
+      end do
+      axis = longest_axis(covariance)
+      allocate (along(n))
+      do u = 1, n
+         along(u) = dot_product(position(:, u) - centre, axis)
+      end do
+   end function axis_coordinate
+
+   function geodesic_coordinate(graph, position, along) result(distance)
+      !! Each node's distance, measured along the edges, from one end of the graph.
+      !!
+      !! The end is every node within `END_DEPTH` of the lowest value of
+      !! `along`, so the distance grows from a flat face rather than a point
+      !! and its levels follow the graph around a bend.
+      type(csr_t), intent(in) :: graph
+      real(dp), intent(in) :: position(:, :)
+         !! Coordinates of each node, shape `(3, n)`; an edge is as long as its ends are apart
+      real(dp), intent(in) :: along(:)
+         !! A coordinate whose low end marks where to start from
+      real(dp), allocatable :: distance(:)
+
+      real(dp), parameter :: END_DEPTH = 3.0_dp
+         !! Thickness of the starting face, in the unit of `position`
+      type(csr_t) :: lengths
+      integer(default_int), allocatable :: rows(:), cols(:), prev(:)
+      real(dp), allocatable :: vals(:), from_source(:)
+      integer(default_int) :: n, u, p, k, n_edges
+
+      ! One extra node, joined at no cost to the whole starting face, turns a
+      ! search from many sources into a search from one.
+      n = graph%n_rows()
+      n_edges = graph%nnz() + 2*n
+      allocate (rows(n_edges), cols(n_edges), vals(n_edges))
+      k = 0
+      do u = 1, n
+         do p = graph%row_ptr(u), graph%row_ptr(u + 1) - 1
+            k = k + 1
+            rows(k) = u
+            cols(k) = graph%col_idx(p)
+            vals(k) = norm2(position(:, u) - position(:, graph%col_idx(p)))
+         end do
+         if (along(u) <= minval(along) + END_DEPTH) then
+            rows(k + 1:k + 2) = [u, n + 1]
+            cols(k + 1:k + 2) = [n + 1, u]
+            vals(k + 1:k + 2) = 0.0_dp
+            k = k + 2
+         end if
+      end do
+      call lengths%build_from_coo(n + 1, n + 1, rows(1:k), cols(1:k), vals(1:k))
+      call dijkstra(lengths, n + 1, from_source, prev)
+      distance = from_source(1:n)
+   end function geodesic_coordinate
+
+   subroutine absorb_small(graph, weight, max_weight, part, n_parts)
+      !! Merge each light part into the neighbour it is most strongly joined to.
+      !!
+      !! A slab boundary strands nodes whose only neighbours fell on its other
+      !! side. A part lighter than an eighth of the bound joins the part it
+      !! shares the most edge cost with, where the bound allows.
+      type(csr_t), intent(in) :: graph
+      integer(default_int), intent(in) :: weight(:)
+      integer(default_int), intent(in) :: max_weight
+      integer(default_int), intent(inout) :: part(:)
+      integer(default_int), intent(inout) :: n_parts
+
+      integer(default_int), parameter :: SMALL_SHARE = 8
+      integer(default_int), allocatable :: part_weight(:)
+      integer(int64), allocatable :: joined(:)
+      integer(default_int) :: n, u, p, a, b, target
+      logical :: changed
+
+      n = graph%n_rows()
+      allocate (part_weight(n_parts), joined(n_parts))
+      part_weight = 0
+      do u = 1, n
+         part_weight(part(u)) = part_weight(part(u)) + weight(u)
+      end do
+      changed = .true.
+      do while (changed)
+         changed = .false.
+         do a = 1, n_parts
+            if (part_weight(a) == 0 .or. part_weight(a)*SMALL_SHARE >= max_weight) cycle
+            joined = 0
+            do u = 1, n
+               if (part(u) /= a) cycle
+               do p = graph%row_ptr(u), graph%row_ptr(u + 1) - 1
+                  b = part(graph%col_idx(p))
+                  if (b /= a) joined(b) = joined(b) + nint(graph%values(p), int64)
+               end do
+            end do
+            target = 0
+            do b = 1, n_parts
+               if (joined(b) == 0 .or. part_weight(a) + part_weight(b) > max_weight) cycle
+               if (target == 0) then
+                  target = b
+               else if (joined(b) > joined(target)) then
+                  target = b
+               end if
+            end do
+            if (target == 0) cycle
+            where (part == a) part = target
+            part_weight(target) = part_weight(target) + part_weight(a)
+            part_weight(a) = 0
+            changed = .true.
+         end do
+      end do
+      call relabel(part, n_parts)
+   end subroutine absorb_small
+
+   pure function longest_axis(covariance) result(axis)
+      !! Unit vector along the largest spread of a 3 by 3 covariance matrix.
+      real(dp), intent(in) :: covariance(3, 3)
+      real(dp) :: axis(3)
+
+      integer(default_int), parameter :: ITERATIONS = 200
+      integer(default_int) :: k
+      real(dp) :: length
+
+      ! Power iteration, started along the coordinate axis of largest variance
+      ! so the start is never orthogonal to the answer.
+      axis = 0.0_dp
+      axis(maxloc([covariance(1, 1), covariance(2, 2), covariance(3, 3)], dim=1)) = 1.0_dp
+      do k = 1, ITERATIONS
+         axis = matmul(covariance, axis)
+         length = norm2(axis)
+         if (length <= tiny(1.0_dp)) then
+            axis = [1.0_dp, 0.0_dp, 0.0_dp]
+            return
+         end if
+         axis = axis/length
+      end do
+   end function longest_axis
 
    pure function cut_cost(graph, part) result(cost)
       !! Total cost of the edges whose ends lie in different parts.
@@ -321,6 +827,40 @@ contains
       end subroutine grow_records
 
    end subroutine partition_greedy
+
+   subroutine merge_parts(graph, weight, max_weight, part, n_parts)
+      !! Merge the parts of a partition greedily while the bound allows.
+      type(csr_t), intent(in) :: graph
+      integer(default_int), intent(in) :: weight(:)
+      integer(default_int), intent(in) :: max_weight
+      integer(default_int), intent(inout) :: part(:)
+      integer(default_int), intent(inout) :: n_parts
+
+      type(csr_t) :: quotient
+      integer(default_int), allocatable :: rows(:), cols(:), part_weight(:), merged(:)
+      real(dp), allocatable :: vals(:)
+      integer(default_int) :: u, p, n_edges, n_merged
+
+      allocate (rows(graph%nnz()), cols(graph%nnz()), vals(graph%nnz()), part_weight(n_parts))
+      part_weight = 0
+      n_edges = 0
+      do u = 1, graph%n_rows()
+         part_weight(part(u)) = part_weight(part(u)) + weight(u)
+         do p = graph%row_ptr(u), graph%row_ptr(u + 1) - 1
+            if (part(graph%col_idx(p)) == part(u)) cycle
+            n_edges = n_edges + 1
+            rows(n_edges) = part(u)
+            cols(n_edges) = part(graph%col_idx(p))
+            vals(n_edges) = graph%values(p)
+         end do
+      end do
+      call quotient%build_from_coo(n_parts, n_parts, rows(1:n_edges), cols(1:n_edges), vals(1:n_edges))
+      call partition_greedy(quotient, part_weight, max_weight, merged, n_merged)
+      do u = 1, graph%n_rows()
+         part(u) = merged(part(u))
+      end do
+      call relabel(part, n_parts)
+   end subroutine merge_parts
 
    pure subroutine grow(array)
       !! Double the capacity of an integer array, keeping its contents.

@@ -82,7 +82,7 @@ contains
       type(csr_t) :: unit_graph
       integer(default_int), allocatable :: unit_of(:), unit_weight(:), unit_molecule(:)
       integer(default_int), allocatable :: contact_i(:), contact_j(:)
-      real(dp), allocatable :: contact_r(:)
+      real(dp), allocatable :: contact_r(:), unit_centre(:, :)
       integer(default_int) :: n_units, b, i, lo, hi, mid, n_mid
 
       ! Atoms joined by fixed bonds form the units no cut can separate.
@@ -91,11 +91,16 @@ contains
          if (chem%bond_class(b) == BOND_FIXED) call units%merge(graph%bond(1, b), graph%bond(2, b))
       end do
       call units%labels(unit_of, n_units)
-      allocate (unit_weight(n_units), unit_molecule(n_units))
+      allocate (unit_weight(n_units), unit_molecule(n_units), unit_centre(3, n_units))
       unit_weight = 0
+      unit_centre = 0.0_dp
       do i = 1, graph%n_atoms
          unit_weight(unit_of(i)) = unit_weight(unit_of(i)) + 1
          unit_molecule(unit_of(i)) = graph%molecule(i)
+         unit_centre(:, unit_of(i)) = unit_centre(:, unit_of(i)) + structure%xyz(:, i)
+      end do
+      do i = 1, n_units
+         unit_centre(:, i) = unit_centre(:, i)/real(unit_weight(i), dp)
       end do
       call build_unit_graph(graph, chem, unit_of, n_units, unit_graph, err)
       if (err%has_error()) return
@@ -142,7 +147,7 @@ contains
 
          integer(default_int), allocatable :: unit_fragment(:), molecule_atoms(:), start(:), members(:)
          integer(default_int), allocatable :: local_of(:), local_weight(:), part(:), rows(:), cols(:)
-         real(dp), allocatable :: vals(:)
+         real(dp), allocatable :: vals(:), local_xyz(:, :)
          logical, allocatable :: whole(:)
          type(csr_t) :: local_graph
          type(error_t) :: local_err
@@ -190,11 +195,12 @@ contains
                local_of(u) = k
                n_edges = n_edges + unit_graph%row_ptr(u + 1) - unit_graph%row_ptr(u)
             end do
-            allocate (rows(n_edges), cols(n_edges), vals(n_edges), local_weight(n_local))
+            allocate (rows(n_edges), cols(n_edges), vals(n_edges), local_weight(n_local), local_xyz(3, n_local))
             n_edges = 0
             do k = 1, n_local
                u = members(start(m) + k - 1)
                local_weight(k) = unit_weight(u)
+               local_xyz(:, k) = unit_centre(:, u)
                do p = unit_graph%row_ptr(u), unit_graph%row_ptr(u + 1) - 1
                   n_edges = n_edges + 1
                   rows(n_edges) = k
@@ -203,14 +209,14 @@ contains
                end do
             end do
             call local_graph%build_from_coo(n_local, n_local, rows, cols, vals, local_err)
-            call partition_graph(local_graph, local_weight, max_atoms, part, n_parts, exact)
+            call partition_graph(local_graph, local_weight, max_atoms, part, n_parts, exact, local_xyz)
             do k = 1, n_local
                unit_fragment(members(start(m) + k - 1)) = n_total + part(k)
             end do
             n_total = n_total + n_parts
             frag%n_molecules_cut = frag%n_molecules_cut + 1
             if (exact) frag%n_molecules_exact = frag%n_molecules_exact + 1
-            deallocate (rows, cols, vals, local_weight, part)
+            deallocate (rows, cols, vals, local_weight, local_xyz, part)
          end do
 
          if (allocated(frag%fragment)) deallocate (frag%fragment)

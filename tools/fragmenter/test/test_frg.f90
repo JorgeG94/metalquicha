@@ -430,7 +430,8 @@ contains
       call run(structure, options, graph, chem, frag, err)
       call check(error,.not. err%has_error(), "butane was refused")
       if (allocated(error)) return
-      call check(error, int(count(chem%bond_class == BOND_CC_SP3)), 3, "butane has three cuttable C-C bonds")
+      ! The two end bonds would each cut off a methyl by itself, so they are fixed.
+      call check(error, int(count(chem%bond_class == BOND_CC_SP3)), 1, "only the central C-C bond may be cut")
       if (allocated(error)) return
       call check(error, int(size(frag%cut_bonds)), 1, "one cut makes two halves of seven atoms")
       if (allocated(error)) return

@@ -380,8 +380,9 @@ contains
       zi = structure%z(i)
       zj = structure%z(j)
 
-      ! A terminal atom has nothing to be a fragment with.
-      if (graph%degree(i) < 2 .or. graph%degree(j) < 2) return
+      ! An atom whose only other neighbours are hydrogens has nothing to be a
+      ! fragment with: cutting it off leaves a hydroxyl or a methyl by itself.
+      if (heavy_neighbours(structure, graph, i) < 2 .or. heavy_neighbours(structure, graph, j) < 2) return
 
       unsat_i = n_pi(i) > 0 .or. deficiency(i) > 0
       unsat_j = n_pi(j) > 0 .or. deficiency(j) > 0
@@ -409,6 +410,20 @@ contains
          bond_kind = BOND_SI_SI
       end if
    end function classify_bond
+
+   pure function heavy_neighbours(structure, graph, atom) result(n)
+      !! Number of bonded neighbours of `atom` that are not hydrogen.
+      type(structure_t), intent(in) :: structure
+      type(bond_graph_t), intent(in) :: graph
+      integer(default_int), intent(in) :: atom
+      integer(default_int) :: n
+      integer(default_int) :: p
+
+      n = 0
+      do p = graph%adjacency%row_ptr(atom), graph%adjacency%row_ptr(atom + 1) - 1
+         if (structure%z(graph%adjacency%col_idx(p)) /= 1) n = n + 1
+      end do
+   end function heavy_neighbours
 
    pure function saturated(z, nb) result(full)
       !! Whether an atom has exactly the neighbours of its normal, neutral valence.

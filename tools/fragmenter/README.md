@@ -46,8 +46,17 @@ every bond cut and every atom that carries a formal charge.
    the bound at the lowest total cost, and among equally cheap splits the most
    even one. When the units form a tree, which they do for most organic
    molecules, the answer is exact (dynamic programming). When they form rings,
-   as in silica, parts are merged greedily and boundary units then moved; the
-   summary says which was used.
+   as in silica, three partitions are made and one is kept: parts merged
+   greedily, recursive bisection across each piece's longest axis, and slabs
+   along one coordinate (a straight axis, or the distance along the bonds from
+   one end, which follows a bent or closed shape). The one kept is the one
+   whose fragments neighbour each other most like a tree, because every
+   closed loop of capped fragments is an error a two-body expansion cannot
+   remove; among equals, the cheapest cut wins.
+
+   A bond is never cut if that would leave a hydroxyl or a methyl as a
+   fragment by itself.
+
    No atom is left with more than one cut bond. An atom with two would be
    replaced by two caps a fraction of a bond apart in any dimer that holds
    both of its severed neighbours, and that calculation does not converge.
