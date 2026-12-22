@@ -144,7 +144,12 @@ contains
 
       ! Process work requests and collect results
       call coord_timer%start()
-      do while (finished_workers < n_ranks - 1)
+      ! Until every result is in, and not only until every worker is dismissed. A
+      ! worker's last result and the request after it carry different tags, so
+      ! the request can be seen by a probe while the result was missed by the
+      ! one before it; leaving then assembles the Hessian with a zero gradient.
+      do while (finished_workers < n_ranks - 1 .or. &
+                forward_received < n_displacements .or. backward_received < n_displacements)
 
          ! Check for incoming gradient results
          call iprobe(world_comm, MPI_ANY_SOURCE, TAG_WORKER_SCALAR_RESULT, has_pending, status)
@@ -306,7 +311,8 @@ contains
       finished_workers = 0
 
       call coord_timer%start()
-      do while (finished_workers < n_ranks - 1)
+      ! Until every result is in: see the same loop in `hessian_coordinator`.
+      do while (finished_workers < n_ranks - 1 .or. n_received < n_tasks)
 
          ! Check for incoming energies: the task number, then the whole result
          call iprobe(world_comm, MPI_ANY_SOURCE, TAG_WORKER_SCALAR_RESULT, has_pending, status)

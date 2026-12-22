@@ -780,9 +780,9 @@ was still moving away from describes that geometry and not the minimum, and
 printing it under a "did not converge" line invites it to be read as the
 minimum's.
 
-The cost is one Hessian on top of the optimization -- analytic for restricted
-Hartree-Fock, and central differences of gradients otherwise,
-which is ``6N`` gradients. That is why it is off by default.
+The cost is one Hessian on top of the optimization -- analytic on one rank, and
+central differences of gradients when an unfragmented run has several, which is
+``6N`` gradients spread over them. That is why it is off by default.
 
 .. _optimizer-build:
 

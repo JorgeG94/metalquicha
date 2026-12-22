@@ -942,33 +942,58 @@ if(MQC_ENABLE_TBLITE)
   addtest(mqc_hessian_finite_diff)
 endif()
 
-# A fragmented optimization on two ranks has to finish. Its final single point
-# and final Hessian are collective, and both once ran after the workers had been
-# released, which hung every such job. `hess_end` is on so one deck reaches
-# both.
+# Whole runs of the program under MPI, for what only its last lines can show.
 #
-# The expression spans the energy, which is what one rank gives, and the last
-# line the program prints, because a hang or an abort can come after the energy.
-# A hang fails on TIMEOUT; the run itself takes about two seconds.
-if(MQC_ENABLE_DLFIND
-   AND MQC_ENABLE_CZT
-   AND MQC_ENABLE_MPI)
+# Every optimization turns `hess_end` on, and its expression spans the energy,
+# the stationary-point verdict and the last line the program prints: a Hessian
+# that is computed but never reaches the optimizer loses the verdict, and a hang
+# or an abort can come after either of the others. A hang fails on TIMEOUT; each
+# run takes a few seconds.
+#
+# The frequencies are the analytic ones of a single rank, to under 1 cm-1. On
+# two ranks they are finite differences collected from the workers.
+if(MQC_ENABLE_CZT AND MQC_ENABLE_MPI)
   find_program(MQC_MPIEXEC NAMES mpirun mpiexec)
-  if(MQC_MPIEXEC)
-    add_test(
-      NAME ${project_name}/mqc_optimize_mpi
-      COMMAND ${MQC_MPIEXEC} --oversubscribe -np 2 $<TARGET_FILE:mqc>
-              ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/w2_dimer_opt_hess_end.json
-      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-    set_tests_properties(
-      ${project_name}/mqc_optimize_mpi
-      PROPERTIES ENVIRONMENT
-                 "OMP_NUM_THREADS=1"
-                 PROCESSORS
-                 2
-                 TIMEOUT
-                 120
-                 PASS_REGULAR_EXPRESSION
-                 "Final energy: -149\\.941237.*Total processing time")
+endif()
+
+function(mqc_add_mpi_run name ranks fixture expected)
+  add_test(
+    NAME ${project_name}/${name}
+    COMMAND ${MQC_MPIEXEC} --oversubscribe -np ${ranks} $<TARGET_FILE:mqc>
+            ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/${fixture}.json
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  # Runs of one deck write the same output files, so they take turns.
+  set_tests_properties(
+    ${project_name}/${name}
+    PROPERTIES ENVIRONMENT
+               "OMP_NUM_THREADS=1"
+               PROCESSORS
+               ${ranks}
+               RESOURCE_LOCK
+               ${fixture}
+               TIMEOUT
+               120
+               PASS_REGULAR_EXPRESSION
+               "${expected}")
+endfunction()
+
+if(MQC_ENABLE_CZT
+   AND MQC_ENABLE_MPI
+   AND MQC_MPIEXEC)
+  set(water_modes
+      "Frequencies --   199[89]\\.[0-9]+ +444[89]\\.[0-9]+ +477[67]\\.")
+  mqc_add_mpi_run(mqc_hessian_one_rank 1 w1_hessian "${water_modes}")
+  mqc_add_mpi_run(mqc_hessian_mpi 2 w1_hessian "${water_modes}")
+
+  if(MQC_ENABLE_DLFIND)
+    set(verdict "no imaginary frequencies: this is a minimum")
+    set(finished "Total processing time")
+    set(dimer_done "Final energy: -149\\.941237.*${verdict}.*${finished}")
+    set(water_done "Final energy: -74\\.965901.*${verdict}.*${finished}")
+    mqc_add_mpi_run(mqc_optimize_one_rank 1 w2_dimer_opt_hess_end
+                    "${dimer_done}")
+    mqc_add_mpi_run(mqc_optimize_mpi 2 w2_dimer_opt_hess_end "${dimer_done}")
+    mqc_add_mpi_run(mqc_optimize_unfragmented_mpi 2 w1_opt_hess_end
+                    "${water_done}")
   endif()
 endif()
