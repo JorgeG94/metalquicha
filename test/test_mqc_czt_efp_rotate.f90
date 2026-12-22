@@ -96,11 +96,11 @@ contains
          shell%nbas = 1
          shell%cartesian = .true.
          if (allocated(shell%bas)) deallocate (shell%bas, shell%shell_offset)
-         allocate (shell%bas(8, 1), shell%shell_offset(1))
+         allocate (shell%bas(8, 1), shell%shell_offset(2))
          shell%bas = 0
          shell%bas(2, 1) = l
          shell%bas(4, 1) = 1
-         shell%shell_offset = 0
+         shell%shell_offset = [0, dim]
          if (allocated(unit)) deallocate (unit)
          allocate (unit(dim, dim))
          unit = 0.0_dp
