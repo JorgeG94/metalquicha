@@ -293,7 +293,8 @@ CPU backend's fitted one is 3e-6 off by design: **do not hold the two
 backends' gradients to each other**, hold terco's to the reference or to its
 own energy differenced. The driver tightens the amplitudes for a gradient and
 leaves the SCF at the deck's tolerance, which is then the larger error: 2e-7
-hartree/bohr on water at the default 1e-8.
+hartree/bohr on water at the default 1e-8, and 4e-5 hartree/bohr^2 (0.35 cm^-1)
+in the Hessian differenced from it.
 Conventional coupled cluster on that backend is
 refused by name. **The terco bridge is not built in CI or in a default
 build**: compile it with `-DMQC_ENABLE_TERCO=ON -DTERCO_ROOT=<checkout>`; with

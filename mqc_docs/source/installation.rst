@@ -164,8 +164,15 @@ What terco runs:
 - Analytic gradients for all of the above except RI-MP2, the double hybrids,
   the continuum and a fitted spherical basis, on one rank. The RI-CCSD and
   RI-CCSD(T) gradients need a closed shell with exact integrals in the
-  reference, and a terco of ABI 1.41 or later. The amplitudes are converged to
-  1e-10 hartree when a gradient follows, whatever the deck's tolerance.
+  reference, and a terco of ABI 1.41 or later. When a gradient
+  follows, the correlation energy is converged to 1e-10 hartree and the
+  amplitudes to 1e-8, or tighter if ``keywords.cc.tolerance`` asks for it.
+  The SCF stays at ``keywords.scf.tolerance``, and at its default of 1e-8 that is
+  the larger error: up to 2.5e-7 hartree/bohr on HCN, methanol and a water
+  dimer. That is enough for an optimization. A Hessian differences the gradient
+  and magnifies it, so tighten the SCF for frequencies: water at
+  RI-CCSD(T)/6-31G moves by 0.35 cm\ :sup:`-1` between the default and
+  ``1e-12``.
 - The ``sad``, ``sap``, ``core`` and ``gwh`` guesses, which terco builds itself,
   and ``minao`` and ``sac``, which mqc builds and hands over.
 - ``keywords.scf.level_shift``, which terco applies only until DIIS takes over.
