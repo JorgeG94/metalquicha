@@ -410,9 +410,7 @@ contains
          return
       end if
 
-      call optional_logical(json, "keywords.correlation.scs", config%corr_scs)
-      call optional_real(json, "keywords.correlation.scs_ss", config%corr_scs_ss)
-      call optional_real(json, "keywords.correlation.scs_os", config%corr_scs_os)
+      call read_spin_scaling(json, config)
       call read_correlation_basis(json, config, error)
       if (error%has_error()) return
       call read_local_correlation(json, config, error)
@@ -2127,6 +2125,26 @@ contains
       call read_connectivity(json, prefix, geom%natoms, nfrag, fragments, &
                              nbonds, nbroken, bonds, error)
    end subroutine read_molecule
+
+   subroutine read_spin_scaling(json, config)
+      !! `keywords.correlation.scs` and its two factors
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config   !! `corr_scs` as the method name set it
+
+      type(mqc_config_t) :: defaults
+      logical :: name_scales
+
+      name_scales = config%corr_scs
+      call optional_logical(json, "keywords.correlation.scs", config%corr_scs)
+      ! A plain method name left both factors at one. Asked for by the key, the
+      ! scaling starts from the factors the key is documented to have.
+      if (config%corr_scs .and. .not. name_scales) then
+         config%corr_scs_ss = defaults%corr_scs_ss
+         config%corr_scs_os = defaults%corr_scs_os
+      end if
+      call optional_real(json, "keywords.correlation.scs_ss", config%corr_scs_ss)
+      call optional_real(json, "keywords.correlation.scs_os", config%corr_scs_os)
+   end subroutine read_spin_scaling
 
    subroutine read_correlation_basis(json, config, error)
       !! `keywords.correlation.aux_basis`, refused where nothing would fit with it

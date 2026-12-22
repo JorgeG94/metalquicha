@@ -121,6 +121,7 @@ contains
                   new_unittest("local_correlation_settings", test_local_correlation), &
                   new_unittest("local_correlation_refusals", test_local_refusals), &
                   new_unittest("correlation_aux_basis", test_correlation_basis), &
+                  new_unittest("spin_scaling_by_keyword", test_spin_scaling), &
                   new_unittest("natural_orbitals_property", test_natural_orbitals), &
                   new_unittest("intrinsic_orbitals_property", test_intrinsic_orbitals), &
                   new_unittest("terco_keeps_pcm", test_terco_keeps_pcm), &
@@ -2096,6 +2097,39 @@ contains
       call check(error, parse_error%has_error(), &
                  "a fitting set for a calculation that fits nothing should be refused")
    end subroutine test_correlation_basis
+
+   subroutine test_spin_scaling(error)
+      !! keywords.correlation.scs brings its factors, whatever the method is called
+      type(error_type), allocatable, intent(out) :: error
+
+      call factors('"scs": true', 1.0_dp/3.0_dp, 1.2_dp, "the key alone")
+      if (allocated(error)) return
+      call factors('"scs": true, "scs_ss": 0.0, "scs_os": 1.3', 0.0_dp, 1.3_dp, &
+                   "the factors given")
+
+   contains
+
+      subroutine factors(block, ss, os, what)
+         !! The two factors a `ri-mp2` deck ends up with
+         character(len=*), intent(in) :: block, what
+         real(dp), intent(in) :: ss, os
+
+         type(mqc_config_t) :: config
+         type(error_t) :: parse_error
+
+         call write_deck('"method": "ri-mp2", "basis": "sto-3g", "aux_basis": "cc-pvdz-rifit"', &
+                         "Energy", '"correlation": {'//block//'}', "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error,.not. parse_error%has_error(), parse_error%get_message())
+         if (allocated(error)) return
+         call check(error, config%corr_scs, what//": scaling should be on")
+         if (allocated(error)) return
+         call check(error, config%corr_scs_ss, ss, what//": same-spin factor")
+         if (allocated(error)) return
+         call check(error, config%corr_scs_os, os, what//": opposite-spin factor")
+      end subroutine factors
+
+   end subroutine test_spin_scaling
 
    subroutine test_terco_keeps_pcm(error)
       !! A continuum asked of terco reaches the driver
