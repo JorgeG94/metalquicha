@@ -36,7 +36,8 @@ every bond cut and every atom that carries a formal charge.
    | Class | Cost | |
    |---|---|---|
    | C(sp3)-C(sp3) | 1.0 | not in a ring of 8 atoms or fewer |
-   | C(sp3)-C(unsaturated) | 1.5 | the C-alpha to C=O cut of a peptide |
+   | peptide C(alpha)-C(=O) | 0.5 | alpha carbon bearing N, to an amide carbon |
+   | C(sp3)-C(unsaturated) | 1.5 | |
    | Si-O | 2.0 | four-coordinate Si, two-coordinate O |
    | Si-C(sp3) | 1.5 | |
    | Si-Si | 1.0 | |

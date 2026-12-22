@@ -18,6 +18,7 @@ module frg_bonding
    public :: bond_graph_t, chemistry_t
    public :: build_bond_graph, assign_chemistry, bond_class_name
    public :: BOND_FIXED, BOND_CC_SP3, BOND_CC_SP3_SP2, BOND_SI_O, BOND_SI_C, BOND_SI_SI, BOND_C_HETERO
+   public :: BOND_BACKBONE
    public :: N_BOND_CLASSES
 
    integer(default_int), parameter :: BOND_FIXED = 0
@@ -34,14 +35,16 @@ module frg_bonding
       !! Between two four-coordinate silicons
    integer(default_int), parameter :: BOND_C_HETERO = 6
       !! Between a four-coordinate carbon and a saturated N, O or S; cut only on request
-   integer(default_int), parameter :: N_BOND_CLASSES = 6
+   integer(default_int), parameter :: BOND_BACKBONE = 7
+      !! Between the alpha carbon of a peptide and its amide carbon
+   integer(default_int), parameter :: N_BOND_CLASSES = 7
       !! Number of cuttable classes
 
    ! Cost of cutting one bond of each class, in thousandths. Integers so that
    ! two partitions compare exactly and the choice between them cannot turn on
    ! rounding.
    integer(default_int), parameter :: CLASS_COST(N_BOND_CLASSES) = &
-                                      [1000, 1500, 2000, 1500, 1000, 3000]
+                                      [1000, 1500, 2000, 1500, 1000, 3000, 500]
 
    integer(default_int), parameter :: SMALL_RING = 8
       !! A carbon-carbon bond in a ring of at most this many atoms is fixed
@@ -104,6 +107,8 @@ contains
          name = "Si-Si"
       case (BOND_C_HETERO)
          name = "C(sp3)-N/O/S"
+      case (BOND_BACKBONE)
+         name = "peptide C(alpha)-C(=O)"
       case default
          name = "fixed"
       end select
@@ -392,9 +397,10 @@ contains
       if (zi == 6 .and. zj == 6) then
          if (sat_i .and. sat_j) then
             bond_kind = BOND_CC_SP3
-         else if ((sat_i .and. unsat_j .and. graph%degree(j) == 3) .or. &
-                  (sat_j .and. unsat_i .and. graph%degree(i) == 3)) then
-            bond_kind = BOND_CC_SP3_SP2
+         else if (sat_i .and. unsat_j .and. graph%degree(j) == 3) then
+            bond_kind = merge(BOND_BACKBONE, BOND_CC_SP3_SP2, is_backbone(i, j))
+         else if (sat_j .and. unsat_i .and. graph%degree(i) == 3) then
+            bond_kind = merge(BOND_BACKBONE, BOND_CC_SP3_SP2, is_backbone(j, i))
          end if
          if (bond_kind /= BOND_FIXED) then
             if (in_small_ring(graph, i, j)) bond_kind = BOND_FIXED
@@ -409,6 +415,33 @@ contains
       else if (zi == 14 .and. zj == 14 .and. sat_i .and. sat_j) then
          bond_kind = BOND_SI_SI
       end if
+
+   contains
+
+      pure function is_backbone(alpha, carbonyl) result(backbone)
+         !! Whether `alpha` carries a nitrogen and `carbonyl` is an amide carbon.
+         !!
+         !! That is the alpha carbon to carbonyl bond of a peptide, and not the
+         !! bond to a side-chain amide, whose sp3 carbon has no nitrogen.
+         integer(default_int), intent(in) :: alpha, carbonyl
+         logical :: backbone
+         integer(default_int) :: p, other
+         logical :: alpha_n, amide_n, amide_o
+
+         alpha_n = .false.
+         amide_n = .false.
+         amide_o = .false.
+         do p = graph%adjacency%row_ptr(alpha), graph%adjacency%row_ptr(alpha + 1) - 1
+            if (structure%z(graph%adjacency%col_idx(p)) == 7) alpha_n = .true.
+         end do
+         do p = graph%adjacency%row_ptr(carbonyl), graph%adjacency%row_ptr(carbonyl + 1) - 1
+            other = graph%adjacency%col_idx(p)
+            if (structure%z(other) == 7) amide_n = .true.
+            if (structure%z(other) == 8 .and. graph%degree(other) == 1) amide_o = .true.
+         end do
+         backbone = alpha_n .and. amide_n .and. amide_o
+      end function is_backbone
+
    end function classify_bond
 
    pure function heavy_neighbours(structure, graph, atom) result(n)
