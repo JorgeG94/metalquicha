@@ -92,3 +92,12 @@ The build type is `Coverage-mqc`, not `Coverage`: the flags are applied for that
 ```bash
 cmake -DCMAKE_BUILD_TYPE=Coverage-mqc -B build && cmake --build build && cmake --build build --target coverage   # needs lcov, GCC only
 ```
+
+## CI: what runs when, and the dependency cache
+
+- Only lint (`check-precommit.yml`) runs on a push, for now, and the docs deploy on `main`. The builds, tests and coverage are started by hand, from the Actions tab or with `gh workflow run <file> --ref <branch>`. The `LONG` tests run on `main`, and elsewhere only when the `long_tests` box is ticked. Start the matrix on `main` after a pin moves, or the cache stays empty.
+- Lint runs first. The matrix and coverage call `check-precommit.yml` as their first job and wait for it, because `needs` cannot reach another workflow. On `main` they do not wait.
+- nvfortran takes an hour and a half. If the others go back to running on a push, keep it to `main`.
+- The matrix and nvfortran cache `build/_deps`, built by the target `mqc_dependencies`. Only `main` saves, branches read. The configure is always from scratch and this project's own objects are never in it.
+- The key carries the CPU, because Release is `-march=native` and hosted runners are not all the same machine; the compilers, because `environment.yml` does not pin them; and the hash of `cmake/**`, so moving a pin misses. A miss costs only the old build time.
+- Object timestamps are what makes it work: the archive keeps them, so the restored objects are newer than the restored sources. Anything that touches `_deps/*-src` at configure time makes the cache useless without breaking anything; the number of `Building` lines in "Build the dependencies" shows it.
