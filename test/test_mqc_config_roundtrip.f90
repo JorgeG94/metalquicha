@@ -571,14 +571,18 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(driver_config_t) :: driver
       type(error_t) :: err
-      integer(int32), parameter :: REFUSED(4) = [CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, &
-                                                 CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS]
+      integer(int32), parameter :: REFUSED(3) = [CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE, &
+                                                 CALC_TYPE_CONFORMERS]
       integer :: k
 
       driver%method_config%method_type = METHOD_TYPE_EFP2
       driver%calc_type = CALC_TYPE_ENERGY
       call check_efp_support(driver, err)
       call check(error,.not. err%has_error(), "an EFP energy must be allowed")
+      if (allocated(error)) return
+      driver%calc_type = CALC_TYPE_GRADIENT
+      call check_efp_support(driver, err)
+      call check(error,.not. err%has_error(), "an EFP gradient must be allowed")
       if (allocated(error)) return
 
       do k = 1, size(REFUSED)
@@ -596,9 +600,9 @@ contains
       ! No other method's business.
       call err%clear()
       driver%method_config%method_type = METHOD_TYPE_HF
-      driver%calc_type = CALC_TYPE_GRADIENT
+      driver%calc_type = CALC_TYPE_HESSIAN
       call check_efp_support(driver, err)
-      call check(error,.not. err%has_error(), "the EFP check refused a Hartree-Fock gradient")
+      call check(error,.not. err%has_error(), "the EFP check refused a Hartree-Fock Hessian")
    end subroutine test_efp_support
 
    subroutine test_interaction_energy_support(error)

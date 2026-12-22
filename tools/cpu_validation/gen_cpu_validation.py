@@ -460,6 +460,9 @@ HAND_MAINTAINED = {
     # correlation energy. Hand-maintained for the same reason as the case above.
     "cpu/mqc/quao/cpu_ethane_6-311++g(3df,3pd)_ormas.json",
     "cpu/mqc/efp/water_dimer_efp_turned.json",
+    # The same under driver Gradient. Its reference is made by
+    # tools/efp_validation/gradient_by_differences.py.
+    "cpu/mqc/efp/water_dimer_efp_turned_gradient.json",
     # Fukui indices. PySCF has no Fukui, so this script has no reference to
     # generate: what the manifest checks for these is the ordinary RHF energy,
     # and the indices themselves are pinned in test/test_mqc_fukui.f90. The run
@@ -4038,6 +4041,24 @@ PRESERVED_TESTS = [
         "input": "inputs/cpu/mqc/efp/water_dimer_efp_turned.json",
         "expected_energy": 0.0030795778,
         "type": "unfragmented",
+    },
+    {
+        "name": "EFP2 water dimer 6-31G* gradient, arbitrarily oriented (CPU)",
+        "input": "inputs/cpu/mqc/efp/water_dimer_efp_turned_gradient.json",
+        "expected_energy": 0.0030795778,
+        "expected_gradient": [
+            [3.0384107e-05, 1.4677197e-05, 6.6297584e-05],
+            [-6.9903139e-05, -3.3767066e-05, -0.000152527414],
+            [-6.9485666e-05, -3.3565403e-05, -0.000151616495],
+            [-3.0384107e-05, -1.4677197e-05, -6.6297584e-05],
+            [6.9903139e-05, 3.3767066e-05, 0.000152527414],
+            [6.9485666e-05, 3.3565403e-05, 0.000151616496],
+        ],
+        "gradient_tolerance": 1.0e-10,
+        "check_translation": True,
+        "translation_tolerance": 1.0e-10,
+        "type": "unfragmented",
+        "reference_note": "The gradient is differences of this program's own EFP2 energy, which is what GAMESS validated, made by tools/efp_validation/gradient_by_differences.py: it moves the deck's atoms and reruns the executable with driver Energy, and shares no code with driver Gradient. So it pins the displacement, the turn, the reference point and the spreading over atoms, and is not an external check of the physics; GAMESS's own fragment forces and torques have not been compared. The per-atom array is a rigid fragment's six numbers spread over its atoms, not a derivative per atom.",
     },
     # The f-function case. The monomer is w1 rotated out of every coordinate
     # plane on purpose: planar water puts an exact zero in every f function with

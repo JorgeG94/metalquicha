@@ -276,6 +276,24 @@ The methods:
   equal to 1e-11. Validate on molecules without degenerate orbitals. Refused by name: CASPT2, PC- and QD-NEVPT2, `n_states > 1`,
   ORMAS, a gradient.
 
+## Effective fragment potentials
+
+An `efp2` run is rigid fragments only, on rank zero, and takes neither the
+fragmented nor the unfragmented path, so `check_efp_support` is what refuses a
+driver it cannot answer.
+
+- **The gradient is by differences**, 24 energies per fragment, kept per term in
+  `mqc_czt_efp_gradient` so an analytic term has a reference of its own.
+  Everything is `dE/dx`; force and torque are minus it.
+- **The per-atom `gradient` is a spreading** of a fragment's six numbers, not a
+  derivative per atom. Its reference point is the centre of mass; inside the
+  backend it is the image of the potential's origin.
+- The stored polarizabilities are not symmetric, so `-1/2 mu.F` is not
+  variational in the induced dipoles: an analytic gradient needs a second solve
+  with the transposed ones. With `mu` alone it is wrong in the second figure.
+- The four-point differences are good to about 5e-13, so hold an analytic term to
+  1e-10. The dimer in the decks has gradients of only 1e-4.
+
 ## The terco backend
 
 **The terco backend runs RI-CCSD and RI-CCSD(T) too** (`trc_run_rccsd`,

@@ -1367,11 +1367,12 @@ contains
 
       if (driver_config%method_config%method_type /= METHOD_TYPE_EFP2) return
       select case (driver_config%calc_type)
-      case (CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS)
+      case (CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS)
          call error%set(ERROR_VALIDATION, "driver '"// &
                         calc_type_to_string(driver_config%calc_type)// &
                         "' is not available for EFP (method 'efp2'), which computes "// &
-                        "an interaction energy only. Use driver 'Energy'.")
+                        "the interaction energy of rigid fragments and its "// &
+                        "gradient. Use driver 'Energy' or 'Gradient'.")
       case default
       end select
    end subroutine check_efp_support

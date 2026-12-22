@@ -401,7 +401,7 @@ contains
    end subroutine run_czt_mayer_bond_orders
 
    subroutine run_czt_efp(potentials, fragment_sizes, fragment_atoms, &
-                          coordinates, terms, error)
+                          coordinates, terms, error, gradient, atom_gradient)
       !! The EFP2 interaction energy of a set of fragments the deck has placed
       !!
       !! Here rather than in the driver because every module it needs lives in
@@ -409,8 +409,11 @@ contains
       use pic_types, only: dp
       use mqc_program_limits, only: N_EFP_TERMS
       use mqc_czt_efp_read, only: efp_fragment_t, read_efp_potential
-      use mqc_czt_efp_energy, only: efp_energy_t, efp_interaction_energy, place_fragment
+      use mqc_czt_efp_energy, only: efp_interaction_energy, place_fragment
       use mqc_czt_efp_rotate, only: rotate_fragment
+      use mqc_czt_efp_gradient, only: efp_numerical_gradient, efp_term_values
+      use mqc_rigid_gradient, only: rigid_gradient_t, shift_rotational_gradient, &
+                                    spread_over_atoms
       character(len=*), intent(in) :: potentials(:)    !! One path per fragment
       integer, intent(in) :: fragment_sizes(:)
       integer, intent(in) :: fragment_atoms(:, :)      !! (max_size, n_frag), 0-based
@@ -419,10 +422,17 @@ contains
          !! electrostatics, polarization, exchange repulsion, dispersion,
          !! charge transfer, total
       type(error_t), intent(inout) :: error
+      type(rigid_gradient_t), intent(out), optional :: gradient
+         !! What each fragment feels, turned about its own centre of mass
+      real(dp), allocatable, intent(out), optional :: atom_gradient(:, :)
+         !! (3, n_atoms) the same spread over the deck's atoms; see
+         !! `spread_over_atoms` for what that array is and is not
 
       type(efp_fragment_t), allocatable :: frags(:)
-      type(efp_energy_t) :: energy
       real(dp), allocatable :: shifts(:, :), own(:, :)
+      real(dp), allocatable :: by_term(:, :, :), by_term_turned(:, :, :)
+      real(dp), allocatable :: spread_gradient(:, :), placed(:, :)
+      type(rigid_gradient_t) :: rigid
       real(dp) :: rot(3, 3)
       integer :: n, k, a, natom, i
 
@@ -458,16 +468,55 @@ contains
          if (error%has_error()) return
       end do
 
-      energy = efp_interaction_energy(frags, shifts, error)
+      terms = efp_term_values(efp_interaction_energy(frags, shifts, error))
       if (error%has_error()) return
 
-      terms = [energy%electrostatics, energy%polarization, energy%exchange_repulsion, &
-               energy%dispersion, energy%charge_transfer, energy%total]
+      if (present(gradient) .or. present(atom_gradient)) then
+         call efp_numerical_gradient(frags, shifts, by_term, by_term_turned, error)
+         if (error%has_error()) return
+         allocate (rigid%translational(3, n), rigid%rotational(3, n), rigid%reference(3, n))
+         allocate (spread_gradient(3, size(coordinates, 2)))
+         spread_gradient = 0.0_dp
+         do k = 1, n
+            natom = fragment_sizes(k)
+            placed = frags(k)%points(:, 1:natom) + spread(shifts(:, k), 2, natom)
+            rigid%reference(:, k) = centre_of_mass(placed, frags(k)%mass(1:natom))
+            rigid%translational(:, k) = by_term(:, N_EFP_TERMS, k)
+            rigid%rotational(:, k) = &
+               shift_rotational_gradient(by_term_turned(:, N_EFP_TERMS, k), &
+                                         rigid%translational(:, k), shifts(:, k), &
+                                         rigid%reference(:, k))
+            own = spread_over_atoms(placed, rigid%translational(:, k), &
+                                    rigid%rotational(:, k), rigid%reference(:, k))
+            do i = 1, natom
+               a = fragment_atoms(i, k) + 1
+               spread_gradient(:, a) = spread_gradient(:, a) + own(:, i)
+            end do
+         end do
+         if (present(gradient)) gradient = rigid
+         if (present(atom_gradient)) call move_alloc(spread_gradient, atom_gradient)
+      end if
 
       do k = 1, n
          call frags(k)%destroy()
       end do
       deallocate (frags, shifts)
+
+   contains
+
+      pure function centre_of_mass(points, mass) result(centre)
+         !! Falls back on the centroid when the potential carries no mass
+         real(dp), intent(in) :: points(:, :)     !! (3, n), Bohr
+         real(dp), intent(in) :: mass(:)
+         real(dp) :: centre(3)
+
+         if (sum(mass) > 0.0_dp) then
+            centre = matmul(points, mass)/sum(mass)
+         else
+            centre = sum(points, dim=2)/real(size(points, 2), dp)
+         end if
+      end function centre_of_mass
+
    end subroutine run_czt_efp
    subroutine run_czt_sapt0(z_a, sym_a, xyz_a, z_b, sym_b, xyz_b, basis_name, &
                             charge_a, charge_b, terms, error)
