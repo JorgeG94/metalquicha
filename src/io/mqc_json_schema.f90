@@ -711,6 +711,13 @@ contains
       call allow(keys, "temperature")
       call allow(keys, "output_frequency")
       call allow(keys, "output_freq")
+      call allow(keys, "thermostat")
+      call allow(keys, "thermostat_temperature")
+      call allow(keys, "relaxation_time")
+      call allow(keys, "seed")
+      call allow(keys, "restart")
+      call allow(keys, "restart_frequency")
+      call allow(keys, "freeze_terms")
    end function aimd_keys
 
    function optimization_keys() result(keys)

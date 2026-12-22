@@ -311,7 +311,7 @@ contains
       if (config%calc_type == CALC_TYPE_UNKNOWN) then
          call error%set(ERROR_VALIDATION, "unknown driver '"//trim(text)// &
                         "'. Accepted: energy, gradient, hessian, optimize, "// &
-                        "makefp, conformers, interactionenergy")
+                        "dynamics, makefp, conformers, interactionenergy")
          return
       end if
       ! Raman activities are a column beside the frequencies: without a
@@ -545,6 +545,14 @@ contains
       call optional_real(json, "keywords.aimd.temperature", config%aimd_initial_temperature)
       call optional_int(json, "keywords.aimd.output_frequency", config%aimd_output_frequency)
       call optional_int(json, "keywords.aimd.output_freq", config%aimd_output_frequency)
+      call optional_string(json, "keywords.aimd.thermostat", config%aimd_thermostat)
+      call optional_real(json, "keywords.aimd.thermostat_temperature", &
+                         config%aimd_thermostat_temperature)
+      call optional_real(json, "keywords.aimd.relaxation_time", config%aimd_relaxation_time)
+      call optional_int(json, "keywords.aimd.seed", config%aimd_seed)
+      call optional_string(json, "keywords.aimd.restart", config%aimd_restart)
+      call optional_int(json, "keywords.aimd.restart_frequency", config%aimd_restart_frequency)
+      call optional_logical(json, "keywords.aimd.freeze_terms", config%aimd_freeze_terms)
 
       ! Geometry optimization. Both spellings of the two that have an obvious
       ! synonym, the way the hessian and aimd blocks above accept theirs.

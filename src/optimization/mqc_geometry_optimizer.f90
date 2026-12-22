@@ -5,13 +5,11 @@ module mqc_geometry_optimizer
    !! `mqc_driver` to keep the two out of a circular dependency.
    !!
    !! **MPI shape.** Rank 0 runs the optimizer and decides every step; the other
-   !! ranks sit in `worker_loop` waiting to be told a geometry. Steps are never
-   !! recomputed per rank -- two ranks that disagreed in the last bits of a
-   !! coordinate would build different fragments and the job would hang rather
-   !! than fail.
-   use pic_types, only: dp, int32, int64
-   use pic_mpi_lib, only: comm_t, bcast
-   use pic_logger, only: logger => global_logger, warning_level, large_info_level
+   !! ranks sit in the step engine's `serve` waiting to be told a geometry. See
+   !! `mqc_step_engine`.
+   use pic_types, only: dp, int32
+   use pic_mpi_lib, only: bcast
+   use pic_logger, only: logger => global_logger
    use pic_io, only: to_char
    use pic_timer, only: timer_type
    use mqc_convergence_report, only: convergence_header
@@ -34,7 +32,7 @@ module mqc_geometry_optimizer
                                 dlfind_connected_minima
    use mqc_optimization_output, only: optimization_record_t, write_optimization_json, &
                                       write_trajectory_xyz
-   use mqc_frag_utils, only: generate_mbe_term_list
+   use mqc_step_engine, only: step_engine_t
    use mqc_scf_common, only: lindep_tally_t, lindep_collect_begin, lindep_collect_end, &
                              report_linear_dependence_tally
    implicit none
@@ -57,22 +55,12 @@ module mqc_geometry_optimizer
 
    public :: run_geometry_optimization
 
-   ! What rank 0 tells the workers to do next, as one broadcast integer.
-   integer(int32), parameter :: OPT_CMD_STOP = 0
-   integer(int32), parameter :: OPT_CMD_EVALUATE = 1
-   integer(int32), parameter :: OPT_CMD_FINAL = 2
-   integer(int32), parameter :: OPT_CMD_HESSIAN = 3
-
    ! The optimization in progress, reachable from the evaluator. Module state
    ! because the engine calls the evaluator through a plain procedure interface
    ! with no argument to carry a context. One optimization at a time, which is
    ! what `active` guards.
    logical, save :: active = .false.
-   type(resources_t), save :: ctx_resources
-   type(driver_config_t), save :: ctx_config
-   type(system_geometry_t), save :: ctx_sys_geom
-   type(bond_t), allocatable, save :: ctx_bonds(:)
-   logical, save :: ctx_has_bonds = .false.
+   type(step_engine_t), save :: ctx_engine
    integer, save :: ctx_n_evaluations = 0
    logical, save :: ctx_failed = .false.
    logical, save :: ctx_probing = .false.
@@ -83,15 +71,11 @@ module mqc_geometry_optimizer
    real(dp), allocatable, save :: ctx_trajectory(:, :, :)
    real(dp), allocatable, save :: ctx_trajectory_energies(:)
    integer, save :: ctx_n_steps = 0
-   ! The term list, chosen once and kept. See `freeze_term_list`.
-   integer, allocatable, save :: ctx_terms(:, :)
-   integer(int64), save :: ctx_n_terms = 0
-   logical, save :: ctx_terms_frozen = .false.
    type(timer_type), save :: ctx_wall
       !! Wall clock over the whole engine run, so each step can report how its
       !! time split between the quantum-chemistry evaluation and the optimizer.
    real(dp), save :: ctx_qc_accum = 0.0_dp
-      !! Time in `run_step` since the last accepted step was printed,
+      !! Time in quantum chemistry since the last accepted step was printed,
       !! accumulated across the line-search evaluations that do not print, so
       !! the row's `qc_time` covers all of them and `opt_time` is the
       !! remainder.
@@ -172,7 +156,7 @@ contains
 
       ! Every rank has to learn the answer, not just the one that worked it
       ! out: a rank 0 that refused and returned on its own would leave the
-      ! workers blocked in `worker_loop` and the job would hang rather than
+      ! workers blocked in `serve` and the job would hang rather than
       ! print the message already sitting in `error`.
       refused = 0_int32
       if (rank == 0 .and. error%has_error()) refused = 1_int32
@@ -183,7 +167,7 @@ contains
 
       if (rank == 0) then
          call report_settings(config, n_atoms)
-         call freeze_term_list(sys_geom, config)
+         call ctx_engine%freeze_terms(config%optimization%freeze_terms)
 
          allocate (coords(3, n_atoms), source=sys_geom%coordinates)
          allocate (atomic_numbers(n_atoms), source=sys_geom%element_numbers)
@@ -206,7 +190,7 @@ contains
             call error%set(ERROR_VALIDATION, &
                            "This method cannot produce a gradient, so it cannot be "// &
                            "optimized. The message above says why.")
-            call stop_workers(resources%mpi_comms%world_comm)
+            call ctx_engine%stop_workers()
             call end_context()
             return
          end if
@@ -226,7 +210,7 @@ contains
          ! other method has DL-FIND build its own from `6N` gradients.
          call load_endpoint(config%optimization%endpoint, atomic_numbers, endpoint_geom, error)
          if (error%has_error()) then
-            call stop_workers(resources%mpi_comms%world_comm)
+            call ctx_engine%stop_workers()
             call end_context()
             return
          end if
@@ -294,11 +278,11 @@ contains
 
          ! Last, and whether or not any of that succeeded. The final single
          ! point and the final Hessian are collective, so the workers have to
-         ! still be in `worker_loop` for them; and a rank 0 that returned an
+         ! still be in `serve` for them; and a rank 0 that returned an
          ! error without sending this would leave N-1 ranks blocked in bcast.
-         call stop_workers(resources%mpi_comms%world_comm)
+         call ctx_engine%stop_workers()
       else
-         call worker_loop(resources%mpi_comms%world_comm)
+         call ctx_engine%serve()
       end if
 
       call end_context()
@@ -312,11 +296,6 @@ contains
       !! the same geometry and then every rank enters `run_calculation`
       !! together, which the fragmented path requires and the unfragmented one
       !! tolerates.
-      ! TODO(mqc): `run_calculation` is not referenced here, nor in
-      ! `worker_loop` or `write_final_single_point`; all three reach it through
-      ! `run_step`. Three imports that only make the dependency look wider than
-      ! it is.
-      use mqc_driver, only: run_calculation
       integer, intent(in) :: n_atoms
       real(dp), intent(in) :: coords(3, n_atoms)
       real(dp), intent(out) :: energy
@@ -324,8 +303,6 @@ contains
       integer, intent(out) :: status
 
       type(calculation_result_t) :: result
-      type(driver_config_t) :: gradient_config
-      integer :: saved_level
       character(len=100) :: line
       type(timer_type) :: step_clock
       real(dp) :: step_time, now_wall, qc_time, opt_time
@@ -334,30 +311,9 @@ contains
       gradient = 0.0_dp
       status = 0
 
-      ctx_sys_geom%coordinates = coords
-      call send_geometry(ctx_resources%mpi_comms%world_comm, ctx_sys_geom)
-
-      ! The deck said "Optimize"; each step of one is a gradient. Copied rather
-      ! than mutated, so the caller's config still says what the user asked for.
-      gradient_config = ctx_config
-      gradient_config%calc_type = CALC_TYPE_GRADIENT
-
-      ! No files and no single-point report per step: `run_calculation` ends by
-      ! logging its energy, dipole, HOMO-LUMO gap and gradient norm, which is
-      ! the wrong thing to say a hundred times over. Lowered to warnings so an
-      ! unconverged fragment still speaks up, and left alone entirely when the
-      ! user asked for it.
-      !
-      ! The threshold is `large_info` and not `verbose`: a level was inserted
-      ! between the default and `verbose`, and comparing against the higher one
-      ! would silence every child calculation for a user sitting on exactly the
-      ! level that exists to show them.
-      saved_level = logger%log_level
-      if (saved_level < large_info_level) call logger%configure(level=warning_level)
       call step_clock%start()
-      call run_step(gradient_config, result)
+      call ctx_engine%compute(CALC_TYPE_GRADIENT, coords, result, quiet=.true.)
       step_time = step_clock%get_elapsed_time()
-      call logger%configure(level=saved_level)
 
       ! Every evaluation is quantum chemistry, printed or not, so a printed step
       ! reports its own cost plus that of the line-search probes since the last.
@@ -422,26 +378,11 @@ contains
       integer, intent(out) :: status
 
       type(calculation_result_t) :: result
-      type(driver_config_t) :: hess_config
-      integer(int32) :: command
-      integer :: saved_level
 
       hessian = 0.0_dp
       status = 1
 
-      command = OPT_CMD_HESSIAN
-      call bcast(ctx_resources%mpi_comms%world_comm, command, 1_int32, 0_int32)
-
-      ctx_sys_geom%coordinates = coords
-      call send_final_geometry(ctx_resources%mpi_comms%world_comm, ctx_sys_geom)
-
-      hess_config = ctx_config
-      hess_config%calc_type = CALC_TYPE_HESSIAN
-
-      saved_level = logger%log_level
-      if (saved_level < large_info_level) call logger%configure(level=warning_level)
-      call run_step(hess_config, result)
-      call logger%configure(level=saved_level)
+      call ctx_engine%compute(CALC_TYPE_HESSIAN, coords, result, quiet=.true.)
 
       if (result%has_error .or. .not. result%has_hessian) return
       if (size(result%hessian, 1) /= 3*n_atoms) return
@@ -451,109 +392,6 @@ contains
 
    end subroutine evaluate_hessian
 
-   subroutine worker_loop(comm)
-      !! A worker's half of an optimization: compute what rank 0 asks for
-      !!
-      !! **Keep this in step with `evaluate_energy_gradient` above.** The two
-      !! are mirror images written twice rather than shared: a broadcast added
-      !! to one and not the other hangs the job instead of failing it.
-      use mqc_driver, only: run_calculation
-      type(comm_t), intent(in) :: comm
-
-      type(calculation_result_t) :: result
-      type(driver_config_t) :: gradient_config, step_config
-      integer(int32) :: command
-      integer :: saved_level
-
-      gradient_config = ctx_config
-      gradient_config%calc_type = CALC_TYPE_GRADIENT
-
-      do
-         command = OPT_CMD_STOP
-         call bcast(comm, command, 1_int32, 0_int32)
-         if (command == OPT_CMD_STOP) exit
-
-         call receive_geometry(comm, ctx_sys_geom)
-
-         ! The last round is an energy rather than a gradient, and both sides
-         ! have to agree on which: the calculation type decides what each
-         ! fragment computes, so a worker still doing gradients while rank 0
-         ! collects energies produces a result assembled from two different
-         ! calculations.
-         step_config = gradient_config
-         if (command == OPT_CMD_FINAL) step_config%calc_type = CALC_TYPE_ENERGY
-         if (command == OPT_CMD_HESSIAN) step_config%calc_type = CALC_TYPE_HESSIAN
-
-         saved_level = logger%log_level
-         if (saved_level < large_info_level) call logger%configure(level=warning_level)
-         call run_step(step_config, result)
-         call logger%configure(level=saved_level)
-      end do
-
-   end subroutine worker_loop
-
-   subroutine send_final_geometry(comm, sys_geom)
-      !! Move a geometry to the workers, with the command already sent
-      !!
-      !! Separate from `send_geometry` only in that the caller has already
-      !! chosen and broadcast the command. The order -- one integer, then the
-      !! coordinates -- is the order `worker_loop` reads them in.
-      type(comm_t), intent(in) :: comm
-      type(system_geometry_t), intent(in) :: sys_geom
-
-      real(dp), allocatable :: buffer(:)
-      integer(int32) :: n
-
-      ! Flat, because pic-mpi broadcasts rank-1 arrays and the coordinates are
-      ! rank-2.
-      n = int(3*sys_geom%total_atoms, int32)
-      allocate (buffer(n))
-      buffer = reshape(sys_geom%coordinates, [3*sys_geom%total_atoms])
-      call bcast(comm, buffer, n, 0_int32)
-      deallocate (buffer)
-
-   end subroutine send_final_geometry
-
-   subroutine send_geometry(comm, sys_geom)
-      !! Rank 0's half of an ordinary optimization step
-      type(comm_t), intent(in) :: comm
-      type(system_geometry_t), intent(in) :: sys_geom
-
-      integer(int32) :: command
-
-      command = OPT_CMD_EVALUATE
-      call bcast(comm, command, 1_int32, 0_int32)
-      call send_final_geometry(comm, sys_geom)
-
-   end subroutine send_geometry
-
-   subroutine receive_geometry(comm, sys_geom)
-      !! A worker's half of moving a geometry from rank 0
-      type(comm_t), intent(in) :: comm
-      type(system_geometry_t), intent(inout) :: sys_geom
-
-      real(dp), allocatable :: buffer(:)
-      integer(int32) :: n
-
-      n = int(3*sys_geom%total_atoms, int32)
-      allocate (buffer(n))
-      call bcast(comm, buffer, n, 0_int32)
-      sys_geom%coordinates = reshape(buffer, [3, sys_geom%total_atoms])
-      deallocate (buffer)
-
-   end subroutine receive_geometry
-
-   subroutine stop_workers(comm)
-      !! Release the workers from `worker_loop`
-      type(comm_t), intent(in) :: comm
-
-      integer(int32) :: command
-
-      command = OPT_CMD_STOP
-      call bcast(comm, command, 1_int32, 0_int32)
-
-   end subroutine stop_workers
-
    subroutine begin_context(resources, config, sys_geom, bonds)
       !! Put this optimization where the evaluator can reach it
       type(resources_t), intent(in) :: resources
@@ -561,36 +399,22 @@ contains
       type(system_geometry_t), intent(in) :: sys_geom
       type(bond_t), intent(in), optional :: bonds(:)
 
-      ctx_resources = resources
-      ctx_config = config
-      ctx_sys_geom = sys_geom
-      ctx_has_bonds = present(bonds)
-      if (ctx_has_bonds) then
-         if (allocated(ctx_bonds)) deallocate (ctx_bonds)
-         allocate (ctx_bonds, source=bonds)
-      end if
+      call ctx_engine%begin(resources, config, sys_geom, bonds)
       ctx_n_evaluations = 0
       ctx_failed = .false.
       ctx_last_gradient_max = huge(1.0_dp)
       ctx_n_steps = 0
       if (allocated(ctx_trajectory)) deallocate (ctx_trajectory)
       if (allocated(ctx_trajectory_energies)) deallocate (ctx_trajectory_energies)
-      if (allocated(ctx_terms)) deallocate (ctx_terms)
-      ctx_n_terms = 0
-      ctx_terms_frozen = .false.
       active = .true.
 
    end subroutine begin_context
 
    subroutine end_context()
       !! Let go of the system, so the next optimization starts clean
-      if (allocated(ctx_bonds)) deallocate (ctx_bonds)
       if (allocated(ctx_trajectory)) deallocate (ctx_trajectory)
       if (allocated(ctx_trajectory_energies)) deallocate (ctx_trajectory_energies)
-      if (allocated(ctx_terms)) deallocate (ctx_terms)
-      ctx_terms_frozen = .false.
-      call ctx_sys_geom%destroy()
-      ctx_has_bonds = .false.
+      call ctx_engine%finish()
       active = .false.
 
    end subroutine end_context
@@ -602,23 +426,12 @@ contains
       !! optimization produces no `output_<name>.json` at all. It also puts the
       !! dipole and the HOMO-LUMO gap at the optimized geometry rather than the
       !! input one.
-      use mqc_driver, only: run_calculation
       type(system_geometry_t), intent(in) :: sys_geom
 
       type(calculation_result_t) :: result
-      type(driver_config_t) :: energy_config
-      integer(int32) :: command
 
-      command = OPT_CMD_FINAL
-      call bcast(ctx_resources%mpi_comms%world_comm, command, 1_int32, 0_int32)
-
-      ctx_sys_geom%coordinates = sys_geom%coordinates
-      call send_final_geometry(ctx_resources%mpi_comms%world_comm, ctx_sys_geom)
-
-      energy_config = ctx_config
-      energy_config%calc_type = CALC_TYPE_ENERGY
-
-      call run_step(energy_config, result, write_output=.true.)
+      call ctx_engine%compute(CALC_TYPE_ENERGY, sys_geom%coordinates, result, &
+                              quiet=.false., write_output=.true.)
 
    end subroutine write_final_single_point
 
@@ -654,8 +467,6 @@ contains
          !! the same either way; which count is the pass is not.
 
       type(calculation_result_t) :: result
-      type(driver_config_t) :: hess_config
-      integer(int32) :: command
       real(dp), allocatable :: frequencies(:), reduced_masses(:), force_constants(:)
       real(dp), allocatable :: cart_disp(:, :)
       integer :: k, n_imag
@@ -664,16 +475,7 @@ contains
       call logger%info(" ")
       call logger%info("  Hessian at the converged geometry (keywords.optimization.hess_end)")
 
-      command = OPT_CMD_HESSIAN
-      call bcast(ctx_resources%mpi_comms%world_comm, command, 1_int32, 0_int32)
-
-      ctx_sys_geom%coordinates = sys_geom%coordinates
-      call send_final_geometry(ctx_resources%mpi_comms%world_comm, ctx_sys_geom)
-
-      hess_config = ctx_config
-      hess_config%calc_type = CALC_TYPE_HESSIAN
-
-      call run_step(hess_config, result, write_output=.false.)
+      call ctx_engine%compute(CALC_TYPE_HESSIAN, sys_geom%coordinates, result, quiet=.false.)
 
       if (result%has_error .or. .not. result%has_hessian) then
          ! Not fatal: the optimization converged and its geometry is written.
@@ -945,7 +747,7 @@ contains
       integer :: capacity, new_capacity
 
       ctx_n_steps = ctx_n_steps + 1
-      if (.not. ctx_config%optimization%trajectory) return
+      if (.not. ctx_engine%config%optimization%trajectory) return
 
       if (.not. allocated(ctx_trajectory)) then
          allocate (ctx_trajectory(3, n_atoms, 16))
@@ -1045,7 +847,7 @@ contains
       !! Ask for one gradient, and report only whether it worked
       !!
       !! Collective in the same way an ordinary step is: rank 0 calls this and
-      !! the workers service it from `worker_loop`, which they are already
+      !! the workers service it from `serve`, which they are already
       !! sitting in.
       integer, intent(in) :: n_atoms
       real(dp), intent(in) :: coords(3, n_atoms)
@@ -1061,43 +863,6 @@ contains
       deallocate (gradient)
 
    end subroutine probe_gradient
-
-   subroutine run_step(step_config, result, write_output)
-      !! One calculation at the current geometry, on the frozen term list
-      !!
-      !! Every rank calls this, and every rank must reach it with the same
-      !! configuration.
-      use mqc_driver, only: run_calculation
-      type(driver_config_t), intent(in) :: step_config
-      type(calculation_result_t), intent(out) :: result
-      logical, intent(in), optional :: write_output
-
-      logical :: wants_output
-
-      wants_output = .false.
-      if (present(write_output)) wants_output = write_output
-
-      if (ctx_terms_frozen) then
-         if (ctx_has_bonds) then
-            call run_calculation(ctx_resources, step_config, ctx_sys_geom, ctx_bonds, &
-                                 result, write_output=wants_output, &
-                                 supplied_terms=ctx_terms, n_supplied_terms=ctx_n_terms)
-         else
-            call run_calculation(ctx_resources, step_config, ctx_sys_geom, &
-                                 result_out=result, write_output=wants_output, &
-                                 supplied_terms=ctx_terms, n_supplied_terms=ctx_n_terms)
-         end if
-      else
-         if (ctx_has_bonds) then
-            call run_calculation(ctx_resources, step_config, ctx_sys_geom, ctx_bonds, &
-                                 result, write_output=wants_output)
-         else
-            call run_calculation(ctx_resources, step_config, ctx_sys_geom, &
-                                 result_out=result, write_output=wants_output)
-         end if
-      end if
-
-   end subroutine run_step
 
    subroutine build_residues(sys_geom, residues)
       !! Group the atoms the way an internal-coordinate scheme needs them
@@ -1171,82 +936,6 @@ contains
       call logger%large_info("============================================")
 
    end subroutine report_settings
-
-   subroutine freeze_term_list(sys_geom, config)
-      !! Choose the MBE term list once, here, and keep it for the whole run
-      !!
-      !! Screening a fragmented run's term list at every geometry lets a dimer
-      !! cross the cutoff mid-optimization, and the energy then jumps by that
-      !! dimer's whole interaction. The optimizer reads the jump as real:
-      !! nothing fails, and it stalls or converges to a point that is not a
-      !! stationary point of anything.
-      !!
-      !! Generating the list once and passing it to every step through
-      !! `supplied_terms`, which `run_calculation` does not re-screen, makes
-      !! the energy a smooth function of the coordinates again. The cost is
-      !! that a term screened out at the start stays out even if the molecules
-      !! later approach.
-      !!
-      !! Plain MBE only. GMBE derives its PIE terms from overlapping primaries
-      !! rather than from a supplied list, so there is nothing to freeze; a
-      !! warning is logged instead.
-      type(system_geometry_t), intent(in) :: sys_geom
-      type(driver_config_t), intent(in) :: config
-
-      integer, allocatable :: polymers(:, :)
-      integer(int64) :: n_generated
-
-      ctx_terms_frozen = .false.
-      ctx_n_terms = 0
-
-      if (config%nlevel <= 0) return
-
-      if (config%allow_overlapping_fragments) then
-         if (allocated(config%fragment_cutoffs)) then
-            call logger%warning(" ")
-            call logger%warning("GMBE term lists cannot be frozen, and screening is active.")
-            call logger%warning("  The intersection terms are rederived at every step, so a")
-            call logger%warning("  fragment crossing a cutoff changes the energy expression")
-            call logger%warning("  mid-optimization. Remove the cutoffs if this stalls.")
-            call logger%warning(" ")
-         end if
-         return
-      end if
-
-      if (.not. config%optimization%freeze_terms) then
-         if (allocated(config%fragment_cutoffs)) then
-            call logger%warning(" ")
-            call logger%warning("freeze_terms is off and distance screening is active.")
-            call logger%warning("  The term list will be rebuilt at every geometry, which puts")
-            call logger%warning("  steps in the energy the optimizer reads as real.")
-            call logger%warning(" ")
-         end if
-         return
-      end if
-
-      ! The same call the driver makes, so the frozen list is the list this run
-      ! would have used anyway.
-      call generate_mbe_term_list(sys_geom, config, config%nlevel, polymers, n_generated)
-
-      if (n_generated <= 0) return
-
-      ! `nlevel` columns hold every row of a list without counterpoise. A
-      ! counterpoise row can be wider -- a full-cluster-basis row ghosts the
-      ! whole system -- and would be cut here, then rejected by
-      ! `validate_terms`. None arrives: an optimization needs derivatives,
-      ! which `check_counterpoise_support` refuses under counterpoise.
-      allocate (ctx_terms(n_generated, config%nlevel))
-      ctx_terms = polymers(1:n_generated, 1:config%nlevel)
-      ctx_n_terms = n_generated
-      ctx_terms_frozen = .true.
-
-      call logger%large_info("  Term list frozen at the starting geometry: "// &
-                             to_char(ctx_n_terms)//" terms")
-      if (allocated(config%fragment_cutoffs)) then
-         call logger%large_info("    (distance screening applied once, not per step)")
-      end if
-
-   end subroutine freeze_term_list
 
    subroutine report_result(final_energy, converged, tolerance)
       !! Say where it ended up, and whether that is a minimum

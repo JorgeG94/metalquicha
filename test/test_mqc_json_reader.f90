@@ -869,7 +869,10 @@ contains
 
       call write_deck('"method": "XTB-GFN2"', "Energy", &
                       '"aimd": {"dt": 0.5, "nsteps": 1000, '// &
-                      '"initial_temperature": 350.0, "output_frequency": 10}', &
+                      '"initial_temperature": 350.0, "output_frequency": 10, '// &
+                      '"thermostat": "langevin", "thermostat_temperature": 400.0, '// &
+                      '"relaxation_time": 50.0, "seed": 42, "restart": "a.restart", '// &
+                      '"restart_frequency": 20, "freeze_terms": false}', &
                       "", two_atoms())
       call read_deck(config, parse_error)
 
@@ -882,6 +885,20 @@ contains
       call check(error, close_enough(config%aimd_initial_temperature, 350.0_dp))
       if (allocated(error)) return
       call check(error, config%aimd_output_frequency, 10)
+      if (allocated(error)) return
+      call check(error, config%aimd_thermostat, "langevin")
+      if (allocated(error)) return
+      call check(error, close_enough(config%aimd_thermostat_temperature, 400.0_dp))
+      if (allocated(error)) return
+      call check(error, close_enough(config%aimd_relaxation_time, 50.0_dp))
+      if (allocated(error)) return
+      call check(error, config%aimd_seed, 42)
+      if (allocated(error)) return
+      call check(error, config%aimd_restart, "a.restart")
+      if (allocated(error)) return
+      call check(error, config%aimd_restart_frequency, 20)
+      if (allocated(error)) return
+      call check(error,.not. config%aimd_freeze_terms, "freeze_terms should be read")
    end subroutine test_aimd
 
    subroutine test_fragmentation(error)
