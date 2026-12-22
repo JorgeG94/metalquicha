@@ -86,8 +86,9 @@ module frg_bonding
          !! Formal charge of each atom; zero where `octet_applies` is false
       logical, allocatable :: octet_applies(:)
          !! Whether the octet count means anything for each atom: false for a
-         !! transition metal, a multi-centre bond, a lone hydrogen, a carbon
-         !! left short of a pi partner, and a hypervalent halogen or sulfur
+         !! transition metal, a multi-centre bond, a lone hydrogen, a two- or
+         !! three-coordinate carbon left short of a pi partner, and a halogen
+         !! or noble gas with several neighbours that are not all oxygens
       integer(default_int), allocatable :: bond_class(:)
          !! Class of each bond, `BOND_FIXED` or one of the cuttable classes
       integer(default_int), allocatable :: bond_cost(:)
@@ -220,11 +221,12 @@ contains
          if (is_ionic_metal(z)) then
             chem%formal_charge(i) = merge(1, 2, any(z == [3, 11, 19, 37, 55]))
          else if (is_metal(z) .or. (z == 1 .and. nb /= 1) .or. (z >= 5 .and. z <= 9 .and. nb > 4) &
-                  .or. (z == 6 .and. chem%n_pi(i) < deficiency(i)) .or. beyond_octet(i)) then
+                  .or. short_carbon(i) .or. beyond_octet(i)) then
             ! A count of electron pairs has no answer here: a multi-centre bond
             ! (a bridging hydrogen, a five-coordinate carbon); a lone hydrogen;
-            ! a carbon short of a pi partner, which is a cation, an anion or a
-            ! radical alike; a hypervalent halogen or noble gas; sulfur with
+            ! a two- or three-coordinate carbon short of a pi partner, which is
+            ! a cation, an anion or a radical alike; a halogen or noble gas
+            ! with several neighbours that are not all oxygens; sulfur with
             ! three oxygens and nothing else, which is SO3 and sulfite alike.
             chem%formal_charge(i) = 0
             chem%octet_applies(i) = .false.
@@ -254,21 +256,47 @@ contains
 
    contains
 
+      pure function short_carbon(atom) result(unknown)
+         !! Whether `atom` is a carbon left short of a pi partner whose charge the count cannot tell.
+         !!
+         !! A terminal carbon short of one is read as carrying a lone pair,
+         !! which is right for cyanide, an isocyanide and carbon monoxide. So
+         !! is a three-coordinate carbon beside a four-coordinate nitrogen or
+         !! phosphorus: an ylide. Any other is a cation, an anion or a radical.
+         integer(default_int), intent(in) :: atom
+         logical :: unknown
+         integer(default_int) :: p, other
+
+         unknown = structure%z(atom) == 6 .and. chem%n_pi(atom) < deficiency(atom) .and. graph%degree(atom) /= 1
+         if (.not. unknown .or. graph%degree(atom) /= 3) return
+         do p = graph%adjacency%row_ptr(atom), graph%adjacency%row_ptr(atom + 1) - 1
+            other = graph%adjacency%col_idx(p)
+            if (any(structure%z(other) == [7, 15]) .and. graph%degree(other) == 4) unknown = .false.
+         end do
+      end function short_carbon
+
       pure function beyond_octet(atom) result(beyond)
-         !! Whether `atom` is a halogen or noble gas with several neighbours, or sulfur in SO3.
+         !! Whether the count fails at `atom`: a hypervalent halogen or noble gas, or sulfur in SO3.
+         !!
+         !! A halogen or noble gas with several neighbours is counted correctly
+         !! when they are all terminal oxygens, as in perchlorate or XeO4, and
+         !! not otherwise: triiodide, XeF2 and ClF3 share electrons over three centres.
          integer(default_int), intent(in) :: atom
          logical :: beyond
          integer(default_int) :: p, other, za, n_terminal_o
 
          za = structure%z(atom)
-         beyond = any(za == [9, 17, 35, 53, 85, 2, 10, 18, 36, 54, 86]) .and. graph%degree(atom) >= 2
-         if (za /= 16 .or. graph%degree(atom) /= 3) return
          n_terminal_o = 0
          do p = graph%adjacency%row_ptr(atom), graph%adjacency%row_ptr(atom + 1) - 1
             other = graph%adjacency%col_idx(p)
             if (structure%z(other) == 8 .and. graph%degree(other) == 1) n_terminal_o = n_terminal_o + 1
          end do
-         beyond = n_terminal_o == 3
+         if (za == 16) then
+            beyond = graph%degree(atom) == 3 .and. n_terminal_o == 3
+         else
+            beyond = any(za == [9, 17, 35, 53, 85, 2, 10, 18, 36, 54, 86]) .and. graph%degree(atom) >= 2 &
+                     .and. n_terminal_o < graph%degree(atom)
+         end if
       end function beyond_octet
 
    end subroutine assign_chemistry
@@ -380,10 +408,13 @@ contains
          ! away from an atom that has one, so whatever must stay short is then
          ! an oxygen or a nitrogen, which can carry the charge, and not a
          ! carbon: phenoxide keeps its ring and leaves the oxygen.
+         ! Once lone pairs are on offer the restriction to carbon-carbon bonds
+         ! goes, but carbons are still served first: in pyridine N-oxide the
+         ! ring carbon takes the nitrogen's pair and the oxygen keeps the charge.
          do pass = 1, 2
-            carbon_only = pass == 1
+            carbon_only = pass == 1 .and. phase == 1
             do i = 1, graph%n_atoms
-               if (carbon_only .and. z_of(i) /= 6) cycle
+               if (pass == 1 .and. z_of(i) /= 6) cycle
                do while (n_pi(i) < deficiency(i))
                   visited = .false.
                   if (.not. augment(i)) exit
