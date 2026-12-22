@@ -954,7 +954,9 @@ endif()
 # TIMEOUT; each run takes a few seconds.
 #
 # The frequencies are the analytic ones of a single rank, to under 1 cm-1. On
-# two ranks they are finite differences collected from the workers.
+# two ranks they are finite differences collected from the workers. The doublet
+# is there for its free energy: two ranks once left out the spin entropy, which
+# is RT ln 2 or 0.00065 Hartree.
 if(MQC_ENABLE_CZT AND MQC_ENABLE_MPI)
   find_program(MQC_MPIEXEC NAMES mpirun mpiexec)
 endif()
@@ -987,6 +989,8 @@ if(MQC_ENABLE_CZT
       "Frequencies --   199[89]\\.[0-9]+ +444[89]\\.[0-9]+ +477[67]\\.")
   mqc_add_mpi_run(mqc_hessian_one_rank 1 w1_hessian "${water_modes}")
   mqc_add_mpi_run(mqc_hessian_mpi 2 w1_hessian "${water_modes}")
+  mqc_add_mpi_run(mqc_hessian_mpi_doublet 2 oh_hessian
+                  "thermal \\(G\\): +-74\\.37202")
 
   if(MQC_ENABLE_DLFIND)
     set(converged "Optimization converged.*Final energy: ")

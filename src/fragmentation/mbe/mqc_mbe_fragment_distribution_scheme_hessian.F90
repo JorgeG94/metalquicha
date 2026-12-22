@@ -216,13 +216,6 @@ contains
       call coord_timer%stop()
       call logger%info("All gradient calculations completed in "//to_char(coord_timer%get_elapsed_time())//" s")
 
-      ! Verify all gradients were received
-      call logger%info("  Gradients received - Forward: "//to_char(forward_received)//"/"//to_char(n_displacements)// &
-                       "  Backward: "//to_char(backward_received)//"/"//to_char(n_displacements))
-      if (forward_received /= n_displacements .or. backward_received /= n_displacements) then
-         call logger%error("ERROR: Missing gradients! Expected "//to_char(n_displacements)//" each.")
-      end if
-
       ! Assemble Hessian from finite differences
       call logger%info("  Assembling Hessian matrix...")
       call coord_timer%start()
@@ -242,6 +235,13 @@ contains
       allocate (calculator, source=create_method(local_config))
       call calculator%calc_gradient(full_system, result)
       deallocate (calculator)
+      ! As the workers do for a displaced geometry: the Hessian would be reported
+      ! beside an energy that was never converged.
+      if (result%has_error) then
+         call logger%error("Gradient calculation error at the reference geometry: "// &
+                           result%error%get_message())
+         call abort_comm(world_comm, 1)
+      end if
 
       ! Store Hessian in result
       if (allocated(result%hessian)) deallocate (result%hessian)
@@ -499,7 +499,8 @@ contains
                n_modes = size(vib_freqs)
                call compute_thermochemistry(sys_geom%coordinates, sys_geom%element_numbers, &
                                             vib_freqs, n_at, n_modes, thermo_result, &
-                                            temperature=config%hessian%temperature, pressure=config%hessian%pressure)
+                                            temperature=config%hessian%temperature, pressure=config%hessian%pressure, &
+                                            spin_multiplicity=sys_geom%multiplicity)
 
                ! Print vibrational analysis to log
                if (allocated(ir_intensities)) then
@@ -509,7 +510,9 @@ contains
                                                   ir_intensities=ir_intensities, &
                                                   coordinates=sys_geom%coordinates, &
                                                   electronic_energy=result%energy%total(), &
-                                                 temperature=config%hessian%temperature, pressure=config%hessian%pressure)
+                                                  temperature=config%hessian%temperature, &
+                                                  pressure=config%hessian%pressure, &
+                                                  spin_multiplicity=sys_geom%multiplicity)
 
                   ! Populate json_data
                   if (present(json_data)) then
@@ -523,7 +526,9 @@ contains
                                                   force_constants_mdyne=fc_mdyne, &
                                                   coordinates=sys_geom%coordinates, &
                                                   electronic_energy=result%energy%total(), &
-                                                 temperature=config%hessian%temperature, pressure=config%hessian%pressure)
+                                                  temperature=config%hessian%temperature, &
+                                                  pressure=config%hessian%pressure, &
+                                                  spin_multiplicity=sys_geom%multiplicity)
 
                   ! Populate json_data
                   if (present(json_data)) then
