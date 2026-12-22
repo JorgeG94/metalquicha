@@ -240,7 +240,7 @@ contains
       if (result%has_error) then
          call logger%error("Gradient calculation error at the reference geometry: "// &
                            result%error%get_message())
-         call abort_comm(world_comm, 1)
+         call abort_run(world_comm, 1)
       end if
 
       ! Store Hessian in result
@@ -375,7 +375,7 @@ contains
 
       if (n_received /= n_tasks) then
          call logger%error("ERROR: Missing energies! Expected "//to_char(n_tasks)//", received "//to_char(n_received))
-         call abort_comm(world_comm, 1)
+         call abort_run(world_comm, 1)
       end if
 
       call logger%info("  Assembling Hessian matrix...")
@@ -615,11 +615,11 @@ contains
          if (grad_result%has_error) then
             call logger%error("Worker gradient calculation error for forward displacement "// &
                               to_char(disp_idx)//": "//grad_result%error%get_message())
-            call abort_comm(world_comm, 1)
+            call abort_run(world_comm, 1)
          end if
          if (.not. grad_result%has_gradient) then
             call logger%error("Worker failed gradient for forward displacement "//to_char(disp_idx))
-            call abort_comm(world_comm, 1)
+            call abort_run(world_comm, 1)
          end if
 
          ! Send: displacement index, gradient type (1=forward), gradient data, dipole flag, dipole
@@ -644,11 +644,11 @@ contains
          if (grad_result%has_error) then
             call logger%error("Worker gradient calculation error for backward displacement "// &
                               to_char(disp_idx)//": "//grad_result%error%get_message())
-            call abort_comm(world_comm, 1)
+            call abort_run(world_comm, 1)
          end if
          if (.not. grad_result%has_gradient) then
             call logger%error("Worker failed gradient for backward displacement "//to_char(disp_idx))
-            call abort_comm(world_comm, 1)
+            call abort_run(world_comm, 1)
          end if
 
          ! Send: displacement index, gradient type (2=backward), gradient data, dipole flag, dipole
@@ -731,7 +731,7 @@ contains
          if (point%has_error) then
             call logger%error("Worker energy calculation error for task "// &
                               to_char(task)//": "//point%error%get_message())
-            call abort_comm(world_comm, 1)
+            call abort_run(world_comm, 1)
          end if
 
          call isend(world_comm, task, 0, TAG_WORKER_SCALAR_RESULT, req)
