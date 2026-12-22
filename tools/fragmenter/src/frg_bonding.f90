@@ -187,13 +187,15 @@ contains
       if (local%has_error()) err = local
    end subroutine build_bond_graph
 
-   subroutine assign_chemistry(structure, graph, allow_polar_cuts, chem)
+   subroutine assign_chemistry(structure, graph, allow_polar_cuts, chem, frozen_orbitals)
       !! Find a Lewis structure, the formal charges it implies, and the cuttable bonds.
       type(structure_t), intent(in) :: structure
       type(bond_graph_t), intent(in) :: graph
       logical, intent(in) :: allow_polar_cuts
          !! Whether a bond of class `BOND_C_HETERO` may be cut
       type(chemistry_t), intent(out) :: chem
+      logical, intent(in), optional :: frozen_orbitals
+         !! Keep only the cuts an adjusted frozen orbital can close: those with an sp3 carbon to detach
 
       integer(default_int), allocatable :: deficiency(:), capacity(:)
       integer(default_int) :: n, i, b, z, nb, need, bond_kind
@@ -241,6 +243,11 @@ contains
       do b = 1, graph%n_bonds
          bond_kind = classify_bond(structure, graph, chem%n_pi, deficiency, b)
          if (bond_kind == BOND_C_HETERO .and. .not. allow_polar_cuts) bond_kind = BOND_FIXED
+         if (present(frozen_orbitals)) then
+            if (frozen_orbitals .and. .not. any(bond_kind == [BOND_CC_SP3, BOND_CC_SP3_SP2, BOND_BACKBONE])) then
+               bond_kind = BOND_FIXED
+            end if
+         end if
          chem%bond_class(b) = bond_kind
          chem%bond_cost(b) = 0
          if (bond_kind /= BOND_FIXED) chem%bond_cost(b) = CLASS_COST(bond_kind)

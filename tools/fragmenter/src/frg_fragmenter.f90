@@ -14,7 +14,7 @@ module frg_fragmenter
    implicit none
    private
 
-   public :: options_t, fragmentation_t, fragment_structure, limit_cuts_per_atom
+   public :: options_t, fragmentation_t, fragment_structure, limit_cuts_per_atom, merge_multiply_joined
 
    type :: options_t
       !! What the user asked for.
@@ -28,6 +28,8 @@ module frg_fragmenter
          !! Charge of the whole system
       real(dp) :: contact_cutoff = 4.0_dp
          !! Distance in Angstrom under which two molecules count as neighbours
+      logical :: frozen_orbitals = .false.
+         !! Partition for adjusted frozen orbitals: two fragments may share one cut bond at most
       logical :: allow_open_shell = .false.
          !! Accept a fragment with an odd electron count as a doublet
       integer(default_int), allocatable :: charge_atoms(:)
@@ -66,6 +68,10 @@ module frg_fragmenter
          !! Of those, how many were cut provably at the lowest cost
       integer(default_int) :: n_oversized = 0
          !! Fragments above the bound
+      integer(default_int), allocatable :: detached_atoms(:)
+         !! For adjusted frozen orbitals, the detached end of each cut bond, 1-based, parallel to `cut_bonds`
+      integer(default_int) :: n_ring_merges = 0
+         !! Fragments merged into a neighbour they were joined to by more than one cut bond
       integer(default_int) :: n_shared_caps = 0
          !! Atoms left carrying more than one cut bond, which no move could resolve
       integer(default_int) :: n_wanted = 0
@@ -240,6 +246,7 @@ contains
             ! A unit moved afterwards means the cut is no longer the one proved cheapest.
             if (k > 0) frag%n_molecules_exact = 0
          end if
+         if (options%frozen_orbitals) call merge_multiply_joined(graph, frag%fragment, frag%n_ring_merges)
          if (group_atoms > 0) call group_molecules(group_atoms, whole, molecule_atoms, n_total)
          call renumber(frag%fragment, n_found)
          frag%n_fragments = n_found
@@ -330,6 +337,41 @@ contains
       call unit_graph%build_from_coo(n_units, n_units, rows(1:n), cols(1:n), vals(1:n), local)
       if (local%has_error()) err = local
    end subroutine build_unit_graph
+
+   subroutine merge_multiply_joined(graph, fragment, n_merged)
+      !! Merge any two fragments joined by more than one cut bond.
+      !!
+      !! Such a pair is a ring cut in two places, which an adjusted frozen
+      !! orbital cannot close: metalquicha refuses it by name.
+      type(bond_graph_t), intent(in) :: graph
+      integer(default_int), intent(inout) :: fragment(:)
+         !! Fragment of each atom
+      integer(default_int), intent(out) :: n_merged
+         !! Number of merges made
+
+      integer(default_int) :: b, c, fa, fb, lo, hi
+      logical :: found
+
+      n_merged = 0
+      found = .true.
+      do while (found)
+         found = .false.
+         outer: do b = 1, graph%n_bonds
+            fa = fragment(graph%bond(1, b))
+            fb = fragment(graph%bond(2, b))
+            if (fa == fb) cycle outer
+            do c = b + 1, graph%n_bonds
+               lo = fragment(graph%bond(1, c))
+               hi = fragment(graph%bond(2, c))
+               if (.not. ((lo == fa .and. hi == fb) .or. (lo == fb .and. hi == fa))) cycle
+               where (fragment == max(fa, fb)) fragment = min(fa, fb)
+               n_merged = n_merged + 1
+               found = .true.
+               exit outer
+            end do
+         end do outer
+      end do
+   end subroutine merge_multiply_joined
 
    subroutine limit_cuts_per_atom(graph, unit_of, max_atoms, fragment, n_left, n_changed)
       !! Move units between fragments until no atom carries more than one cut bond.
@@ -632,6 +674,18 @@ contains
          electrons(frag%fragment(graph%bond(2, b))) = electrons(frag%fragment(graph%bond(2, b))) + 1
       end do
       frag%cut_bonds = cuts(1:n_cut)
+
+      ! The detached end of a cut is its four-coordinate atom, and where both
+      ! are, the lower-numbered one: metalquicha's own default, written out so
+      ! that the two programs cannot disagree about a neighbour.
+      if (options%frozen_orbitals) then
+         allocate (frag%detached_atoms(n_cut))
+         do k = 1, n_cut
+            i = graph%bond(1, cuts(k))
+            f = graph%bond(2, cuts(k))
+            frag%detached_atoms(k) = merge(f, i, graph%degree(f) == 4 .and. graph%degree(i) /= 4)
+         end do
+      end if
 
       frag%n_oversized = 0
       if (frag%max_atoms_used > 0) then

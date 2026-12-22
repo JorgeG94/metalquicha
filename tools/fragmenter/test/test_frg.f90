@@ -16,7 +16,8 @@ module test_frg_cases
    use frg_structure, only: structure_t
    use frg_bonding, only: bond_graph_t, chemistry_t, build_bond_graph, assign_chemistry, &
                           BOND_CC_SP3, BOND_FIXED
-   use frg_fragmenter, only: options_t, fragmentation_t, fragment_structure, limit_cuts_per_atom
+   use frg_fragmenter, only: options_t, fragmentation_t, fragment_structure, limit_cuts_per_atom, &
+                             merge_multiply_joined
    implicit none
    private
    public :: collect_frg_tests
@@ -49,7 +50,9 @@ contains
                   new_unittest("methyl_radical_charge_is_not_guessed", test_methyl_radical), &
                   new_unittest("dioxygen_is_flagged_as_assumed_singlet", test_dioxygen), &
                   new_unittest("octet_count_still_places_these", test_charges_still_found), &
-                  new_unittest("chlorine_trifluoride_is_not_guessed", test_chlorine_trifluoride) &
+                  new_unittest("chlorine_trifluoride_is_not_guessed", test_chlorine_trifluoride), &
+                  new_unittest("frozen_orbital_cut_names_its_detached_atom", test_frozen_orbitals), &
+                  new_unittest("fragments_meeting_twice_are_merged", test_ring_merge) &
                   ]
    end subroutine collect_frg_tests
 
@@ -562,6 +565,78 @@ contains
          if (allocated(error)) return
       end do
    end subroutine test_repair_branch
+
+   ! ------------------------------------------------------------------
+   !  Adjusted frozen orbitals
+   ! ------------------------------------------------------------------
+
+   subroutine test_frozen_orbitals(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(structure_t) :: structure
+      type(options_t) :: options
+      type(bond_graph_t) :: graph
+      type(chemistry_t) :: chem
+      type(fragmentation_t) :: frag
+      type(error_t) :: err
+
+      ! Butane cut in the middle. Both ends of the cut are four-coordinate
+      ! carbons, so the detached one is the lower-numbered, atom 2: the choice
+      ! metalquicha makes when a deck names none.
+      call butane(structure)
+      options%max_atoms = 8
+      options%frozen_orbitals = .true.
+      call build_bond_graph(structure, BOND_SCALE, graph, err)
+      call assign_chemistry(structure, graph, .false., chem, frozen_orbitals=.true.)
+      call fragment_structure(structure, graph, chem, options, frag, err)
+      call check(error,.not. err%has_error(), "butane was refused")
+      if (allocated(error)) return
+      call check(error, allocated(frag%detached_atoms), "no detached atoms were recorded")
+      if (allocated(error)) return
+      call check(error, size(frag%detached_atoms) == 1 .and. size(frag%cut_bonds) == 1, "expected one cut")
+      if (allocated(error)) return
+      call check(error, int(frag%detached_atoms(1)), 2, "the detached atom should be carbon 2")
+      if (allocated(error)) return
+      ! One electron moves across the cut instead of two caps being added, so
+      ! the halves are still closed shells.
+      call check(error, all(frag%multiplicity == 1), "the halves should be singlets")
+   end subroutine test_frozen_orbitals
+
+   subroutine test_ring_merge(error)
+      type(error_type), allocatable, intent(out) :: error
+      integer(default_int), parameter :: N = 6
+      type(bond_graph_t) :: graph
+      integer(default_int) :: rows(2*N), cols(2*N), fragment(N)
+      integer(default_int) :: k, n_merged
+      real(dp) :: vals(2*N)
+
+      ! A six-ring cut into two halves: the halves meet at two bonds, which is
+      ! a ring cut in two places. A frozen orbital cannot close that, and
+      ! metalquicha refuses such a deck, so the halves become one fragment.
+      graph%n_atoms = N
+      graph%n_bonds = N
+      allocate (graph%bond(2, N))
+      do k = 1, N
+         graph%bond(:, k) = [k, modulo(k, N) + 1]
+         rows(2*k - 1) = k
+         cols(2*k - 1) = modulo(k, N) + 1
+         rows(2*k) = modulo(k, N) + 1
+         cols(2*k) = k
+         vals(2*k - 1:2*k) = real(k, dp)
+      end do
+      call graph%adjacency%build_from_coo(N, N, rows, cols, vals)
+      fragment = [1, 1, 1, 2, 2, 2]
+      call merge_multiply_joined(graph, fragment, n_merged)
+      call check(error, int(n_merged), 1, "the two halves should have been merged")
+      if (allocated(error)) return
+      call check(error, all(fragment == 1), "every atom should be in one fragment")
+      if (allocated(error)) return
+
+      ! Three pieces of two meet each neighbour once: nothing to merge.
+      fragment = [1, 1, 2, 2, 3, 3]
+      call merge_multiply_joined(graph, fragment, n_merged)
+      call check(error, n_merged == 0 .and. all(fragment == [1, 1, 2, 2, 3, 3]), &
+                 "fragments meeting once should be left alone")
+   end subroutine test_ring_merge
 
    ! ------------------------------------------------------------------
    !  Charges and spins the octet count must not guess

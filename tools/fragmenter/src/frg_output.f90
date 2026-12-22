@@ -26,6 +26,8 @@ module frg_output
          !! Order of the many-body expansion
       integer(default_int) :: total_charge = 0
          !! Charge of the whole system
+      character(len=:), allocatable :: embedding
+         !! `keywords.fragmentation.embedding`, written only for adjusted frozen orbitals
    end type deck_settings_t
 
 contains
@@ -94,8 +96,19 @@ contains
       write (unit, "(a)") "  }],"
       write (unit, "(a)") '  "keywords": {'
       write (unit, "(a)") '    "fragmentation": {'
-      write (unit, "(a)") '      "method": "MBE",'
-      if (n_cuts > 0) write (unit, "(a)") '      "bond_breaking": "caps",'
+      if (allocated(frag%detached_atoms)) then
+         ! Adjusted frozen orbitals belong to the fragment molecular orbital
+         ! expansion, which closes no bond with a cap.
+         write (unit, "(a)") '      "method": "fmo",'
+         write (unit, "(a)") '      "embedding": "'//escaped(settings%embedding)//'",'
+         if (n_cuts > 0) then
+            write (unit, "(a)") '      "bond_breaking": "afo",'
+            call write_list('      "detached_atoms": ', frag%detached_atoms - 1, ",")
+         end if
+      else
+         write (unit, "(a)") '      "method": "MBE",'
+         if (n_cuts > 0) write (unit, "(a)") '      "bond_breaking": "caps",'
+      end if
       write (unit, "(a)") '      "level": '//to_string(settings%level)
       write (unit, "(a)") "    }"
       write (unit, "(a)") "  }"
@@ -195,9 +208,13 @@ contains
                                     bond_class_name(chem%bond_class(b))//"  "// &
                                     to_string(graph%length(b), "(f0.3)")//" A")
       end do
+      if (frag%n_ring_merges > 0) then
+         call global_logger%info(to_string(frag%n_ring_merges)//" fragments were merged into a neighbour they "// &
+                                 "met at more than one cut bond, which a frozen orbital cannot close")
+      end if
       if (frag%n_oversized > 0) then
          call global_logger%warning(to_string(frag%n_oversized)//" fragments exceed the size bound: "// &
-                                    "no allowed cut makes them smaller, or keeping one cut bond per atom grew them")
+                                    "no allowed cut makes them smaller, or a rule on where cuts may meet grew them")
       end if
 
       if (frag%n_wanted > 0 .and. frag%n_fragments > frag%n_wanted) then
