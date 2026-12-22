@@ -86,13 +86,10 @@ contains
                                nuclear_charge)
       !! Every atom, then every bond midpoint
       !!
-      !! Labels follow GAMESS: `A<nn><symbol>` for atoms in input order and
-      !! `BO<hi><lo>` for the midpoint of atoms hi and lo, the higher index first.
+      !! Labels follow GAMESS: `A<nn><symbol>` for atoms in input order, the
+      !! index at least two digits wide, and `BO<hi><lo>` for the midpoint of
+      !! atoms hi and lo, three digits each and the higher index first.
       !! A midpoint carries no charge and no mass.
-      ! TODO(mqc): the bond label is written with `i0` for each index, so "BO123"
-      ! is ambiguous between atoms 12 and 3 and atoms 1 and 23.
-      ! `mqc_czt_screening` reads it back one character per index and takes
-      ! the wrong atoms' radii past the ninth.
       integer, intent(in) :: atomic_numbers(:)
       real(dp), intent(in) :: coords(:, :)         !! (3, natm), Bohr
       real(dp), allocatable, intent(out) :: points(:, :)
@@ -143,7 +140,7 @@ contains
          points(:, i) = coords(:, i)
          nuclear(i) = real(atomic_numbers(i), dp)
          if (present(nuclear_charge)) nuclear(i) = real(nuclear_charge(i), dp)
-         write (labels(i), "(a,i2.2,a)") "A", i, trim(element_number_to_symbol(atomic_numbers(i)))
+         write (labels(i), "(a,i0.2,a)") "A", i, trim(element_number_to_symbol(atomic_numbers(i)))
       end do
       do k = 1, n_bond
          i = bond_i(k)

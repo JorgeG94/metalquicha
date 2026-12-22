@@ -1604,7 +1604,8 @@ contains
       real(dp), allocatable :: rho(:), rho_old(:), omega(:), alpha_bi(:), beta(:)
       real(dp), allocatable :: nu2(:), rnorm(:), bnorm(:)
       integer, allocatable :: pert_of(:), freq_of(:), live(:), nonzero(:), each_pert(:)
-      logical, allocatable :: done(:)
+      logical, allocatable :: done(:)      !! No longer iterated, for either reason
+      logical, allocatable :: broken(:)    !! Stopped by a breakdown, unconverged
       real(dp), allocatable :: amh(:, :, :)
       integer :: n_vir, n_occ, n_pert, n_freq, n_sys, m, k, l, it, cycles, eff_batch
       integer :: nlive, nnz
@@ -1636,6 +1637,7 @@ contains
       allocate (precon(n_vir, n_occ, n_sys))
       allocate (rho(n_sys), rho_old(n_sys), omega(n_sys), alpha_bi(n_sys), beta(n_sys))
       allocate (nu2(n_sys), rnorm(n_sys), bnorm(n_sys), done(n_sys))
+      allocate (broken(n_sys))
       allocate (pert_of(n_sys), freq_of(n_sys), live(n_sys), nonzero(n_sys))
 
       m = 0
@@ -1756,6 +1758,8 @@ contains
       alpha_bi = 1.0_dp
       omega = 1.0_dp
       done = .false.
+      broken = .false.
+      rnorm = 1.0_dp
       do m = 1, n_sys
          bnorm(m) = sqrt(sum(rhs(:, :, m)**2))
          if (bnorm(m) <= 0.0_dp) then
@@ -1804,7 +1808,11 @@ contains
             k = live(m)
             worst = sum(r0(:, :, k)*v(:, :, k))
             if (worst == 0.0_dp) then
+               ! No step can be formed. The iterate stays where it was, and so
+               ! does the residual, which was already above the threshold.
                done(k) = .true.
+               broken(k) = .true.
+               sh(:, :, k) = 0.0_dp
                cycle
             end if
             alpha_bi(k) = rho(k)/worst
@@ -1829,8 +1837,13 @@ contains
             x(:, :, k) = x(:, :, k) + alpha_bi(k)*ph(:, :, k) + omega(k)*sh(:, :, k)
             r(:, :, k) = s(:, :, k) - omega(k)*t(:, :, k)
             rnorm(k) = sqrt(sum(r(:, :, k)**2))/bnorm(k)
-            if (rnorm(k) < threshold) done(k) = .true.
-            if (omega(k) == 0.0_dp) done(k) = .true.
+            if (rnorm(k) < threshold) then
+               done(k) = .true.
+            else if (omega(k) == 0.0_dp) then
+               ! The next direction would divide by it.
+               done(k) = .true.
+               broken(k) = .true.
+            end if
             rho_old(k) = rho(k)
          end do
 
@@ -1848,13 +1861,15 @@ contains
          end if
       end do
 
-      if (any(.not. done)) then
+      ! A breakdown stops a system without solving it, so it is counted here with
+      ! the ones that ran out of iterations.
+      if (any(broken .or. .not. done)) then
          ! Loud even when it is allowed: nothing downstream of here can tell an
          ! unconverged polarizability from a converged one by looking.
          if (tolerated) then
             write (line, "(A,I0,A,ES9.2,A)") "          WARNING: ", &
-               count(.not. done), " systems did not converge, worst residual ", &
-               maxval(rnorm, mask=.not. done), " -- the potential is wrong"
+               count(broken .or. .not. done), " systems did not converge, worst residual ", &
+               maxval(rnorm, mask=broken .or. .not. done), " -- the potential is wrong"
             call logger%warning(trim(line))
             flush (output_unit)
          else
