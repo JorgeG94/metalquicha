@@ -1,27 +1,17 @@
 name: Codecov
 
+# By hand only, for now: the runners could not keep up with a run per push.
+# Actions tab, "Run workflow", pick the branch; or
+# `gh workflow run codecov.yml --ref <branch>`.
+#
+# Codecov compares a pull request against the report of its base commit, so the
+# comparison is only as fresh as the last time this was run on `main`.
 on:
-  push:
-    branches: ["*"]
-  pull_request:
-    branches: ["*"]
-    # Documentation alone builds nothing and tests nothing, so a change that
-    # touches only these does not start this workflow. Anything else does,
-    # including a file type nobody listed here -- the list names what is safe to
-    # skip, not what is needed to build. Only the pull request is filtered: the
-    # push to `main` always runs, for the reason the concurrency comment below
-    # gives -- every later pull request is compared against its report.
-    paths-ignore:
-      - "**/*.md"
-      - "**/*.rst"
-      - "mqc_docs/**"
-      - "**/*.png"
-      - "LICENSE"
   workflow_dispatch:
 
 # Supersede a branch's own earlier run, but never a run on `main`.
 #
-# The asymmetry is the whole point. A cancelled PR run costs nothing: the push
+# The asymmetry is the whole point. A cancelled branch run costs nothing: the run
 # that cancelled it is about to measure the same branch again. A cancelled
 # `main` run costs every PR opened afterwards, because codecov compares a pull
 # request against the base commit's report and a commit whose run was killed
@@ -33,7 +23,7 @@ on:
 # is per-PR-branch there and per-branch for the push on `main`.
 concurrency:
   group: codecov-${{ github.head_ref || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Open MPI is kept off UCX, as in local_conda_env.yml, which says why: the
 # runners' MANA NIC breaks it, and mqc_czt_fmo_mpi died in MPI_Comm_dup here too.
@@ -44,7 +34,17 @@ env:
   OMPI_MCA_coll_ucc_enable: "0"
 
 jobs:
+  # A minute of lint before hours of building. Not on `main`, where a build that
+  # did not run would hide more than it saved.
+  lint:
+    name: Lint
+    if: github.ref != 'refs/heads/main'
+    uses: ./.github/workflows/check-precommit.yml
+
   codecov:
+    needs: lint
+    # Skipped is not failed, so this still runs on `main`.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     # Sixty came from the first run with the CPU backend compiled in and
     # measured: 30.1 minutes, 4.0 building and 23.9 in `make coverage`, which

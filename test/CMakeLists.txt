@@ -957,6 +957,26 @@ if(MQC_ENABLE_TBLITE)
   addtest(mqc_hessian_finite_diff)
 endif()
 
+# A refused deck has to say why in a redirected log, and exit non-zero. One deck
+# is refused by the reader, in app/main.f90, the other in `run_calculation`;
+# neither gets as far as a backend, so no build option gates them.
+function(mqc_add_refusal_test name deck expected)
+  add_test(
+    NAME ${project_name}/${name}
+    COMMAND
+      ${CMAKE_COMMAND} -DMQC=$<TARGET_FILE:mqc>
+      -DDECK=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/${deck}
+      -DLOG=${CMAKE_CURRENT_BINARY_DIR}/${name}.log -DEXPECTED=${expected} -P
+      ${CMAKE_CURRENT_SOURCE_DIR}/refused_deck.cmake
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+endfunction()
+
+mqc_add_refusal_test(
+  mqc_refusal_reader refused_no_reference_fragment.json
+  "Error reading input file: driver \"InteractionEnergy\" needs")
+mqc_add_refusal_test(mqc_refusal_driver refused_coincident_atoms.json
+                     "closer than any two nuclei can be")
+
 # Whole runs of the program under MPI, for what only its last lines can show.
 #
 # An optimization's expression spans the energy, the stationary-point verdict

@@ -4,7 +4,7 @@ module mqc_many_body_expansion
    !! concrete ones: standard MBE, generalized MBE, and FMO2 with the
    !! electrostatically embedded MBE beside it.
    use pic_types, only: int32, int64, dp
-   use pic_mpi_lib, only: abort_comm
+   use mqc_abort, only: abort_run
    use mqc_method_config, only: method_config_t
    use mqc_physical_fragment, only: system_geometry_t
    use mqc_resources, only: resources_t
@@ -471,13 +471,12 @@ contains
       !!
       !! Reached by whichever rank failed, which need not be the first, so
       !! that rank says why; an error every rank reaches is said once per
-      !! rank. `abort_comm` and not a return: the expansion interface carries
+      !! rank. `abort_run` and not a return: the expansion interface carries
       !! no error, and a return let the run finish with exit status zero and,
       !! on the ranks that had not failed, a total. MPI_ABORT ends the ranks
       !! still waiting on the failed one, wherever they are waiting.
       use pic_logger, only: logger => global_logger
       use pic_io, only: to_char
-      use, intrinsic :: iso_fortran_env, only: output_unit, error_unit
       class(fmo_context_t), intent(inout) :: this
       character(len=*), intent(in) :: message
 
@@ -491,12 +490,7 @@ contains
       else
          call logger%error(message)
       end if
-      ! Flushed by hand: MPI_ABORT ends the process without closing units, so
-      ! with standard output redirected to a file the reason was lost and
-      ! only Open MPI's own notice remained.
-      flush (output_unit)
-      flush (error_unit)
-      call abort_comm(this%resources%mpi_comms%world_comm, 1)
+      call abort_run(this%resources%mpi_comms%world_comm, 1)
    end subroutine fmo_refuse
 
    subroutine fmo_report(this, json_data)
