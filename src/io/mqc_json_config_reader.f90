@@ -582,6 +582,8 @@ contains
                          config%opt_friction_factor)
       call optional_real(json, "keywords.optimization.friction_rising", &
                          config%opt_friction_rising)
+      call read_conical_intersection(json, config, error)
+      if (error%has_error()) return
       call read_frozen_atoms(json, config, error)
       if (error%has_error()) return
       call read_constraints(json, config, error)
@@ -1860,6 +1862,64 @@ contains
       end select
       config%neo_active = .true.
    end subroutine read_neo
+
+   subroutine read_conical_intersection(json, config, error)
+      !! The `keywords.optimization` keys only a conical intersection search reads
+      !!
+      !! The values are checked here, where a bad one can be quoted back.
+      !! Whether the rest of the deck can support the search is decided in
+      !! `mqc_config_adapter`, which has the method and the fragment count.
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: BLOCK = "keywords.optimization."
+      logical :: found
+
+      if (error%has_error()) return
+      call optional_string(json, BLOCK//"conical_method", config%opt_conical_method)
+
+      call json%info(BLOCK//"states", found=found)
+      if (found) then
+         call json%get(BLOCK//"states", config%opt_conical_states, found)
+         if (.not. found .or. .not. allocated(config%opt_conical_states)) then
+            call error%set(ERROR_PARSE, BLOCK//"states is not a list of two states")
+            return
+         end if
+         if (size(config%opt_conical_states) /= 2) then
+            call error%set(ERROR_VALIDATION, BLOCK//"states must be [state_i, state_j], "// &
+                           "the two states to intersect.")
+            return
+         end if
+      end if
+
+      call optional_positive_real(json, BLOCK//"penalty_strength", &
+                                  config%opt_penalty_strength, error)
+      call optional_positive_real(json, BLOCK//"penalty_width", config%opt_penalty_width, error)
+      call optional_positive_real(json, BLOCK//"gap_tolerance", config%opt_gap_tolerance, error)
+   end subroutine read_conical_intersection
+
+   subroutine optional_positive_real(json, path, value, error)
+      !! Read a real that has to be positive, leaving `value` alone when absent
+      !!
+      !! Zero or below would otherwise read as "not given" further on.
+      type(json_file), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      real(dp), intent(inout) :: value
+      type(error_t), intent(inout) :: error
+
+      logical :: found
+
+      if (error%has_error()) return
+      call json%info(path, found=found)
+      if (.not. found) return
+      call require_real(json, path, value, error)
+      if (error%has_error()) return
+      if (value <= 0.0_dp) then
+         call error%set(ERROR_VALIDATION, path//" is "//trim(to_char(value))// &
+                        "; it must be positive.")
+      end if
+   end subroutine optional_positive_real
 
    subroutine read_frozen_atoms(json, config, error)
       !! `keywords.optimization.frozen_atoms`, a flat list of atom indices

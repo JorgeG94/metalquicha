@@ -3,7 +3,9 @@ module test_mqc_config_adapter
    use mqc_config_types, only: input_fragment_t, mqc_config_t
    use mqc_config_adapter, only: check_fragment_overlap, config_to_driver, driver_config_t, &
                                  check_pieda_support, functional_ignored_warning
-   use mqc_optimizer_types, only: OPT_TARGET_MINIMUM, OPT_TARGET_SADDLE
+   use mqc_optimizer_types, only: OPT_TARGET_MINIMUM, OPT_TARGET_SADDLE, &
+                                  OPT_TARGET_CONICAL, CONICAL_METHOD_PENALTY, &
+                                  CONICAL_METHOD_PROJECTION
    use mqc_method_types, only: METHOD_TYPE_GFN2, METHOD_TYPE_DFT, METHOD_TYPE_HF, &
                                method_type_from_string
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_OPTIMIZE, CALC_TYPE_GRADIENT, &
@@ -33,6 +35,9 @@ contains
                   new_unittest("saddle_target_reaches_driver", test_saddle_target), &
                   new_unittest("saddle_needs_a_saddle_algorithm", test_saddle_algorithm), &
                   new_unittest("unknown_target_refused", test_unknown_target), &
+                  new_unittest("conical_search_reaches_driver", test_conical_reaches_driver), &
+                  new_unittest("conical_search_refusals", test_conical_refusals), &
+                  new_unittest("conical_keys_need_the_target", test_conical_stray_keys), &
                   new_unittest("driver_cartesian", test_driver_cartesian), &
                   new_unittest("driver_cartesian_default", test_driver_cartesian_default), &
                   new_unittest("driver_carries_maxiter_named_flag", test_driver_maxiter_named), &
@@ -811,6 +816,176 @@ contains
       call check(error, driver_config%optimization%target, OPT_TARGET_MINIMUM, &
                  "a target that failed to parse must not reach the driver")
    end subroutine test_unknown_target
+
+   subroutine conical_config(config)
+      !! The smallest deck whose conical intersection search can run
+      !!
+      !! Three states, so that a pair which is not neighbouring exists.
+      type(mqc_config_t), intent(out) :: config
+
+      config%method = method_type_from_string("casscf")
+      config%calc_type = CALC_TYPE_OPTIMIZE
+      config%nfrag = 0
+      config%mcscf_n_states = 3
+      config%opt_target = "conical_intersection"
+      config%opt_conical_states = [1, 2]
+   end subroutine conical_config
+
+   subroutine test_conical_reaches_driver(error)
+      !! Defaults, then every key of the search set to something else
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(driver_config_t) :: driver_config
+      type(error_t) :: parse_error
+
+      call conical_config(config)
+      call config_to_driver(config, driver_config, error=parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, driver_config%optimization%target, OPT_TARGET_CONICAL)
+      if (allocated(error)) return
+      call check(error, all(driver_config%optimization%conical_states == [1, 2]))
+      if (allocated(error)) return
+      call check(error, driver_config%optimization%conical_method, CONICAL_METHOD_PROJECTION, &
+                 "gradient projection is the default: it needs far fewer steps")
+      if (allocated(error)) return
+
+      ! Upper state first: the same pair.
+      call conical_config(config)
+      config%opt_conical_states = [3, 2]
+      config%opt_conical_method = "penalty"
+      config%opt_penalty_strength = 20.0_dp
+      config%opt_penalty_width = 3.0_dp
+      config%opt_gap_tolerance = 2.0e-4_dp
+      call config_to_driver(config, driver_config, error=parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, all(driver_config%optimization%conical_states == [2, 3]), &
+                 "the pair should be stored lower state first")
+      if (allocated(error)) return
+      call check(error, driver_config%optimization%conical_penalty_strength, 20.0_dp)
+      if (allocated(error)) return
+      call check(error, driver_config%optimization%conical_penalty_width, 3.0_dp)
+      if (allocated(error)) return
+      call check(error, driver_config%optimization%conical_gap_tolerance, 2.0e-4_dp)
+      if (allocated(error)) return
+
+      call conical_config(config)
+      config%opt_conical_method = "penalty"
+      call config_to_driver(config, driver_config, error=parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, driver_config%optimization%conical_method, CONICAL_METHOD_PENALTY)
+   end subroutine test_conical_reaches_driver
+
+   subroutine test_conical_refusals(error)
+      !! Everything the search cannot do, each refused by name before any SCF
+      !!
+      !! The message is checked as well as the refusal: a deck wrong in one way
+      !! that is refused for another sends its author to the wrong key.
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(driver_config_t) :: driver_config
+      type(error_t) :: parse_error
+      character(len=:), allocatable :: expected
+      integer :: i
+      integer, parameter :: N_CASES = 18
+
+      do i = 1, N_CASES
+         call conical_config(config)
+         select case (i)
+         case (1)
+            config%mcscf_n_states = 1
+            expected = "state-averaged CASSCF"
+         case (2)
+            config%mcscf_optimize_orbitals = .false.
+            expected = "state-averaged CASSCF"
+         case (3)
+            config%method = METHOD_TYPE_HF
+            expected = "state-averaged CASSCF"
+         case (4)
+            config%mcscf_nevpt2 = .true.
+            expected = "NEVPT2"
+         case (5)
+            config%mcscf_state_weights = [0.7_dp, 0.3_dp, 0.0_dp]
+            expected = "equal keywords.mcscf.weights"
+         case (6)
+            config%mcscf_gradient_roots = [1]
+            expected = "gradient_roots"
+         case (7)
+            deallocate (config%opt_conical_states)
+            expected = "needs the pair of states"
+         case (8)
+            config%opt_conical_states = [3, 4]
+            expected = "out of range"
+         case (9)
+            config%opt_conical_states = [0, 1]
+            expected = "out of range"
+         case (10)
+            config%opt_conical_states = [2, 2]
+            expected = "twice"
+         case (11)
+            config%opt_conical_states = [1, 3]
+            expected = "neighbours"
+         case (12)
+            config%opt_conical_method = "lagrange_newton"
+            expected = "not implemented"
+         case (13)
+            config%opt_conical_method = "banana"
+            expected = "Unknown"
+         case (14)
+            config%opt_algorithm = "prfo"
+            expected = "cannot use the algorithm"
+         case (15)
+            config%opt_saddle_method = "dimer"
+            expected = "saddle_method"
+         case (16)
+            config%opt_zero_modes = 6
+            expected = "zero_modes"
+         case (17)
+            config%opt_hess_end = .true.
+            expected = "hess_end"
+         case (18)
+            config%opt_frozen_atoms = [1]
+            expected = "frozen_atoms"
+         end select
+         call parse_error%clear()
+         call config_to_driver(config, driver_config, error=parse_error)
+         call check(error, parse_error%has_error(), "should be refused: "//expected)
+         if (allocated(error)) return
+         call check(error, index(parse_error%get_message(), expected) > 0, &
+                    "wrong refusal, wanted '"//expected//"': "//parse_error%get_message())
+         if (allocated(error)) return
+         call check(error, all(driver_config%optimization%conical_states == 0), &
+                    "a refused search must leave no pair for the optimizer: "//expected)
+         if (allocated(error)) return
+      end do
+
+      ! The penalty's own parameters, given to the other method.
+      call conical_config(config)
+      config%opt_conical_method = "gradient_projection"
+      config%opt_penalty_strength = 10.0_dp
+      call parse_error%clear()
+      call config_to_driver(config, driver_config, error=parse_error)
+      call check(error, parse_error%has_error(), &
+                 "penalty_strength should be refused under gradient_projection")
+   end subroutine test_conical_refusals
+
+   subroutine test_conical_stray_keys(error)
+      !! The search's keys in a deck that is not one
+      !!
+      !! Silently ignoring `states` would minimise the averaged energy and
+      !! report it as though the pair had been used.
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(driver_config_t) :: driver_config
+      type(error_t) :: parse_error
+
+      call conical_config(config)
+      deallocate (config%opt_target)
+      call config_to_driver(config, driver_config, error=parse_error)
+      call check(error, parse_error%has_error(), "states without the target should be refused")
+   end subroutine test_conical_stray_keys
 
    subroutine test_mp2_functional_warns(error)
       !! MP2 with a plain functional: the warning names it, the method and the alternatives
