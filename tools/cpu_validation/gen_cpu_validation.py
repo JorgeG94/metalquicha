@@ -172,6 +172,10 @@ MOLECULES = {
     "ch3": _mol("CH3", "C", planar_ah3("C", "H", 1.0790)),
     # Two of prism's waters, for the fragmented cases below.
     "w2dimer": Molecule(label="(H2O)2", element="O", xyz="sample_inputs/w2_dimer.xyz"),
+    # Two hydrogen molecules, crossed so that nothing is equivalent by symmetry:
+    # a pair of fragments whose supermolecule the numpy F12 reference can hold.
+    "h2pair": _mol("(H2)2", "H", [("H", 0.0, 0.0, 0.0), ("H", 0.0, 0.0, 0.7414),
+                                  ("H", 0.0, 0.4, 3.0), ("H", 0.0, 1.0, 3.4356)]),
     # Hydronium, for the one charged case in the file. D4 equilibrates atomic
     # charges from the *total* before it interpolates a dispersion coefficient,
     # so a cation is the only kind of deck that can tell whether
@@ -227,7 +231,7 @@ ECP_MOLECULES = ["rbh", "agh", "snh4", "teh2", "hi", "i2", "sr", "csh",
                  "auh", "hgcl2", "pbh4", "iatom", "ch3i"]
 
 ALL = [m for m in MOLECULES
-       if m not in ("oh", "o2", "ch3", "w2dimer", "hcn", "h3op")
+       if m not in ("oh", "o2", "ch3", "w2dimer", "h2pair", "hcn", "h3op")
        and m not in ECP_MOLECULES]
 
 # --------------------------------------------------------------------------
@@ -2741,7 +2745,7 @@ F12_CASES = [
     ("water", "cc-pvdz-f12", "aug-cc-pvtz-rifit", "ri-ccsd(t)-f12", 1.0, 1, 0),
     ("water", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-ccsd-f12", 0.9, 0, 0),
     ("hf", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-ccsd(t)-f12", 1.0, 1, 0),
-    ("w2dimer", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-mp2-f12", 1.0, 2, 3),
+    ("h2pair", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-mp2-f12", 1.0, 0, 2),
 ]
 
 
@@ -2790,8 +2794,6 @@ def f12_entries(written, dry_run):
                 d["molecules"][0].update(
                     fragments=[list(range(cut)), list(range(cut, len(mol.atoms)))],
                     fragment_charges=[0, 0], fragment_multiplicities=[1, 1])
-                # The dimer's frozen core is not each monomer's.
-                del d["keywords"]["correlation"]["n_frozen_core"]
                 d["keywords"]["fragmentation"] = {"method": "mbe", "level": 2, "embedding": "none"}
             path = VALIDATION / deck
             path.parent.mkdir(parents=True, exist_ok=True)

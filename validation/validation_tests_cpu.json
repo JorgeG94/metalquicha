@@ -10947,6 +10947,19 @@
             },
             "type": "unfragmented",
             "requires": "f12"
+        },
+        {
+            "name": "MBE(2) RI-MP2-F12 (H2)2 cc-pvdz-f12/aug-cc-pvdz-rifit exponent 1.0 frozen 0 (CPU)",
+            "input": "inputs/cpu/mqc/ri-mp2-f12/cpu_h2pair_cc-pvdz-f12_pvdz_f0_mbe2.json",
+            "expected_energy": -2.334058686553,
+            "expected_output": {
+                "correlation_parts.mp2_same_spin": -0.000261787905,
+                "correlation_parts.mp2_opposite_spin": -0.059389215218,
+                "correlation_parts.f12": -0.009144747519,
+                "correlation_parts.cabs_singles": -0.000417002586
+            },
+            "type": "fragmented",
+            "requires": "f12"
         }
     ]
 }

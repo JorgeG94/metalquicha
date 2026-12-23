@@ -107,13 +107,14 @@ if(DEFINED MQC_ENABLE_LIBCINT)
       CACHE BOOL "" FORCE)
 endif()
 
-# The Slater-geminal integrals the F12 methods are built from. libfint carries them
-# behind its own WITH_F12, because their quadrature table is 108 MB of source:
-# minutes and about 3.5 GB of memory to compile, and an archive some 80 MB
-# larger. Off by default for that reason alone. A build without it refuses
+# The Slater-geminal integrals the F12 methods are built from. libfint carries
+# them behind its own WITH_F12, because their quadrature table is 108 MB of
+# source: minutes and about 3.5 GB of memory to compile, and an archive some 80
+# MB larger. Off by default for that reason alone. A build without it refuses
 # those methods by name.
 option(MQC_ENABLE_F12
-       "Build libfint's Slater-geminal integrals, which the F12 methods need" OFF)
+       "Build libfint's Slater-geminal integrals, which the F12 methods need"
+       OFF)
 
 option(MQC_ENABLE_LIBXC
        "Fetch libxc for exchange-correlation functionals (CPU DFT)" ON)
