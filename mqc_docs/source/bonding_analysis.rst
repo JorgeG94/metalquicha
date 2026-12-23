@@ -607,6 +607,10 @@ CAS(16,12) and 245,025 determinants:
      - 88.8 s
      - -148.748256988193
 
+Those counts are from before the solver followed several roots, and compare the
+two routes with each other; both take several times as many products now.
+Ethane's 11,778,624 determinants in STO-3G take 141 where one root took 24.
+
 The transform route asserts at runtime that the vector it produced has the
 energy it was solved at, and refuses otherwise. A complete active space is
 invariant under rotation of its active orbitals, so any disagreement there is a

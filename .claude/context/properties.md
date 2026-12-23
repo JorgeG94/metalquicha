@@ -664,7 +664,10 @@ three ways and each was needed:
   energies for C2, BN, O2 and Si2 and no converged answer for NiO, which is
   then refused: sixteen vectors are few for a dense spectrum.
 
-It costs four to ten times the sigma products in a small space. **Neither
+It costs four to ten times the sigma products: ethane's CAS(14,14) in STO-3G
+takes 141 against 24, for the same energy to 3e-11, and 5.4 GB against 4.0.
+The 27 minutes quoted above for the paper's basis are the old solver's.
+**Neither
 `transform` against `resolve` nor the residual catches a wrong root by
 itself**, and a 200-iteration solve that had not converged was being used without a word:
 `check_valence_ci` refuses it now. When comparing with PySCF the *reference*
