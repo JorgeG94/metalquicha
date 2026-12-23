@@ -152,6 +152,7 @@ contains
       logical, intent(in), optional :: settings_only  !! Stop before molecules
 
       character(len=:), allocatable :: text
+      character(len=:), allocatable :: method_name   !! `model.method`, as written
       integer :: n_mol, imol
       logical :: found, settings, found_fukui, found_charges, found_bond_orders
       logical :: backend_named
@@ -172,6 +173,7 @@ contains
       ! ---- model -----------------------------------------------------------
       call require_string(json, "model.method", text, error)
       if (error%has_error()) return
+      method_name = text
       config%method = parse_method_string(text)
       ! Refused here rather than by the factory, which can only `ERROR STOP` --
       ! survivable for a deck, and not for a driven run, where it takes the
@@ -425,7 +427,7 @@ contains
       if (error%has_error()) return
       call read_local_correlation(json, config, error)
       if (error%has_error()) return
-      call read_f12(json, text, config, error)
+      call read_f12(json, method_name, config, error)
       if (error%has_error()) return
       call optional_int(json, "keywords.cc.maxiter", config%cc_maxiter)
       call optional_real(json, "keywords.cc.tolerance", config%cc_tolerance)
