@@ -406,6 +406,26 @@ if(MQC_ENABLE_TERCO)
     NAMES trc_c_interfaces.f90
     PATHS "${TERCO_ROOT}/include/terco" "${TERCO_ROOT}/include"
     NO_DEFAULT_PATH REQUIRED)
+  # The driver names entry points up to terco's C ABI 1.47: the analytic Hessian
+  # arrived at 1.42, triplets and Fermi-contact couplings at 1.44, open-shell
+  # and spin-flip roots at 1.45, the dipole and polarizability derivatives at
+  # 1.46 and the shieldings at 1.47. An older checkout would fail later, as a
+  # name missing from a module, which says nothing about which terco to get.
+  set(MQC_TERCO_ABI_MINOR 47)
+  file(STRINGS "${TERCO_INTERFACES}" terco_abi_line
+       REGEX "TRC_ABI_MINOR *= *[0-9]+")
+  string(REGEX MATCH "[0-9]+$" terco_abi_minor "${terco_abi_line}")
+  if(terco_abi_minor STREQUAL "")
+    message(
+      WARNING "could not read TRC_ABI_MINOR from ${TERCO_INTERFACES}; "
+              "this build needs terco's C ABI 1.${MQC_TERCO_ABI_MINOR} or later"
+    )
+  elseif(terco_abi_minor LESS MQC_TERCO_ABI_MINOR)
+    message(
+      FATAL_ERROR
+        "the terco at ${TERCO_ROOT} has C ABI 1.${terco_abi_minor}, and this "
+        "build needs 1.${MQC_TERCO_ABI_MINOR} or later")
+  endif()
   list(APPEND libraries_to_link ${TERCO_LIBRARY})
   target_compile_definitions(${main_lib} PRIVATE MQC_WITH_TERCO)
   message(STATUS "terco enabled: ${TERCO_LIBRARY}")

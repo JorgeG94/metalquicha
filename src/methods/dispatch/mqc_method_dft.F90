@@ -137,8 +137,8 @@ contains
       type(calculation_result_t), intent(inout) :: result
       logical, intent(in) :: want_gradient
       logical, intent(in), optional :: want_hessian
-         !! Only the CPU backend has an analytic Hessian, and only for some of
-         !! what reaches it; the backend decides, not this routine.
+         !! The CPU and terco backends have an analytic Hessian, each for some
+         !! of what reaches it; the backend decides, not this routine.
 
       type(cuest_scf_settings_t) :: settings
       type(error_t) :: backend_error
@@ -235,7 +235,7 @@ contains
          ! momentum ceiling, an ECP -- is made inside the driver, against the
          ! basis it actually built. Repeating them here would be a second
          ! copy to keep in step.
-         call run_terco_scf(settings, fragment, result, want_gradient)
+         call run_terco_scf(settings, fragment, result, want_gradient, want_hessian)
       case (BACKEND_CZT)
          call run_czt_hf(settings, fragment, result, want_gradient, want_hessian)
       case default
