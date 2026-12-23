@@ -581,6 +581,714 @@
             "type": "unfragmented",
             "requires": "terco",
             "reference_note": "PySCF's dipole in a uniform field of 1e-3 and 2e-3 a.u., central differences, extrapolated to zero field, on this repository's basis JSON: the recipe of the CPU polarizability cases. 6-31G* and not their cc-pvdz because terco's response takes Cartesian d shells only. A level-3 grid in both."
+        },
+        {
+            "name": "TDHF RPA singlets and triplets H2O cc-pvdz (terco)",
+            "input": "inputs/gpu/terco/tddft/water_hf_rpa_both.json",
+            "expected_energy": -76.026435906898,
+            "expected_excitation_energies": [
+                0.29844694533,
+                0.335664164488,
+                0.36762542979,
+                0.376515125402,
+                0.400699529669,
+                0.426214663872
+            ],
+            "expected_oscillator_strengths": [
+                0.0,
+                0.028796361204,
+                0.0,
+                0.0,
+                0.0,
+                0.097720922773
+            ],
+            "expected_state_spins": [
+                "triplet",
+                "singlet",
+                "triplet",
+                "triplet",
+                "singlet",
+                "singlet"
+            ],
+            "tolerance": 1e-08,
+            "excitation_tolerance": 5e-09,
+            "oscillator_tolerance": 1e-07,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The numbers of the CPU case on the same deck (validation_tests_cpu.json, RHF RPA both H2O cc-pvdz), which are PySCF's on this repository's basis JSON. spin 'both' is three roots of each manifold in one list ordered by energy, on either backend."
+        },
+        {
+            "name": "PBE RPA singlets and triplets H2O cc-pvdz grid 5 (terco)",
+            "input": "inputs/gpu/terco/tddft/water_pbe_rpa_both.json",
+            "expected_energy": -76.333065668663,
+            "expected_excitation_energies": [
+                0.243731544242,
+                0.26906595657,
+                0.313537761962,
+                0.320448986773,
+                0.338099563685,
+                0.348083246294
+            ],
+            "expected_oscillator_strengths": [
+                0.0,
+                0.022750113107,
+                0.0,
+                0.0,
+                0.0,
+                0.076511356496
+            ],
+            "expected_state_spins": [
+                "triplet",
+                "singlet",
+                "triplet",
+                "triplet",
+                "singlet",
+                "singlet"
+            ],
+            "tolerance": 1e-07,
+            "excitation_tolerance": 1e-07,
+            "oscillator_tolerance": 1e-06,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The numbers of the CPU case on the same deck (validation_tests_cpu.json, PBE RPA both H2O cc-pvdz), which are PySCF's on this repository's basis JSON. The triplet kernel of a functional is not its singlet one, so this is the case that reads it."
+        },
+        {
+            "name": "UHF RPA unrestricted OH cc-pvdz (terco)",
+            "input": "inputs/gpu/terco/tddft/oh_uhf_rpa.json",
+            "expected_energy": -75.393846033475,
+            "expected_excitation_energies": [
+                0.169746047603,
+                0.321231703394,
+                0.37011404223,
+                0.415769391795,
+                0.453280298002
+            ],
+            "expected_oscillator_strengths": [
+                0.002813257377,
+                0.002835697688,
+                0.018691764559,
+                0.004312164586,
+                0.019019968758
+            ],
+            "expected_state_spins": [
+                "unrestricted",
+                "unrestricted",
+                "unrestricted",
+                "unrestricted",
+                "unrestricted"
+            ],
+            "tolerance": 1e-08,
+            "excitation_tolerance": 5e-09,
+            "oscillator_tolerance": 1e-07,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The numbers of the CPU case on the same deck (validation_tests_cpu.json, UHF RPA unrestricted OH cc-pvdz), which are PySCF's on this repository's basis JSON. The roots of an unrestricted reference are neither singlets nor triplets and are labelled so."
+        },
+        {
+            "name": "UB3LYP TDA unrestricted H2O+ cc-pvdz grid 5 (terco)",
+            "input": "inputs/gpu/terco/tddft/water_cation_ub3lyp_tda.json",
+            "expected_energy": -75.968170565215,
+            "expected_excitation_energies": [
+                0.086369165244,
+                0.24365685581,
+                0.47861506223,
+                0.516978530351,
+                0.522784618589
+            ],
+            "expected_oscillator_strengths": [
+                0.001286315357,
+                0.0,
+                0.003952455685,
+                0.019117875485,
+                0.07702179376
+            ],
+            "expected_state_spins": [
+                "unrestricted",
+                "unrestricted",
+                "unrestricted",
+                "unrestricted",
+                "unrestricted"
+            ],
+            "tolerance": 1e-07,
+            "excitation_tolerance": 1e-07,
+            "oscillator_tolerance": 1e-06,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The numbers of the CPU case on the same deck (validation_tests_cpu.json, UB3LYP TDA unrestricted H2O+ cc-pvdz), which are PySCF's on this repository's basis JSON."
+        },
+        {
+            "name": "UHF spin-flip TDA triplet CH2 sto-3g (terco)",
+            "input": "inputs/gpu/terco/sf-tda/ch2_hf.json",
+            "expected_energy": -38.434238024646,
+            "expected_excitation_energies": [
+                0.0061093203,
+                0.0837330033,
+                0.1091507341,
+                0.2118764414
+            ],
+            "expected_state_spins": [
+                "spin-flip",
+                "spin-flip",
+                "spin-flip",
+                "spin-flip"
+            ],
+            "excitation_tolerance": 5e-08,
+            "expected_output": {
+                "excited_states.method": "sf-tda",
+                "excited_states.states[*].spin_square": [
+                    2.04838733,
+                    0.01954005,
+                    0.0315055,
+                    0.052591
+                ]
+            },
+            "output_tolerance": 5e-07,
+            "tolerance": 1e-08,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The numbers of the CPU case on the same deck (validation_tests_cpu.json, UHF spin-flip TDA triplet CH2 sto-3g), which are PySCF's on this repository's basis JSON. Its roots and <S^2> are from tools/cpu_validation/sf_tda_reference.py. A spin-flip root has no transition moment, so no oscillator strength is pinned."
+        },
+        {
+            "name": "RHF with NMR shieldings H2O 6-31g (terco)",
+            "input": "inputs/gpu/terco/nmr/water_hf.json",
+            "expected_energy": -75.984779843967,
+            "expected_nmr_isotropic": [
+                326.47613634,
+                32.49829073,
+                32.49829072
+            ],
+            "nmr_tolerance": 0.001,
+            "tolerance": 1e-08,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The isotropic shieldings of the CPU case on the same deck (validation_tests_cpu.json, RHF with NMR shieldings H2O 6-31g), whose tensors are held against PySCF element by element in test/test_mqc_czt_nmr.f90. terco's tensors are held against the CPU backend's, element by element, in test/test_mqc_terco_backend.f90."
+        },
+        {
+            "name": "RHF Hessian H2O cc-pvdz (terco)",
+            "input": "inputs/gpu/terco/hessian/water_hf.json",
+            "expected_energy": -76.026435906898,
+            "expected_hessian": [
+                [
+                    0.009411663364,
+                    -0.0,
+                    -0.0,
+                    -0.004705831605,
+                    -0.0,
+                    -0.0,
+                    -0.004705831761,
+                    0.0,
+                    0.0
+                ],
+                [
+                    -0.0,
+                    0.747908697798,
+                    -5.82e-10,
+                    -0.0,
+                    -0.37395434918,
+                    0.27177045137,
+                    0.0,
+                    -0.373954348613,
+                    -0.271770450788
+                ],
+                [
+                    -0.0,
+                    -5.82e-10,
+                    0.489740559157,
+                    0.0,
+                    0.207163881933,
+                    -0.244870279748,
+                    0.0,
+                    -0.207163881352,
+                    -0.24487027941
+                ],
+                [
+                    -0.004705831605,
+                    -0.0,
+                    0.0,
+                    0.007773475015,
+                    0.0,
+                    -0.0,
+                    -0.00306764341,
+                    -0.0,
+                    -0.0
+                ],
+                [
+                    -0.0,
+                    -0.37395434918,
+                    0.207163881933,
+                    0.0,
+                    0.402296132144,
+                    -0.239467166345,
+                    0.0,
+                    -0.028341782964,
+                    0.032303275707
+                ],
+                [
+                    -0.0,
+                    0.27177045137,
+                    -0.244870279748,
+                    -0.0,
+                    -0.239467175655,
+                    0.227868531839,
+                    0.0,
+                    -0.03230328442,
+                    0.017001747909
+                ],
+                [
+                    -0.004705831761,
+                    0.0,
+                    0.0,
+                    -0.00306764341,
+                    0.0,
+                    0.0,
+                    0.007773475171,
+                    -0.0,
+                    -0.0
+                ],
+                [
+                    0.0,
+                    -0.373954348613,
+                    -0.207163881352,
+                    -0.0,
+                    -0.028341782964,
+                    -0.03230328442,
+                    -0.0,
+                    0.402296131577,
+                    0.239467165771
+                ],
+                [
+                    0.0,
+                    -0.271770450788,
+                    -0.24487027941,
+                    -0.0,
+                    0.032303275707,
+                    0.017001747909,
+                    -0.0,
+                    0.239467175081,
+                    0.227868531501
+                ]
+            ],
+            "hessian_tolerance": 1e-07,
+            "tolerance": 1e-08,
+            "expected_ir_intensities": [
+                84.649823,
+                19.670506,
+                68.475313
+            ],
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The numbers of the CPU case on the same deck (validation_tests_cpu.json, RHF Hessian H2O cc-pvdz), which are PySCF's on this repository's basis JSON. terco's analytic Hessian, with the infrared intensities from its analytic dipole derivatives. expected_ir_intensities is the three vibrations' intensities in km/mol from the CPU backend's analytic dipole derivatives, for the same deck with backend 'libcint'; terco's own analytic dipole derivatives are held against them in test/test_mqc_terco_backend.f90."
+        },
+        {
+            "name": "B3LYP Hessian H2O cc-pvdz grid 3 (terco)",
+            "input": "inputs/gpu/terco/hessian/water_b3lyp.json",
+            "expected_energy": -76.420035465696,
+            "expected_hessian": [
+                [
+                    -0.016796556982,
+                    0.0,
+                    0.0,
+                    0.008658100723,
+                    0.0,
+                    -0.0,
+                    0.008658100795,
+                    -0.0,
+                    -0.0
+                ],
+                [
+                    -0.0,
+                    0.721301490307,
+                    -5.68e-10,
+                    -0.0,
+                    -0.360540104083,
+                    0.271709779179,
+                    -0.0,
+                    -0.36054010342,
+                    -0.271709778537
+                ],
+                [
+                    0.0,
+                    -6.42e-10,
+                    0.440129604428,
+                    -0.0,
+                    0.208138040272,
+                    -0.220066786329,
+                    -0.0,
+                    -0.208138039704,
+                    -0.220066785924
+                ],
+                [
+                    0.008658100723,
+                    -0.0,
+                    -0.0,
+                    -0.004932686021,
+                    -0.0,
+                    0.0,
+                    -0.003727812211,
+                    0.0,
+                    0.0
+                ],
+                [
+                    0.0,
+                    -0.360540104083,
+                    0.208138040272,
+                    -0.0,
+                    0.387399919955,
+                    -0.239923741726,
+                    -0.0,
+                    -0.026859183901,
+                    0.031789077919
+                ],
+                [
+                    -0.0,
+                    0.271709779179,
+                    -0.220066786329,
+                    0.0,
+                    -0.239921807978,
+                    0.209422006013,
+                    0.0,
+                    -0.031784954479,
+                    0.010644867642
+                ],
+                [
+                    0.008658100795,
+                    -0.0,
+                    -0.0,
+                    -0.003727812211,
+                    -0.0,
+                    0.0,
+                    -0.004932684874,
+                    0.0,
+                    0.0
+                ],
+                [
+                    -0.0,
+                    -0.36054010342,
+                    -0.208138039704,
+                    0.0,
+                    -0.026859183901,
+                    -0.031784954479,
+                    0.0,
+                    0.387399919238,
+                    0.239923741591
+                ],
+                [
+                    -0.0,
+                    -0.271709778537,
+                    -0.220066785924,
+                    0.0,
+                    0.031789077919,
+                    0.010644867642,
+                    0.0,
+                    0.239921807048,
+                    0.209422005696
+                ]
+            ],
+            "hessian_tolerance": 0.0001,
+            "tolerance": 1e-07,
+            "expected_ir_intensities": [
+                64.462313,
+                3.496272,
+                32.736137
+            ],
+            "ir_tolerance": 0.005,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The numbers of the CPU case on the same deck (validation_tests_cpu.json, B3LYP Hessian H2O cc-pvdz), which are PySCF's on this repository's basis JSON. terco's analytic Hessian holds the grid fixed, as the CPU backend's and PySCF's do, and is the CPU backend's to 4e-8 here; the tolerance is that case's, which is what the two programs' level-3 grids leave between them. expected_ir_intensities is the three vibrations' intensities in km/mol from the CPU backend's analytic dipole derivatives, for the same deck with backend 'libcint'; terco's own analytic dipole derivatives are held against them in test/test_mqc_terco_backend.f90. terco's dipole derivatives move the integration grid with the nuclei and the CPU backend's hold it fixed, so a functional's intensities agree as the grid converges: on water in sto-3g the largest difference is 1.4e-3 km/mol at grid level 3, 8e-5 at level 5 and 1.5e-5 at level 7, with the two Hessians within 1e-8 at each. ir_tolerance is set for level 3."
+        },
+        {
+            "name": "RHF Hessian with Raman activities H2O sto-3g (terco)",
+            "input": "inputs/gpu/terco/raman/water_hf.json",
+            "expected_energy": -74.962005712275,
+            "expected_hessian": [
+                [
+                    -0.062932147505,
+                    0.0,
+                    0.0,
+                    0.031466073867,
+                    -0.0,
+                    -0.0,
+                    0.031466073639,
+                    0.0,
+                    -0.0
+                ],
+                [
+                    0.0,
+                    1.014017058483,
+                    -6.55e-10,
+                    -0.0,
+                    -0.507008529545,
+                    0.396322468483,
+                    0.0,
+                    -0.507008528938,
+                    -0.396322467827
+                ],
+                [
+                    0.0,
+                    -6.55e-10,
+                    0.628734030621,
+                    0.0,
+                    0.267877089339,
+                    -0.314367015487,
+                    -0.0,
+                    -0.267877088683,
+                    -0.314367015135
+                ],
+                [
+                    0.031466073867,
+                    -0.0,
+                    0.0,
+                    -0.021484139591,
+                    0.0,
+                    0.0,
+                    -0.009981934277,
+                    -0.0,
+                    -0.0
+                ],
+                [
+                    -0.0,
+                    -0.507008529545,
+                    0.267877089339,
+                    0.0,
+                    0.530149203985,
+                    -0.332099778911,
+                    0.0,
+                    -0.023140674441,
+                    0.064222689573
+                ],
+                [
+                    -0.0,
+                    0.396322468483,
+                    -0.314367015487,
+                    0.0,
+                    -0.332099778911,
+                    0.297280972523,
+                    0.0,
+                    -0.064222689571,
+                    0.017086042964
+                ],
+                [
+                    0.031466073639,
+                    0.0,
+                    -0.0,
+                    -0.009981934277,
+                    0.0,
+                    0.0,
+                    -0.021484139362,
+                    -0.0,
+                    0.0
+                ],
+                [
+                    0.0,
+                    -0.507008528938,
+                    -0.267877088683,
+                    -0.0,
+                    -0.023140674441,
+                    -0.064222689571,
+                    -0.0,
+                    0.530149203378,
+                    0.332099778255
+                ],
+                [
+                    -0.0,
+                    -0.396322467827,
+                    -0.314367015135,
+                    -0.0,
+                    0.064222689573,
+                    0.017086042964,
+                    0.0,
+                    0.332099778255,
+                    0.297280972171
+                ]
+            ],
+            "expected_raman_activities": [
+                7.9851646,
+                45.84388382,
+                16.73971997
+            ],
+            "raman_tolerance": 0.001,
+            "hessian_tolerance": 1e-07,
+            "tolerance": 1e-08,
+            "expected_ir_intensities": [
+                12.62932,
+                33.861144,
+                16.580339
+            ],
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The energy and Hessian are PySCF's, and the activities the CPU backend's analytic ones for the same deck (validation_tests_cpu.json, RHF Hessian with Raman activities H2O sto-3g), in A^4/amu. terco's polarizability derivatives are analytic too and are held against the CPU backend's in test/test_mqc_terco_backend.f90. expected_ir_intensities is the three vibrations' intensities in km/mol from the CPU backend's analytic dipole derivatives, for the same deck with backend 'libcint'; terco's own analytic dipole derivatives are held against them in test/test_mqc_terco_backend.f90."
+        },
+        {
+            "name": "B3LYP Hessian with Raman activities H2O sto-3g grid 3 (terco)",
+            "input": "inputs/gpu/terco/raman/water_b3lyp.json",
+            "expected_energy": -75.311397472377,
+            "expected_hessian": [
+                [
+                    -0.103252451526,
+                    -0.0,
+                    0.0,
+                    0.051839939744,
+                    -0.0,
+                    0.0,
+                    0.051839939521,
+                    0.0,
+                    0.0
+                ],
+                [
+                    -0.0,
+                    0.948518337446,
+                    -6.52e-10,
+                    0.0,
+                    -0.474267920076,
+                    0.387220353209,
+                    -0.0,
+                    -0.474267919478,
+                    -0.387220352559
+                ],
+                [
+                    0.0,
+                    -6.5e-10,
+                    0.549192945549,
+                    0.0,
+                    0.261287248791,
+                    -0.274743399518,
+                    0.0,
+                    -0.261287248139,
+                    -0.274743399166
+                ],
+                [
+                    0.051839939744,
+                    0.0,
+                    0.0,
+                    -0.040207321473,
+                    0.0,
+                    -0.0,
+                    -0.011634893672,
+                    0.0,
+                    -0.0
+                ],
+                [
+                    -0.0,
+                    -0.474267920076,
+                    0.261287248791,
+                    0.0,
+                    0.494100867976,
+                    -0.324254261311,
+                    -0.0,
+                    -0.019834166113,
+                    0.062966608562
+                ],
+                [
+                    0.0,
+                    0.387220353209,
+                    -0.274743399518,
+                    -0.0,
+                    -0.32425426131,
+                    0.265584978047,
+                    -0.0,
+                    -0.062966608569,
+                    0.009157553486
+                ],
+                [
+                    0.051839939521,
+                    -0.0,
+                    0.0,
+                    -0.011634893672,
+                    -0.0,
+                    -0.0,
+                    -0.04020732125,
+                    -0.0,
+                    -0.0
+                ],
+                [
+                    0.0,
+                    -0.474267919478,
+                    -0.261287248139,
+                    0.0,
+                    -0.019834166113,
+                    -0.062966608569,
+                    -0.0,
+                    0.494100867377,
+                    0.324254260663
+                ],
+                [
+                    0.0,
+                    -0.387220352559,
+                    -0.274743399166,
+                    -0.0,
+                    0.062966608562,
+                    0.009157553486,
+                    -0.0,
+                    0.324254260661,
+                    0.265584977699
+                ]
+            ],
+            "expected_raman_activities": [
+                7.8879116,
+                37.64119959,
+                14.17395927
+            ],
+            "raman_tolerance": 0.001,
+            "hessian_tolerance": 1e-07,
+            "tolerance": 1e-07,
+            "expected_ir_intensities": [
+                7.981589,
+                56.456972,
+                29.964292
+            ],
+            "ir_tolerance": 0.005,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The energy and Hessian are PySCF's, and the activities the CPU backend's analytic ones for the same deck (validation_tests_cpu.json, B3LYP Hessian with Raman activities H2O sto-3g), in A^4/amu. expected_ir_intensities is the three vibrations' intensities in km/mol from the CPU backend's analytic dipole derivatives, for the same deck with backend 'libcint'; terco's own analytic dipole derivatives are held against them in test/test_mqc_terco_backend.f90. terco's dipole derivatives move the integration grid with the nuclei and the CPU backend's hold it fixed, so a functional's intensities agree as the grid converges: on water in sto-3g the largest difference is 1.4e-3 km/mol at grid level 3, 8e-5 at level 5 and 1.5e-5 at level 7, with the two Hessians within 1e-8 at each. ir_tolerance is set for level 3."
+        },
+        {
+            "name": "RHF with Fermi-contact spin-spin couplings H2O 6-31g (terco)",
+            "input": "inputs/gpu/terco/spin_spin_coupling/water_hf.json",
+            "expected_energy": -75.984779843967,
+            "expected_output": {
+                "spin_spin_coupling.terms": [
+                    "fermi_contact"
+                ],
+                "spin_spin_coupling.j_hz": [
+                    [
+                        0.0,
+                        -76.8588,
+                        -76.8588
+                    ],
+                    [
+                        -76.8588,
+                        0.0,
+                        -20.160941
+                    ],
+                    [
+                        -76.8588,
+                        -20.160941,
+                        0.0
+                    ]
+                ],
+                "spin_spin_coupling.reduced_1e19_T2_per_J": [
+                    [
+                        0.0,
+                        47.180559,
+                        47.180559
+                    ],
+                    [
+                        47.180559,
+                        0.0,
+                        -1.678398
+                    ],
+                    [
+                        47.180559,
+                        -1.678398,
+                        0.0
+                    ]
+                ]
+            },
+            "output_tolerance": 1e-05,
+            "tolerance": 1e-08,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The Fermi-contact term alone, on either backend: no spin-dipole and no spin-orbit terms. The couplings are the CPU backend's for the same deck with backend 'libcint', whose reduced couplings are held against make_fc of pyscf.prop.ssc in test/test_mqc_czt_spin_coupling.f90; terco's are held against the CPU backend's in test/test_mqc_terco_backend.f90. The energy is the RHF one of the NMR case, which asking for couplings must not move."
         }
     ]
 }

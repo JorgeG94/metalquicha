@@ -22,7 +22,9 @@ module test_mqc_terco_backend
    use mqc_terco_bridge, only: run_terco_scf, terco_backend_available
    use mqc_czt_bridge, only: run_czt_hf, xc_available
    use mqc_physical_fragment, only: physical_fragment_t
-   use mqc_result_types, only: calculation_result_t, STATE_SPIN_SINGLET
+   use mqc_result_types, only: calculation_result_t, STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET, &
+                               STATE_SPIN_UNRESTRICTED, STATE_SPIN_SPIN_FLIP
+   use mqc_calculation_defaults, only: HESSIAN_METHOD_SEMI_NUMERICAL
    implicit none
    private
 
@@ -71,6 +73,16 @@ module test_mqc_terco_backend
                            -0.024208423661_dp, -0.077044278679_dp, 3.444160433889_dp], &
                           [3, 3])   !! Bohr^3
 
+   ! The same cation, unrestricted Hartree-Fock in cc-pvdz: PySCF's `TDHF`,
+   ! five RPA roots, over a reference its stability analysis finds stable.
+   real(dp), parameter :: E_CATION_REFERENCE = -75.632014359456_dp   !! hartree
+   real(dp), parameter :: OMEGA_CATION_REFERENCE(5) = &
+                          [0.091939842612_dp, 0.253189560571_dp, 0.527955588803_dp, &
+                           0.576482194680_dp, 0.597070250930_dp]   !! hartree
+   real(dp), parameter :: F_CATION_REFERENCE(5) = &
+                          [1.446862928293e-03_dp, 5.566312094153e-09_dp, 5.099948630407e-03_dp, &
+                           7.546753142025e-03_dp, 2.833038842846e-02_dp]
+
 contains
 
    subroutine collect_mqc_terco_backend_tests(testsuite)
@@ -109,8 +121,24 @@ contains
                   new_unittest("b3lyp_excited_states_agree_with_the_cpu_path", &
                                test_b3lyp_excited_states_match_cpu), &
                   new_unittest("fitted_excited_states_match_pyscf", test_fitted_excited_states), &
+                  new_unittest("triplets_agree_with_the_cpu_path", test_triplets_match_cpu), &
+                  new_unittest("open_shell_roots_agree_with_the_cpu_path", &
+                               test_open_shell_roots_match_cpu), &
+                  new_unittest("spin_flip_roots_agree_with_the_cpu_path", &
+                               test_spin_flip_matches_cpu), &
                   new_unittest("excited_states_out_of_scope_refused", &
                                test_excited_states_refused), &
+                  new_unittest("shieldings_agree_with_the_cpu_path", &
+                               test_shieldings_match_cpu), &
+                  new_unittest("shieldings_out_of_scope_refused", test_shieldings_refused), &
+                  new_unittest("couplings_agree_with_the_cpu_path", test_couplings_match_cpu), &
+                  new_unittest("couplings_out_of_scope_refused", test_couplings_refused), &
+                  new_unittest("hessian_agrees_with_the_cpu_path", test_hessian_matches_cpu), &
+                  new_unittest("raman_derivatives_agree_with_the_cpu_path", &
+                               test_raman_matches_cpu), &
+                  new_unittest("declined_hessian_is_not_a_failure", &
+                               test_hessian_declined), &
+                  new_unittest("raman_out_of_scope_refused", test_raman_refused), &
                   new_unittest("polarizability_agrees_with_the_cpu_path", &
                                test_polarizability_matches_cpu), &
                   new_unittest("open_shell_polarizability_matches_pyscf", &
@@ -829,14 +857,16 @@ contains
       !! generally contracted basis on a molecule with no symmetry.
       type(error_type), allocatable, intent(out) :: error
       type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
 
       if (.not. terco_backend_available()) return
 
+      call bent_water(fragment)
       call excited_settings(settings, "tda")
-      call check_roots_against_cpu(error, settings, 5.0e-9_dp, "TDA")
+      call check_roots_against_cpu(error, settings, fragment, 5.0e-9_dp, "singlet", "TDA")
       if (allocated(error)) return
       call excited_settings(settings, "rpa")
-      call check_roots_against_cpu(error, settings, 5.0e-9_dp, "RPA")
+      call check_roots_against_cpu(error, settings, fragment, 5.0e-9_dp, "singlet", "RPA")
    end subroutine test_excited_states_match_cpu
 
    subroutine test_b3lyp_excited_states_match_cpu(error)
@@ -845,32 +875,37 @@ contains
       !! **Only runs where terco is linked**, and the CPU side has libxc.
       type(error_type), allocatable, intent(out) :: error
       type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
 
       if (.not. terco_backend_available() .or. .not. xc_available()) return
 
+      call bent_water(fragment)
       call excited_settings(settings, "tda")
       settings%functional = "b3lyp"
       settings%grid_level = 3
-      call check_roots_against_cpu(error, settings, 1.0e-7_dp, "B3LYP TDA")
+      call check_roots_against_cpu(error, settings, fragment, 1.0e-7_dp, "singlet", "B3LYP TDA")
       if (allocated(error)) return
       settings%excited%method = "rpa"
-      call check_roots_against_cpu(error, settings, 1.0e-7_dp, "B3LYP RPA")
+      call check_roots_against_cpu(error, settings, fragment, 1.0e-7_dp, "singlet", "B3LYP RPA")
    end subroutine test_b3lyp_excited_states_match_cpu
 
-   subroutine check_roots_against_cpu(error, settings, tolerance, label)
-      !! Energies, strengths and transition dipoles of every root, and that
-      !! what terco does not compute is absent rather than zero
+   subroutine check_roots_against_cpu(error, settings, fragment, tolerance, manifold, label)
+      !! Energies, spins, strengths and transition dipoles of every root, and
+      !! that what terco does not compute is absent rather than zero
       type(error_type), allocatable, intent(out) :: error
       type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
       real(dp), intent(in) :: tolerance   !! On an excitation energy, hartree
+      character(len=*), intent(in) :: manifold
+         !! What the roots must be labelled: `singlet`, `triplet`, `both` or
+         !! `unrestricted`
       character(len=*), intent(in) :: label
 
-      type(physical_fragment_t) :: fragment
       type(calculation_result_t) :: terco_result, cpu_result
       integer :: k
       character(len=32) :: worst
+      logical :: labelled
 
-      call bent_water(fragment)
       call run_terco_scf(settings, fragment, terco_result)
       call check(error, terco_result%has_excited_states, "terco returned no roots, "// &
                  label//": "//terco_result%error%get_message())
@@ -911,8 +946,25 @@ contains
                     "a transition dipole is not the CPU path's, "//label)
          if (allocated(error)) return
       end do
-      call check(error, all(terco_result%state_spin == STATE_SPIN_SINGLET), &
-                 "a singlet is not labelled one, "//label)
+      ! A list of both manifolds is ordered by energy, so the spins have to
+      ! interleave the way the CPU path's do.
+      call check(error, all(terco_result%state_spin == cpu_result%state_spin), &
+                 "a root does not carry the spin the CPU path gives it, "//label)
+      if (allocated(error)) return
+      select case (manifold)
+      case ("singlet")
+         labelled = all(terco_result%state_spin == STATE_SPIN_SINGLET)
+      case ("triplet")
+         labelled = all(terco_result%state_spin == STATE_SPIN_TRIPLET)
+      case ("both")
+         labelled = count(terco_result%state_spin == STATE_SPIN_SINGLET) == &
+            settings%excited%n_states .and. &
+            count(terco_result%state_spin == STATE_SPIN_TRIPLET) == &
+            settings%excited%n_states
+      case default
+         labelled = all(terco_result%state_spin == STATE_SPIN_UNRESTRICTED)
+      end select
+      call check(error, labelled, "the roots are not labelled "//manifold//", "//label)
       if (allocated(error)) return
       call check(error,.not. allocated(terco_result%oscillator_strengths_velocity) .and. &
                  .not. allocated(terco_result%transition_velocities) .and. &
@@ -969,21 +1021,16 @@ contains
 
       call bent_water(fragment)
       call excited_settings(settings, "tda")
-      settings%excited%spin = "triplet"
-      call expect_property_refusal(error, settings, fragment, "triplet")
-      if (allocated(error)) return
-      settings%excited%spin = "both"
-      call expect_property_refusal(error, settings, fragment, "'both'")
-      if (allocated(error)) return
-
-      call excited_settings(settings, "tda")
       settings%excited%spin_orbit = "somf"
       call expect_property_refusal(error, settings, fragment, "spin_orbit")
       if (allocated(error)) return
 
+      ! An open shell has one spectrum and no manifolds to choose between.
       call excited_settings(settings, "rpa")
       settings%unrestricted = .true.
-      call expect_property_refusal(error, settings, fragment, "unrestricted")
+      settings%excited%spin = "triplet"
+      settings%excited%spin_set = .true.
+      call expect_property_refusal(error, settings, fragment, "not spin eigenstates")
       if (allocated(error)) return
 
       call excited_settings(settings, "rpa")
@@ -1024,11 +1071,17 @@ contains
       call expect_property_refusal(error, settings, fragment, "caps")
       if (allocated(error)) return
 
+      ! Spin flip: out of a closed shell there is no alpha electron to flip,
+      ! and its roots are not chosen by spin.
       call bent_water(fragment)
-      fragment%multiplicity = 3
       call excited_settings(settings, "sf-tda")
       settings%excited%spin = "spin-flip"
-      call expect_property_refusal(error, settings, fragment, "sf-tda")
+      call expect_property_refusal(error, settings, fragment, "multiplicity 1")
+      if (allocated(error)) return
+      fragment%multiplicity = 3
+      settings%excited%spin = "triplet"
+      settings%excited%spin_set = .true.
+      call expect_property_refusal(error, settings, fragment, "not chosen by spin")
    end subroutine test_excited_states_refused
 
    subroutine test_polarizability_matches_cpu(error)
@@ -1146,7 +1199,516 @@ contains
       call expect_property_refusal(error, settings, fragment, "unrestricted Kohn-Sham")
    end subroutine test_polarizability_refused
 
-   subroutine expect_property_refusal(error, settings, fragment, word, want_gradient)
+   subroutine test_triplets_match_cpu(error)
+      !! Triplets alone, and both manifolds in one list ordered by energy
+      !!
+      !! **Only runs where terco is linked.** `n_states` counts roots of each
+      !! manifold on either backend, so `both` returns ten.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      if (.not. terco_backend_available()) return
+
+      call bent_water(fragment)
+      call excited_settings(settings, "tda")
+      settings%excited%spin = "triplet"
+      settings%excited%spin_set = .true.
+      call check_roots_against_cpu(error, settings, fragment, 5.0e-9_dp, "triplet", &
+                                   "TDA triplets")
+      if (allocated(error)) return
+      settings%excited%method = "rpa"
+      call check_roots_against_cpu(error, settings, fragment, 5.0e-9_dp, "triplet", &
+                                   "RPA triplets")
+      if (allocated(error)) return
+      settings%excited%spin = "both"
+      call check_roots_against_cpu(error, settings, fragment, 5.0e-9_dp, "both", "RPA, both")
+      if (allocated(error)) return
+      settings%excited%method = "tda"
+      call check_roots_against_cpu(error, settings, fragment, 5.0e-9_dp, "both", "TDA, both")
+      if (allocated(error)) return
+
+      ! The triplet kernel of a functional is not its singlet one.
+      if (.not. xc_available()) return
+      settings%functional = "b3lyp"
+      settings%grid_level = 3
+      call check_roots_against_cpu(error, settings, fragment, 1.0e-7_dp, "both", &
+                                   "B3LYP TDA, both")
+   end subroutine test_triplets_match_cpu
+
+   subroutine test_open_shell_roots_match_cpu(error)
+      !! The roots of an unrestricted reference, labelled as neither manifold
+      !!
+      !! **Only runs where terco is linked.** The water cation, a doublet. Its
+      !! RPA roots are held to PySCF's.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+      character(len=32) :: worst
+
+      if (.not. terco_backend_available()) return
+
+      call bent_water(fragment)
+      fragment%charge = 1
+      fragment%multiplicity = 2
+      fragment%nelec = 9
+      call excited_settings(settings, "tda")
+      call check_roots_against_cpu(error, settings, fragment, 5.0e-9_dp, "unrestricted", &
+                                   "UHF TDA")
+      if (allocated(error)) return
+
+      ! TODO(mqc): the CPU backend's paired RPA solver stagnates on this
+      ! reference, at a worst residual of 1.5e-2, though the reference is
+      ! stable and PySCF converges all five roots. Until it does not, the RPA
+      ! roots of an open shell have no CPU number to be compared with here.
+      settings%excited%method = "rpa"
+      call run_terco_scf(settings, fragment, result)
+      call check(error, result%has_excited_states, "terco returned no UHF RPA roots: "// &
+                 result%error%get_message())
+      if (allocated(error)) return
+      call check(error, abs(result%energy%scf - E_CATION_REFERENCE) < 1.0e-9_dp, &
+                 "the cation's reference energy is not PySCF's")
+      if (allocated(error)) return
+      write (worst, "(es12.4)") maxval(abs(result%excitation_energies - OMEGA_CATION_REFERENCE))
+      call check(error, maxval(abs(result%excitation_energies - OMEGA_CATION_REFERENCE)) &
+                 < 5.0e-9_dp, "a UHF RPA excitation energy is "//trim(adjustl(worst))// &
+                 " hartree from PySCF's")
+      if (allocated(error)) return
+      write (worst, "(es12.4)") maxval(abs(result%oscillator_strengths - F_CATION_REFERENCE))
+      call check(error, maxval(abs(result%oscillator_strengths - F_CATION_REFERENCE)) &
+                 < 1.0e-6_dp, "a UHF RPA oscillator strength is "//trim(adjustl(worst))// &
+                 " from PySCF's")
+      if (allocated(error)) return
+      call check(error, all(result%state_spin == STATE_SPIN_UNRESTRICTED), &
+                 "a root of an unrestricted reference is not labelled one")
+      if (allocated(error)) return
+
+      if (.not. xc_available()) return
+      settings%excited%method = "tda"
+      settings%functional = "b3lyp"
+      settings%grid_level = 3
+      call check_roots_against_cpu(error, settings, fragment, 1.0e-7_dp, "unrestricted", &
+                                   "UB3LYP TDA")
+   end subroutine test_open_shell_roots_match_cpu
+
+   subroutine test_spin_flip_matches_cpu(error)
+      !! Spin-flip TDA out of the triplet: energies and `<S^2>`, no moments
+      !!
+      !! **Only runs where terco is linked.** The roots are measured from the
+      !! high-spin reference, so the lowest are negative.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: terco_result, cpu_result
+      character(len=32) :: worst
+
+      if (.not. terco_backend_available()) return
+
+      call bent_water(fragment)
+      fragment%multiplicity = 3
+      call excited_settings(settings, "sf-tda")
+      settings%excited%spin = "spin-flip"
+      call run_terco_scf(settings, fragment, terco_result)
+      call check(error, terco_result%has_excited_states, "terco returned no spin-flip "// &
+                 "roots: "//terco_result%error%get_message())
+      if (allocated(error)) return
+      call run_czt_hf(settings, fragment, cpu_result)
+      call check(error, cpu_result%has_excited_states, "the CPU path returned no "// &
+                 "spin-flip roots: "//cpu_result%error%get_message())
+      if (allocated(error)) return
+
+      ! Two unrestricted SCFs can land on two solutions; the roots only mean
+      ! the same thing over the same reference.
+      call check(error, abs(terco_result%energy%scf - cpu_result%energy%scf) < 1.0e-8_dp, &
+                 "the two triplet references are not the same state")
+      if (allocated(error)) return
+      call check(error, size(terco_result%excitation_energies) == &
+                 size(cpu_result%excitation_energies), "not the same number of spin-flip roots")
+      if (allocated(error)) return
+      write (worst, "(es12.4)") maxval(abs(terco_result%excitation_energies &
+                                           - cpu_result%excitation_energies))
+      call check(error, maxval(abs(terco_result%excitation_energies &
+                                   - cpu_result%excitation_energies)) < 5.0e-9_dp, &
+                 "a spin-flip energy is "//trim(adjustl(worst))//" hartree from the CPU path's")
+      if (allocated(error)) return
+      call check(error, allocated(terco_result%excited_spin_square), &
+                 "the spin-flip roots came back without <S^2>")
+      if (allocated(error)) return
+      write (worst, "(es12.4)") maxval(abs(terco_result%excited_spin_square &
+                                           - cpu_result%excited_spin_square))
+      call check(error, maxval(abs(terco_result%excited_spin_square &
+                                   - cpu_result%excited_spin_square)) < 1.0e-6_dp, &
+                 "an <S^2> is "//trim(adjustl(worst))//" from the CPU path's")
+      if (allocated(error)) return
+      call check(error, all(terco_result%state_spin == STATE_SPIN_SPIN_FLIP), &
+                 "a spin-flip root is not labelled one")
+      if (allocated(error)) return
+      call check(error,.not. allocated(terco_result%oscillator_strengths) .and. &
+                 .not. allocated(terco_result%transition_dipoles), &
+                 "a spin-flip root has no transition moment, and the result claims one")
+   end subroutine test_spin_flip_matches_cpu
+
+   subroutine test_shieldings_match_cpu(error)
+      !! Every element of every shielding tensor, Hartree-Fock and B3LYP
+      !!
+      !! **Only runs where terco is linked.** The tensor is not symmetric and
+      !! this water has no symmetry, so a transposed read fails here.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+
+      if (.not. terco_backend_available()) return
+
+      call property_settings(settings)
+      settings%nmr_shielding = .true.
+      call check_shieldings_against_cpu(error, settings, 1.0e-5_dp, "RHF/6-31G*")
+      if (allocated(error)) return
+      settings%basis_set = "cc-pvdz"
+      call check_shieldings_against_cpu(error, settings, 1.0e-5_dp, "RHF/cc-pVDZ")
+      if (allocated(error)) return
+      if (.not. xc_available()) return
+      call property_settings(settings)
+      settings%nmr_shielding = .true.
+      settings%functional = "b3lyp"
+      settings%grid_level = 3
+      call check_shieldings_against_cpu(error, settings, 1.0e-4_dp, "B3LYP/6-31G*")
+   end subroutine test_shieldings_match_cpu
+
+   subroutine check_shieldings_against_cpu(error, settings, tolerance, label)
+      !! One molecule's tensors, their two parts, and that the parts add up
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t), intent(in) :: settings
+      real(dp), intent(in) :: tolerance   !! ppm
+      character(len=*), intent(in) :: label
+
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: terco_result, cpu_result
+      character(len=32) :: worst
+
+      call bent_water(fragment)
+      call run_terco_scf(settings, fragment, terco_result)
+      call check(error, allocated(terco_result%nmr_shielding), "terco returned no "// &
+                 "shieldings, "//label//": "//terco_result%error%get_message())
+      if (allocated(error)) return
+      call run_czt_hf(settings, fragment, cpu_result)
+      call check(error, allocated(cpu_result%nmr_shielding), "the CPU path returned no "// &
+                 "shieldings, "//label)
+      if (allocated(error)) return
+
+      write (worst, "(es12.4)") maxval(abs(terco_result%nmr_shielding - cpu_result%nmr_shielding))
+      call check(error, maxval(abs(terco_result%nmr_shielding - cpu_result%nmr_shielding)) &
+                 < tolerance, "a shielding is "//trim(adjustl(worst))//" ppm from the CPU "// &
+                 "path's, "//label)
+      if (allocated(error)) return
+      call check(error, maxval(abs(terco_result%nmr_diamagnetic &
+                                   - cpu_result%nmr_diamagnetic)) < tolerance .and. &
+                 maxval(abs(terco_result%nmr_paramagnetic &
+                            - cpu_result%nmr_paramagnetic)) < tolerance, &
+                 "a diamagnetic or paramagnetic part is not the CPU path's, "//label)
+      if (allocated(error)) return
+      call check(error, maxval(abs(terco_result%nmr_diamagnetic + terco_result%nmr_paramagnetic &
+                                   - terco_result%nmr_shielding)) < 1.0e-9_dp, &
+                 "the two parts of a shielding do not add up to it, "//label)
+   end subroutine check_shieldings_against_cpu
+
+   subroutine test_shieldings_refused(error)
+      !! What terco's shieldings do not cover, each before the SCF and by name
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      call bent_water(fragment)
+      call property_settings(settings)
+      settings%nmr_shielding = .true.
+      settings%unrestricted = .true.
+      call expect_property_refusal(error, settings, fragment, "closed-shell")
+      if (allocated(error)) return
+
+      ! cc-pvdz, whose spherical shells the fitting basis's are.
+      call property_settings(settings)
+      settings%basis_set = "cc-pvdz"
+      settings%nmr_shielding = .true.
+      settings%run_mp2 = .true.
+      settings%corr_density_fitting = .true.
+      settings%aux_basis_set = "cc-pvdz-rifit"
+      settings%aux_basis_named = .true.
+      call expect_property_refusal(error, settings, fragment, "correlated")
+   end subroutine test_shieldings_refused
+
+   subroutine test_couplings_match_cpu(error)
+      !! The Fermi-contact reduced couplings, Hartree-Fock and B3LYP
+      !!
+      !! **Only runs where terco is linked.** The contact term is all either
+      !! backend computes, so the two matrices are the same quantity.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+
+      if (.not. terco_backend_available()) return
+
+      call property_settings(settings)
+      settings%spin_spin_coupling = .true.
+      call check_couplings_against_cpu(error, settings, 1.0e-6_dp, "RHF/6-31G*")
+      if (allocated(error)) return
+      if (.not. xc_available()) return
+      settings%functional = "b3lyp"
+      settings%grid_level = 3
+      call check_couplings_against_cpu(error, settings, 1.0e-5_dp, "B3LYP/6-31G*")
+   end subroutine test_couplings_match_cpu
+
+   subroutine check_couplings_against_cpu(error, settings, tolerance, label)
+      !! One molecule's coupling matrix, relative to its largest element
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t), intent(in) :: settings
+      real(dp), intent(in) :: tolerance   !! Relative
+      character(len=*), intent(in) :: label
+
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: terco_result, cpu_result
+      character(len=32) :: worst
+      real(dp) :: scale
+      integer :: iatom
+
+      call bent_water(fragment)
+      call run_terco_scf(settings, fragment, terco_result)
+      call check(error, allocated(terco_result%spin_spin_coupling), "terco returned no "// &
+                 "couplings, "//label//": "//terco_result%error%get_message())
+      if (allocated(error)) return
+      call run_czt_hf(settings, fragment, cpu_result)
+      call check(error, allocated(cpu_result%spin_spin_coupling), "the CPU path returned "// &
+                 "no couplings, "//label)
+      if (allocated(error)) return
+
+      scale = maxval(abs(cpu_result%spin_spin_coupling))
+      call check(error, scale > 0.0_dp, "the CPU path's couplings are all zero, "//label)
+      if (allocated(error)) return
+      write (worst, "(es12.4)") maxval(abs(terco_result%spin_spin_coupling &
+                                           - cpu_result%spin_spin_coupling))/scale
+      call check(error, maxval(abs(terco_result%spin_spin_coupling &
+                                   - cpu_result%spin_spin_coupling)) < tolerance*scale, &
+                 "a reduced coupling is "//trim(adjustl(worst))//" of the largest from the "// &
+                 "CPU path's, "//label)
+      if (allocated(error)) return
+      do iatom = 1, fragment%n_atoms
+         call check(error, terco_result%spin_spin_coupling(iatom, iatom) == 0.0_dp, &
+                    "a nucleus couples to itself, "//label)
+         if (allocated(error)) return
+      end do
+   end subroutine check_couplings_against_cpu
+
+   subroutine test_couplings_refused(error)
+      !! What terco's couplings do not cover, each before the SCF and by name
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      call bent_water(fragment)
+      call property_settings(settings)
+      settings%spin_spin_coupling = .true.
+      settings%unrestricted = .true.
+      call expect_property_refusal(error, settings, fragment, "closed-shell")
+      if (allocated(error)) return
+
+      settings%unrestricted = .false.
+      fragment%n_caps = 1
+      call expect_property_refusal(error, settings, fragment, "capped")
+   end subroutine test_couplings_refused
+
+   subroutine test_hessian_matches_cpu(error)
+      !! terco's analytic Hessian and the dipole derivatives that come with it
+      !!
+      !! **Only runs where terco is linked.** A functional's grid is held fixed
+      !! in both Hessians, so B3LYP agrees as far as Hartree-Fock does.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+
+      if (.not. terco_backend_available()) return
+
+      call property_settings(settings)
+      call check_hessian_against_cpu(error, settings, 1.0e-6_dp, 1.0e-6_dp, "RHF/6-31G*")
+      if (allocated(error)) return
+      settings%basis_set = "cc-pvdz"
+      call check_hessian_against_cpu(error, settings, 1.0e-6_dp, 1.0e-6_dp, "RHF/cc-pVDZ")
+      if (allocated(error)) return
+      if (.not. xc_available()) return
+      call property_settings(settings)
+      settings%functional = "b3lyp"
+      settings%grid_level = 3
+      call check_hessian_against_cpu(error, settings, 1.0e-6_dp, 1.0e-5_dp, "B3LYP/6-31G*")
+   end subroutine test_hessian_matches_cpu
+
+   subroutine check_hessian_against_cpu(error, settings, tolerance, dipole_tolerance, label)
+      !! One Hessian and its dipole derivatives, every element
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t), intent(in) :: settings
+      real(dp), intent(in) :: tolerance          !! hartree/bohr^2
+      real(dp), intent(in) :: dipole_tolerance   !! atomic units
+      character(len=*), intent(in) :: label
+
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: terco_result, cpu_result
+      character(len=32) :: worst
+
+      call bent_water(fragment)
+      call run_terco_scf(settings, fragment, terco_result, want_gradient=.true., &
+                         want_hessian=.true.)
+      call check(error, terco_result%has_hessian, "terco returned no Hessian, "//label// &
+                 ": "//terco_result%error%get_message())
+      if (allocated(error)) return
+      call run_czt_hf(settings, fragment, cpu_result, .true., .true.)
+      call check(error, cpu_result%has_hessian, "the CPU path returned no analytic "// &
+                 "Hessian, "//label)
+      if (allocated(error)) return
+
+      write (worst, "(es12.4)") maxval(abs(terco_result%hessian - cpu_result%hessian))
+      call check(error, maxval(abs(terco_result%hessian - cpu_result%hessian)) < tolerance, &
+                 "a Hessian element is "//trim(adjustl(worst))//" hartree/bohr^2 from the "// &
+                 "CPU path's, "//label)
+      if (allocated(error)) return
+      call check(error, terco_result%has_gradient, "a Hessian run lost its gradient, "//label)
+      if (allocated(error)) return
+
+      call check(error, terco_result%has_dipole_derivatives, "terco returned no dipole "// &
+                 "derivatives beside the Hessian, "//label)
+      if (allocated(error)) return
+      write (worst, "(es12.4)") maxval(abs(terco_result%dipole_derivatives &
+                                           - cpu_result%dipole_derivatives))
+      call check(error, maxval(abs(terco_result%dipole_derivatives &
+                                   - cpu_result%dipole_derivatives)) < dipole_tolerance, &
+                 "a dipole derivative is "//trim(adjustl(worst))//" a.u. from the CPU "// &
+                 "path's, "//label)
+      if (allocated(error)) return
+      call check(error,.not. allocated(terco_result%polarizability_derivatives), &
+                 "polarizability derivatives came back without being asked for, "//label)
+   end subroutine check_hessian_against_cpu
+
+   subroutine test_raman_matches_cpu(error)
+      !! The polarizability's nuclear derivatives, and the tensor itself
+      !!
+      !! **Only runs where terco is linked.** Both backends take the analytic
+      !! route, so nothing here is a difference of anything.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+
+      if (.not. terco_backend_available()) return
+
+      call property_settings(settings)
+      settings%raman = .true.
+      call check_raman_against_cpu(error, settings, 1.0e-5_dp, "RHF/6-31G*")
+      if (allocated(error)) return
+      if (.not. xc_available()) return
+      settings%functional = "b3lyp"
+      settings%grid_level = 3
+      call check_raman_against_cpu(error, settings, 1.0e-4_dp, "B3LYP/6-31G*")
+   end subroutine test_raman_matches_cpu
+
+   subroutine check_raman_against_cpu(error, settings, tolerance, label)
+      !! One molecule's eighteen-by-atom derivatives
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t), intent(in) :: settings
+      real(dp), intent(in) :: tolerance   !! bohr^2
+      character(len=*), intent(in) :: label
+
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: terco_result, cpu_result
+      character(len=32) :: worst
+
+      call bent_water(fragment)
+      call run_terco_scf(settings, fragment, terco_result, want_gradient=.true., &
+                         want_hessian=.true.)
+      call check(error, allocated(terco_result%polarizability_derivatives), "terco "// &
+                 "returned no polarizability derivatives, "//label//": "// &
+                 terco_result%error%get_message())
+      if (allocated(error)) return
+      call run_czt_hf(settings, fragment, cpu_result, .true., .true.)
+      call check(error, allocated(cpu_result%polarizability_derivatives), "the CPU path "// &
+                 "returned no polarizability derivatives, "//label)
+      if (allocated(error)) return
+
+      write (worst, "(es12.4)") maxval(abs(terco_result%polarizability_derivatives &
+                                           - cpu_result%polarizability_derivatives))
+      call check(error, maxval(abs(terco_result%polarizability_derivatives &
+                                   - cpu_result%polarizability_derivatives)) < tolerance, &
+                 "a polarizability derivative is "//trim(adjustl(worst))//" bohr^2 from "// &
+                 "the CPU path's, "//label)
+      if (allocated(error)) return
+      call check(error, terco_result%has_polarizability .and. &
+                 maxval(abs(terco_result%polarizability - cpu_result%polarizability)) &
+                 < tolerance, "the polarizability beside them is not the CPU path's, "//label)
+      if (allocated(error)) return
+      call check(error, terco_result%has_hessian .and. terco_result%has_dipole_derivatives, &
+                 "a Raman run lost its Hessian or its dipole derivatives, "//label)
+   end subroutine check_raman_against_cpu
+
+   subroutine test_hessian_declined(error)
+      !! A Hessian terco has no analytic form for is declined, not failed
+      !!
+      !! **Only runs where terco is linked.** RI-CCSD has a gradient there and
+      !! no second derivative: the energy and gradient stand, `has_hessian`
+      !! stays false, and the caller differences gradients as it always did.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+
+      if (.not. terco_backend_available()) return
+
+      call bent_water(fragment)
+      settings%basis_set = "cc-pvdz"
+      settings%run_cc = .true.
+      settings%corr_density_fitting = .true.
+      settings%aux_basis_set = "cc-pvdz-rifit"
+      settings%aux_basis_named = .true.
+      call run_terco_scf(settings, fragment, result, want_gradient=.true., want_hessian=.true.)
+      call check(error,.not. result%has_error, "a declined Hessian was reported as a "// &
+                 "failure: "//result%error%get_message())
+      if (allocated(error)) return
+      call check(error, result%has_energy .and. result%has_gradient, &
+                 "a declined Hessian took the energy or the gradient with it")
+      if (allocated(error)) return
+      call check(error,.not. result%has_hessian .and. .not. result%has_dipole_derivatives, &
+                 "terco has no RI-CCSD Hessian, and the result claims one")
+      if (allocated(error)) return
+
+      ! Another keywords.hessian.method is the caller's to difference: terco
+      ! is not asked, and nothing is declined.
+      call property_settings(settings)
+      settings%hessian_method = HESSIAN_METHOD_SEMI_NUMERICAL
+      call run_terco_scf(settings, fragment, result, want_gradient=.true., want_hessian=.true.)
+      call check(error,.not. result%has_error .and. result%has_gradient .and. &
+                 .not. result%has_hessian, "a semi-numerical Hessian was not left to the "// &
+                 "caller: "//result%error%get_message())
+   end subroutine test_hessian_declined
+
+   subroutine test_raman_refused(error)
+      !! Raman activities terco cannot give, each before the SCF and by name
+      !!
+      !! They were asked for by name, so unlike the infrared intensities they
+      !! are never left out quietly.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      call bent_water(fragment)
+      call property_settings(settings)
+      settings%raman = .true.
+      settings%unrestricted = .true.
+      call expect_property_refusal(error, settings, fragment, "closed-shell", &
+                                   want_gradient=.true., want_hessian=.true.)
+      if (allocated(error)) return
+
+      ! A displaced point of a differenced Hessian: the activities have no
+      ! Hessian of terco's to come with.
+      settings%unrestricted = .false.
+      call expect_property_refusal(error, settings, fragment, "differences", &
+                                   want_gradient=.true.)
+      if (allocated(error)) return
+      settings%hessian_method = HESSIAN_METHOD_SEMI_NUMERICAL
+      call expect_property_refusal(error, settings, fragment, "differences", &
+                                   want_gradient=.true., want_hessian=.true.)
+   end subroutine test_raman_refused
+
+   subroutine expect_property_refusal(error, settings, fragment, word, want_gradient, &
+                                      want_hessian)
       !! A request that must come back with an error naming `word`, no energy
       !! and nothing computed. The word is checked where terco is linked; a
       !! stub build refuses everything.
@@ -1155,16 +1717,20 @@ contains
       type(physical_fragment_t), intent(in) :: fragment
       character(len=*), intent(in) :: word
       logical, intent(in), optional :: want_gradient
+      logical, intent(in), optional :: want_hessian
 
       type(calculation_result_t) :: result
 
-      call run_terco_scf(settings, fragment, result, want_gradient)
+      call run_terco_scf(settings, fragment, result, want_gradient, want_hessian)
       call check(error, result%has_error, "this was not refused: "//word)
       if (allocated(error)) return
       ! `scf_iterations` is set once the SCF has run, so zero says the refusal
       ! came before it.
       call check(error,.not. result%has_energy .and. .not. result%has_excited_states &
-                 .and. .not. result%has_polarizability .and. result%scf_iterations == 0, &
+                 .and. .not. result%has_polarizability .and. .not. result%has_hessian &
+                 .and. .not. allocated(result%nmr_shielding) &
+                 .and. .not. allocated(result%spin_spin_coupling) &
+                 .and. result%scf_iterations == 0, &
                  "a refused run still computed something: "//word)
       if (allocated(error)) return
       if (.not. terco_backend_available()) return
@@ -1189,6 +1755,16 @@ contains
       settings%excited%tolerance = 1.0e-8_dp
       settings%excited%max_iter = 200
    end subroutine excited_settings
+
+   subroutine property_settings(settings)
+      !! 6-31G* Hartree-Fock, converged far enough to compare two responses
+      type(cuest_scf_settings_t), intent(out) :: settings
+
+      settings%basis_set = "6-31g*"
+      settings%energy_tol = 1.0e-12_dp
+      settings%grad_tol = 1.0e-9_dp
+      settings%density_tol = 1.0e-9_dp
+   end subroutine property_settings
 
    subroutine polarizability_settings(settings)
       !! 6-31G*, whose d shells this repository's file declares Cartesian
