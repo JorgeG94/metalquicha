@@ -71,11 +71,14 @@ module mqc_czt_bridge
    use mqc_czt_sf_tda, only: spin_flip_excitations
    use mqc_czt_cphf, only: static_polarizability
    use mqc_czt_ri_mp2_gradient, only: czt_ri_mp2_gradient
+   use mqc_czt_rcc_f12, only: rcc_f12_t, f12_variant_from_name, F12_PERTURBATIVE
+   use mqc_czt_ri_f12, only: run_czt_ri_f12, f12_reference_t, f12_result_t
+   use mqc_czt_f12_integrals, only: f12_integrals_available
    use mqc_czt_dlpno_mp2, only: dlpno_reference_t, run_czt_dlpno_mp2
    use mqc_czt_mp2, only: mp2_result_t, run_czt_mp2, run_czt_ri_mp2, &
                           run_czt_ump2, run_czt_uri_mp2
    use mqc_czt_cc, only: cc_result_t, run_czt_ccsd
-   use mqc_czt_rcc, only: rcc_result_t, rcc_state_t, run_czt_rccsd
+   use mqc_czt_rcc, only: rcc_eris_t, rcc_result_t, rcc_state_t, run_czt_rccsd
    use mqc_czt_rcc_lambda, only: rcc_lambda_t, run_czt_rccsd_lambda
    use mqc_czt_rcc_triples_terms, only: rcc_triples_terms_t, rccsd_triples_terms
    use mqc_czt_ri_ccsd_gradient, only: czt_ri_ccsd_gradient
@@ -114,6 +117,7 @@ module mqc_czt_bridge
    public :: run_czt_sapt2
    public :: czt_backend_available
    public :: xc_available
+   public :: f12_backend_available
    public :: ecp_backend_available
    public :: czt_set_eri_path
       !! Re-exported so a caller that cannot see `mqc_czt_xc` can still ask
@@ -1356,6 +1360,20 @@ contains
                call result%error%set(ERROR_VALIDATION, "model.restricted_open: "// &
                                      why//". Use model.unrestricted, or run the "// &
                                      "reference alone.")
+               result%has_error = .true.
+               return
+            end if
+         end block
+      end if
+      if (settings%run_f12) then
+         block
+            character(len=:), allocatable :: why
+
+            why = f12_decline_reason(settings, unrestricted, do_gradient, do_hessian)
+            if (len(why) > 0) then
+               call result%error%set(ERROR_VALIDATION, "F12 methods are implemented as an "// &
+                                     "energy, over a closed-shell non-relativistic "// &
+                                     "all-electron reference, and not for "//why//".")
                result%has_error = .true.
                return
             end if
@@ -3519,6 +3537,10 @@ contains
                ! Released as soon as it has been transformed. It is gigabytes,
                ! and the gradient below builds its own.
                if (allocated(scf_b_ao)) deallocate (scf_b_ao)
+               if (settings%run_f12 .and. .not. error%has_error()) then
+                  call add_f12_correction(settings, fragment, symbols, mol, corr_aux, scf, &
+                                          nelec/2, frozen, result, error)
+               end if
                call corr_aux%destroy()
             else if (unrestricted) then
                call run_czt_ump2(mol, scf%orbitals, scf%orbitals_beta, &
@@ -3904,6 +3926,8 @@ contains
             real(dp) :: cc_tol
             integer :: frozen, cc_iterations
             logical :: cc_converged, spin_adapted
+            type(rcc_f12_t) :: f12_terms
+            integer :: f12_variant
             integer :: n_alpha, n_beta
             real(dp) :: cc_mp2, cc_singles, cc_doubles, cc_triples
 
@@ -3927,6 +3951,7 @@ contains
             ! `test_mqc_czt_rcc` -- so this chooses how the same number is
             ! computed, not which number.
             spin_adapted = settings%cc_spin_adapted
+            f12_variant = f12_variant_from_name(settings%cc_f12_variant)
             ! Not a preference when the reference is unrestricted. The
             ! spin-adapted formulation is derived for a closed shell and has no
             ! beta orbitals to be given; the spin-orbital one takes them.
@@ -3944,7 +3969,37 @@ contains
                   call mol%destroy()
                   return
                end if
-               if (spin_adapted .and. do_gradient) then
+               if (settings%run_f12 .and. f12_variant /= F12_PERTURBATIVE) then
+                  ! The geminals come first, because the equations read them.
+                  f12_terms%variant = f12_variant
+                  call add_f12_correction(settings, fragment, symbols, mol, corr_aux, scf, &
+                                          nelec/2, frozen, result, error, dressing=f12_terms)
+                  if (.not. error%has_error()) then
+                     call run_czt_rccsd(mol, scf%orbitals, scf%orbital_energies, &
+                                        nelec/2, frozen, settings%cc_max_iter, &
+                                        settings%cc_tolerance, settings%cc_triples, &
+                                        settings%verbose, rcc, error, &
+                                        diis_vectors=settings%cc_diis_size, aux=corr_aux, &
+                                        f12=f12_terms)
+                     result%energy%f12%correction = result%energy%f12%correction + rcc%e_f12
+                  end if
+                  call f12_terms%destroy()
+               else if (settings%run_f12) then
+                  call run_czt_rccsd(mol, scf%orbitals, scf%orbital_energies, &
+                                     nelec/2, frozen, settings%cc_max_iter, &
+                                     settings%cc_tolerance, settings%cc_triples, &
+                                     settings%verbose, rcc, error, &
+                                     diis_vectors=settings%cc_diis_size, aux=corr_aux, &
+                                     state=cc_state)
+                  if (.not. error%has_error()) then
+                     ! It reads the amplitudes alone, and the integrals are the
+                     ! larger part of the memory.
+                     cc_state%eris = rcc_eris_t()
+                     call add_f12_correction(settings, fragment, symbols, mol, corr_aux, scf, &
+                                             nelec/2, frozen, result, error, cc_state)
+                  end if
+                  call cc_state%destroy()
+               else if (spin_adapted .and. do_gradient) then
                   ! The energy's error is second order in the amplitudes' and
                   ! the gradient's is first, so a tolerance that is ample for
                   ! one leaves the other visibly short.
@@ -6427,6 +6482,103 @@ contains
       write (buffer, "(es9.2)") value
       out = trim(adjustl(buffer))
    end function to_real_text
+
+   function f12_backend_available() result(available)
+      !! Whether libfint was built with the Slater-geminal integrals
+      logical :: available
+
+      available = f12_integrals_available()
+   end function f12_backend_available
+
+   function f12_decline_reason(settings, unrestricted, do_gradient, do_hessian) result(reason)
+      !! What this deck asks for that the F12 energy does not cover, or ""
+      type(cuest_scf_settings_t), intent(in) :: settings
+      logical, intent(in) :: unrestricted, do_gradient, do_hessian
+      character(len=:), allocatable :: reason
+
+      reason = ""
+      if (.not. f12_integrals_available()) then
+         reason = "this build: it has no Slater-geminal integrals. Configure with "// &
+                  "-DMQC_ENABLE_F12=ON"
+      else if (do_hessian) then
+         reason = "an analytic Hessian"
+      else if (do_gradient) then
+         reason = "a nuclear gradient"
+      else if (unrestricted) then
+         reason = "an open shell or an unrestricted reference"
+      else if (settings%scs_ss /= 1.0_dp .or. settings%scs_os /= 1.0_dp) then
+         reason = "spin-component scaling"
+      else if (settings%run_cc .and. .not. settings%cc_spin_adapted) then
+         reason = "keywords.cc.spin_adapted false"
+      else if (settings%run_cc .and. f12_variant_from_name(settings%cc_f12_variant) == 0) then
+         reason = "the variant '"//trim(settings%cc_f12_variant)//"' (keywords.cc.f12_variant)"
+      else if (settings%cartesian) then
+         reason = "a Cartesian basis"
+      else if (len_trim(settings%ecp_set) > 0) then
+         reason = "an effective core potential"
+      else if (trim(settings%relativistic) /= "none") then
+         reason = "a relativistic core Hamiltonian"
+      else if (settings%pcm%enabled) then
+         reason = "a continuum solvent"
+      else if (settings%natural_orbitals .or. trim(settings%properties_density) == "relaxed") then
+         reason = "an analysis of the relaxed density, which would be the one without F12"
+      else if (allocated(settings%fukui_population)) then
+         reason = "properties.fukui, whose ionised states are open shells"
+      end if
+   end function f12_decline_reason
+
+   subroutine add_f12_correction(settings, fragment, symbols, mol, corr_aux, scf, n_occ, &
+                                 n_frozen, result, error, cc_state, dressing)
+      !! The explicitly correlated part of an RI-MP2 or RI-CCSD energy, into `result`
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      character(len=*), intent(in) :: symbols(:)
+      type(czt_molecule_t), intent(in) :: mol, corr_aux
+      type(rhf_result_t), intent(in) :: scf
+      integer, intent(in) :: n_occ, n_frozen
+      type(calculation_result_t), intent(inout) :: result
+      type(error_t), intent(inout) :: error
+      type(rcc_state_t), intent(in), optional :: cc_state
+         !! Converged RI-CCSD, for the perturbative correction to it. Without
+         !! this or `dressing`, the correction is MP2's.
+      type(rcc_f12_t), intent(inout), optional :: dressing
+         !! Filled for the coupled cluster equations of its `variant`. The
+         !! correction stored is then only the part no amplitude enters.
+
+      type(czt_molecule_t) :: cabs
+      type(f12_reference_t) :: reference
+      type(f12_result_t) :: f12
+      character(len=:), allocatable :: name
+
+      name = trim(settings%cabs_basis_set)
+      if (len(name) == 0) name = trim(settings%basis_set)//"-optri"
+      call build_czt_molecule(fragment%element_numbers, symbols, fragment%coordinates, name, &
+                              cabs, error, ghost=fragment%ghost_mask())
+      if (error%has_error()) then
+         ! Copied first: `set` writes the message it would be reading.
+         name = "the complementary basis '"//name//"' (keywords.correlation.cabs_basis, "// &
+                "by default the orbital basis with -optri appended): "//error%get_message()
+         call error%set(ERROR_VALIDATION, name)
+         return
+      end if
+      reference%n_occ = n_occ
+      reference%n_frozen = n_frozen
+      reference%coeff = scf%orbitals
+      reference%orbital_energies = scf%orbital_energies
+      if (present(cc_state)) then
+         call run_czt_ri_f12(mol, cabs, corr_aux, reference, settings%f12_exponent, f12, error, &
+                             t1=cc_state%t1, t2=cc_state%t2)
+      else if (present(dressing)) then
+         call run_czt_ri_f12(mol, cabs, corr_aux, reference, settings%f12_exponent, f12, error, &
+                             dressing=dressing)
+      else
+         call run_czt_ri_f12(mol, cabs, corr_aux, reference, settings%f12_exponent, f12, error)
+      end if
+      call cabs%destroy()
+      if (error%has_error()) return
+      result%energy%f12%correction = f12%correction
+      result%energy%f12%cabs_singles = f12%cabs_singles
+   end subroutine add_f12_correction
 
    subroutine correlation_aux_basis(settings, fragment, symbols, aux, error)
       !! Build the auxiliary basis the correlation step will fit with

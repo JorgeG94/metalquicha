@@ -108,6 +108,7 @@ contains
                   new_unittest("cc_spin_adapted_keyword", test_cc_spin_adapted), &
                   new_unittest("mcscf_keywords", test_mcscf_keywords), &
                   new_unittest("mcscf_pt2", test_mcscf_pt2), &
+                  new_unittest("f12_method_and_keywords", test_f12), &
                   new_unittest("mcscf_state_averaging", test_mcscf_state_averaging), &
                   new_unittest("mcscf_gradient_roots", test_mcscf_gradient_roots), &
                   new_unittest("mcscf_nac_pairs", test_mcscf_nac_pairs), &
@@ -2774,6 +2775,113 @@ contains
       call check(error, config%mcscf_optimize_orbitals, .true., &
                  "casscf without the keyword optimises orbitals")
    end subroutine test_mcscf_keywords
+
+   subroutine test_f12(error)
+      !! `ri-mp2-f12`, its two keywords, and what stands beside it unsupported
+      type(error_type), allocatable, intent(out) :: error
+      character(len=*), parameter :: MODEL = '"basis": "cc-pvdz-f12", "aux_basis": "aug-cc-pvtz-rifit"'
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+
+      call write_deck('"method": "ri-mp2-f12", '//MODEL, "Energy", "", "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%corr_density_fitting, "the method is density fitted")
+      if (allocated(error)) return
+      call check(error,.not. allocated(config%corr_cabs_basis), "no CABS was named")
+      if (allocated(error)) return
+      call check(error, close_enough(config%corr_f12_exponent, 1.0_dp), "the default exponent")
+      if (allocated(error)) return
+
+      call write_deck('"method": "ri-mp2-f12", '//MODEL, "Energy", &
+                      '"correlation": {"cabs_basis": "cc-pvtz-f12-optri", "f12_exponent": 0.9}', &
+                      "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%corr_cabs_basis, "cc-pvtz-f12-optri")
+      if (allocated(error)) return
+      call check(error, close_enough(config%corr_f12_exponent, 0.9_dp), "the named exponent")
+      if (allocated(error)) return
+
+      call write_deck('"method": "ri-ccsd(t)-f12", '//MODEL, "Energy", &
+                      '"correlation": {"f12_exponent": 0.9}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, close_enough(config%corr_f12_exponent, 0.9_dp), "coupled cluster's too")
+      if (allocated(error)) return
+      call check(error, trim(config%cc_f12_variant), "(2)")
+      if (allocated(error)) return
+
+      call spelled("F12a", "f12a")
+      if (allocated(error)) return
+      call spelled("f12b", "f12b")
+      if (allocated(error)) return
+      call spelled("(F12*)", "f12c")
+      if (allocated(error)) return
+      call spelled("f12c", "f12c")
+      if (allocated(error)) return
+      call refused('"method": "ri-ccsd-f12", '//MODEL, '"cc": {"f12_variant": "f12d"}', "f12d")
+      if (allocated(error)) return
+      call refused('"method": "ri-ccsd-f12", '//MODEL, '"cc": {"f12_variant": ["f12a"]}', "a string")
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2-f12", '//MODEL, '"cc": {"f12_variant": "f12b"}', "'ri-mp2-f12'")
+      if (allocated(error)) return
+
+      call refused('"method": "mp2-f12", '//MODEL, "", "ri-mp2-f12")
+      if (allocated(error)) return
+      call refused('"method": "ccsd(t)-f12", '//MODEL, "", "ri-ccsd(t)-f12")
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2-f12", "basis": "cc-pvdz-f12"', "", "aux_basis")
+      if (allocated(error)) return
+      ! The correlation step's own fitting set is enough.
+      call write_deck('"method": "ri-mp2-f12", "basis": "cc-pvdz-f12"', "Energy", &
+                      '"correlation": {"aux_basis": "aug-cc-pvtz-rifit"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2-f12", '//MODEL, '"correlation": {"f12_exponent": 0.0}', &
+                   "positive")
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2-f12", '//MODEL, '"correlation": {"scs": true}', "scs")
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2-f12", '//MODEL, '"correlation": {"scs": true}', "'ri-mp2-f12'")
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2-f12", '//MODEL, '"correlation": {"density_fitting": false}', &
+                   "density_fitting")
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2", '//MODEL, '"correlation": {"f12_exponent": 0.9}', &
+                   "f12_exponent")
+
+   contains
+
+      subroutine refused(model_text, keywords, says)
+         !! The deck is refused, by a message that names `says`
+         character(len=*), intent(in) :: model_text, keywords, says
+
+         call write_deck(model_text, "Energy", keywords, "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error, parse_error%has_error(), "should be refused: "//model_text//keywords)
+         if (allocated(error)) return
+         call check(error, index(parse_error%get_message(), says) > 0, &
+                    "the refusal should name '"//says//"': "//parse_error%get_message())
+      end subroutine refused
+
+      subroutine spelled(name, variant)
+         !! `keywords.cc.f12_variant` of `name` is read as `variant`
+         character(len=*), intent(in) :: name, variant
+
+         call write_deck('"method": "ri-ccsd(t)-f12", '//MODEL, "Energy", &
+                         '"cc": {"f12_variant": "'//name//'"}', "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error,.not. parse_error%has_error(), parse_error%get_message())
+         if (allocated(error)) return
+         call check(error, trim(config%cc_f12_variant), variant)
+      end subroutine spelled
+
+   end subroutine test_f12
 
    subroutine test_mcscf_pt2(error)
       !! keywords.mcscf.pt2: NEVPT2 read, every other correction refused by name

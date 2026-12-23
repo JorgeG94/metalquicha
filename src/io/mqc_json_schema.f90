@@ -578,6 +578,8 @@ contains
       call allow(keys, "scs")
       call allow(keys, "scs_ss")
       call allow(keys, "scs_os")
+      call allow(keys, "cabs_basis")
+      call allow(keys, "f12_exponent")
    end function correlation_keys
 
    function local_correlation_keys() result(keys)
@@ -647,6 +649,7 @@ contains
       call allow(keys, "diis")
       call allow(keys, "diis_size")
       call allow(keys, "spin_adapted")
+      call allow(keys, "f12_variant")
    end function cc_keys
 
    function ormas_keys() result(keys)
@@ -1585,7 +1588,7 @@ contains
                            "non-relativistic without saying so. Hartree-Fock and DFT, "// &
                            "and the correlated methods built on them, do carry it.")
          case ("mp2-f12", "ri-mp2-f12", "df-mp2-f12", "ccsd-f12", "ri-ccsd-f12", &
-               "ccsd(t)-f12", "ri-ccsd(t)-f12")
+               "df-ccsd-f12", "ccsd(t)-f12", "ri-ccsd(t)-f12", "df-ccsd(t)-f12")
             ! The F12 intermediates are built from the non-relativistic kinetic
             ! operator, so they would mix the two Hamiltonians.
             call error%set(ERROR_VALIDATION, "model.relativistic is set, but the "// &

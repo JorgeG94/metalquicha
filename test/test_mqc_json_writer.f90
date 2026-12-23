@@ -761,7 +761,8 @@ contains
       data%correlation_parts_by_level = 0.0_dp
       data%correlation_parts_by_level(:, 4) = [-0.40_dp, -0.003_dp]
       data%correlation_parts_by_level(:, 5) = [-0.01_dp, -0.001_dp]
-      data%correlation_part_present = [.false., .false., .false., .true., .true., .false.]
+      data%correlation_part_present = [.false., .false., .false., .true., .true., .false., &
+                                       .false., .false.]
 
       call written_document(data, json, "jw_corr.json")
 
