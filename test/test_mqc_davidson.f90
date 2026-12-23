@@ -31,8 +31,10 @@ module test_mqc_davidson
    use pic_lapack_interfaces, only: pic_syev
    use mqc_error, only: error_t
    use mqc_determinants, only: link_table_t, build_link_table
-   use mqc_ci, only: absorb_one_electron, ci_hamiltonian, ci_diagonal
-   use mqc_davidson, only: davidson_lowest, davidson_result_t, davidson_flat, &
+   use mqc_ci, only: absorb_one_electron, ci_hamiltonian, ci_diagonal, add_spin_penalty
+   use mqc_rdm, only: spin_squared
+   use mqc_davidson, only: davidson_lowest, davidson_lowest_singlet, &
+                           davidson_result_t, davidson_flat, &
                            sigma_operator_t
    implicit none
    private
@@ -141,6 +143,8 @@ contains
 
       testsuite = [ &
                   new_unittest("ground_state_matches_dense", test_ground_state), &
+                  new_unittest("spin_penalty_is_s_squared", test_spin_penalty), &
+                  new_unittest("lowest_singlet", test_lowest_singlet), &
                   new_unittest("several_roots_match_dense", test_several_roots), &
                   new_unittest("eigenvectors_are_eigenvectors", test_vectors), &
                   new_unittest("subspace_collapse", test_collapse), &
@@ -217,6 +221,130 @@ contains
       call pic_syev(work, values, jobz="N", uplo="U", info=info)
       deallocate (work)
    end subroutine dense_spectrum
+
+   subroutine high_spin_model(folded, diagonal, alpha, beta, dense, err)
+      !! Four electrons in five orbitals, a quintet lowest, and every symmetry apart
+      !!
+      !! The integrals are `(pp|qq)` and `(pq|pq)` alone, so the number of
+      !! electrons in each orbital is conserved modulo two and the space falls
+      !! into one block per pattern of singly occupied orbitals. The exchange
+      !! is strong enough to put the high-spin states at the bottom.
+      real(dp), allocatable, intent(out) :: folded(:, :), diagonal(:, :), dense(:, :)
+      type(link_table_t), intent(out) :: alpha, beta
+      type(error_t), intent(inout) :: err
+
+      integer, parameter :: N = 5
+      real(dp) :: h1e(N, N), eri(N, N, N, N), exchange
+      integer :: p, q
+
+      h1e = 0.0_dp
+      eri = 0.0_dp
+      do p = 1, N
+         h1e(p, p) = 0.11_dp*real(p, dp)
+         do q = 1, N
+            if (p == q) then
+               eri(p, p, p, p) = 0.90_dp + 0.01_dp*real(p, dp)
+               cycle
+            end if
+            exchange = 0.12_dp + 0.005_dp*real(p*q, dp)
+            eri(p, p, q, q) = 0.60_dp + 0.01_dp*real(p + q, dp)
+            eri(p, q, p, q) = exchange
+            eri(p, q, q, p) = exchange
+         end do
+      end do
+      call absorb_one_electron(h1e, eri, 4, folded, err)
+      call build_link_table(N, 2, alpha, err)
+      call build_link_table(N, 2, beta, err)
+      call ci_diagonal(h1e, eri, alpha, beta, diagonal, err)
+      call ci_hamiltonian(folded, alpha, beta, dense, err)
+   end subroutine high_spin_model
+
+   subroutine test_spin_penalty(error)
+      !! The penalty is `weight*S^2` as an operator, and its diagonal is that matrix's
+      !!
+      !! `S^2` against `spin_squared`, which builds `S_+ Psi` explicitly and
+      !! shares nothing with it, and its eigenvalues against `S(S+1)`.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: WEIGHT = 0.7_dp
+      type(error_t) :: err
+      type(link_table_t) :: alpha, beta
+      real(dp), allocatable :: folded(:, :), diagonal(:, :), plain(:, :), shifted(:, :)
+      real(dp), allocatable :: spin(:, :), values(:), vector(:), before(:, :)
+      integer :: i, n
+
+      call high_spin_model(folded, diagonal, alpha, beta, plain, err)
+      before = diagonal
+      call add_spin_penalty(alpha, beta, WEIGHT, folded, diagonal, err)
+      call ci_hamiltonian(folded, alpha, beta, shifted, err)
+      call check(error,.not. err%has_error(), "the model should build: "//err%get_message())
+      if (allocated(error)) return
+      spin = (shifted - plain)/WEIGHT
+      n = size(spin, 1)
+
+      call check(error, maxval(abs([(shifted(i, i), i=1, n)] - reshape(diagonal, [n]))), &
+                 0.0_dp, thr=1.0e-12_dp, more="the penalised diagonal is not the matrix's")
+      if (allocated(error)) return
+      call check(error, maxval(abs(matmul(spin, plain) - matmul(plain, spin))), 0.0_dp, &
+                 thr=1.0e-12_dp, more="S^2 should commute with the Hamiltonian")
+      if (allocated(error)) return
+
+      vector = [(sin(real(i, dp)), i=1, n)]
+      vector = vector/norm2(vector)
+      call check(error, dot_product(vector, matmul(spin, vector)), &
+                 spin_squared(5, 2, 2, reshape(vector, [alpha%n_strings, beta%n_strings]), err), &
+                 thr=1.0e-12_dp, more="<S^2> of an arbitrary vector")
+      if (allocated(error)) return
+
+      call dense_spectrum(spin, values)
+      call check(error, all(abs(values) < 1.0e-10_dp .or. abs(values - 2.0_dp) < 1.0e-10_dp &
+                            .or. abs(values - 6.0_dp) < 1.0e-10_dp), &
+                 "four electrons are a singlet, a triplet or a quintet")
+      call alpha%destroy()
+      call beta%destroy()
+   end subroutine test_spin_penalty
+
+   subroutine test_lowest_singlet(error)
+      !! The lowest singlet, past a quintet below it and out of the start's symmetry
+      !!
+      !! The dense answer is the lowest eigenvalue once a penalty far larger
+      !! than the spectrum has lifted everything else. The plain solver is run
+      !! beside it to show that the model has the trap in it.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: FAR = 100.0_dp
+      type(error_t) :: err
+      type(davidson_result_t) :: result, plain
+      type(link_table_t) :: alpha, beta
+      real(dp), allocatable :: folded(:, :), diagonal(:, :), dense(:, :), values(:)
+      real(dp), allocatable :: lifted(:, :), lifted_diagonal(:, :)
+
+      call high_spin_model(folded, diagonal, alpha, beta, dense, err)
+      lifted = folded
+      lifted_diagonal = diagonal
+      call add_spin_penalty(alpha, beta, FAR, lifted, lifted_diagonal, err)
+      call ci_hamiltonian(lifted, alpha, beta, dense, err)
+      call check(error,.not. err%has_error(), "the model should build: "//err%get_message())
+      if (allocated(error)) return
+      call dense_spectrum(dense, values)
+
+      call davidson_lowest(folded, diagonal, alpha, beta, 1, plain, err)
+      call davidson_lowest_singlet(folded, diagonal, alpha, beta, result, err)
+      call check(error,.not. err%has_error(), "the solver should run: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, plain%values(1) < values(1) - 1.0e-3_dp, &
+                 "the model should have a state of higher spin below its lowest singlet")
+      if (allocated(error)) return
+      call check(error, result%converged, "it should converge")
+      if (allocated(error)) return
+      call check(error, result%values(1), values(1), thr=1.0e-10_dp, &
+                 more="the lowest singlet against the dense spectrum")
+      if (allocated(error)) return
+      call check(error, spin_squared(5, 2, 2, result%vectors(:, :, 1), err), 0.0_dp, &
+                 thr=1.0e-10_dp, more="and it should be a singlet")
+      call alpha%destroy()
+      call beta%destroy()
+   end subroutine test_lowest_singlet
 
    subroutine test_ground_state(error)
       !! The lowest eigenvalue, to the residual tolerance asked for

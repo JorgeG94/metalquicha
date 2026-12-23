@@ -31,6 +31,7 @@ module mqc_ci
    public :: sigma_vector
    public :: ci_hamiltonian
    public :: ci_diagonal
+   public :: add_spin_penalty
    public :: apply_excitations
    public :: excitations_block
    public :: beta_strings_per_block
@@ -499,6 +500,74 @@ contains
 
       deallocate (coulomb, exchange, one_body, same_spin, occupied)
    end subroutine ci_diagonal
+
+   subroutine add_spin_penalty(alpha, beta, weight, folded, diagonal, error)
+      !! Turn `H` into `H + weight*S^2`, in the folded tensor and the diagonal
+      !!
+      !! `S^2 = N(4 - N)/4 + norb N/2 - (1/2) sum_pq E_pq E_qp` is itself a sum
+      !! of `E_pq E_rs`, so it goes into the tensor `sigma_vector` contracts
+      !! anyway and costs nothing per product. The constant is spread over
+      !! `E_kk E_rr` with `sum_k E_kk = N`, so an eigenvalue read afterwards is
+      !! the energy plus `weight*S(S+1)` exactly, and a singlet's is its energy.
+      !!
+      !! The tensor keeps `(pq|rs) = (rs|pq)` and loses `(pq|rs) = (qp|rs)`,
+      !! which nothing here relies on.
+      type(link_table_t), intent(in) :: alpha, beta
+      real(dp), intent(in) :: weight             !! Hartree, not negative
+      real(dp), intent(inout) :: folded(:, :)    !! From `absorb_one_electron`
+      real(dp), intent(inout) :: diagonal(:, :)
+         !! (n_alpha, n_beta), from `ci_diagonal`
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: occupied_a(:, :), occupied_b(:, :)
+      real(dp) :: electrons, constant, projection
+      integer :: norb, p, q, k, r, pq, qp, kk, rr, string
+
+      if (error%has_error()) return
+      norb = alpha%n_orbitals
+      if (beta%n_orbitals /= norb .or. size(folded, 1) /= norb*norb .or. &
+          size(diagonal, 1) /= alpha%n_strings .or. size(diagonal, 2) /= beta%n_strings) then
+         call error%set(ERROR_VALIDATION, "the spin penalty, the folded Hamiltonian "// &
+                        "and its diagonal are over different active spaces.")
+         return
+      end if
+      electrons = real(alpha%n_electrons + beta%n_electrons, dp)
+      constant = 0.25_dp*electrons*(4.0_dp - electrons) + 0.5_dp*real(norb, dp)*electrons
+
+      do q = 1, norb
+         do p = 1, norb
+            pq = p + (q - 1)*norb
+            qp = q + (p - 1)*norb
+            folded(pq, qp) = folded(pq, qp) - 0.5_dp*weight
+         end do
+      end do
+      do r = 1, norb
+         rr = r + (r - 1)*norb
+         do k = 1, norb
+            kk = k + (k - 1)*norb
+            folded(kk, rr) = folded(kk, rr) + weight*constant/electrons**2
+         end do
+      end do
+
+      ! <D|S^2|D> = M^2 + N/2 less the doubly occupied orbitals, which are the
+      ! overlap of the two strings' occupations.
+      projection = 0.5_dp*real(alpha%n_electrons - beta%n_electrons, dp)
+      allocate (occupied_a(norb, alpha%n_strings), occupied_b(norb, beta%n_strings))
+      occupied_a = 0.0_dp
+      occupied_b = 0.0_dp
+      do string = 1, alpha%n_strings
+         do k = 1, alpha%n_electrons
+            occupied_a(alpha%des(k, string), string) = 1.0_dp
+         end do
+      end do
+      do string = 1, beta%n_strings
+         do k = 1, beta%n_electrons
+            occupied_b(beta%des(k, string), string) = 1.0_dp
+         end do
+      end do
+      diagonal = diagonal + weight*(projection**2 + 0.5_dp*electrons)
+      call pic_gemm(occupied_a, occupied_b, diagonal, transa="T", alpha=-weight, beta=1.0_dp)
+   end subroutine add_spin_penalty
 
    subroutine string_terms(table, coulomb, exchange, h1e, n_str, one_body, same_spin, &
                            occupied)

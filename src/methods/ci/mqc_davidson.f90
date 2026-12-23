@@ -18,7 +18,7 @@ module mqc_davidson
    use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_determinants, only: link_table_t
-   use mqc_ci, only: sigma_vector
+   use mqc_ci, only: sigma_vector, add_spin_penalty
    use, intrinsic :: iso_fortran_env, only: output_unit, int64
    use pic_logger, only: logger => global_logger
    use mqc_convergence_report, only: convergence_header, convergence_footer
@@ -26,6 +26,7 @@ module mqc_davidson
    private
 
    public :: davidson_lowest
+   public :: davidson_lowest_singlet
    public :: davidson_flat
    public :: davidson_result_t
    public :: sigma_operator_t
@@ -51,6 +52,27 @@ module mqc_davidson
       !! `initial_basis` reaches the same property from the other side, by
       !! measuring what survives against the column's own length, so that a
       !! guess it means to keep is handed on with its arithmetic untouched.
+
+   real(dp), parameter :: SPIN_PENALTY = 0.5_dp
+      !! Hartree. What `davidson_lowest_singlet` puts on `<S^2>`: a quintet
+      !! goes up by 3 hartree and a nonet by 10, which should pass any
+      !! singlet it lies below. The caller can tell from `<S^2>`.
+   integer, parameter :: GUARD_ROOTS = 7
+      !! Roots followed above the wanted singlet, so that a state the starting
+      !! vectors hold little of comes down past it before the solve ends
+   integer, parameter :: GUARD_ROOTS_LARGE = 3
+   integer, parameter :: GUARD_SUBSPACE = 40
+   integer, parameter :: GUARD_SUBSPACE_LARGE = 16
+   integer, parameter :: LARGE_SPACE = 1000000
+      !! Determinants past which the `_LARGE` numbers are used, and half
+      !! as many starting vectors for each root: a subspace vector is held
+      !! twice, and each root costs a product an iteration
+   real(dp), parameter :: GUARD_TOLERANCE = 1.0e-3_dp
+      !! Residual norm at which a guard root counts as settled
+   real(dp), parameter :: GUARD_TOLERANCE_LARGE = 1.0e-2_dp
+   real(dp), parameter :: GENERIC_SHARE = 0.2_dp
+      !! Norm of the part of each singlet starting vector that belongs to no
+      !! symmetry, against one for its determinant
 
    type, abstract :: sigma_operator_t
       !! Whatever can multiply a vector by the Hamiltonian
@@ -150,7 +172,8 @@ contains
 
    subroutine davidson_lowest(folded, diagonal, alpha, beta, n_roots, result, error, &
                               tolerance, max_iterations, max_subspace, guess, verbose, &
-                              energy_offset, symmetrize_singlet)
+                              energy_offset, symmetrize_singlet, collapse_to, &
+                              n_converge, guard_tolerance)
       !! The `n_roots` lowest eigenpairs of the CI Hamiltonian
       !!
       !! The complete-space spelling of `davidson_flat`: the same method, with
@@ -184,6 +207,9 @@ contains
          !! `mqc_docs/source/developer_sa_casscf.rst`, "Spin"). Off by default,
          !! so an ordinary CASCI/CASSCF is unaffected; refused when `n_alpha /=
          !! n_beta`, where the swap does not make sense.
+      integer, intent(in), optional :: collapse_to, n_converge
+      real(dp), intent(in), optional :: guard_tolerance
+         !! All three as `davidson_flat` has them
 
       type(cas_operator_t) :: operator
       real(dp), allocatable :: vectors(:, :), flat_guess(:, :)
@@ -223,14 +249,17 @@ contains
                             result%iterations, result%sigma_products, &
                             result%converged, error, tolerance, max_iterations, &
                             max_subspace, flat_guess, verbose, energy_offset, &
-                            singlet_na=singlet_na)
+                            singlet_na=singlet_na, collapse_to=collapse_to, &
+                            n_converge=n_converge, guard_tolerance=guard_tolerance)
       else
          call davidson_flat(operator, reshape(diagonal, [ndet]), n_roots, &
                             result%values, vectors, result%residuals, &
                             result%iterations, result%sigma_products, &
                             result%converged, error, tolerance, max_iterations, &
                             max_subspace, verbose=verbose, &
-                            energy_offset=energy_offset, singlet_na=singlet_na)
+                            energy_offset=energy_offset, singlet_na=singlet_na, &
+                            collapse_to=collapse_to, n_converge=n_converge, &
+                            guard_tolerance=guard_tolerance)
       end if
       if (error%has_error()) return
 
@@ -240,11 +269,138 @@ contains
       end do
    end subroutine davidson_lowest
 
+   subroutine davidson_lowest_singlet(folded, diagonal, alpha, beta, result, error, &
+                                      tolerance, max_iterations, verbose, energy_offset)
+      !! The lowest singlet of a complete active space, whatever its symmetry
+      !!
+      !! `davidson_lowest` started from one determinant never leaves that
+      !! determinant's spatial symmetry, so it converges on the lowest root
+      !! *there*, of whatever spin, and cleanly. Three things differ here.
+      !!
+      !! - Odd spins are excluded by the alpha/beta symmetrisation, and even
+      !!   ones above zero by `SPIN_PENALTY`, which a singlet does not see.
+      !! - Every starting vector carries a part of all determinants, so that
+      !!   it has something of every symmetry. The numbers come from a fixed
+      !!   generator: the solve is the same on any number of threads.
+      !! - Roots above the wanted one are followed until they have settled
+      !!   above it.
+      real(dp), intent(in) :: folded(:, :)      !! From `absorb_one_electron`
+      real(dp), intent(in) :: diagonal(:, :)    !! From `ci_diagonal`
+      type(link_table_t), intent(in) :: alpha, beta
+         !! As many electrons in each; refused otherwise
+      type(davidson_result_t), intent(out) :: result
+         !! One root. Its value is the energy, the penalty being zero on it;
+         !! `converged` covers the guard roots too.
+      type(error_t), intent(inout) :: error
+      real(dp), intent(in), optional :: tolerance
+      integer, intent(in), optional :: max_iterations
+      logical, intent(in), optional :: verbose
+      real(dp), intent(in), optional :: energy_offset
+
+      type(davidson_result_t) :: all_roots
+      real(dp), allocatable :: penalised(:, :), shifted(:, :), guess(:, :, :)
+      real(dp) :: settled
+      integer :: n_roots, n_start, n_subspace, n_symmetric, ndet, iterations
+
+      if (error%has_error()) return
+      if (alpha%n_strings /= beta%n_strings .or. alpha%n_electrons /= beta%n_electrons) then
+         call error%set(ERROR_VALIDATION, "a singlet has as many alpha as beta "// &
+                        "electrons, and this active space has "// &
+                        to_char(alpha%n_electrons)//" and "//to_char(beta%n_electrons)//".")
+         return
+      end if
+
+      penalised = folded
+      shifted = diagonal
+      call add_spin_penalty(alpha, beta, SPIN_PENALTY, penalised, shifted, error)
+      if (error%has_error()) return
+
+      ndet = size(diagonal)
+      ! What the symmetrisation leaves to start from: a determinant and its
+      ! alpha/beta swap are one vector.
+      n_symmetric = (ndet - alpha%n_strings)/2 + alpha%n_strings
+      if (ndet > LARGE_SPACE) then
+         n_roots = 1 + GUARD_ROOTS_LARGE
+         n_subspace = GUARD_SUBSPACE_LARGE
+         n_start = n_roots
+         settled = GUARD_TOLERANCE_LARGE
+      else
+         n_roots = 1 + GUARD_ROOTS
+         n_subspace = GUARD_SUBSPACE
+         n_start = 2*n_roots
+         settled = GUARD_TOLERANCE
+      end if
+      n_roots = min(n_roots, n_symmetric)
+      n_start = min(n_start, n_symmetric, n_subspace)
+      iterations = 2*DEFAULT_MAX_ITERATIONS
+      if (present(max_iterations)) iterations = max_iterations
+
+      call singlet_starting_vectors(shifted, n_start, guess)
+      call davidson_lowest(penalised, shifted, alpha, beta, n_roots, all_roots, error, &
+                           tolerance=tolerance, max_iterations=iterations, &
+                           max_subspace=n_subspace, guess=guess, verbose=verbose, &
+                           energy_offset=energy_offset, symmetrize_singlet=.true., &
+                           collapse_to=n_start, n_converge=1, &
+                           guard_tolerance=settled)
+      if (error%has_error()) return
+
+      result%values = all_roots%values(1:1)
+      result%residuals = all_roots%residuals(1:1)
+      result%vectors = all_roots%vectors(:, :, 1:1)
+      result%iterations = all_roots%iterations
+      result%sigma_products = all_roots%sigma_products
+      result%converged = all_roots%converged
+   end subroutine davidson_lowest_singlet
+
+   subroutine singlet_starting_vectors(diagonal, n_start, guess)
+      !! The lowest determinants, each with a little of every other one added
+      !!
+      !! A determinant and its alpha/beta swap are one vector once symmetrised,
+      !! so only one of the two is taken. The added part is pseudo-random,
+      !! weighted towards determinants of low energy, and the same on every
+      !! run.
+      real(dp), intent(in) :: diagonal(:, :)   !! (n_strings, n_strings)
+      integer, intent(in) :: n_start
+         !! No more than the determinants with `ia <= ib`
+      real(dp), allocatable, intent(out) :: guess(:, :, :)
+         !! (n_strings, n_strings, n_start)
+
+      integer(int64), parameter :: MULTIPLIER = 48271_int64, MODULUS = 2147483647_int64
+      logical, allocatable :: taken(:)
+      real(dp), allocatable :: flat(:)
+      real(dp) :: lowest
+      integer(int64) :: state
+      integer :: n, pick, k, ia, ib
+
+      n = size(diagonal, 1)
+      flat = reshape(diagonal, [n*n])
+      lowest = minval(flat)
+      allocate (taken(n*n), guess(n, n, n_start))
+      taken = .false.
+      state = 1_int64
+      do k = 1, n_start
+         do ib = 1, n
+            do ia = 1, n
+               state = mod(MULTIPLIER*state, MODULUS)
+               guess(ia, ib, k) = (2.0_dp*real(state, dp)/real(MODULUS, dp) - 1.0_dp) &
+                                  /(1.0_dp + diagonal(ia, ib) - lowest)
+            end do
+         end do
+         guess(:, :, k) = guess(:, :, k)*GENERIC_SHARE/norm2(guess(:, :, k))
+         pick = lowest_free(flat, taken)
+         ia = mod(pick - 1, n) + 1
+         ib = (pick - 1)/n + 1
+         taken(pick) = .true.
+         taken(ib + (ia - 1)*n) = .true.
+         guess(ia, ib, k) = guess(ia, ib, k) + 1.0_dp
+      end do
+   end subroutine singlet_starting_vectors
+
    subroutine davidson_flat(operator, diagonal, n_roots, values, vectors, residuals, &
                             iterations_taken, sigma_products, converged, error, &
                             tolerance, max_iterations, max_subspace, guess, verbose, &
                             energy_offset, label, value_label, singlet_na, collapse_to, &
-                            n_converge)
+                            n_converge, guard_tolerance)
       !! The `n_roots` lowest eigenpairs of anything that can multiply a vector
       !!
       !! The method itself, over a flat vector. Everything that knows what a
@@ -309,6 +465,12 @@ contains
          !! end; the rest are tracked -- expanded with their own corrections
          !! and kept through a collapse -- but not waited for. Defaults to
          !! `n_roots`. `converged` and the printed residual are over these.
+      real(dp), intent(in), optional :: guard_tolerance
+         !! Wait for the roots past `n_converge` after all, but only until
+         !! each has a residual under this and lies further above the first
+         !! root than that residual, which is how far the nearest eigenvalue
+         !! can be. Stops a solve from ending on a root that a slower one is
+         !! still on its way down past.
 
       real(dp), allocatable :: basis(:, :), sigma(:, :), small(:, :), small_values(:)
       character(len=128) :: line, header, name_of_value
@@ -319,7 +481,7 @@ contains
       real(dp), allocatable :: kept(:, :)
       real(dp) :: tol, norm, denominator, overlap
       integer :: ndet, nsub, nmax, nstart, iterations, iroot, i, j, info, added
-      integer :: iteration, pass, keep, nc
+      integer :: iteration, pass, keep, nc, n_wait
       logical, allocatable :: root_converged(:)
 
       if (error%has_error()) return
@@ -329,6 +491,8 @@ contains
       converged = .false.
       nc = n_roots
       if (present(n_converge)) nc = max(1, min(n_converge, n_roots))
+      n_wait = nc
+      if (present(guard_tolerance)) n_wait = n_roots
 
       tol = DEFAULT_TOLERANCE
       if (present(tolerance)) tol = tolerance
@@ -415,6 +579,11 @@ contains
             residual = hritz(:, iroot) - small_values(iroot)*ritz(:, iroot)
             residuals(iroot) = sqrt(dot_product(residual, residual))
             root_converged(iroot) = residuals(iroot) < tol
+            if (present(guard_tolerance) .and. iroot > nc) then
+               root_converged(iroot) = root_converged(iroot) .or. &
+                                       (residuals(iroot) < guard_tolerance .and. &
+                                        small_values(iroot) - small_values(1) > residuals(iroot))
+            end if
          end do
 
          ! Time per iteration rather than a total, as the SCF prints it.
@@ -430,7 +599,7 @@ contains
             last = tick
          end if
 
-         if (all(root_converged(1:nc))) then
+         if (all(root_converged(1:n_wait))) then
             converged = .true.
             vectors = ritz
             deallocate (small, small_values)
@@ -510,7 +679,7 @@ contains
          ! make it, which for a full space is exactly converged.
          if (added == 0) then
             vectors = ritz
-            converged = all(root_converged(1:nc))
+            converged = all(root_converged(1:n_wait))
             exit
          end if
 

@@ -1656,6 +1656,10 @@ contains
          end if
       end if
 
+      ! TODO(mqc): without a guess this starts from one determinant and
+      ! converges on the lowest root of that determinant's symmetry, of
+      ! whatever spin, so a CASSCF can optimise an excited state without
+      ! saying so. `davidson_lowest_singlet` is the solve that does not.
       if (have_guess) then
          call run_czt_casci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
                             ci, error, tolerance=CI_TOLERANCE, guess=guess, &
