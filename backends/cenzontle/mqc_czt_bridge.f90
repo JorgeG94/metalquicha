@@ -71,13 +71,13 @@ module mqc_czt_bridge
    use mqc_czt_sf_tda, only: spin_flip_excitations
    use mqc_czt_cphf, only: static_polarizability
    use mqc_czt_ri_mp2_gradient, only: czt_ri_mp2_gradient
-   use mqc_czt_ri_f12, only: run_czt_ri_f12, f12_result_t
+   use mqc_czt_ri_f12, only: run_czt_ri_f12, f12_reference_t, f12_result_t
    use mqc_czt_f12_integrals, only: f12_integrals_available
    use mqc_czt_dlpno_mp2, only: dlpno_reference_t, run_czt_dlpno_mp2
    use mqc_czt_mp2, only: mp2_result_t, run_czt_mp2, run_czt_ri_mp2, &
                           run_czt_ump2, run_czt_uri_mp2
    use mqc_czt_cc, only: cc_result_t, run_czt_ccsd
-   use mqc_czt_rcc, only: rcc_result_t, rcc_state_t, run_czt_rccsd
+   use mqc_czt_rcc, only: rcc_eris_t, rcc_result_t, rcc_state_t, run_czt_rccsd
    use mqc_czt_rcc_lambda, only: rcc_lambda_t, run_czt_rccsd_lambda
    use mqc_czt_rcc_triples_terms, only: rcc_triples_terms_t, rccsd_triples_terms
    use mqc_czt_ri_ccsd_gradient, only: czt_ri_ccsd_gradient
@@ -1369,7 +1369,7 @@ contains
 
             why = f12_decline_reason(settings, unrestricted, do_gradient, do_hessian)
             if (len(why) > 0) then
-               call result%error%set(ERROR_VALIDATION, "ri-mp2-f12 is implemented as an "// &
+               call result%error%set(ERROR_VALIDATION, "F12 methods are implemented as an "// &
                                      "energy, over a closed-shell non-relativistic "// &
                                      "all-electron reference, and not for "//why//".")
                result%has_error = .true.
@@ -3896,7 +3896,22 @@ contains
                   call mol%destroy()
                   return
                end if
-               if (spin_adapted .and. do_gradient) then
+               if (settings%run_f12) then
+                  call run_czt_rccsd(mol, scf%orbitals, scf%orbital_energies, &
+                                     nelec/2, frozen, settings%cc_max_iter, &
+                                     settings%cc_tolerance, settings%cc_triples, &
+                                     settings%verbose, rcc, error, &
+                                     diis_vectors=settings%cc_diis_size, aux=corr_aux, &
+                                     state=cc_state)
+                  if (.not. error%has_error()) then
+                     ! It reads the amplitudes alone, and the integrals are the
+                     ! larger part of the memory.
+                     cc_state%eris = rcc_eris_t()
+                     call add_f12_correction(settings, fragment, symbols, mol, corr_aux, scf, &
+                                             nelec/2, frozen, result, error, cc_state)
+                  end if
+                  call cc_state%destroy()
+               else if (spin_adapted .and. do_gradient) then
                   ! The energy's error is second order in the amplitudes' and
                   ! the gradient's is first, so a tolerance that is ample for
                   ! one leaves the other visibly short.
@@ -6170,6 +6185,8 @@ contains
          reason = "an open shell or an unrestricted reference"
       else if (settings%scs_ss /= 1.0_dp .or. settings%scs_os /= 1.0_dp) then
          reason = "spin-component scaling"
+      else if (settings%run_cc .and. .not. settings%cc_spin_adapted) then
+         reason = "keywords.cc.spin_adapted false"
       else if (settings%cartesian) then
          reason = "a Cartesian basis"
       else if (len_trim(settings%ecp_set) > 0) then
@@ -6186,8 +6203,8 @@ contains
    end function f12_decline_reason
 
    subroutine add_f12_correction(settings, fragment, symbols, mol, corr_aux, scf, n_occ, &
-                                 n_frozen, result, error)
-      !! The explicitly correlated part of an RI-MP2-F12 energy, into `result`
+                                 n_frozen, result, error, cc_state)
+      !! The explicitly correlated part of an RI-MP2 or RI-CCSD energy, into `result`
       type(cuest_scf_settings_t), intent(in) :: settings
       type(physical_fragment_t), intent(in) :: fragment
       character(len=*), intent(in) :: symbols(:)
@@ -6196,8 +6213,11 @@ contains
       integer, intent(in) :: n_occ, n_frozen
       type(calculation_result_t), intent(inout) :: result
       type(error_t), intent(inout) :: error
+      type(rcc_state_t), intent(in), optional :: cc_state
+         !! Converged RI-CCSD. Absent, the correction is MP2's.
 
       type(czt_molecule_t) :: cabs
+      type(f12_reference_t) :: reference
       type(f12_result_t) :: f12
       character(len=:), allocatable :: name
 
@@ -6212,8 +6232,16 @@ contains
          call error%set(ERROR_VALIDATION, name)
          return
       end if
-      call run_czt_ri_f12(mol, cabs, corr_aux, scf%orbitals, scf%orbital_energies, n_occ, &
-                          settings%f12_exponent, f12, error, n_frozen=n_frozen)
+      reference%n_occ = n_occ
+      reference%n_frozen = n_frozen
+      reference%coeff = scf%orbitals
+      reference%orbital_energies = scf%orbital_energies
+      if (present(cc_state)) then
+         call run_czt_ri_f12(mol, cabs, corr_aux, reference, settings%f12_exponent, f12, error, &
+                             t1=cc_state%t1, t2=cc_state%t2)
+      else
+         call run_czt_ri_f12(mol, cabs, corr_aux, reference, settings%f12_exponent, f12, error)
+      end if
       call cabs%destroy()
       if (error%has_error()) return
       result%energy%f12%correction = f12%correction

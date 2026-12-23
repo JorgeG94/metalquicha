@@ -1,6 +1,6 @@
-!! The explicitly correlated correction to closed-shell RI-MP2
+!! The explicitly correlated corrections to closed-shell RI-MP2 and RI-CCSD
 module mqc_czt_ri_f12
-   !! RI-MP2-F12 in ansatz 3C with fixed amplitudes, and the CABS singles
+   !! F12 corrections in ansatz 3C with fixed amplitudes, and the CABS singles
    !!
    !! The first-order pair function gains a term `Q12 f12 |ij>`, where
    !! `f12 = -exp(-zeta r12)/zeta` and `Q12` projects out what the orbital
@@ -10,10 +10,16 @@ module mqc_czt_ri_f12
    !!
    !!     E_ij = 2 t V_ij + t^2 B_ij
    !!
-   !! with V and B including the coupling to the conventional doubles.
+   !! For MP2, V and B include the coupling to the conventional doubles. For
+   !! coupled cluster the correction is (2)_F12-bar, evaluated once from the
+   !! converged amplitudes: V gains what they turn `|ij>` into, and nothing
+   !! feeds back into them.
    !! Kedzuch, Milko and Noga, Int. J. Quantum Chem. 105, 929 (2005); Werner,
    !! Adler and Manby, J. Chem. Phys. 126, 164102 (2007); Ten-no, J. Chem.
-   !! Phys. 121, 117 (2004) for the fixed amplitudes.
+   !! Phys. 121, 117 (2004) for the fixed amplitudes. For coupled cluster,
+   !! Torheyden and Valeev, Phys. Chem. Chem. Phys. 10, 3410 (2008); the
+   !! equations are those of Kumar, Neese and Valeev, J. Chem. Phys. 153,
+   !! 094105 (2020), arXiv:2008.03237, without its pair natural orbitals.
    !!
    !! Resolutions of the identity run over the union of the orbital basis and
    !! a complementary one (CABS). Every two-electron integral is density
@@ -39,12 +45,21 @@ module mqc_czt_ri_f12
 
    public :: run_czt_ri_f12
    public :: f12_result_t
+   public :: f12_reference_t
 
    real(dp), parameter :: CABS_THRESHOLD = 1.0e-8_dp
       !! Eigenvalue of the projected overlap below which a complementary
       !! direction counts as already held by the orbital basis
    real(dp), parameter :: T_SINGLET = 0.5_dp    !! s-wave cusp amplitude
    real(dp), parameter :: T_TRIPLET = 0.25_dp   !! p-wave cusp amplitude
+
+   type :: f12_reference_t
+      !! The closed-shell reference the correction is built on
+      integer :: n_occ = 0
+      integer :: n_frozen = 0                      !! Of those, left uncorrelated
+      real(dp), allocatable :: coeff(:, :)         !! (nao, n_mo)
+      real(dp), allocatable :: orbital_energies(:)  !! (n_mo), hartree
+   end type f12_reference_t
 
    type :: f12_result_t
       !! What the explicit correlation adds, hartree
@@ -56,6 +71,10 @@ module mqc_czt_ri_f12
          !! single excitations into the complementary space
       integer :: n_cabs = 0               !! Complementary orbitals kept
    end type f12_result_t
+
+   integer, parameter :: LADDER_BLOCK = 16
+      !! Virtual orbitals contracted at a time in `add_doubles`, which holds a
+      !! scratch array of this many three-index slices per thread
 
    type :: union_t
       !! The orbital spaces, as ranges of one orthonormal union basis:
@@ -86,23 +105,31 @@ module mqc_czt_ri_f12
       real(dp), allocatable :: q_direct(:, :), q_exchange(:, :)
          !! `f12**2` with `h + J` acting on one of the orbitals, summed over
          !! which
+      ! For coupled cluster only.
+      real(dp), allocatable :: b_vir(:, :, :)
+         !! (n_all, naux, n_vir) as `b`, for the virtual orbitals
+      real(dp), allocatable :: b_dressed(:, :, :)
+         !! (n_all, naux, n_act) as `b`, for `sum_a t1(i, a) |a>`
+      real(dp), allocatable :: d_ov(:, :, :), g_ov(:, :, :)
+         !! (naux, n_vir, n_act) the two halves of the robust f12/r12
    end type fitted_t
 
 contains
 
-   subroutine run_czt_ri_f12(mol, cabs, aux, coeff, orbital_energies, n_occ, &
-                             zeta, result, error, n_frozen)
-      !! The F12 correction to a closed-shell RI-MP2 energy, and the CABS singles
+   subroutine run_czt_ri_f12(mol, cabs, aux, reference, zeta, result, error, t1, t2)
+      !! The F12 correction to a closed-shell energy, and the CABS singles
+      !!
+      !! To RI-MP2, or to RI-CCSD when its amplitudes are given. Both or
+      !! neither, over the orbitals left after the frozen ones.
       type(czt_molecule_t), intent(in) :: mol
       type(czt_molecule_t), intent(in) :: cabs   !! Complementary basis, same atoms
       type(czt_molecule_t), intent(in) :: aux    !! Fitting basis, same atoms
-      real(dp), intent(in) :: coeff(:, :)        !! (nao, n_mo)
-      real(dp), intent(in) :: orbital_energies(:)
-      integer, intent(in) :: n_occ
+      type(f12_reference_t), intent(in) :: reference
       real(dp), intent(in) :: zeta               !! Geminal exponent, 1/Bohr
       type(f12_result_t), intent(out) :: result
       type(error_t), intent(inout) :: error
-      integer, intent(in), optional :: n_frozen
+      real(dp), intent(in), optional :: t1(:, :)         !! (n_act, n_vir)
+      real(dp), intent(in), optional :: t2(:, :, :, :)   !! (n_act, n_act, n_vir, n_vir)
 
       type(czt_molecule_t) :: both
       type(union_t) :: space
@@ -110,16 +137,21 @@ contains
       type(timing_report_t) :: clk
       character(len=160) :: line
 
-      space%n_occ = n_occ
-      space%n_mo = size(coeff, 2)
-      if (present(n_frozen)) space%n_frozen = n_frozen
-      if (space%n_frozen < 0 .or. space%n_frozen >= n_occ) then
-         call error%set(ERROR_VALIDATION, "RI-MP2-F12: the frozen core must leave at "// &
+      space%n_occ = reference%n_occ
+      space%n_mo = size(reference%coeff, 2)
+      space%n_frozen = reference%n_frozen
+      if (space%n_frozen < 0 .or. space%n_frozen >= space%n_occ) then
+         call error%set(ERROR_VALIDATION, "F12: the frozen core must leave at "// &
                         "least one occupied orbital to correlate")
          return
       end if
       if (.not. zeta > 0.0_dp) then
-         call error%set(ERROR_VALIDATION, "RI-MP2-F12: the geminal exponent must be positive")
+         call error%set(ERROR_VALIDATION, "F12: the geminal exponent must be positive")
+         return
+      end if
+
+      if (present(t1) .neqv. present(t2)) then
+         call error%set(ERROR_VALIDATION, "F12: singles and doubles amplitudes go together")
          return
       end if
 
@@ -129,18 +161,18 @@ contains
 
       call clk%start()
       call clk%begin("complementary space")
-      call build_union_space(both, mol%nao, coeff, space, error)
+      call build_union_space(both, mol%nao, reference%coeff, space, error)
       if (error%has_error()) return
       result%n_cabs = space%n_all - space%n_mo
       call clk%lap()
 
       call clk%begin("Fock matrix (union)")
-      call build_union_fock(both, mol%nao, coeff, space, error)
+      call build_union_fock(both, mol%nao, reference%coeff, space, error)
       if (error%has_error()) return
       call clk%lap()
 
       call clk%begin("CABS singles")
-      call cabs_singles(space, orbital_energies, result%cabs_singles, error)
+      call cabs_singles(space, reference%orbital_energies, result%cabs_singles, error)
       if (error%has_error()) return
       call clk%lap()
 
@@ -148,15 +180,15 @@ contains
          result%n_cabs, " complementary, ", aux%nao, " fitting functions, exponent ", zeta
       call logger%verbose(trim(line))
 
-      call build_fitted(both, mol%nbas, aux, zeta, space, fit, clk, error)
+      call build_fitted(both, mol%nbas, aux, zeta, space, fit, clk, error, t1)
       if (error%has_error()) return
 
       call clk%begin("pair intermediates")
-      call pair_energies(space, fit, orbital_energies, zeta, result%singlet, result%triplet)
+      call pair_energies(space, fit, reference%orbital_energies, zeta, result%singlet, result%triplet, t2)
       result%correction = result%singlet + result%triplet
       call clk%lap()
       call clk%finish()
-      call clk%report("RI-MP2-F12")
+      call clk%report("F12 correction")
       call both%destroy()
    end subroutine run_czt_ri_f12
 
@@ -184,13 +216,13 @@ contains
       call pic_gemm(overlap, overlap, projected, transa="T", alpha=-1.0_dp, beta=1.0_dp)
       call pic_syevd(projected, values, jobz="V", uplo="U", info=info)
       if (info /= 0) then
-         call error%set(ERROR_VALIDATION, "RI-MP2-F12: the complementary overlap would not "// &
+         call error%set(ERROR_VALIDATION, "F12: the complementary overlap would not "// &
                         "diagonalise")
          return
       end if
       n_kept = count(values > CABS_THRESHOLD)
       if (n_kept == 0) then
-         call error%set(ERROR_VALIDATION, "RI-MP2-F12: the complementary basis adds nothing "// &
+         call error%set(ERROR_VALIDATION, "F12: the complementary basis adds nothing "// &
                         "to the orbital basis")
          return
       end if
@@ -280,7 +312,7 @@ contains
       allocate (values(n_v), coupling(space%n_occ, n_v))
       call pic_syevd(vectors, values, jobz="V", uplo="U", info=info)
       if (info /= 0) then
-         call error%set(ERROR_VALIDATION, "RI-MP2-F12: the complementary Fock matrix would "// &
+         call error%set(ERROR_VALIDATION, "F12: the complementary Fock matrix would "// &
                         "not diagonalise")
          return
       end if
@@ -292,7 +324,7 @@ contains
       end do
    end subroutine cabs_singles
 
-   subroutine build_fitted(both, n_orbital_shells, aux, zeta, space, fit, clk, error)
+   subroutine build_fitted(both, n_orbital_shells, aux, zeta, space, fit, clk, error, t1)
       !! Every fitted integral the pair loop needs
       type(czt_molecule_t), intent(in) :: both, aux
       integer, intent(in) :: n_orbital_shells
@@ -301,11 +333,15 @@ contains
       type(fitted_t), intent(out) :: fit
       type(timing_report_t), intent(inout) :: clk
       type(error_t), intent(inout) :: error
+      real(dp), intent(in), optional :: t1(:, :)
+         !! (n_act, n_vir). Present, the coupled cluster quantities are built.
 
       real(dp), allocatable :: metric(:, :), factor(:, :), half(:, :, :)
-      real(dp), allocatable :: c_act(:, :), h_act(:, :)
+      real(dp), allocatable :: c_act(:, :), h_act(:, :), c_vir(:, :), dressed(:, :)
+      real(dp), allocatable :: direct(:, :), exchange(:, :), coulomb(:, :)
       real(dp), allocatable :: d_pair(:, :, :), d_h(:, :, :), g_pair(:, :, :), g_h(:, :, :)
-      integer :: n_act, n_aux, n_all, n_ao, i
+      real(dp), allocatable :: d_t(:, :, :)
+      integer :: n_act, n_aux, n_all, n_ao, n_vir, i
       logical :: cholesky
 
       n_act = space%n_occ - space%n_frozen
@@ -319,6 +355,7 @@ contains
       call f12_two_centre(aux, KERNEL_YUKAWA, 0.0_dp, metric)
       call f12_three_centre_half(both, aux, KERNEL_YUKAWA, 0.0_dp, both%nbas, &
                                  n_orbital_shells, c_act, metric, half)
+      if (present(t1)) coulomb = metric
       call fit_metric_factor(metric, factor, cholesky, error)
       if (error%has_error()) return
       call bra_to_orbitals(half, space%coeff, fit%b)
@@ -330,6 +367,22 @@ contains
          call apply_metric(factor, cholesky, .true., fit%d(:, :, i))
       end do
       !$omp end parallel do
+      n_vir = space%n_mo - space%n_occ
+      if (present(t1)) then
+         c_vir = space%coeff(:n_ao, space%n_occ + 1:space%n_mo)
+         call f12_three_centre_half(both, aux, KERNEL_YUKAWA, 0.0_dp, both%nbas, &
+                                    n_orbital_shells, c_vir, coulomb, half)
+         call bra_to_orbitals(half, space%coeff, fit%b_vir)
+         !$omp parallel do default(none) shared(fit, factor, cholesky, n_vir) private(i) schedule(static)
+         do i = 1, n_vir
+            call apply_metric(factor, cholesky, .false., fit%b_vir(:, :, i))
+         end do
+         !$omp end parallel do
+         dressed = transpose(t1)
+         allocate (fit%b_dressed(n_all, n_aux, n_act))
+         call pic_dgemm_x("N", "N", n_all*n_aux, n_act, n_vir, 1.0_dp, fit%b_vir, n_all*n_aux, &
+                          dressed, n_vir, 0.0_dp, fit%b_dressed, n_all*n_aux)
+      end if
       call clk%lap()
 
       ! The coefficients of the (ij| densities, and of those with h + J acting
@@ -360,6 +413,23 @@ contains
       call contract_bra(half, c_act, g_pair)
       call robust(g_pair, d_pair, metric, -1.0_dp/zeta)
       call pair_elements(d_pair, g_pair, fit%fg_direct, fit%fg_exchange)
+      if (present(t1)) then
+         call contract_bra(half, c_vir, fit%g_ov)
+         allocate (fit%d_ov(n_aux, n_vir, n_act))
+         do i = 1, n_act
+            fit%d_ov(:, :, i) = transpose(fit%d(space%n_occ + 1:space%n_mo, :, i))
+         end do
+         call robust(fit%g_ov, fit%d_ov, metric, -1.0_dp/zeta)
+         ! The singles: one orbital of the pair replaced by its dressed self.
+         allocate (g_h(n_aux, n_act, n_act), d_t(n_aux, n_act, n_act))
+         do i = 1, n_act
+            call pic_gemm(fit%d_ov(:, :, i), dressed, d_t(:, :, i))
+            call pic_gemm(fit%g_ov(:, :, i), dressed, g_h(:, :, i))
+         end do
+         call acted_elements(d_pair, g_pair, d_t, g_h, direct, exchange)
+         fit%fg_direct = fit%fg_direct + direct
+         fit%fg_exchange = fit%fg_exchange + exchange
+      end if
       call clk%lap()
 
       ! f12**2 = exp(-2 zeta r12)/zeta**2
@@ -463,9 +533,10 @@ contains
    end subroutine pair_elements
 
    subroutine acted_elements(d, g, d_h, g_h, direct, exchange)
-      !! `f12**2` with `h + J` on one orbital, summed over the two it can act on
+      !! A kernel with an operator on one orbital, summed over the two it can act on
       !!
-      !! With `j'` for `h + J` applied to `j`: `(ii'|jj) + (jj'|ii)` and
+      !! `h + J` for `f12**2`, the singles amplitudes for `f12/r12`. With `j'`
+      !! for the operator applied to `j`: `(ii'|jj) + (jj'|ii)` and
       !! `(ij'|ij) + (ji'|ij)`.
       real(dp), intent(in) :: d(:, :, :), g(:, :, :)       !! (naux, n_act, n_act)
       real(dp), intent(in) :: d_h(:, :, :), g_h(:, :, :)
@@ -486,15 +557,20 @@ contains
       end do
    end subroutine acted_elements
 
-   subroutine pair_energies(space, fit, orbital_energies, zeta, singlet, triplet)
+   subroutine pair_energies(space, fit, orbital_energies, zeta, singlet, triplet, t2)
       !! The F12 correction, one occupied pair at a time
       type(union_t), intent(in) :: space
       type(fitted_t), intent(in) :: fit
       real(dp), intent(in) :: orbital_energies(:)
       real(dp), intent(in) :: zeta
       real(dp), intent(out) :: singlet, triplet
+      real(dp), intent(in), optional :: t2(:, :, :, :)
+         !! (n_act, n_act, n_vir, n_vir). Present, the correction is that of
+         !! coupled cluster.
 
       real(dp), allocatable :: f(:, :), ft(:, :), r(:, :), y(:, :), z(:, :), c(:, :)
+      real(dp), allocatable :: t(:, :), ladder(:, :, :)
+      logical :: coupled
       real(dp), allocatable :: w_occ(:, :), w_vir(:, :)
       real(dp) :: v(2), x(2), b(2)
       real(dp) :: pair_energy, sv, sb, inverse
@@ -516,15 +592,18 @@ contains
       w_vir = -2.0_dp*space%fock(:, :n_mo)
       w_vir(:n_mo, :) = -space%fock(:n_mo, :n_mo)
 
+      coupled = present(t2)
       singlet = 0.0_dp
       triplet = 0.0_dp
       !$omp parallel default(none) &
       !$omp    shared(space, fit, orbital_energies, zeta, w_occ, w_vir, n_act, n_all, n_mo, &
-      !$omp           n_occ, n_vir, n_cabs, n_aux) &
-      !$omp    private(ij, i, j, a, bb, f, ft, r, y, z, c, v, x, b, pair_energy, sv, sb, inverse) &
+      !$omp           n_occ, n_vir, n_cabs, n_aux, coupled, t2) &
+      !$omp    private(ij, i, j, a, bb, f, ft, r, y, z, c, v, x, b, pair_energy, sv, sb, inverse, t, &
+      !$omp            ladder) &
       !$omp    reduction(+:singlet, triplet)
       allocate (f(n_all, n_all), ft(n_all, n_all), r(n_all, n_all), y(n_all, n_all), &
                 z(n_all, n_all), c(n_vir, n_vir))
+      if (coupled) allocate (ladder(n_all, n_aux, LADDER_BLOCK))
       !$omp do schedule(dynamic)
       do ij = 1, n_act*(n_act + 1)/2
          i = int(0.5_dp*(1.0_dp + sqrt(8.0_dp*real(ij, dp) - 7.0_dp)))
@@ -539,6 +618,11 @@ contains
                           fit%b(:, :, j), n_all, 0.0_dp, r, n_all)
          call pic_dgemm_x("N", "T", n_occ, n_cabs, n_aux, 1.0_dp, fit%b(1, 1, i), n_all, &
                           fit%b(n_mo + 1, 1, j), n_all, 0.0_dp, r(1, n_mo + 1), n_all)
+         if (coupled) then
+            t = t2(i, j, :, :)
+            call add_singles(fit, i, j, n_occ, n_mo, r)
+            call add_doubles(fit, t, n_occ, n_mo, r, ladder)
+         end if
 
          ! Element 1 is `ij,ij` and element 2 `ij,ji`, here and below.
          v = [fit%fg_direct(i, j) - projected(f, r, n_occ, n_mo), &
@@ -575,17 +659,28 @@ contains
          call pic_dgemm_x("T", "N", n_vir, n_vir, n_cabs, 1.0_dp, space%fock(n_mo + 1, n_occ + 1), &
                           n_all, f(n_mo + 1, n_occ + 1), n_all, 1.0_dp, c, n_vir)
          b = b - (orbital_energies(space%n_frozen + i) + orbital_energies(space%n_frozen + j))*x
-         do bb = 1, n_vir
-            do a = 1, n_vir
-               inverse = 1.0_dp/(orbital_energies(n_occ + a) + orbital_energies(n_occ + bb) &
-                                 - orbital_energies(space%n_frozen + i) &
-                                 - orbital_energies(space%n_frozen + j))
-               v(1) = v(1) - r(n_occ + a, n_occ + bb)*c(a, bb)*inverse
-               v(2) = v(2) - r(n_occ + a, n_occ + bb)*c(bb, a)*inverse
-               b(1) = b(1) - c(a, bb)*c(a, bb)*inverse
-               b(2) = b(2) - c(a, bb)*c(bb, a)*inverse
+         if (coupled) then
+            ! `c` gains the doubles' own f12/r12 element, which they multiply
+            ! the same way.
+            call pic_gemm(fit%d_ov(:, :, i), fit%g_ov(:, :, j), c, transa="T", beta=1.0_dp)
+            call pic_gemm(fit%g_ov(:, :, i), fit%d_ov(:, :, j), c, transa="T", beta=1.0_dp)
+            do bb = 1, n_vir
+               v(1) = v(1) + dot_product(t(:, bb), c(:, bb))
+               v(2) = v(2) + dot_product(t(:, bb), c(bb, :))
             end do
-         end do
+         else
+            do bb = 1, n_vir
+               do a = 1, n_vir
+                  inverse = 1.0_dp/(orbital_energies(n_occ + a) + orbital_energies(n_occ + bb) &
+                                    - orbital_energies(space%n_frozen + i) &
+                                    - orbital_energies(space%n_frozen + j))
+                  v(1) = v(1) - r(n_occ + a, n_occ + bb)*c(a, bb)*inverse
+                  v(2) = v(2) - r(n_occ + a, n_occ + bb)*c(bb, a)*inverse
+                  b(1) = b(1) - c(a, bb)*c(a, bb)*inverse
+                  b(2) = b(2) - c(a, bb)*c(bb, a)*inverse
+               end do
+            end do
+         end if
 
          sv = v(1) + v(2)
          sb = b(1) + b(2)
@@ -603,6 +698,53 @@ contains
       deallocate (f, ft, r, y, z, c)
       !$omp end parallel
    end subroutine pair_energies
+
+   subroutine add_singles(fit, i, j, n_occ, n_mo, r)
+      !! `sum_a t1(j, a) <ia|1/r12|PQ> + t1(i, a) <aj|1/r12|PQ>`, onto `r`
+      type(fitted_t), intent(in) :: fit
+      integer, intent(in) :: i, j, n_occ, n_mo
+      real(dp), intent(inout) :: r(size(fit%b, 1), size(fit%b, 1))
+         !! (n_all, n_all), over the blocks the projector reaches
+
+      integer :: n_all, n_aux, n_cabs
+
+      n_all = size(r, 1)
+      n_aux = size(fit%b, 2)
+      n_cabs = n_all - n_mo
+      call pic_dgemm_x("N", "T", n_all, n_mo, n_aux, 1.0_dp, fit%b(:, :, i), n_all, &
+                       fit%b_dressed(:, :, j), n_all, 1.0_dp, r, n_all)
+      call pic_dgemm_x("N", "T", n_all, n_mo, n_aux, 1.0_dp, fit%b_dressed(:, :, i), n_all, &
+                       fit%b(:, :, j), n_all, 1.0_dp, r, n_all)
+      call pic_dgemm_x("N", "T", n_occ, n_cabs, n_aux, 1.0_dp, fit%b(1, 1, i), n_all, &
+                       fit%b_dressed(n_mo + 1, 1, j), n_all, 1.0_dp, r(1, n_mo + 1), n_all)
+      call pic_dgemm_x("N", "T", n_occ, n_cabs, n_aux, 1.0_dp, fit%b_dressed(1, 1, i), n_all, &
+                       fit%b(n_mo + 1, 1, j), n_all, 1.0_dp, r(1, n_mo + 1), n_all)
+   end subroutine add_singles
+
+   subroutine add_doubles(fit, t, n_occ, n_mo, r, ladder)
+      !! `sum_ab t(a, b) <ab|1/r12|PQ>`, onto `r`
+      type(fitted_t), intent(in) :: fit
+      real(dp), intent(in) :: t(size(fit%b_vir, 3), size(fit%b_vir, 3))   !! (n_vir, n_vir), of one pair
+      integer, intent(in) :: n_occ, n_mo
+      real(dp), intent(inout) :: r(size(fit%b, 1), size(fit%b, 1))   !! As in `add_singles`
+      real(dp), intent(inout) :: ladder(size(fit%b, 1), size(fit%b, 2), LADDER_BLOCK)
+         !! (n_all, naux, LADDER_BLOCK) scratch
+
+      integer :: n_all, n_aux, n_vir, first, width
+
+      n_all = size(r, 1)
+      n_aux = size(fit%b_vir, 2)
+      n_vir = size(t, 1)
+      do first = 1, n_vir, LADDER_BLOCK
+         width = min(LADDER_BLOCK, n_vir - first + 1)
+         call pic_dgemm_x("N", "N", n_all*n_aux, width, n_vir, 1.0_dp, fit%b_vir, n_all*n_aux, &
+                          t(1, first), n_vir, 0.0_dp, ladder, n_all*n_aux)
+         call pic_dgemm_x("N", "T", n_all, n_mo, n_aux*width, 1.0_dp, ladder, n_all, &
+                          fit%b_vir(1, 1, first), n_all, 1.0_dp, r, n_all)
+         call pic_dgemm_x("N", "T", n_occ, n_all - n_mo, n_aux*width, 1.0_dp, ladder, n_all, &
+                          fit%b_vir(n_mo + 1, 1, first), n_all, 1.0_dp, r(1, n_mo + 1), n_all)
+      end do
+   end subroutine add_doubles
 
    pure function projected(left, right, n_occ, n_mo) result(total)
       !! `sum left*right` over what the ansatz projects out: both indices in the

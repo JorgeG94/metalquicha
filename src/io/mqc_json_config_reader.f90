@@ -1426,12 +1426,12 @@ contains
 
       call json%info("keywords.correlation.cabs_basis", found=found_cabs)
       call json%info("keywords.correlation.f12_exponent", found=found_exponent)
-      if (config%method /= METHOD_TYPE_MP2_F12) then
+      if (.not. is_f12(config%method)) then
          if (found_cabs .or. found_exponent) then
             call error%set(ERROR_VALIDATION, "keywords.correlation.cabs_basis and "// &
                            "f12_exponent describe an explicitly correlated method, and "// &
                            "model.method is '"//trim(spelling)//"'. Remove them, or ask "// &
-                           "for 'ri-mp2-f12'.")
+                           "for 'ri-mp2-f12', 'ri-ccsd-f12' or 'ri-ccsd(t)-f12'.")
          end if
          return
       end if
@@ -1455,14 +1455,22 @@ contains
       end if
    end subroutine read_f12
 
+   pure function is_f12(method_type) result(explicitly_correlated)
+      integer, intent(in) :: method_type
+      logical :: explicitly_correlated
+
+      explicitly_correlated = method_type == METHOD_TYPE_MP2_F12 .or. &
+                              method_type == METHOD_TYPE_CCSD_F12 .or. &
+                              method_type == METHOD_TYPE_CCSD_T_F12
+   end function is_f12
+
    subroutine check_method_supported(spelling, method_type, error)
       !! Refuse a method name nothing downstream can run
       !!
       !! Two failures, and they read the same to whoever typed the name. A
       !! spelling the parser does not know at all comes back UNKNOWN; a
-      !! spelling it knows and no backend implements -- explicitly correlated
-      !! coupled cluster, which has a method type and no code behind it --
-      !! parses cleanly and would otherwise stop in the factory, which can only
+      !! spelling it knows and no backend implements -- the F12 methods without
+      !! density fitting -- parses cleanly and would otherwise stop in the factory, which can only
       !! `ERROR STOP`.
       character(len=*), intent(in) :: spelling
       integer, intent(in) :: method_type
@@ -1470,7 +1478,8 @@ contains
 
       character(len=*), parameter :: known = &
                                      "gfn1, gfn2, hf, dft, mp2 (also scs-, sos-, ri-, df-, dlpno-), ccsd, ccsd(t) "// &
-                                     "(also ri-, df-), ri-mp2-f12 (also df-), casscf, casci, mcscf, sapt0, sapt2, efp2"
+                                     "(also ri-, df-), ri-mp2-f12, ri-ccsd-f12, "// &
+                                     "ri-ccsd(t)-f12 (also df-), casscf, casci, mcscf, sapt0, sapt2, efp2"
 
       if (method_type == METHOD_TYPE_UNKNOWN) then
          call error%set(ERROR_VALIDATION, "unknown model.method '"//trim(spelling)// &
@@ -1479,16 +1488,12 @@ contains
       end if
 
       select case (method_type)
-      case (METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12)
-         call error%set(ERROR_VALIDATION, "model.method '"//trim(spelling)// &
-                        "' is recognised but not implemented: the F12 correlation "// &
-                        "factor is built for ri-mp2-f12 only. Accepted: "//known)
-         return
-      case (METHOD_TYPE_MP2_F12)
+      case (METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12)
          if (.not. method_wants_density_fitting(spelling)) then
             call error%set(ERROR_VALIDATION, "model.method '"//trim(spelling)// &
-                           "' is recognised but not implemented: MP2-F12 is density "// &
-                           "fitted here. Ask for 'ri-mp2-f12', with model.aux_basis.")
+                           "' is recognised but not implemented: explicitly correlated "// &
+                           "methods are density fitted here. Ask for 'ri-"//trim(spelling)// &
+                           "', with model.aux_basis.")
             return
          end if
       case default

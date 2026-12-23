@@ -63,7 +63,7 @@ module mqc_cuest_iface
       ! purpose: they have to be able to disagree.
       logical :: run_mp2 = .false.
       logical :: run_f12 = .false.
-         !! Add the F12 correction and the CABS singles to a fitted MP2. CPU
+         !! Add the F12 correction and the CABS singles to a fitted MP2 or CC. CPU
          !! backend only.
       real(dp) :: f12_exponent = 1.0_dp          !! Slater geminal's, 1/Bohr
       character(len=32) :: cabs_basis_set = ""

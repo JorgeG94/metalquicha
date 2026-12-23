@@ -31,7 +31,8 @@ module mqc_config_adapter
    use mqc_method_config, only: method_config_t
    use mqc_method_types, only: METHOD_TYPE_CCSD_T, METHOD_TYPE_GFN1, &
                                METHOD_TYPE_GFN2, METHOD_TYPE_EFP2, METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, &
-                               METHOD_TYPE_CCSD, METHOD_TYPE_MCSCF, method_type_to_string
+                               METHOD_TYPE_CCSD, METHOD_TYPE_MCSCF, &
+                               METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12, method_type_to_string
    use mqc_xc_spec, only: DOUBLE_HYBRID_NAMES
    use mqc_dispersion_apply, only: dispersion_kind_available, dispersion_kind_option
    use pic_logger, only: logger => global_logger
@@ -534,7 +535,7 @@ contains
       ! "ccsd(t)" and "ccsd" are separate method types, so the distinction
       ! survives the parse, unlike RI.
       driver_config%method_config%cc%include_triples = &
-         (mqc_config%method == METHOD_TYPE_CCSD_T)
+         (mqc_config%method == METHOD_TYPE_CCSD_T .or. mqc_config%method == METHOD_TYPE_CCSD_T_F12)
       if (mqc_config%cc_triples_set) then
          driver_config%method_config%cc%include_triples = mqc_config%cc_triples
       end if
@@ -641,7 +642,9 @@ contains
       message = ""
       if (mqc_config%method /= METHOD_TYPE_MP2 .and. mqc_config%method /= METHOD_TYPE_MP2_F12 &
           .and. mqc_config%method /= METHOD_TYPE_CCSD &
-          .and. mqc_config%method /= METHOD_TYPE_CCSD_T) return
+          .and. mqc_config%method /= METHOD_TYPE_CCSD_T &
+          .and. mqc_config%method /= METHOD_TYPE_CCSD_F12 &
+          .and. mqc_config%method /= METHOD_TYPE_CCSD_T_F12) return
       if (.not. allocated(mqc_config%functional)) return
       if (len_trim(mqc_config%functional) == 0) return
 

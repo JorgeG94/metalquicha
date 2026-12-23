@@ -229,7 +229,7 @@ already made once. Read the one that matches the code you are about to change.
 |---|---|
 | MBE, GMBE, cutting bonds, caps, result and fragment types, MPI distribution, the JSON output | `.claude/context/fragmentation.md` |
 | HF, ROHF, DFT, MP2, coupled cluster, their gradients and Hessians, ECPs, NEO, terco, solvation | `.claude/context/methods.md` |
-| RI-MP2-F12 | `.claude/context/ri_mp2_f12.md` |
+| RI-MP2-F12, RI-CCSD(T)-F12, the geminal integrals | `.claude/context/f12.md` |
 | Excited states, NMR shieldings and couplings, Raman, charges, bond orders, natural and intrinsic orbitals | `.claude/context/properties.md` |
 | Initial guess, RIJCOSX, stability analysis, second-order SCF, direct minimisation | `.claude/context/scf.md` |
 | Validation decks, manifests, the runner, pinning a property | `.claude/context/validation.md` |

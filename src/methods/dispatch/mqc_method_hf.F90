@@ -34,8 +34,8 @@ module mqc_method_hf
          !! Follow the reference with an MP2 correction. Set by the factory
          !! from the method name, not by a deck keyword.
       logical :: run_f12 = .false.
-         !! Correct that MP2 with explicitly correlated pairs. Set only beside
-         !! `run_mp2`.
+         !! Correct that MP2, or the coupled cluster energy, with explicitly
+         !! correlated pairs. Set only beside `run_mp2` or `run_cc`.
       real(dp) :: f12_exponent = 1.0_dp          !! See `f12_config_t`
       character(len=32) :: cabs_basis_set = ""   !! See `f12_config_t`
       logical :: corr_density_fitting = .false.

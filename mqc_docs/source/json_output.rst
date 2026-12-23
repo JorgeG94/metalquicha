@@ -236,10 +236,9 @@ All fields are optional depending on the calculation type:
   with the meaning they have in a fragmented run (see `SCF and correlation
   parts`_). ``scf_energy`` is the total less the correlation energy, so the
   two add up to ``total_energy``; ``correlation_parts`` holds the pieces the
-  method has -- ``mp2_same_spin`` and ``mp2_opposite_spin``, with ``f12``
-  and ``cabs_singles`` for ``ri-mp2-f12``, or
-  ``cc_singles``, ``cc_doubles`` and, with triples, ``cc_triples`` -- which
-  add up to ``correlation_energy``. A Hessian run's document carries them too.
+  method has -- ``mp2_same_spin`` and ``mp2_opposite_spin``, or
+  ``cc_singles``, ``cc_doubles`` and, with triples, ``cc_triples``, and for an
+  F12 method ``f12`` and ``cabs_singles`` beside them -- which add up to ``correlation_energy``. A Hessian run's document carries them too.
 
 .. code-block:: json
 

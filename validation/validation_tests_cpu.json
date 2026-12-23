@@ -10912,6 +10912,54 @@
             },
             "type": "unfragmented",
             "requires": "f12"
+        },
+        {
+            "name": "RI-CCSD(T)-F12 H2O cc-pvdz-f12/aug-cc-pvtz-rifit exponent 1.0 frozen 1 (CPU)",
+            "input": "inputs/cpu/mqc/ri-ccsdt-f12/cpu_water_cc-pvdz-f12_pvtz_f1.json",
+            "expected_energy": -76.356914666368,
+            "expected_output": {
+                "correlation_parts.cc_triples": -0.00707617995,
+                "correlation_parts.f12": -0.041818887618,
+                "correlation_parts.cabs_singles": -0.003245099598
+            },
+            "type": "unfragmented",
+            "requires": "f12"
+        },
+        {
+            "name": "RI-CCSD-F12 H2O cc-pvdz-f12/aug-cc-pvdz-rifit exponent 0.9 frozen 0 (CPU)",
+            "input": "inputs/cpu/mqc/ri-ccsd-f12/cpu_water_cc-pvdz-f12_pvdz_f0.json",
+            "expected_energy": -76.39018280588,
+            "expected_output": {
+                "correlation_parts.f12": -0.058110409678,
+                "correlation_parts.cabs_singles": -0.003245099598
+            },
+            "type": "unfragmented",
+            "requires": "f12"
+        },
+        {
+            "name": "RI-CCSD(T)-F12 HF cc-pvdz-f12/aug-cc-pvdz-rifit exponent 1.0 frozen 1 (CPU)",
+            "input": "inputs/cpu/mqc/ri-ccsdt-f12/cpu_hf_cc-pvdz-f12_pvdz_f1.json",
+            "expected_energy": -100.370020070238,
+            "expected_output": {
+                "correlation_parts.cc_triples": -0.006061393064,
+                "correlation_parts.f12": -0.050163836513,
+                "correlation_parts.cabs_singles": -0.003495037374
+            },
+            "type": "unfragmented",
+            "requires": "f12"
+        },
+        {
+            "name": "MBE(2) RI-MP2-F12 (H2)2 cc-pvdz-f12/aug-cc-pvdz-rifit exponent 1.0 frozen 0 (CPU)",
+            "input": "inputs/cpu/mqc/ri-mp2-f12/cpu_h2pair_cc-pvdz-f12_pvdz_f0_mbe2.json",
+            "expected_energy": -2.334058686553,
+            "expected_output": {
+                "correlation_parts.mp2_same_spin": -0.000261787905,
+                "correlation_parts.mp2_opposite_spin": -0.059389215218,
+                "correlation_parts.f12": -0.009144747519,
+                "correlation_parts.cabs_singles": -0.000417002586
+            },
+            "type": "fragmented",
+            "requires": "f12"
         }
     ]
 }

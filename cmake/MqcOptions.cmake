@@ -107,13 +107,14 @@ if(DEFINED MQC_ENABLE_LIBCINT)
       CACHE BOOL "" FORCE)
 endif()
 
-# The Slater-geminal integrals RI-MP2-F12 is built from. libfint carries them
-# behind its own WITH_F12, because their quadrature table is 108 MB of source:
-# minutes and about 3.5 GB of memory to compile, and an archive some 80 MB
-# larger. Off by default for that reason alone. A build without it refuses
-# `ri-mp2-f12` by name.
+# The Slater-geminal integrals the F12 methods are built from. libfint carries
+# them behind its own WITH_F12, because their quadrature table is 108 MB of
+# source: minutes and about 3.5 GB of memory to compile, and an archive some 80
+# MB larger. Off by default for that reason alone. A build without it refuses
+# those methods by name.
 option(MQC_ENABLE_F12
-       "Build libfint's Slater-geminal integrals, which ri-mp2-f12 needs" OFF)
+       "Build libfint's Slater-geminal integrals, which the F12 methods need"
+       OFF)
 
 option(MQC_ENABLE_LIBXC
        "Fetch libxc for exchange-correlation functionals (CPU DFT)" ON)
@@ -209,7 +210,7 @@ set(MQC_LIBFINT_REPOSITORY
     "https://github.com/JorgeG94/libfint.git"
     CACHE STRING "Where to fetch libfint from")
 set(MQC_LIBFINT_TAG
-    "9e3818aa2a4ef3294aed059b6b78f58da6db911d"
+    "v0.11.1"
     CACHE STRING "libfint revision to build against")
 
 set(MQC_CREST_REPOSITORY

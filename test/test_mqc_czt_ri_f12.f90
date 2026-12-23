@@ -20,7 +20,8 @@ module test_mqc_czt_ri_f12
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
    use mqc_czt_f12_integrals, only: f12_integrals_available, f12_two_centre, &
                                     f12_three_centre_half, KERNEL_SLATER, KERNEL_YUKAWA
-   use mqc_czt_ri_f12, only: run_czt_ri_f12, f12_result_t
+   use mqc_czt_rcc, only: run_czt_rccsd, rcc_result_t, rcc_state_t
+   use mqc_czt_ri_f12, only: run_czt_ri_f12, f12_reference_t, f12_result_t
    implicit none
    private
    public :: collect_mqc_czt_ri_f12_tests
@@ -44,6 +45,7 @@ contains
                      new_unittest("slater_is_the_yukawa_exponent_derivative", test_derivative), &
                      new_unittest("ri_mp2_f12_matches_the_numpy_reference", test_reference), &
                      new_unittest("ri_mp2_f12_approaches_the_exact_integrals", test_exact), &
+                     new_unittest("ri_ccsd_f12_matches_the_numpy_reference", test_ccsd), &
                      new_unittest("ri_mp2_f12_of_two_far_apart_atoms_adds_up", test_separated), &
                      new_unittest("ri_mp2_f12_refuses_what_it_cannot_correlate", test_refusals) &
                      ]
@@ -60,23 +62,40 @@ contains
       call build_czt_molecule([8, 1, 1], ["O ", "H ", "H "], WATER, name, mol, err)
    end subroutine water_in
 
-   subroutine run_water(aux_name, zeta, frozen, f12, err)
+   subroutine run_water(aux_name, zeta, frozen, f12, err, triples)
       character(len=*), intent(in) :: aux_name
       real(dp), intent(in) :: zeta
       integer, intent(in) :: frozen
       type(f12_result_t), intent(out) :: f12
       type(error_t), intent(inout) :: err
+      real(dp), intent(out), optional :: triples
+         !! (T). Present, the correction is RI-CCSD's and not RI-MP2's.
 
       type(czt_molecule_t) :: mol, cabs, aux
       type(rhf_result_t) :: scf
+      type(rcc_result_t) :: rcc
+      type(rcc_state_t) :: state
+      type(f12_reference_t) :: reference
 
       call water_in("cc-pvdz-f12", mol, err)
       if (.not. err%has_error()) call water_in("cc-pvdz-f12-optri", cabs, err)
       if (.not. err%has_error()) call water_in(aux_name, aux, err)
       if (.not. err%has_error()) call run_czt_rhf(mol, 10, 200, E_TOL, D_TOL, .false., scf, err)
       if (err%has_error()) return
-      call run_czt_ri_f12(mol, cabs, aux, scf%orbitals, scf%orbital_energies, 5, zeta, &
-                          f12, err, n_frozen=frozen)
+      reference%n_occ = 5
+      reference%n_frozen = frozen
+      reference%coeff = scf%orbitals
+      reference%orbital_energies = scf%orbital_energies
+      if (present(triples)) then
+         call run_czt_rccsd(mol, scf%orbitals, scf%orbital_energies, 5, frozen, 100, &
+                            E_TOL, .true., .false., rcc, err, aux=aux, state=state)
+         if (err%has_error()) return
+         triples = rcc%e_triples
+         call run_czt_ri_f12(mol, cabs, aux, reference, zeta, f12, err, &
+                             t1=state%t1, t2=state%t2)
+         return
+      end if
+      call run_czt_ri_f12(mol, cabs, aux, reference, zeta, f12, err)
    end subroutine run_water
 
    subroutine test_coulomb_limit(error)
@@ -158,6 +177,25 @@ contains
       call check(error, f12%triplet, -0.010861072835170491_dp, thr=1.0e-8_dp)
    end subroutine test_reference
 
+   subroutine test_ccsd(error)
+      !! The perturbative correction to RI-CCSD, and the triples beside it
+      type(error_type), allocatable, intent(out) :: error
+      type(f12_result_t) :: f12
+      type(error_t) :: err
+      real(dp) :: triples
+
+      call run_water("aug-cc-pvtz-rifit", 1.0_dp, 1, f12, err, triples)
+      call check(error,.not. err%has_error(), err%get_full_trace())
+      if (allocated(error)) return
+      call check(error, f12%singlet, -0.03319691333575823_dp, thr=1.0e-8_dp)
+      if (allocated(error)) return
+      call check(error, f12%triplet, -0.00863825472997092_dp, thr=1.0e-8_dp)
+      if (allocated(error)) return
+      call check(error, triples, -0.007082558605663898_dp, thr=1.0e-8_dp)
+      if (allocated(error)) return
+      call check(error, f12%cabs_singles, -0.003248149232692907_dp, thr=1.0e-9_dp)
+   end subroutine test_ccsd
+
    subroutine test_exact(error)
       !! A large fitting set against no fitting at all
       type(error_type), allocatable, intent(out) :: error
@@ -196,6 +234,7 @@ contains
 
       type(czt_molecule_t) :: mol, cabs, aux
       type(rhf_result_t) :: scf
+      type(f12_reference_t) :: reference
       integer :: numbers(n_atoms)
       character(len=2) :: symbols(n_atoms)
       real(dp) :: coords(3, n_atoms)
@@ -215,8 +254,11 @@ contains
          call run_czt_rhf(mol, 18*n_atoms, 200, E_TOL, D_TOL, .false., scf, err)
       end if
       if (err%has_error()) return
-      call run_czt_ri_f12(mol, cabs, aux, scf%orbitals, scf%orbital_energies, 9*n_atoms, &
-                          0.5_dp, f12, err, n_frozen=0)
+      reference%n_occ = 9*n_atoms
+      reference%n_frozen = 0
+      reference%coeff = scf%orbitals
+      reference%orbital_energies = scf%orbital_energies
+      call run_czt_ri_f12(mol, cabs, aux, reference, 0.5_dp, f12, err)
    end subroutine run_argon
 
    subroutine test_refusals(error)

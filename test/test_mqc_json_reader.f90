@@ -2805,9 +2805,17 @@ contains
       call check(error, close_enough(config%corr_f12_exponent, 0.9_dp), "the named exponent")
       if (allocated(error)) return
 
+      call write_deck('"method": "ri-ccsd(t)-f12", '//MODEL, "Energy", &
+                      '"correlation": {"f12_exponent": 0.9}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, close_enough(config%corr_f12_exponent, 0.9_dp), "coupled cluster's too")
+      if (allocated(error)) return
+
       call refused('"method": "mp2-f12", '//MODEL, "", "ri-mp2-f12")
       if (allocated(error)) return
-      call refused('"method": "ccsd-f12", '//MODEL, "", "not implemented")
+      call refused('"method": "ccsd(t)-f12", '//MODEL, "", "ri-ccsd(t)-f12")
       if (allocated(error)) return
       call refused('"method": "ri-mp2-f12", "basis": "cc-pvdz-f12"', "", "aux_basis")
       if (allocated(error)) return

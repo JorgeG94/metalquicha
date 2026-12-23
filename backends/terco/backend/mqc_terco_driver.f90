@@ -756,7 +756,7 @@ contains
                         "terco counterpart: the ions are open shells, and terco's "// &
                         "RI-CCSD is closed-shell. Ask for backend 'libcint'.")
       else if (settings%run_f12) then
-         call error%set(ERROR_VALIDATION, "ri-mp2-f12 has no terco implementation: terco "// &
+         call error%set(ERROR_VALIDATION, "the F12 methods have no terco implementation: terco "// &
                         "has no Slater-geminal integrals. Ask for backend 'libcint'.")
       else if (settings%run_mp2 .and. .not. settings%corr_density_fitting) then
          call error%set(ERROR_VALIDATION, "terco carries RI-MP2 only: ask for method "// &

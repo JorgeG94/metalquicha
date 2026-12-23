@@ -19,7 +19,8 @@ module test_mqc_fingerprint
    use mqc_physical_fragment, only: system_geometry_t, bond_t
    use mqc_method_config, only: method_config_t
    use mqc_method_types, only: METHOD_TYPE_GFN2, METHOD_TYPE_DFT, METHOD_TYPE_HF, &
-                               METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_T
+                               METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_T, &
+                               METHOD_TYPE_CCSD_T_F12
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT
    use mqc_combinatorics, only: COUNTERPOISE_NONE, COUNTERPOISE_VMFC, COUNTERPOISE_SSFC
    implicit none
@@ -486,6 +487,17 @@ contains
       call correlated(b, METHOD_TYPE_MP2_F12)
       b%corr%freeze_core = .false.
       call differ(error, sys, sys, a, b, "correlating the core of an F12 method")
+      if (allocated(error)) return
+
+      call correlated(a, METHOD_TYPE_CCSD_T_F12)
+      call correlated(b, METHOD_TYPE_CCSD_T_F12)
+      b%f12%geminal_exponent = 0.9_dp
+      call differ(error, sys, sys, a, b, "changing the exponent of coupled cluster's geminal")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_CCSD_T_F12)
+      b%cc%include_triples = .not. a%cc%include_triples
+      call differ(error, sys, sys, a, b, "dropping the triples of an F12 method")
    end subroutine test_f12
 
    subroutine test_dh_correlation(error)

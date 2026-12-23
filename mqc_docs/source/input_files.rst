@@ -1492,14 +1492,15 @@ combination someone will ask for, and one shared flag could not express it.
 - ``local``: The thresholds of ``dlpno-mp2``, and for a double hybrid the request
   for it. Every key is in :doc:`dlpno_mp2`
 
-``cabs_basis`` and ``f12_exponent`` are refused beside a method that is not explicitly correlated.
+``cabs_basis`` and ``f12_exponent`` are refused beside a method that is not
+explicitly correlated.
 
-Explicitly correlated MP2
-^^^^^^^^^^^^^^^^^^^^^^^^^
+Explicitly correlated methods
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-``ri-mp2-f12`` (or ``df-mp2-f12``) adds a term in the interelectronic distance to
-the MP2 pair functions, so that the correlation energy converges with the basis
-two or three cardinal numbers sooner:
+``ri-mp2-f12``, ``ri-ccsd-f12`` and ``ri-ccsd(t)-f12`` (or ``df-``) add a term in
+the interelectronic distance to the pair functions, so that the correlation
+energy needs a much smaller basis:
 
 .. code-block:: json
 
@@ -1509,23 +1510,49 @@ two or three cardinal numbers sooner:
      "aux_basis": "aug-cc-pvtz-rifit"
    }
 
-It is ansatz 3C with fixed amplitudes, 1/2 for singlet and 1/4 for triplet pairs,
-an exact Slater geminal, and the coupling to the conventional doubles kept. Two
-numbers come out beside the MP2 components: ``f12``, the correction to the
+The correction is ansatz 3C with fixed amplitudes, 1/2 for singlet and 1/4 for
+triplet pairs, over an exact Slater geminal. For MP2 the coupling to the
+conventional doubles is kept. For coupled cluster it is the perturbative
+CCSD(2)\ :sub:`F12` correction, evaluated once from the converged amplitudes.
+That is not CCSD-F12a or -F12b, which put the geminal terms in the amplitude
+equations, so energies differ from those programs' at finite basis. The triples
+are the ordinary (T), neither corrected nor scaled.
+
+Two numbers come out beside the conventional components: ``f12``, the correction to the
 correlation energy, and ``cabs_singles``, a second-order correction to the
 Hartree-Fock energy from single excitations into the complementary space. Both
 are in the total and in ``correlation_energy``.
 
-``model.aux_basis`` or ``keywords.correlation.aux_basis`` has to be named: it fits every two-electron integral of the
-correlation step. One cardinal number above the orbital basis is a good choice.
+``model.aux_basis`` or ``keywords.correlation.aux_basis`` has to be named: it
+fits every two-electron integral of the correlation step. One cardinal number
+above the orbital basis is a good choice.
 For water in cc-pVDZ-F12, aug-cc-pVDZ-RIFIT leaves an error of 8e-5 Hartree in
 the F12 correction and aug-cc-pVTZ-RIFIT one of 9e-6.
+
+Valence CCSD correlation energy of water, Hartree, at an exponent of 1.0. The
+two larger conventional numbers extrapolate to about -0.298:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Basis
+     - Conventional
+     - With F12
+   * - cc-pVDZ-F12
+     - -0.2465
+     - -0.2883
+   * - cc-pVTZ-F12
+     - -0.2775
+     - -0.2938
+   * - cc-pVQZ-F12
+     - -0.2893
+     - -0.2967
 
 The build needs ``-DMQC_ENABLE_F12=ON``, which is off by default; see
 :doc:`installation`. Energies only, over a closed-shell, non-relativistic,
 all-electron reference in a spherical basis. A gradient, an open shell, an
-effective core potential, a continuum solvent and spin-component scaling are each
-refused by name.
+effective core potential, a continuum solvent, spin-component scaling and the
+spin-orbital coupled cluster are each refused by name.
 
 Coupled Cluster Options
 ^^^^^^^^^^^^^^^^^^^^^^^
