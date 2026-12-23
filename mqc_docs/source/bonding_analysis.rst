@@ -788,6 +788,94 @@ Cartesian d shell holds an s, so the free atom's density cannot be averaged
 shell by shell), and a localization confined to occupation-restricted
 subspaces that leaves some atom without its own minimal set.
 
+Ethane, beside the paper
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+The paper's example is ethane in 6-311++G(3df,3pd) at the geometry of its
+Table 3, a full valence CAS(14,14) of 11,778,624 determinants.
+``validation/inputs/cpu/mqc/quao/cpu_ethane_6-311++g(3df,3pd)_quao_formation.json``
+is that molecule, geometry, basis and determinant space, and **it is not a
+reproduction of the paper's Table 4**, for two reasons that both show in the
+numbers:
+
+- The orbitals are not optimised. The deck is Hartree--Fock, so the CI is over
+  the Hartree--Fock valence orbitals and the valence-virtual ones; the paper's
+  wave function is the MCSCF in that space. ``E(Psi)`` is -79.392640 hartree
+  here against the paper's -79.409900.
+- The free atoms are unrestricted Hartree--Fock, -37.690252 hartree for carbon
+  against the paper's MCSCF -37.703000. Hydrogen is the same atom, -0.499818.
+
+.. list-table:: Ethane, millihartree: E, T and V of each row
+   :header-rows: 1
+   :widths: 34 33 33
+
+   * - Row
+     - This deck
+     - Paper, Table 4
+   * - Configurational promotion
+     - 465.5, -560.0, 1025.5
+     - 621.8, -358.4, 980.3
+   * - Orbital modification
+     - 935.9, 2165.8, -1229.9
+     - 837.4, 2417.0, -1579.6
+   * - Antisymmetry exclusion
+     - 2489.0, 6793.8, -4304.8
+     - 3801.5, 9465.0, -5663.6
+   * - Coulombic interaction
+     - -252.1
+     - -887.6
+   * - Sharing, intra-atomic + Coulombic
+     - 786.0, 644.6, 141.4
+     - 914.0, 985.0, -71.1
+   * - Interference
+     - -5437.5, -8227.4, 2789.9
+     - -6292.0, -11500.2, 5208.2
+   * - Energy of formation
+     - -1013.2, 816.8, -1830.0
+     - -1005.0, 1008.4, -2013.4
+
+What agrees is the structure. Every entry has the paper's sign but one, the
+potential part of the sharing row, which is a small difference of two large
+numbers on either side. Interference is the largest term and bonding, nearly
+all of it kinetic; exclusion is the largest cost, kinetic against a potential
+gain; the no-sharing wave function keeps 75,720 determinants, the count the
+paper gives. Per carbon the three steps come out at 232.8, 142.4 and 642.5
+millihartree against the paper's 310.9, 153.4 and 819.8, and per hydrogen at
+0, 108.5 and 200.7 against 0, 88.4 and 360.3. By shell, every kinetic,
+nucleus-electron and electron-electron part of carbon's valence, core-valence
+and core has the sign of the corresponding entry of the paper's Table 6
+wherever that entry is not zero; the one the paper has at zero and this does
+not is the promotion of the core, -0.2 millihartree here, which is the spin
+polarisation of the unrestricted free atom.
+
+What does not agree is the size of the rows that have nothing to do with the
+free atom: exclusion is two thirds of the paper's, the Coulombic row less than
+a third, interference 86%. Those three rows depend on the orbitals the CI is
+over, and optimising them moves all three the way the paper's differ. Water
+in 6-31G, the same deck with and without the orbital optimisation:
+
+.. list-table:: Water in 6-31G, millihartree
+   :header-rows: 1
+   :widths: 40 30 30
+
+   * - Row
+     - Hartree--Fock orbitals
+     - Full valence CASSCF
+   * - Antisymmetry exclusion
+     - 736.3
+     - 1497.0
+   * - Coulombic interaction
+     - -1.3
+     - -557.5
+   * - Interference
+     - -1693.8
+     - -2196.6
+
+Whether the optimised wave function of ethane lands on the paper's numbers has
+not been checked. The CASSCF of this deck needs the CAS(14,14) solved once per
+macro iteration, about half an hour each on one core, and was not run to
+completion.
+
 Reading the diagnostics
 -----------------------
 

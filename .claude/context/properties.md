@@ -349,9 +349,10 @@ the three steps free atom -> promoted free atom -> molecule-adapted orbitals
 (MAAO, the paper's QUAO*) -> quasi-atom of `Psi0`. All four atomic energies
 are one expression, `intra_atomic_parts`, with `Psi0`'s density matrices; only
 the orbitals change. It runs the no-sharing analysis and **not** the dense
-atom-pair tables: it needs the packed integrals only, which is what lets
-ethane in the paper's basis (186 functions) fit where `energy_decomposition`
-does not. Unfragmented, neutral, all-electron, gas phase, spherical d and f;
+atom-pair tables: it needs the packed integrals only. Ethane in the paper's
+basis (186 functions, CAS(14,14)) ran in 27 minutes on one core at a peak of
+4 GB, nearly all of it the CI; `energy_decomposition` at that size wants a
+9.6 GB array and a copy of it. Unfragmented, neutral, all-electron, gas phase, spherical d and f;
 everything else refused by name. The result is `result%formation_resolution`
 and the `bonding_formation` section of the output, which the two validation
 decks pin against PySCF.
@@ -383,6 +384,18 @@ hybridisation from the orthogonal factor of `<free | MAAO>`, core and valence
 blocks separately; where the QUAOs were built against the same free-atom
 orbitals that is exactly the rotation taking an atom's precursors to its
 MAAOs.
+
+**Ethane in the paper's basis has the paper's signs and not its numbers, and
+the orbitals are why.** On a Hartree-Fock deck the CI is over the
+Hartree-Fock valence and valence-virtual orbitals, not the MCSCF's; rows
+three to seven, which no free atom enters, come out at 2489 / -252 / 786 /
+-5438 millihartree against the paper's 3801.5 / -887.6 / 914.0 / -6292.0.
+Water in 6-31G moves the same three rows the same way when its orbitals are
+optimised -- exclusion 736 to 1497, Coulombic -1 to -557, interference -1694
+to -2197 -- so do not read a Hartree-Fock deck's table as the paper's. The
+CASSCF of ethane at that size was not run to completion (one CAS(14,14)
+solve per macro iteration, half an hour each), so whether it lands on Table 4
+is open. The count of neutral determinants, 75,720, is the paper's.
 
 **One starting guess does not find a free atom's ground state.** From
 Wolfsberg-Helmholz, unrestricted carbon in STO-3G converges -- aufbau and

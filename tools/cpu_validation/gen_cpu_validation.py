@@ -459,6 +459,16 @@ HAND_MAINTAINED = {
     # determinants of the 11,778,624, recovering 93.6% of the valence
     # correlation energy. Hand-maintained for the same reason as the case above.
     "cpu/mqc/quao/cpu_ethane_6-311++g(3df,3pd)_ormas.json",
+    # The same molecule and basis with the energy of formation resolved
+    # (`adaptation_split`), on a Hartree-Fock deck: the analysis solves the
+    # CAS(14,14) over the Hartree-Fock valence and valence-virtual orbitals,
+    # which is the paper's wave function without its orbital optimisation.
+    # Twenty-seven minutes on one core and four gigabytes, nearly all of it
+    # the CI, so absent from the manifest like the two above. It asks for the
+    # split alone and not `energy_decomposition`, whose dense integral array
+    # is 9.6 GB at 186 functions. Its table is in
+    # mqc_docs/source/bonding_analysis.rst beside the paper's.
+    "cpu/mqc/quao/cpu_ethane_6-311++g(3df,3pd)_quao_formation.json",
     "cpu/mqc/efp/water_dimer_efp_turned.json",
     # Fukui indices. PySCF has no Fukui, so this script has no reference to
     # generate: what the manifest checks for these is the ordinary RHF energy,
