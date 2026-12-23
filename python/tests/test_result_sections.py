@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 INIT = os.path.join(HERE, "..", "mqc", "__init__.py")
 
 FORMATION = {
-    "free_atom": "unrestricted Hartree-Fock at the Hund multiplicity",
+    "free_atom": "unrestricted Hartree-Fock at the multiplicity of the ground term",
     "energy": -1.15,
     "energy_no_sharing": -0.95,
     "neutral_weight": 0.8,

@@ -81,6 +81,7 @@ module mqc_czt_bridge
    use mqc_czt_ri_ccsd_gradient, only: czt_ri_ccsd_gradient
    use mqc_cube_config, only: cube_config_t
    use mqc_io_helpers, only: get_basename
+   use mqc_czt_free_atom, only: FREE_ATOM_LAST_VERIFIED
    use mqc_czt_bonding, only: valence_wavefunction_t, check_quao_request, &
                               run_quao_analysis, bonding_analysis_kind, &
                               BONDING_GMS_QUAO
@@ -6214,6 +6215,23 @@ contains
                               no_sharing=settings%bonding_no_sharing, &
                               no_sharing_ci=settings%bonding_no_sharing_ci, &
                               adaptation_split=settings%bonding_adaptation_split)
+      if (error%has_error()) return
+      ! The free atom this bridge always hands the split is the unrestricted
+      ! one, which refuses an element it has not been verified for; said
+      ! here, before the SCF, rather than when the atom comes to be solved.
+      if (settings%bonding_adaptation_split) then
+         if (any(fragment%element_numbers > FREE_ATOM_LAST_VERIFIED)) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                           "adaptation_split with element Z="// &
+                           int_to_text(maxval(fragment%element_numbers))//": the "// &
+                           "unrestricted free atom each atom is measured against has "// &
+                           "been held to an independent search for its lowest "// &
+                           "solution for hydrogen to krypton only (Z = 1 to "// &
+                           int_to_text(FREE_ATOM_LAST_VERIFIED)//"). The energy of "// &
+                           "formation takes the atom's energy as it comes, so an atom "// &
+                           "nobody has checked is refused rather than computed.")
+         end if
+      end if
    end subroutine check_bonding_request
 
    subroutine run_czt_bonding_analysis(settings, mol, fragment, symbols, orbitals, nelec, &

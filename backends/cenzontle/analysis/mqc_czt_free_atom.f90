@@ -23,6 +23,7 @@ module mqc_czt_free_atom
    use pic_blas_interfaces, only: pic_gemm
    use pic_lapack_interfaces, only: pic_syev
    use pic_io, only: to_char
+   use pic_logger, only: logger => global_logger
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_aambs, only: aambs_element_counts, aambs_shell_labels, AAMBS_MAX_SET_NAME
    use mqc_atomic_guess_common, only: hund_multiplicity
@@ -44,6 +45,10 @@ module mqc_czt_free_atom
    public :: uhf_free_atom_t
    public :: free_atom_integrals
    public :: minimal_shells
+   public :: ground_term_multiplicity
+   public :: lowest_unrestricted_atom
+   public :: atom_search_t
+   public :: FREE_ATOM_LAST_VERIFIED
 
    integer, parameter :: ATOM_MAX_ITER = 400
    real(dp), parameter :: ATOM_ENERGY_TOL = 1.0e-12_dp
@@ -73,6 +78,17 @@ module mqc_czt_free_atom
       !! Hartree. Two solutions closer than this are one, and the first is kept.
    integer, parameter :: ATOM_DIIS_VECTORS = 8
       !! Error vectors the atomic SCF extrapolates over
+   integer, parameter :: MAX_SEARCH_ROUNDS = 8
+      !! Times the occupation search may move to a lower solution and start
+      !! over
+   integer, parameter :: MIXING_PARTNERS = 3
+      !! Virtual orbitals a closed shell's highest occupied one is mixed with,
+      !! one at a time, to look for a spin-broken solution: the three
+      !! components of the np shell above an ns pair.
+   integer, parameter :: FREE_ATOM_LAST_VERIFIED = 36
+      !! The heaviest element whose unrestricted free atom has been held to
+      !! an independent search for the lowest solution: hydrogen to krypton,
+      !! in def2-SVP and cc-pVDZ, against PySCF. Past it the atom is refused.
    real(dp), parameter :: OVERLAP_FLOOR = 1.0e-12_dp
       !! Smallest eigenvalue a radial overlap may have before the atom's
       !! functions of that angular momentum count as linearly dependent
@@ -115,6 +131,23 @@ module mqc_czt_free_atom
       real(dp), allocatable :: dm2(:, :, :, :)
          !! (n_valence^4), `<E_pq E_rs - delta_qr E_ps>`, with `dm1`
    end type free_atom_t
+
+   type :: atom_search_t
+      !! How the lowest unrestricted solution of one atom was looked for
+      integer :: n_guesses = 0
+         !! Starting guesses tried
+      integer :: n_converged = 0
+         !! Of those, how many converged
+      real(dp) :: guess_spread = 0.0_dp
+         !! Hartree. The highest less the lowest energy the guesses reached:
+         !! zero when they agree, and tens of millihartree when the atom has
+         !! several self-consistent solutions
+      integer :: n_rearranged = 0
+         !! Further SCFs started from the best solution with its occupied
+         !! orbitals rearranged
+      real(dp) :: lowered_by = 0.0_dp
+         !! Hartree. How far below the best guess the rearranged starts went
+   end type atom_search_t
 
    type, abstract :: free_atom_provider_t
       !! Where a free atom comes from
@@ -177,8 +210,9 @@ contains
       class(uhf_free_atom_t), intent(in) :: this
       character(len=:), allocatable :: text
 
-      text = "unrestricted Hartree-Fock at the Hund multiplicity, each atom in its "// &
-             "own basis functions; orbitals from its spherically averaged density"
+      text = "unrestricted Hartree-Fock at the multiplicity of the ground term, the "// &
+             "lowest solution found, each atom in its own basis functions; "// &
+             "orbitals from its spherically averaged density"
    end function uhf_describe
 
    subroutine uhf_solve(this, atom_mol, atomic_number, atom, error)
@@ -189,12 +223,11 @@ contains
       type(free_atom_t), intent(out) :: atom
       type(error_t), intent(inout) :: error
 
-      type(rhf_result_t) :: scf, trial
-      type(error_t) :: trial_error
+      type(rhf_result_t) :: scf
+      type(atom_search_t) :: search
       real(dp), allocatable :: kinetic(:, :), core_h(:, :), attraction(:, :)
-      real(dp), allocatable :: overlap(:, :), packed(:, :), total(:, :), half(:, :)
-      integer :: multiplicity, k
-      logical :: found
+      real(dp), allocatable :: overlap(:, :), packed(:, :), total(:, :)
+      integer :: multiplicity
 
       if (error%has_error()) return
       if (atomic_number < 1) then
@@ -210,47 +243,38 @@ contains
          return
       end if
 
-      multiplicity = hund_multiplicity(atomic_number)
-      found = .false.
-      do k = 1, size(START_GUESSES)
-         ! A guess that cannot be built for this atom, or an SCF that does not
-         ! converge from it, is one starting point fewer and not a failure.
-         call trial_error%clear()
-         if (START_GUESSES(k) == SCF_GUESS_MINAO) then
-            call build_minao_guess(atom_mol, total, trial_error)
-            if (trial_error%has_error()) cycle
-            half = 0.5_dp*total
-            ! mqc: scf-subset -- one atom, converged for its density rather
-            ! than as a starting guess, so the thresholds are this module's own.
-            call run_czt_uhf(atom_mol, atomic_number, multiplicity, ATOM_MAX_ITER, &
-                             ATOM_ENERGY_TOL, ATOM_DENSITY_TOL, .false., trial, &
-                             trial_error, diis_vectors=ATOM_DIIS_VECTORS, &
-                             in_core=(atom_mol%nao <= ATOM_INCORE_MAX), &
-                             guess=SCF_GUESS_MINAO, guess_density_alpha=half, &
-                             guess_density_beta=half, grad_tol=ATOM_GRAD_TOL)
-         else
-            ! mqc: scf-subset -- as above.
-            call run_czt_uhf(atom_mol, atomic_number, multiplicity, ATOM_MAX_ITER, &
-                             ATOM_ENERGY_TOL, ATOM_DENSITY_TOL, .false., trial, &
-                             trial_error, diis_vectors=ATOM_DIIS_VECTORS, &
-                             in_core=(atom_mol%nao <= ATOM_INCORE_MAX), &
-                             guess=START_GUESSES(k), grad_tol=ATOM_GRAD_TOL)
-         end if
-         if (trial_error%has_error()) cycle
-         if (.not. trial%converged) cycle
-         if (found) then
-            if (trial%energy > scf%energy - SAME_STATE_TOL) cycle
-         end if
-         scf = trial
-         found = .true.
-      end do
-      if (.not. found) then
-         call error%set(ERROR_VALIDATION, "the free atom Z="//to_char(atomic_number)// &
-                        " did not converge from any starting guess in "// &
-                        to_char(ATOM_MAX_ITER)//" cycles.")
+      if (atomic_number > FREE_ATOM_LAST_VERIFIED) then
+         call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                        "adaptation_split with element Z="//to_char(atomic_number)// &
+                        ": the unrestricted free atom it would be measured against "// &
+                        "has been held to an independent search for the lowest "// &
+                        "solution only for hydrogen to krypton (Z = 1 to "// &
+                        to_char(FREE_ATOM_LAST_VERIFIED)//"). An open d shell has "// &
+                        "several self-consistent solutions tens of millihartree "// &
+                        "apart, and the energy of formation takes the atom's energy "// &
+                        "as it comes, so an atom nobody has checked is refused "// &
+                        "rather than computed.")
          return
       end if
-      if (allocated(total)) deallocate (total)
+
+      multiplicity = ground_term_multiplicity(atomic_number)
+      call lowest_unrestricted_atom(atom_mol, atomic_number, multiplicity, scf, search, &
+                                    error)
+      if (error%has_error()) return
+      call logger%verbose("  free atom Z="//to_char(atomic_number)//": "// &
+                          to_char(search%n_converged)//" of "//to_char(search%n_guesses)// &
+                          " starting guesses converged, "// &
+                          to_char(search%guess_spread)//" hartree apart; "// &
+                          to_char(search%n_rearranged)//" rearranged starts lowered "// &
+                          "the best by "//to_char(search%lowered_by)//" hartree")
+      if (search%n_converged == 1 .and. search%n_rearranged == 0) then
+         ! One number and nothing to hold it against.
+         call logger%warning("  the free atom Z="//to_char(atomic_number)//" converged "// &
+                             "from one starting guess of "//to_char(search%n_guesses)// &
+                             " and has no occupied orbital to rearrange, so nothing "// &
+                             "says its solution is the lowest. Its energy enters the "// &
+                             "energy of formation as it is.")
+      end if
 
       atom%atomic_number = atomic_number
       atom%energy = scf%energy
@@ -293,6 +317,413 @@ contains
       call integrals_over(atom%orbitals, kinetic, attraction, packed, atom%kinetic, &
                           atom%attraction, atom%repulsion)
    end subroutine uhf_solve
+
+   pure function ground_term_multiplicity(atomic_number) result(multiplicity)
+      !! Spin multiplicity of a neutral atom's ground term, hydrogen to xenon
+      !!
+      !! Hund's rule on the Madelung filling, which `hund_multiplicity` gives,
+      !! except for the four atoms to xenon whose ground configuration is
+      !! another one *and* has a different spin: chromium 7S (3d5 4s1) and
+      !! molybdenum 7S (4d5 5s1) where the filling gives a quintet, niobium
+      !! 6D (4d4 5s1) where it gives a quartet, and palladium 1S (4d10) where
+      !! it gives a triplet. Copper, silver, ruthenium and rhodium also leave
+      !! the Madelung order, and keep the multiplicity it gives.
+      integer, intent(in) :: atomic_number
+      integer :: multiplicity
+
+      select case (atomic_number)
+      case (24, 42)
+         multiplicity = 7
+      case (41)
+         multiplicity = 6
+      case (46)
+         multiplicity = 1
+      case default
+         multiplicity = hund_multiplicity(atomic_number)
+      end select
+   end function ground_term_multiplicity
+
+   subroutine lowest_unrestricted_atom(atom_mol, atomic_number, multiplicity, scf, &
+                                       search, error)
+      !! The lowest unrestricted Hartree-Fock solution of an atom that can be found
+      !!
+      !! An atom has several self-consistent solutions, and which one an SCF
+      !! reaches depends on where it starts. Three things are tried, and the
+      !! lowest energy kept:
+      !!
+      !! 1. each of `START_GUESSES`;
+      !! 2. for a closed shell, its highest occupied orbital mixed with a
+      !!    virtual one, with opposite signs for the two spins, which is where
+      !!    a spin-broken solution starts from;
+      !! 3. the best so far with one or two of a spin's occupied valence
+      !!    orbitals exchanged for virtual ones of its valence shell, or one
+      !!    mixed half and half with one, again and again until none goes
+      !!    lower.
+      type(czt_molecule_t), intent(in) :: atom_mol
+      integer, intent(in) :: atomic_number
+      integer, intent(in) :: multiplicity   !! 2S+1
+      type(rhf_result_t), intent(out) :: scf
+      type(atom_search_t), intent(out) :: search
+      type(error_t), intent(inout) :: error
+
+      ! The third is what an open d shell needs. Two d electrons of one spin
+      ! in real orbitals have a self-consistent solution for every pair of
+      ! orbitals, and only some pairs are the ground term: cobalt's 4F lies 84
+      ! millihartree below the solution all four guesses reach in def2-SVP,
+      ! and that one is a minimum with respect to every orbital rotation, so
+      ! following a stability analysis does not leave it.
+      type(rhf_result_t) :: trial, round_best
+      type(error_t) :: trial_error
+      real(dp), allocatable :: total(:, :), half(:, :), d_alpha(:, :), d_beta(:, :)
+      real(dp), allocatable :: starts(:, :, :, :)
+      integer, allocatable :: shell_l(:), valence_l(:)
+      real(dp) :: highest, first_best
+      integer :: k, n_core, n_valence, round, n_starts, n_seen
+      logical :: found, improved
+
+      if (error%has_error()) return
+      found = .false.
+      highest = 0.0_dp
+      search%n_guesses = size(START_GUESSES)
+      do k = 1, size(START_GUESSES)
+         ! A guess that cannot be built for this atom, or an SCF that does not
+         ! converge from it, is one starting point fewer and not a failure.
+         call trial_error%clear()
+         if (START_GUESSES(k) == SCF_GUESS_MINAO) then
+            call build_minao_guess(atom_mol, total, trial_error)
+            if (trial_error%has_error()) cycle
+            half = 0.5_dp*total
+            call converge_from(atom_mol, atomic_number, multiplicity, half, half, trial, &
+                               trial_error)
+         else
+            ! mqc: scf-subset -- one atom, converged for its density rather
+            ! than as a starting guess, so the thresholds are this module's own.
+            call run_czt_uhf(atom_mol, atomic_number, multiplicity, ATOM_MAX_ITER, &
+                             ATOM_ENERGY_TOL, ATOM_DENSITY_TOL, .false., trial, &
+                             trial_error, diis_vectors=ATOM_DIIS_VECTORS, &
+                             in_core=(atom_mol%nao <= ATOM_INCORE_MAX), &
+                             guess=START_GUESSES(k), grad_tol=ATOM_GRAD_TOL)
+         end if
+         if (trial_error%has_error()) cycle
+         if (.not. trial%converged) cycle
+         search%n_converged = search%n_converged + 1
+         if (.not. found) highest = trial%energy
+         highest = max(highest, trial%energy)
+         if (found) then
+            if (trial%energy > scf%energy - SAME_STATE_TOL) cycle
+         end if
+         scf = trial
+         found = .true.
+      end do
+      if (.not. found) then
+         call error%set(ERROR_VALIDATION, "the free atom Z="//to_char(atomic_number)// &
+                        " did not converge from any starting guess in "// &
+                        to_char(ATOM_MAX_ITER)//" cycles.")
+         return
+      end if
+      search%guess_spread = highest - scf%energy
+      first_best = scf%energy
+
+      ! The valence window is the transcribed table's, whatever set the
+      ! analysis projects on: the free atom's energy is not a property of
+      ! that choice.
+      call aambs_element_counts(atomic_number, n_core, n_valence, error)
+      call minimal_shells(atomic_number, shell_l, error)
+      if (error%has_error()) return
+      ! The shells past the core's orbitals: 4s and 3d for vanadium.
+      n_seen = 0
+      do k = 1, size(shell_l)
+         if (n_seen >= n_core) exit
+         n_seen = n_seen + 2*shell_l(k) + 1
+      end do
+      valence_l = shell_l(k:)
+
+      do round = 1, MAX_SEARCH_ROUNDS
+         call rearranged_starts(atom_mol, scf, n_core, valence_l, round == 1, starts)
+         n_starts = size(starts, 4)
+         if (n_starts == 0) exit
+         improved = .false.
+         round_best = scf
+         do k = 1, n_starts
+            d_alpha = starts(:, :, 1, k)
+            d_beta = starts(:, :, 2, k)
+            call trial_error%clear()
+            call converge_from(atom_mol, atomic_number, multiplicity, d_alpha, d_beta, &
+                               trial, trial_error)
+            search%n_rearranged = search%n_rearranged + 1
+            if (trial_error%has_error()) cycle
+            if (.not. trial%converged) cycle
+            if (trial%energy > round_best%energy - SAME_STATE_TOL) cycle
+            round_best = trial
+            improved = .true.
+         end do
+         deallocate (starts)
+         if (.not. improved) exit
+         scf = round_best
+      end do
+      search%lowered_by = first_best - scf%energy
+   end subroutine lowest_unrestricted_atom
+
+   subroutine converge_from(atom_mol, atomic_number, multiplicity, d_alpha, d_beta, &
+                            scf, error)
+      !! One unrestricted SCF of the atom from a pair of spin densities
+      type(czt_molecule_t), intent(in) :: atom_mol
+      integer, intent(in) :: atomic_number, multiplicity
+      real(dp), intent(in) :: d_alpha(:, :), d_beta(:, :)
+      type(rhf_result_t), intent(out) :: scf
+      type(error_t), intent(inout) :: error
+
+      ! mqc: scf-subset -- one atom, converged for its density rather than as
+      ! a starting guess, so the thresholds are this module's own.
+      call run_czt_uhf(atom_mol, atomic_number, multiplicity, ATOM_MAX_ITER, &
+                       ATOM_ENERGY_TOL, ATOM_DENSITY_TOL, .false., scf, &
+                       error, diis_vectors=ATOM_DIIS_VECTORS, &
+                       in_core=(atom_mol%nao <= ATOM_INCORE_MAX), &
+                       guess=SCF_GUESS_MINAO, guess_density_alpha=d_alpha, &
+                       guess_density_beta=d_beta, grad_tol=ATOM_GRAD_TOL)
+   end subroutine converge_from
+
+   subroutine rearranged_starts(atom_mol, scf, n_core, valence_l, with_mixing, starts)
+      !! Spin densities to restart an atom from: its occupied orbitals rearranged
+      !!
+      !! For each spin, every way of exchanging one or two occupied valence
+      !! orbitals for virtual ones of the valence shell, and every occupied
+      !! valence orbital mixed half and half with one of them: an exchange is
+      !! a rotation by a right angle, and a solution that breaks the atom's
+      !! symmetry by less lies between. With `with_mixing`, also a pair's two
+      !! electrons leaning apart: the highest doubly occupied orbital mixed
+      !! half and half with a virtual one, with opposite signs for the two
+      !! spins -- for a closed shell with each of the first few virtual
+      !! orbitals, and under an open shell with those of the next angular
+      !! momentum.
+      !!
+      !! The virtual orbitals of the valence shell are found by what they
+      !! are, not by where they come: for each valence angular momentum, the
+      !! lowest virtual orbitals of that character, as many as the shell has
+      !! places left.
+      type(czt_molecule_t), intent(in) :: atom_mol
+      type(rhf_result_t), intent(in) :: scf
+      integer, intent(in) :: n_core
+      integer, intent(in) :: valence_l(:)
+         !! The angular momentum of each valence shell of the minimal basis
+      logical, intent(in) :: with_mixing
+      real(dp), allocatable, intent(out) :: starts(:, :, :, :)
+         !! (n_ao, n_ao, 2, n_starts): alpha and beta density of each start
+
+      ! Counting up from the highest occupied orbital does not find them: in
+      ! cc-pVDZ vanadium's lowest virtual orbitals are its 4p, below the two
+      ! empty 3d, and exchanges with those leave it 12 millihartree above the
+      ! solution that the right pair of d orbitals reaches.
+      real(dp), allocatable :: density(:, :, :), occupied(:, :), overlap(:, :)
+      real(dp), allocatable :: s_beta(:)
+      integer, allocatable :: ang(:), first(:), ncomp(:), ao_l(:), partner(:, :)
+      integer, allocatable :: orbital_l(:, :), above(:, :)
+      integer :: n_occ(2), n_partner(2), n_above(2)
+      integer :: n_ao, n_mo, n_sub, spin, i, j, a, b, ia, ib, n_slot, pass, n_mix, k
+      integer :: n_apart, pair_alpha, pair_l
+      real(dp), parameter :: ROOT_HALF = 0.70710678118654752_dp   ! 1/sqrt(2)
+
+      n_ao = size(scf%orbitals, 1)
+      n_mo = size(scf%orbitals, 2)
+      n_occ = [scf%n_occupied, scf%n_occupied_beta]
+      allocate (density(n_ao, n_ao, 2))
+      density(:, :, 1) = matmul(scf%orbitals(:, 1:n_occ(1)), &
+                                transpose(scf%orbitals(:, 1:n_occ(1))))
+      density(:, :, 2) = 0.0_dp
+      if (n_occ(2) > 0) then
+         density(:, :, 2) = matmul(scf%orbitals_beta(:, 1:n_occ(2)), &
+                                   transpose(scf%orbitals_beta(:, 1:n_occ(2))))
+      end if
+      n_mix = 0
+      if (with_mixing .and. n_occ(1) == n_occ(2) .and. n_occ(1) > 0) then
+         n_mix = min(MIXING_PARTNERS, n_mo - n_occ(1))
+      end if
+
+      ! The angular momentum of every function, then of every orbital.
+      call atom_mol%overlap(overlap)
+      call subshell_layout(atom_mol, ang, first, ncomp, n_sub)
+      allocate (ao_l(n_ao), partner(n_mo, 2))
+      do k = 1, n_sub
+         ao_l(first(k) + 1:first(k) + ncomp(k)) = ang(k)
+      end do
+      allocate (orbital_l(n_mo, 2))
+      orbital_l = -1
+      call dominant_momentum(scf%orbitals, orbital_l(:, 1))
+      if (n_occ(2) > 0) call dominant_momentum(scf%orbitals_beta, orbital_l(:, 2))
+      n_partner = 0
+      call valence_partners(orbital_l(:, 1), n_occ(1), partner(:, 1), n_partner(1))
+      if (n_occ(2) > 0) then
+         call valence_partners(orbital_l(:, 2), n_occ(2), partner(:, 2), n_partner(2))
+      end if
+
+      ! An open shell above a pair: the pair's two electrons can lean apart
+      ! as a closed shell's do, into the shell of the next angular momentum.
+      ! The pair is the highest beta orbital and the alpha orbital most like
+      ! it; scandium's 4s pair in cc-pVDZ lowers the atom by a quarter of a
+      ! millihartree this way.
+      n_apart = 0
+      if (with_mixing .and. n_occ(1) /= n_occ(2) .and. n_occ(2) > n_core) then
+         pair_l = orbital_l(n_occ(2), 2)
+         allocate (above(MIXING_PARTNERS, 2), s_beta(n_ao))
+         n_above = 0
+         do spin = 1, 2
+            do i = n_occ(spin) + 1, n_mo
+               if (n_above(spin) >= MIXING_PARTNERS) exit
+               if (orbital_l(i, spin) /= pair_l + 1) cycle
+               n_above(spin) = n_above(spin) + 1
+               above(n_above(spin), spin) = i
+            end do
+         end do
+         n_apart = minval(n_above)
+         s_beta = matmul(overlap, scf%orbitals_beta(:, n_occ(2)))
+         pair_alpha = n_core + maxloc(abs(matmul(s_beta, scf%orbitals(:, n_core + 1:n_occ(1)))), &
+                                      dim=1)
+      end if
+
+      ! Counted, then filled: the same loops twice.
+      do pass = 1, 2
+         n_slot = 0
+         do spin = 1, 2
+            do i = n_core + 1, n_occ(spin)
+               do ia = 1, n_partner(spin)
+                  a = partner(ia, spin)
+                  n_slot = n_slot + 1
+                  if (pass == 2) call exchange(spin, [i], [a], n_slot)
+                  n_slot = n_slot + 1
+                  if (pass == 2) call blend(spin, i, a, n_slot)
+                  do j = i + 1, n_occ(spin)
+                     do ib = ia + 1, n_partner(spin)
+                        b = partner(ib, spin)
+                        n_slot = n_slot + 1
+                        if (pass == 2) call exchange(spin, [i, j], [a, b], n_slot)
+                     end do
+                  end do
+               end do
+            end do
+         end do
+         do k = 1, n_mix
+            n_slot = n_slot + 1
+            if (pass == 2) call mix(n_occ(1), n_occ(1) + k, n_occ(2), n_occ(2) + k, n_slot)
+         end do
+         do k = 1, n_apart
+            n_slot = n_slot + 1
+            if (pass == 2) call mix(pair_alpha, above(k, 1), n_occ(2), above(k, 2), n_slot)
+         end do
+         if (pass == 1) allocate (starts(n_ao, n_ao, 2, n_slot))
+      end do
+
+   contains
+
+      subroutine dominant_momentum(coeff, momentum)
+         !! The angular momentum each orbital of one spin is mostly made of
+         real(dp), intent(in) :: coeff(:, :)       !! (n_ao, n_mo)
+         integer, intent(out) :: momentum(:)       !! (n_mo)
+
+         real(dp), allocatable :: s_c(:, :), weight(:)
+         integer :: p, l, l_max
+
+         l_max = maxval(ao_l)
+         allocate (s_c(n_ao, n_mo), weight(0:l_max))
+         call pic_gemm(overlap, coeff, s_c)
+         do p = 1, n_mo
+            do l = 0, l_max
+               weight(l) = sum(coeff(:, p)*s_c(:, p), mask=ao_l == l)
+            end do
+            momentum(p) = maxloc(weight, dim=1) - 1
+         end do
+      end subroutine dominant_momentum
+
+      subroutine valence_partners(momentum, n_occupied, chosen, n_chosen)
+         !! The virtual orbitals of one spin that belong to its valence shell
+         integer, intent(in) :: momentum(:)        !! (n_mo), orbitals by energy
+         integer, intent(in) :: n_occupied
+         integer, intent(out) :: chosen(:)
+         integer, intent(out) :: n_chosen
+
+         integer :: p, l, l_max, places, taken, m
+
+         l_max = maxval(ao_l)
+         n_chosen = 0
+         do l = 0, l_max
+            if (.not. any(valence_l == l)) cycle
+            places = count(valence_l == l)*(2*l + 1) &
+                     - count(momentum(n_core + 1:n_occupied) == l)
+            taken = 0
+            do p = n_occupied + 1, n_mo
+               if (taken >= places) exit
+               if (momentum(p) /= l) cycle
+               taken = taken + 1
+               n_chosen = n_chosen + 1
+               chosen(n_chosen) = p
+            end do
+         end do
+         ! In order of energy, so the exchanges are tried the same way round
+         ! whatever order the angular momenta were met in.
+         do p = 2, n_chosen
+            m = chosen(p)
+            l = p - 1
+            do while (l >= 1)
+               if (chosen(l) <= m) exit
+               chosen(l + 1) = chosen(l)
+               l = l - 1
+            end do
+            chosen(l + 1) = m
+         end do
+      end subroutine valence_partners
+
+      subroutine exchange(which, removed, added, slot)
+         !! The density of spin `which` with orbitals `removed` replaced by `added`
+         integer, intent(in) :: which, slot
+         integer, intent(in) :: removed(:), added(:)
+
+         integer :: m
+
+         if (which == 1) then
+            occupied = scf%orbitals(:, 1:n_occ(1))
+            do m = 1, size(removed)
+               occupied(:, removed(m)) = scf%orbitals(:, added(m))
+            end do
+         else
+            occupied = scf%orbitals_beta(:, 1:n_occ(2))
+            do m = 1, size(removed)
+               occupied(:, removed(m)) = scf%orbitals_beta(:, added(m))
+            end do
+         end if
+         starts(:, :, :, slot) = density
+         starts(:, :, which, slot) = matmul(occupied, transpose(occupied))
+      end subroutine exchange
+
+      subroutine blend(which, kept, added, slot)
+         !! The density of spin `which` with orbital `kept` mixed half and half with `added`
+         integer, intent(in) :: which, kept, added, slot
+
+         if (which == 1) then
+            occupied = scf%orbitals(:, 1:n_occ(1))
+            occupied(:, kept) = ROOT_HALF*(scf%orbitals(:, kept) + scf%orbitals(:, added))
+         else
+            occupied = scf%orbitals_beta(:, 1:n_occ(2))
+            occupied(:, kept) = ROOT_HALF*(scf%orbitals_beta(:, kept) &
+                                           + scf%orbitals_beta(:, added))
+         end if
+         starts(:, :, :, slot) = density
+         starts(:, :, which, slot) = matmul(occupied, transpose(occupied))
+      end subroutine blend
+
+      subroutine mix(alpha_kept, alpha_added, beta_kept, beta_added, slot)
+         !! An occupied orbital of each spin mixed with a virtual one, oppositely
+         integer, intent(in) :: alpha_kept, alpha_added, beta_kept, beta_added, slot
+
+         occupied = scf%orbitals(:, 1:n_occ(1))
+         occupied(:, alpha_kept) = ROOT_HALF*(scf%orbitals(:, alpha_kept) &
+                                              + scf%orbitals(:, alpha_added))
+         starts(:, :, 1, slot) = matmul(occupied, transpose(occupied))
+         occupied = scf%orbitals_beta(:, 1:n_occ(2))
+         occupied(:, beta_kept) = ROOT_HALF*(scf%orbitals_beta(:, beta_kept) &
+                                             - scf%orbitals_beta(:, beta_added))
+         starts(:, :, 2, slot) = matmul(occupied, transpose(occupied))
+      end subroutine mix
+
+   end subroutine rearranged_starts
 
    subroutine spin_orbital_parts(scf, atomic_number, n_core, kinetic, attraction, &
                                  packed, parts, error)

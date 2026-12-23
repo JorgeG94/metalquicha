@@ -250,6 +250,11 @@ if(MQC_ENABLE_CZT)
   # and the seven-row table against an independent PySCF reference.
   addtest(mqc_ieda_formation)
   target_link_libraries(test_mqc_ieda_formation PRIVATE ${MQC_INTEGRALS_LIBS})
+  # Every free atom the adaptation split accepts, hydrogen to krypton in two
+  # basis sets, against an independent search for its lowest solution. LONG:
+  # seventy-one atoms, each some tens of SCFs.
+  addlongtest(mqc_free_atoms)
+  target_link_libraries(test_mqc_free_atoms PRIVATE ${MQC_INTEGRALS_LIBS})
   # CASCI on real molecules: the seam between the CI machinery and a basis set.
   addtest(mqc_casci)
   target_link_libraries(test_mqc_casci PRIVATE ${MQC_INTEGRALS_LIBS})

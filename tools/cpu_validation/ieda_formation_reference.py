@@ -25,7 +25,7 @@ What is rebuilt here, in numpy over PySCF integrals:
 * the resolution of each energy into intra-atomic, Coulombic and interference
   parts, eqs 4.15 to 4.31, by masks over the atom labels rather than by the
   loops the Fortran uses;
-* the free atoms: unrestricted Hartree-Fock at the Hund multiplicity in the
+* the free atoms: unrestricted Hartree-Fock at the ground term's multiplicity in the
   atom's own functions, and the minimal set of orbitals read off its
   spherically averaged density.
 
@@ -43,11 +43,12 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from pyscf import ao2mo, fci, gto, lib, mcscf, scf
+from pyscf import ao2mo, fci, gto, mcscf, scf
 from scipy.sparse.linalg import LinearOperator, cg
 from pyscf.fci import cistring
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from free_atom_reference import lowest_uhf  # noqa: E402
 from gen_cpu_validation import (  # noqa: E402
     BASIS_DIR,
     CARTESIAN,
@@ -59,16 +60,6 @@ from gen_cpu_validation import (  # noqa: E402
 KINETIC, NUCLEAR, REPULSION = 0, 1, 2
 VALENCE, CORE_VALENCE, CORE = 0, 1, 2
 
-#: Multiplicity of each atom's ground term, hydrogen to xenon. Not Hund's rule
-#: on the Madelung filling, which gets chromium, niobium, molybdenum and
-#: palladium wrong: their ground terms are 7S (3d5 4s1), 6D (4d4 5s1), 7S
-#: (4d5 5s1) and 1S (4d10).
-HUND = {1: 2, 2: 1, 3: 2, 4: 1, 5: 2, 6: 3, 7: 4, 8: 3, 9: 2, 10: 1,
-        11: 2, 12: 1, 13: 2, 14: 3, 15: 4, 16: 3, 17: 2, 18: 1,
-        19: 2, 20: 1, 21: 2, 22: 3, 23: 4, 24: 7, 25: 6, 26: 5, 27: 4, 28: 3,
-        29: 2, 30: 1, 31: 2, 32: 3, 33: 4, 34: 3, 35: 2, 36: 1,
-        37: 2, 38: 1, 39: 2, 40: 3, 41: 6, 42: 7, 43: 6, 44: 5, 45: 4, 46: 1,
-        47: 2, 48: 1, 49: 2, 50: 3, 51: 4, 52: 3, 53: 2, 54: 1}
 
 
 def tetrahedral(r):
@@ -426,46 +417,17 @@ def resolve(mol, kin, nuc, eri, atom_of, n_core, core_counts, g1, g2):
 def free_atom(symbol, basis, tables, cartesian):
     """The free atom the molecule's atoms are measured against.
 
-    Unrestricted Hartree-Fock at the Hund multiplicity, in the functions the
-    atom brings to the molecule. Returns its energy resolved like an atom in
+    Unrestricted Hartree-Fock at the multiplicity of the ground term, in the
+    functions the atom brings to the molecule. Returns its energy resolved like an atom in
     the molecule, and a minimal set of orbitals, core first: the leading
     natural orbitals of the spherically averaged density, the two s shells of
     a first-row atom told apart by the averaged Fock operator.
     """
     z = gto.charge(symbol)
-    mol = gto.Mole()
-    mol.atom = [(symbol, (0.0, 0.0, 0.0))]
-    mol.unit = "Bohr"
-    mol.basis = {symbol: bse_to_pyscf(basis, symbol)}
-    mol.cart = cartesian
-    mol.spin = HUND[z] - 1
-    mol.verbose = 0
-    mol.build()
-    mf = scf.UHF(mol)
-    mf.conv_tol = 1e-13
-    mf.conv_tol_grad = 1e-9
-    mf.max_cycle = 400
-    mf.kernel()
-    if not mf.converged:
-        raise SystemExit(f"the free {symbol} atom did not converge")
-    # Followed to a stable solution, so the reference is the lowest
-    # unrestricted state rather than whichever the guess led to. In a minimal
-    # basis the rotations left may be none at all, or all have a gradient that
-    # vanishes by symmetry; PySCF's solver then has no starting vector and
-    # raises, which is taken as nothing to follow.
-    stable = False
-    for _ in range(8):
-        try:
-            internal, _ = mf.stability()
-        except (ZeroDivisionError, lib.exceptions.LinearDependencyError):
-            stable = True
-            break
-        if np.allclose(internal[0], mf.mo_coeff[0]) and np.allclose(internal[1], mf.mo_coeff[1]):
-            stable = True
-            break
-        mf.kernel(mf.make_rdm1(internal, mf.mo_occ))
-    if not stable:
-        raise SystemExit(f"the free {symbol} atom would not settle on a stable solution")
+    # The lowest solution a search finds, not whichever one a guess led to:
+    # `free_atom_reference.lowest_uhf`, at the multiplicity of the ground term.
+    mf = lowest_uhf(symbol, basis, cartesian)
+    mol = mf.mol
 
     shells, angular, n_core, n_valence = aambs_shells(symbol, tables)
     del shells

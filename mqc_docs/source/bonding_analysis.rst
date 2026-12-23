@@ -329,6 +329,15 @@ calculation the ``sad`` and ``sac`` guesses need and shares their cache. Because
 neither side has seen the other atoms' functions there is no basis-set
 superposition error to correct.
 
+**That atom is not always the atom's lowest solution**, and this table's
+energy of formation inherits whatever it is off by: it is one SCF from one
+starting guess at the multiplicity of the Madelung filling, which is the wrong
+spin for chromium (45 millihartree in def2-SVP) and reaches a solution 49 to
+84 millihartree too high for iron, cobalt and nickel. Use it for main-group
+molecules in a basis larger than minimal. The resolution under
+``adaptation_split`` (below) searches for the lowest solution and is the one
+to quote for anything with a transition metal.
+
 One caveat for a correlated wave function: the free atoms are still solved at the
 unrestricted Hartree--Fock level, so a CASSCF molecule is being measured against
 uncorrelated atoms and the formation energy inherits that imbalance. The
@@ -675,8 +684,9 @@ The free atom, and which one
 The first two rows and the energy of formation are measured from a free atom,
 and the table names the one it used::
 
-    free atoms: unrestricted Hartree-Fock at the Hund multiplicity, each atom
-    in its own basis functions; orbitals from its spherically averaged density
+    free atoms: unrestricted Hartree-Fock at the multiplicity of the ground
+    term, the lowest solution found, each atom in its own basis functions;
+    orbitals from its spherically averaged density
 
 **This is not the paper's free atom**, which is a full valence MCSCF of the
 ground term, and the difference is in the numbers. An unrestricted
@@ -686,9 +696,38 @@ spatial orbital per spin, so it has no minimal set of orbitals to hand over:
 the ones used are the leading natural orbitals of its *spherically averaged*
 spin-summed density, one radial function per shell, with shells of one
 angular momentum told apart by the Fock operator of that averaged density.
-The atomic SCF is started from several guesses and the lowest solution kept:
-from a single one, carbon in STO-3G settles on the 2s2p\ :sup:`3`
-configuration, 0.29 hartree above its ground state.
+
+**The atom's energy enters the energy of formation as it comes, so it has to
+be the atom's lowest solution**, and an atom has several. The multiplicity is
+the ground term's -- Hund's rule on the usual filling, except for chromium
+and molybdenum (septets), niobium (a sextet) and palladium (a singlet) -- and
+at that multiplicity the solution is searched for in three ways, keeping the
+lowest:
+
+- several starting guesses. From a single one, carbon in STO-3G settles on
+  the 2s2p\ :sup:`3` configuration, 0.29 hartree above its ground state;
+- a pair of electrons leaning apart: the highest doubly occupied orbital
+  mixed with an empty one, oppositely for the two spins. Beryllium is 0.6
+  millihartree lower that way than spin-restricted;
+- the occupied valence orbitals of each spin exchanged for, or mixed with,
+  the empty ones of the valence shell, repeated from every lower solution.
+  This is what an open d shell needs: two d electrons of one spin have a
+  self-consistent solution for every pair of d orbitals, and only some pairs
+  are the ground term.
+
+The third is not a refinement. Cobalt in def2-SVP converges from every
+ordinary guess 84 millihartree above its lowest solution, on a solution that
+is stable, and iron, nickel and vanadium behave the same in one basis or
+another. Measured against that cobalt atom, CoH at 1.54 A had an energy of
+formation of -44.7 millihartree; against the right one it is +39.3. CrO at
+1.62 A read -48.2 with chromium as a quintet and reads -2.8.
+
+The search has been held to an independent one, made with PySCF, for
+**hydrogen to krypton**, in def2-SVP and cc-pVDZ: the two agree on all
+seventy-one atoms to 1e-10 hartree. **An element past krypton is refused by
+name** rather than measured against an atom nobody has checked. At the
+``verbose`` log level each atom reports how many guesses converged, how far
+apart they were, and how much the rearranged starts lowered the best.
 The free atom's energy is the determinant's own. Promotion, which compares
 the two, therefore also contains what it costs the atom to give up its spin
 polarisation and its orientation -- visible as the small non-zero promotion
@@ -1274,6 +1313,8 @@ keyword named, and the run stops:
   ``model.relativistic: "sfx2c1e"`` or ``properties.density: "relaxed"``;
 - ``adaptation_split`` on a charged molecule, in a fragmented run, or in a
   basis with Cartesian d or higher functions;
+- ``adaptation_split`` with an element past krypton, whose free atom has not
+  been verified;
 - ``energy_decomposition``, ``no_sharing`` or ``adaptation_split`` set to
   ``true`` beside ``"type": "none"``, which would run nothing and say nothing;
 - any of it on the cuEST backend, which does not run the analysis, and the

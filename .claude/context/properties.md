@@ -541,6 +541,54 @@ lowest. **`free_atom_energies` in `mqc_czt_atomic_guess` still starts from
 one**, so the older energy-of-formation table is 0.29 hartree out per carbon
 in STO-3G; recorded there as a TODO, not fixed here.
 
+**Four guesses do not find it either, for an open d shell, and neither does a
+stability analysis.** `lowest_unrestricted_atom` is what the free atom is now,
+and each of its parts is there because an atom was wrong without it:
+
+- *the multiplicity is the ground term's* (`ground_term_multiplicity`), not
+  `hund_multiplicity`'s, which fills in Madelung order: chromium came out a
+  quintet 45.4 millihartree above its septet in def2-SVP. Only chromium,
+  niobium, molybdenum and palladium differ in *spin* to xenon; copper,
+  silver, ruthenium and rhodium leave the Madelung order and keep its spin.
+- *occupied valence orbitals are exchanged for empty ones, singly and in
+  pairs, and the search restarts from every lower solution.* Two d electrons
+  of one spin in real orbitals have a self-consistent solution for every
+  pair of orbitals -- `(z2, x2-y2)` is the pure 3F at `A - 8B` and
+  `(xy, x2-y2)` sits at `A + 4B` -- so cobalt, whose beta d electrons are
+  such a pair, converges from every guess 84.0 millihartree too high in
+  def2-SVP (59.3 in cc-pVDZ; iron 67.4, nickel 49.3). **That solution is a
+  minimum in every orbital rotation**: PySCF's stability analysis, followed
+  from eleven starts, does not leave it. Pairs are needed because one
+  exchange cannot reach every pair from every other.
+- *the empty valence orbitals are found by angular character, not by
+  counting up from the highest occupied one.* In cc-pVDZ vanadium's lowest
+  virtual orbitals are its 4p, below the two empty 3d; exchanging with those
+  left it 12.3 millihartree up, and the PySCF reference, which made the same
+  mistake at first, left iron 67 up.
+- *a pair's two electrons are let lean apart*: the highest doubly occupied
+  orbital mixed half and half with an empty one, oppositely for the two
+  spins. Beryllium's spin-broken solution is 0.60 millihartree below the
+  restricted one in def2-SVP (`<S^2>` 0.17), calcium's 0.09 in cc-pVDZ; and
+  under an open shell, into the next angular momentum, scandium's 4s pair
+  gives 0.26 in cc-pVDZ, which PySCF finds by following its stability
+  analysis and nothing else here did.
+- *orbitals mixed half and half* as well as exchanged, since an exchange is
+  a rotation by a right angle.
+
+The energy goes straight into the energy of formation: CoH at 1.54 A read
+-44.7 millihartree and is +39.3; CrO at 1.62 A read -48.2 and is -2.8.
+`tools/cpu_validation/free_atom_reference.py` makes the same search with
+PySCF's SCF, plus its stability analysis, and the two agree to 1e-10 on
+hydrogen to krypton in def2-SVP and cc-pVDZ, seventy-one atoms
+(`test_mqc_free_atoms`, LONG, eight minutes). **Past krypton the atom is
+refused by name** (`FREE_ATOM_LAST_VERIFIED`), in the bridge before the SCF:
+no all-electron basis here has been checked there. Two things about the
+reference that cost time: PySCF throws away an SCF it does not call
+converged, and manganese, iron and nickel stall at an orbital gradient
+between 1e-8 and 1e-6 with the energy settled, so its threshold is 1e-5; and
+several PySCF processes at once each take every core unless
+`OMP_NUM_THREADS=1`, which made a ten-minute scan take an hour.
+
 **Which exchange is Coulombic is a convention, and the older tables use the
 other one.** The paper files a term by the atoms of its *density-matrix
 element*, so the exchange between one atom's valence and another's core is

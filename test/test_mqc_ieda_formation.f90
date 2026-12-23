@@ -42,7 +42,10 @@ module test_mqc_ieda_formation
    use mqc_physical_fragment, only: physical_fragment_t
    use mqc_result_types, only: calculation_result_t
    use mqc_czt_free_atom, only: free_atom_t, free_atom_provider_t, uhf_free_atom_t, &
-                                minimal_shells
+                                minimal_shells, ground_term_multiplicity, &
+                                lowest_unrestricted_atom, atom_search_t, &
+                                FREE_ATOM_LAST_VERIFIED
+   use mqc_elements, only: element_number_to_symbol
    use mqc_czt_ieda_formation, only: adapted_atomic_orbitals, free_atom_hybrids, &
                                      intra_atomic_parts, resolve_state, state_energy, &
                                      state_resolution_t, quao_operators_t
@@ -160,6 +163,11 @@ module test_mqc_ieda_formation
    real(dp), parameter :: K_FREE_DEF2SVP = -599.077434403648_dp
    real(dp), parameter :: F_FREE_DEF2SVP = -99.284051200613_dp
 
+   !! `free_atom_reference.py`: chromium, cobalt and beryllium in def2-SVP
+   real(dp), parameter :: CR_REFERENCE = -1043.1970719703_dp
+   real(dp), parameter :: CO_REFERENCE = -1381.2110333757_dp
+   real(dp), parameter :: BE_REFERENCE = -14.5543312064_dp
+
    real(dp), parameter :: WATER_E_PSI = -76.026614811808_dp
    real(dp), parameter :: WATER_E_ZERO = -74.383566629617_dp
    real(dp), parameter :: O_FREE_631G = -74.780309895517_dp
@@ -216,6 +224,10 @@ contains
                   new_unittest("free_atom_is_whole_shells", free_atom_is_whole_shells), &
                   new_unittest("free_atom_refuses_cartesian_d", free_atom_refuses_cartesian_d), &
                   new_unittest("free_atom_is_the_ground_state", free_atom_is_the_ground_state), &
+                  new_unittest("free_atom_is_the_lowest_solution", &
+                               free_atom_is_the_lowest_solution), &
+                  new_unittest("free_atom_past_krypton_is_refused", &
+                               free_atom_past_krypton_is_refused), &
                   new_unittest("free_atom_counts_shells_in_its_set", &
                                free_atom_counts_shells_in_its_set), &
                   new_unittest("split_runs_on_a_named_set", split_runs_on_a_named_set), &
@@ -1048,6 +1060,134 @@ contains
       call atom_mol%destroy()
    end subroutine free_atom_is_the_ground_state
 
+   subroutine lowest_atom(z, basis, scf, search, err)
+      !! One atom on its own in a basis, searched for its lowest unrestricted solution
+      integer, intent(in) :: z
+      character(len=*), intent(in) :: basis
+      type(rhf_result_t), intent(out) :: scf
+      type(atom_search_t), intent(out) :: search
+      type(error_t), intent(inout) :: err
+
+      type(czt_molecule_t) :: mol
+      character(len=2) :: symbol(1)
+      real(dp) :: origin(3, 1)
+
+      origin = 0.0_dp
+      symbol(1) = element_number_to_symbol(z)
+      call build_czt_molecule([z], symbol, origin, basis, mol, err)
+      if (err%has_error()) return
+      call lowest_unrestricted_atom(mol, z, ground_term_multiplicity(z), scf, search, err)
+      call mol%destroy()
+   end subroutine lowest_atom
+
+   subroutine free_atom_is_the_lowest_solution(error)
+      !! Three atoms whose lowest unrestricted solution a guess does not find
+      !!
+      !! Against `tools/cpu_validation/free_atom_reference.py`, which makes the
+      !! same search with PySCF's SCF. Each atom is here for a different way
+      !! of going wrong, and each was wrong:
+      !!
+      !! * chromium, whose ground term is a septet and whose Madelung filling
+      !!   is a quintet, 45.4 millihartree above it in def2-SVP;
+      !! * cobalt in def2-SVP, where every guess converges 84.0 millihartree
+      !!   above the solution with the right pair of beta d orbitals, on a
+      !!   solution that is stable;
+      !! * beryllium, whose spin-restricted solution is 0.6 millihartree
+      !!   above one with the two 2s electrons leaning apart.
+      !!
+      !! The energy of formation takes the atom's energy as it comes: with
+      !! the old cobalt atom CoH at 1.54 A read -44.7 millihartree, and it is
+      !! +39.3. `test_mqc_free_atoms` holds every element to krypton in two
+      !! basis sets and is long; vanadium and scandium in cc-pVDZ, which need
+      !! the two other parts of the search, are there.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(rhf_result_t) :: scf
+      type(atom_search_t) :: search
+      type(error_t) :: err
+
+      ! The ground term's multiplicity, where Hund's rule on the Madelung
+      ! filling gives another, and where the filling is wrong but the spin
+      ! is not.
+      call check(error, ground_term_multiplicity(24) == 7 .and. &
+                 ground_term_multiplicity(42) == 7, "chromium and molybdenum are 7S")
+      if (allocated(error)) return
+      call check(error, ground_term_multiplicity(41) == 6, "niobium is 6D")
+      if (allocated(error)) return
+      call check(error, ground_term_multiplicity(46) == 1, "palladium is 1S")
+      if (allocated(error)) return
+      call check(error, all([ground_term_multiplicity(29), ground_term_multiplicity(47), &
+                             ground_term_multiplicity(44), ground_term_multiplicity(45)] &
+                            == [2, 2, 5, 4]), &
+                 "copper, silver, ruthenium and rhodium keep the Madelung spin")
+      if (allocated(error)) return
+      call check(error, all([ground_term_multiplicity(6), ground_term_multiplicity(8), &
+                             ground_term_multiplicity(23), ground_term_multiplicity(26), &
+                             ground_term_multiplicity(27), ground_term_multiplicity(28)] &
+                            == [3, 3, 4, 5, 4, 3]), &
+                 "carbon, oxygen, vanadium, iron, cobalt and nickel follow Hund's rule")
+      if (allocated(error)) return
+
+      call lowest_atom(24, "def2-svp", scf, search, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, scf%energy, CR_REFERENCE, thr=TOL_REFERENCE, &
+                 more="chromium is not the septet's lowest solution")
+      if (allocated(error)) return
+
+      call lowest_atom(27, "def2-svp", scf, search, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, scf%energy, CO_REFERENCE, thr=TOL_REFERENCE, &
+                 more="cobalt is not on its lowest solution")
+      if (allocated(error)) return
+      call check(error, search%lowered_by > 0.08_dp, &
+                 "cobalt's lowest solution should lie 84 millihartree below the guesses'")
+      if (allocated(error)) return
+
+      call lowest_atom(4, "def2-svp", scf, search, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, scf%energy, BE_REFERENCE, thr=TOL_REFERENCE, &
+                 more="beryllium is not on its spin-broken solution")
+      if (allocated(error)) return
+      call check(error, scf%spin_squared > 0.1_dp, &
+                 "beryllium's lowest unrestricted solution is not a pure singlet")
+   end subroutine free_atom_is_the_lowest_solution
+
+   subroutine free_atom_past_krypton_is_refused(error)
+      !! An atom nobody has held to a reference is refused by name, not computed
+      !!
+      !! The search is verified against PySCF for hydrogen to krypton. Past
+      !! that there is no all-electron basis here in which it has been, and an
+      !! open 4d shell has the same several solutions an open 3d shell has.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(uhf_free_atom_t) :: provider
+      type(free_atom_t) :: atom
+      type(error_t) :: err
+      real(dp) :: origin(3, 1)
+
+      call check(error, FREE_ATOM_LAST_VERIFIED == 36, &
+                 "the last verified element moved: the long test and this one "// &
+                 "have to move with it")
+      if (allocated(error)) return
+      origin = 0.0_dp
+      call build_czt_molecule([37], ["Rb"], origin, "sto-3g", mol, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call provider%solve(mol, 37, atom, err)
+      call check(error, err%has_error(), "rubidium's free atom should have been refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "adaptation_split") > 0 .and. &
+                 index(err%get_message(), "Z=37") > 0 .and. &
+                 index(err%get_message(), "krypton") > 0, &
+                 "the refusal should name the keyword, the element and the limit: "// &
+                 err%get_message())
+      call mol%destroy()
+   end subroutine free_atom_past_krypton_is_refused
+
    subroutine free_atom_counts_shells_in_its_set(error)
       !! The free atom's shells are those of the set the analysis projects on
       !!
@@ -1777,9 +1917,17 @@ contains
       if (allocated(error)) return
       settings%bonding_no_sharing_ci = ""
 
+      ! An element past krypton, all-electron: its free atom has not been held
+      ! to a reference, and the split would take its energy as it came.
+      call small_fragment(HI_Z, HI, 0, 1, fragment)
+      settings%basis_set = "sto-3g"
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "adaptation_split", "Z=53", &
+                                  "krypton"], error)
+      if (allocated(error)) return
+
       ! An effective core potential: named as one, and not as a charge, which
       ! is what the electron count alone would say of neutral HI.
-      call small_fragment(HI_Z, HI, 0, 1, fragment)
       settings%basis_set = "def2-svp"
       settings%ecp_set = "def2-ecp"
       call expect_bridge_refusal(settings, fragment, &
