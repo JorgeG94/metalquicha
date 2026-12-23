@@ -5,9 +5,10 @@
 # a signal indistinguishable from a real break. A tag can be moved and a SHA
 # cannot, so the SHA is written below to make a moved tag detectable.
 #
-# v0.11.1 is 9e3818aa2a4ef3294aed059b6b78f58da6db911d today. It is v0.11.0 with
-# the geminal quadrature right past the end of its table, which the F12 energies
-# of separated heavy atoms need. v0.11.0 is the first release whose
+# For now the pin is a commit, 9e3818aa2a4ef3294aed059b6b78f58da6db911d, which
+# has no tag yet; v0.11.1 is to be that commit. It is v0.11.0 with the geminal
+# quadrature right past the end of its table, which the F12 energies of
+# separated heavy atoms need. v0.11.0 is the first release whose
 # `libcint_fortran` carries everything `backends/cenzontle/` calls directly: the
 # gauge-including and nuclear-moment integrals a shielding needs
 # (`libcint_1e_igovlp` through `libcint_2e_ig1`), the X2C integrals
