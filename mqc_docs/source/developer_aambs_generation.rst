@@ -28,16 +28,18 @@ calculation that is *spherical by construction*: every ``m`` component of a
 shell shares one radial function, and the state is an equally weighted average
 over all ``M_L`` components of one or more Russell-Saunders terms.
 
-Three things distinguish the sets this page describes.
+Three things distinguish the sets this page describes: the Hamiltonian, which
+valence shells are in the minimal basis, and the atomic wave function.
 
-=================  ======================  =============================  ==========================
-set                Hamiltonian             valence shells                 atomic wave function
-=================  ======================  =============================  ==========================
-``aambs``          non-relativistic        ground-state occupied only     term-averaged SCF / MCSCF
-``aambs-nr``       non-relativistic        ground-state occupied only     the same, regenerated
-``aambs-x2c``      sf-X2C-1e               full valence (``ns np (n-1)d``) the same, two steps
-``caambs``         non-relativistic        ground-state occupied          correlated, natural orbitals
-=================  ======================  =============================  ==========================
+==================  ================  ================================  ===================================
+set                 Hamiltonian       valence shells                    atomic wave function
+==================  ================  ================================  ===================================
+``aambs``           non-relativistic  ground-state occupied only        term-averaged SCF / MCSCF
+``aambs-nr``        non-relativistic  ground-state occupied only        the same, regenerated
+``aambs-x2c``       sf-X2C-1e         full valence (``ns np (n-1)d``)   the same, two steps
+``caambs``          non-relativistic  those of ``aambs``, H-Ar          ``aambs`` plus correlating shells
+``caambs-natural``  non-relativistic  dominant natural shells, H-Ar     frozen-core UCCSD, natural orbitals
+==================  ================  ================================  ===================================
 
 ``aambs`` is the transcribed table and stays what it is: the default, with its
 provenance and permission statement intact, never overwritten. Everything else
@@ -48,13 +50,16 @@ Architecture
 
 ::
 
-    tools/aambs/                       the generator: Python on PySCF
+    tools/aambs/                       the generators: Python on PySCF
         aambs_atom.py                    term-averaged spherical atomic MCSCF
-        recipes.py                       per-element recipe, as data
-        exponents.py                     even- and well-tempered formulas
+        make_recipes.py, recipes/        per-element recipe, as data
+        saturate_primitives.py           which primitives a recipe adds, by the 1 microhartree rule
+        exponents.py                     even- and well-tempered formulas, fitted to the table
         generate_aambs.py                recipe -> basis_sets/aambs/<set>.json
+        check_aambs.py, compare_aambs.py the acceptance checks; one set against another
+        catom.py, study_atoms.py         correlated free atoms and their natural shells
         generate_caambs.py               correlated set and its correlating shells
-        check_aambs.py                   the acceptance checks on a written set
+        x2c_kinetic_reference.py         reference for the X2C kinetic / potential split
     basis_sets/aambs/                  the sets, tracked
         aambs.json                       transcribed from GAMESS (default)
         <set>.json                       generated; one file per set
@@ -207,14 +212,20 @@ element), and these for a generated set:
    purpose: every existing reader takes ``electron_shells`` to be the minimal
    basis and counts orbitals from it.
 
-``provenance`` (top level) and ``atom`` (per element)
-   Generator and PySCF versions, the recipe as run, and for each element the
-   terms with their weights and energies, the state-averaged energy, the
-   kinetic and potential energies and virial ratio where they are defined, the
-   occupation of each shell, the convergence reached and the sphericity
-   measured. ``atom`` is the free atom the set was made from, and is what a
+``free_atom`` (per element)
+   The free atom the shells were made from: its term, its total energy in the
+   set's orbitals, and its kinetic and potential energies where the generator
+   splits them. Read by ``aambs_free_atom`` in ``mqc_aambs``; it is what a
    balanced energy of formation needs (`Free atoms for the energy of
    formation`_).
+
+Provenance
+   Generator and PySCF versions, the recipe as run, and for each element the
+   terms with their weights and energies, the state-averaged energy, the
+   occupation of each shell, the convergence reached and the sphericity
+   measured. For the term-averaged sets it is a file beside the set,
+   ``<set>.provenance.json``; the correlated sets carry it on each element.
+   The program reads none of it.
 
 Two invariants are the generator's to keep because the program relies on them:
 
@@ -253,35 +264,55 @@ Definition
 ~~~~~~~~~~
 
 For each element, in the primitive set of the uncorrelated set augmented with
-correlating functions of the valence angular momenta and one above:
+correlating functions (an even-tempered window around each valence shell, for
+every angular momentum up to two above the valence):
 
-1. Solve the term-averaged reference exactly as for the uncorrelated set.
-2. Correlate the valence electrons out of that reference, the chemical core
-   frozen, and form the one-particle density.
-3. Average it over rotations -- the ``m``-average within each ``l``, which for
-   an eigenstate of :math:`L^2` equals the average over the ``M_L`` components
-   of the term.
-4. Diagonalise each ``l`` block in the space orthogonal to the core. The
-   natural orbitals with the largest occupations, as many per ``l`` as the
-   minimal basis has valence shells, **are** the correlated minimal basis: a
-   minimal atomic-natural-orbital contraction over the AAMBS primitives. The
-   core shells are the reference's, unchanged, so the core/valence split is
-   the uncorrelated one.
-5. The next natural-orbital shells, by occupation, are the *atomic correlating
-   basis*, written to the companion file.
+1. The reference orbitals are the shells of ``aambs``: the term-averaged SCF
+   orbitals of their primitives.
+2. The valence electrons are correlated out of one determinant of the ground
+   term built from them -- UCCSD, which is full CI for two electrons -- with
+   the chemical core frozen, and the one-particle density formed.
+3. It is averaged over rotations: the ``m``-average within each ``l``, which
+   for a state inside one term is the average over the term's ``M_L``
+   components.
+4. Each ``l`` block is diagonalised. The natural shells with the largest
+   occupations, as many per ``l`` as the minimal basis has valence shells, are
+   the correlated minimal basis: a minimal atomic-natural-orbital contraction
+   over the AAMBS primitives. The core shells are the reference's, unchanged,
+   so the core/valence split is the uncorrelated one.
+5. The next natural shell for every ``l`` up to one above the valence is the
+   *atomic correlating basis*, written to the companion file: ``3s 3p 3d`` for
+   B-Ne, ``4s 4p 3d`` for Al-Ar, ``2s 2p`` for He.
 
 This is the atomic natural orbital construction of Almlof and Taylor (1987)
 and of Widmark, Malmqvist and Roos (1990), cut at the minimal basis and with
-the remainder kept for a different purpose than theirs: not to span the
+one more shell kept for a different purpose than theirs: not to span the
 correlation energy, but to give a molecule's correlating orbitals an atom to
 belong to.
 
-Why natural orbitals, and not a correlated orbital optimisation of the minimal
-shells: the natural orbitals are defined by the wave function alone, with no
-auxiliary variational problem; they order themselves into the shells a chemist
-recognises; and the first of each ``l`` is the best single orbital for the
-correlated density in the least-squares sense, which is the property the
-projection in the analysis uses.
+What the measurements said, and what was shipped because of them
+(``basis_sets/aambs/PROVENANCE.md`` has the numbers):
+
+* **Step 4 buys almost nothing.** The dominant natural shells differ from the
+  SCF shells by :math:`4\times10^{-6}` to :math:`2.4\times10^{-3}` in one
+  minus squared overlap, less than the choice of terms moves them, and change
+  nothing measurable in a molecule. So two sets are shipped: ``caambs`` keeps
+  the ``aambs`` valence shells (step 4 skipped, the correlating shells made
+  orthogonal to them), which gives one minimal basis for a Hartree-Fock and a
+  correlated analysis of the same molecule; ``caambs-natural`` takes step 4.
+* **Step 5 is the part worth having.** After the minimal shells the natural
+  occupations fall by a factor of 7 to 25 before the next tier, so "one more
+  shell per ``l``" is a definition and not a threshold, and minimal plus that
+  tier spans 94-96 % of the weakly occupied part of a molecular CCSD density
+  against 36-62 % for the minimal basis alone.
+* **The core must be frozen.** Correlating it interleaves core-correlating
+  shells with the valence-correlating ones.
+* **One valence electron gives nothing.** H, Li and Na have no valence
+  correlation and so no correlating shell; they are in the minimal file and
+  absent from the companion, and the analysis says so atom by atom.
+* **Past argon is not attempted.** The primitives stop being even-tempered,
+  and the transition metals need multi-term references that one determinant
+  cannot represent.
 
 What the densities can come from
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -402,11 +433,13 @@ Free atoms for the energy of formation
 
 The energy-of-formation table takes its free atoms from an unrestricted
 Hartree-Fock calculation at Hund's ground state, which is unbalanced against a
-multiconfigurational molecule. The term-averaged atom a set was generated from
-is the balanced reference, and it travels with the set: ``atom`` on each
-element carries its energy, kinetic and potential parts, shell occupations and
-terms; the orbitals are the set's own shells. The interface for the energy
-resolution is to read that block for the set in use. It is deliberately not
+multiconfigurational molecule. The atom a set was generated from is the
+balanced reference, and it travels with the set: ``free_atom`` on each element
+carries its term and energy, and its kinetic and potential parts where they
+were split; the orbitals are the set's own shells. The interface for the energy
+resolution is ``aambs_free_atom(atomic_number, atom, error, set)``, which
+returns that block for the set in use and says when a set records none, as the
+transcribed table does not. It is deliberately not
 wired into ``mqc_czt_ieda`` here: the split of adaptation into configurational
 promotion, orbital modification and exclusion (eqs 5.16-5.21 of the 2025
 paper) and the molecule-adapted atomic orbitals are being added on another
@@ -426,7 +459,13 @@ By name, in the schema or at the point of use, never approximated:
 * an analysis of a coupled-cluster or NEVPT2 density;
 * a molecular basis with fewer functions outside the minimal-basis span than
   the correlating shells ask for (reported, and the rest of the analysis
-  stands).
+  stands);
+* in the generators: a correlated set for an element with one valence electron
+  or past argon; an element whose atom does not converge.
+
+Not refused, and worth knowing: an atom whose element the correlating basis
+does not hold is kept as a centre with no correlating functions and listed as
+such, because the alternative is to refuse every hydride.
 
 Validation plan
 ---------------
@@ -593,15 +632,34 @@ new file.
    same reason.
 
 7. **The definition of the correlated set, and the densities it rests on.**
-   *Chosen:* the definition under `Correlated sets`_; the route and its
-   sensitivity are recorded in ``PROVENANCE.md`` beside the set.
+   *Chosen, on the evidence of a prototype study:* frozen-core UCCSD on the
+   ground term, rotationally averaged, natural shells; ``caambs`` keeps the
+   ``aambs`` valence shells and adds the first tier of correlating shells,
+   ``caambs-natural`` also replaces the valence shells.
+
+   The owner asked for correlation built into the minimal orbitals. That
+   object exists and is ``caambs-natural``; the study found it differs from
+   ``aambs`` by :math:`10^{-5}` to :math:`10^{-3}` and changes nothing
+   systematic in a molecule, while the correlating shell changes a great deal.
+   ``caambs`` is therefore the recommended set and the one named without a
+   suffix: the minimal basis does not change with the level of theory, so a
+   difference between two analyses is the wave function's. *The owner may
+   prefer the names the other way round*; it is two file renames.
 
    Alternatives considered: optimising the minimal shells variationally for a
    correlated energy (an auxiliary problem with no unique answer once the
-   basis is minimal); natural orbitals of a full-valence MCSCF only (bakes in
-   static correlation, which a minimal active space already describes, and
-   none of the dynamic correlation the set is for); state-specific instead of
-   term-averaged densities (not spherical).
+   basis is minimal); natural orbitals of a full-valence MCSCF only (static
+   correlation, which a minimal active space already describes, and none of
+   the dynamic correlation the set is for); state-specific instead of
+   term-averaged densities (not spherical); an unrelaxed MP2 density (differs
+   from CISD, CCSD and full CI by :math:`10^{-3}` to :math:`10^{-2}` in the
+   correlating shells, where those three agree to :math:`4\times10^{-4}`);
+   correlating the core (the first correlating shell is then a core one);
+   anions for the one-electron atoms (the anion's dominant orbital is 15 %
+   away from the neutral atom's). *Left open:* correlating shells for H, Li
+   and Na -- the one-centre block of the homonuclear diatomic works for
+   hydrogen and is not a free-atom quantity; a second tier, which no clean
+   gap separates; anything past argon.
 
 8. **Which systems the campaign runs first, and at what level.** *Chosen:*
    the order under `Validation plan`_: regeneration, sanity, the three

@@ -765,9 +765,13 @@ answer. ``minimal_basis`` names the set by the stem of a file under
        following Schoendorff *et al.* (2017). For
        ``model.relativistic: "sfx2c1e"`` only.
    * - ``caambs``
-     - Correlated: the minimal shells are the leading natural orbitals of the
-       correlated free atom, and the set brings atomic correlating shells with
-       it. See `Beyond the valence space`_.
+     - ``aambs`` for H-Ar, with atomic correlating shells from the correlated
+       free atom beside it. Its bonding tables are ``aambs``'s; what it adds
+       is `Beyond the valence space`_.
+   * - ``caambs-natural``
+     - The same, with the valence shells replaced by the leading natural
+       orbitals of the correlated free atom -- correlation in the minimal
+       basis itself. It moves bond orders in the fourth decimal.
 
 The sets other than ``aambs`` are written by ``tools/aambs/generate_aambs.py``;
 :doc:`developer_aambs_generation` describes how, and what each was checked
@@ -823,22 +827,31 @@ shells, orthogonalised between atoms -- and resolves the density onto them::
     Quasi-atomic correlating orbitals (caambs-correlating)
     ------------------------------------------------------------
       atom      orbitals   electrons   weakest overlap
-      N    1         9     0.041210        0.9312
-      N    2         9     0.041210        0.9312
+      N    1         9     0.038288        0.4717
+      N    2         9     0.038288        0.4717
     ------------------------------------------------------------
       electrons in the density analysed        14.000000
-      in the quasi-atomic orbitals             13.915204
-      in the correlating orbitals               0.082420
-      in neither                                0.002376
+      in the quasi-atomic orbitals             13.914937
+      in the correlating orbitals               0.076577
+      in neither                                0.008487
+
+That is N\ :sub:`2` at RI-MP2/cc-pVTZ: of the 0.085 electrons the relaxed
+density has outside the quasi-atomic orbitals, nine correlating orbitals on
+each nitrogen -- a ``3s``, a ``3p`` and a ``3d`` shell -- hold 0.077.
 
 ``weakest overlap`` is the smallest singular value an orbital was claimed
 with: how much of it lies in its atom's correlating shells. ``in neither`` is
 what remains unassigned, and is the measure of how complete the resolution is.
 
 The molecule's basis has to have room: at least as many orbitals outside the
-minimal-basis span as the correlating shells have functions. A double-zeta
-basis usually does not, and the analysis then says so and prints the tables
-above it unchanged.
+minimal-basis span as the correlating shells have functions. When it does not,
+the analysis says so and prints the tables above it unchanged.
+
+Hydrogen, lithium and sodium have no correlating shells: one valence electron
+has no valence correlation in the free atom to make one from. Such an atom is
+listed with ``no correlating shells in this set``, and what it would have held
+stays in the last line. In water at the same level the oxygen's nine orbitals
+hold 0.068 of 0.080 electrons, and 0.013 are in neither.
 
 Which densities reach it:
 
@@ -866,7 +879,8 @@ Limits
   the correlation energy.
 - The two-electron transformation goes through the dense ``n_ao**4`` integral
   array, which is the practical ceiling on molecule size for the energy tables.
-- Hydrogen through xenon, or fewer: a set covers the elements its file holds.
+- Hydrogen through xenon, or fewer: a set covers the elements its file holds,
+  and the correlated ones stop at argon.
   Nothing past xenon is shipped, and the analysis refuses rather than using a
   basis that does not describe the atom.
 - Under ``model.relativistic: "sfx2c1e"`` the reference is Hartree-Fock or
