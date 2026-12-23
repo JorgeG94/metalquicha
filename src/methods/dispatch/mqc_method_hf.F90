@@ -34,8 +34,8 @@ module mqc_method_hf
          !! Follow the reference with an MP2 correction. Set by the factory
          !! from the method name, not by a deck keyword.
       logical :: run_f12 = .false.
-         !! Correct that MP2 with explicitly correlated pairs. Set only beside
-         !! `run_mp2`.
+         !! Correct that MP2, or the coupled cluster energy, with explicitly
+         !! correlated pairs. Set only beside `run_mp2` or `run_cc`.
       real(dp) :: f12_exponent = 1.0_dp          !! See `f12_config_t`
       character(len=32) :: cabs_basis_set = ""   !! See `f12_config_t`
       logical :: corr_density_fitting = .false.
@@ -175,7 +175,7 @@ contains
          ! The GPU backend builds its own non-relativistic core Hamiltonian and
          ! refuses model.relativistic; the CPU backend carries it. 'auto' named
          ! no backend, so it resolves to the one that can run the deck.
-         ! The same for explicitly correlated MP2, whose integrals it lacks.
+         ! The same for explicitly correlated methods, whose integrals it lacks.
          if (trim(settings%relativistic) /= "none" .or. settings%run_f12) then
             call run_czt_hf(settings, fragment, result, want_gradient, want_hessian)
          else

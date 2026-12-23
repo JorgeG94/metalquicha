@@ -5,6 +5,7 @@ module mqc_method_factory
    use mqc_method_types, only: METHOD_TYPE_GFN1, METHOD_TYPE_GFN2, METHOD_TYPE_HF, &
                                METHOD_TYPE_DFT, METHOD_TYPE_MCSCF, METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, &
                                METHOD_TYPE_CCSD, METHOD_TYPE_CCSD_T, &
+                               METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12, &
                                method_type_to_string
    use mqc_method_config, only: scf_options_t, method_config_t
    use mqc_scf_types, only: scf_numerics_t
@@ -99,10 +100,15 @@ contains
          block
             type(hf_method_t) :: hf
             call configure_hf(hf, config, with_mp2=.true.)
-            hf%options%run_f12 = .true.
-            hf%options%corr_density_fitting = .true.
-            hf%options%f12_exponent = config%f12%geminal_exponent
-            hf%options%cabs_basis_set = config%f12%cabs_basis
+            call configure_f12(hf, config)
+            allocate (method, source=hf)
+         end block
+
+      case (METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12)
+         block
+            type(hf_method_t) :: hf
+            call configure_hf(hf, config, with_cc=.true.)
+            call configure_f12(hf, config)
             allocate (method, source=hf)
          end block
 
@@ -134,6 +140,18 @@ contains
          error stop "Unknown method type in method_factory_t%create"
       end select
    end function factory_create
+
+   subroutine configure_f12(m, config)
+      !! Add explicit correlation to a method already configured for MP2 or
+      !! coupled cluster
+      type(hf_method_t), intent(inout) :: m
+      type(method_config_t), intent(in) :: config
+
+      m%options%run_f12 = .true.
+      m%options%corr_density_fitting = .true.
+      m%options%f12_exponent = config%f12%geminal_exponent
+      m%options%cabs_basis_set = config%f12%cabs_basis
+   end subroutine configure_f12
 
 #ifndef MQC_WITHOUT_TBLITE
    subroutine configure_xtb(m, config)

@@ -103,7 +103,7 @@ with, run ``mqc --version``, which prints a ``features:`` line.
      - Both of the above at once
    * - ``MQC_ENABLE_F12``
      - ``OFF``
-     - Slater-geminal integrals, for ``ri-mp2-f12``
+     - Slater-geminal integrals, for the F12 methods
 
 ``MQC_ENABLE_DLFIND`` is off for a licensing reason rather than a technical one:
 DL-FIND is LGPL-3 and metalquicha is MIT. It is fetched and linked as a shared
@@ -124,7 +124,7 @@ is refused with the name of the option that would have supplied it.
 ``MQC_ENABLE_F12`` is off because of what it costs to build. The integrals are
 libfint's own, but they need a 108 MB table compiled in: several minutes more, up
 to about 3.5 GB of memory for the compiler, and a larger binary. Without it
-``ri-mp2-f12`` is refused with the name of this option.
+the F12 methods are refused with the name of this option.
 
 ``MQC_ENABLE_CREST`` is off for its licence too -- CREST is LGPL-3.0 -- and for
 a second one: it needs ``WITH_GFN0=ON`` to be useful, and CREST's own tblite pin

@@ -145,9 +145,9 @@ contains
          method_type = METHOD_TYPE_CCSD
       case ("ccsd(t)", "ri-ccsd(t)", "df-ccsd(t)")
          method_type = METHOD_TYPE_CCSD_T
-      case ("ccsd-f12", "ri-ccsd-f12")
+      case ("ccsd-f12", "ri-ccsd-f12", "df-ccsd-f12")
          method_type = METHOD_TYPE_CCSD_F12
-      case ("ccsd(t)-f12", "ri-ccsd(t)-f12")
+      case ("ccsd(t)-f12", "ri-ccsd(t)-f12", "df-ccsd(t)-f12")
          method_type = METHOD_TYPE_CCSD_T_F12
 
       case default

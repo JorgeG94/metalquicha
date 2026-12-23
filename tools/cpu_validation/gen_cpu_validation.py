@@ -22,6 +22,7 @@ like a bug and is not one.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import math
 import os
@@ -2613,67 +2614,75 @@ def ri_ccsd_gradient_entries(written, dry_run):
     return entries
 
 
-#: Directory of the F12 decks under the CPU inputs.
-F12_DIR = "ri-mp2-f12"
-
-#: RI-MP2-F12, against `ri_f12_reference.py`: molecule, orbital basis,
-#: fitting basis, geminal exponent, frozen core. The complementary basis is the
-#: orbital one's own -optri set, which is what a deck gets by naming none.
+#: Explicitly correlated energies, against `ri_f12_reference.py`: molecule,
+#: orbital basis, fitting basis, method, geminal exponent, frozen core. The
+#: complementary basis is the orbital one's own -optri set, which is what a deck
+#: gets by naming none.
 F12_CASES = [
-    ("water", "cc-pvdz-f12", "aug-cc-pvdz-rifit", 1.0, 0),
-    ("water", "cc-pvdz-f12", "aug-cc-pvtz-rifit", 0.9, 1),
-    ("nh3", "cc-pvdz-f12", "aug-cc-pvdz-rifit", 1.0, 1),
-    ("hf", "cc-pvtz-f12", "aug-cc-pvtz-rifit", 1.0, 1),
-    ("hcl", "cc-pvdz-f12", "aug-cc-pvdz-rifit", 1.0, 5),
+    ("water", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-mp2-f12", 1.0, 0),
+    ("water", "cc-pvdz-f12", "aug-cc-pvtz-rifit", "ri-mp2-f12", 0.9, 1),
+    ("nh3", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-mp2-f12", 1.0, 1),
+    ("hf", "cc-pvtz-f12", "aug-cc-pvtz-rifit", "ri-mp2-f12", 1.0, 1),
+    ("hcl", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-mp2-f12", 1.0, 5),
+    ("water", "cc-pvdz-f12", "aug-cc-pvtz-rifit", "ri-ccsd(t)-f12", 1.0, 1),
+    ("water", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-ccsd-f12", 0.9, 0),
+    ("hf", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-ccsd(t)-f12", 1.0, 1),
 ]
 
 
 def f12_entries(written, dry_run):
-    """Write the RI-MP2-F12 decks and return their manifest entries.
+    """Write the F12 decks and return their manifest entries.
 
     Without F12_SHIM there is nothing to compute the references with, so the
     entries already in the manifest are kept as they are.
     """
     if not os.environ.get("F12_SHIM"):
         kept = [t for t in json.loads(MANIFEST.read_text())["tests"]
-                if f"/{F12_DIR}/" in t["input"]]
+                if t.get("requires") == "f12"]
         for entry in kept:
             written.add(str((VALIDATION / entry["input"]).relative_to(INPUTS)))
-        print(f"F12_SHIM is not set: kept {len(kept)} RI-MP2-F12 entries as they were")
+        print(f"F12_SHIM is not set: kept {len(kept)} F12 entries as they were")
         return kept
 
     from pyscf import gto
-    from ri_f12_reference import ri_mp2_f12
+    from ri_f12_reference import ri_ccsd_f12, ri_mp2_f12
 
     entries = []
-    for name, basis, aux, zeta, frozen in F12_CASES:
+    for name, basis, aux, method, zeta, frozen in F12_CASES:
         mol = MOLECULES[name]
         symbols = {a[0] for a in mol.atoms}
         table = lambda b: {s: bse_to_pyscf(b, s) for s in symbols}
-        reference = ri_mp2_f12(
+        run, parts = ri_mp2_f12, ("mp2_same_spin", "mp2_opposite_spin")
+        if "ccsd" in method:
+            triples = "(t)" in method
+            run = functools.partial(ri_ccsd_f12, triples=triples)
+            parts = ("cc_triples",) if triples else ()
+        reference = run(
             gto.M(atom=[(a[0], a[1:]) for a in mol.atoms], basis=table(basis), verbose=0),
             table(basis + "-optri"), zeta, frozen, table(aux))
+        directory = method.replace("(t)", "t")
         stem = f"cpu_{name}_{normalize_basis_name(basis)}_{aux.split('-')[2]}_f{frozen}"
-        deck = deck_for(f"{CPU_MQC}/{F12_DIR}", stem)
+        deck = deck_for(f"{CPU_MQC}/{directory}", stem)
         written.add(str((VALIDATION / deck).relative_to(INPUTS)))
         if not dry_run:
-            d = deck_json(xyz_for(mol), basis, aux=aux, method="ri-mp2-f12",
+            d = deck_json(xyz_for(mol), basis, aux=aux, method=method,
                           correlation={"freeze_core": frozen > 0, "n_frozen_core": frozen,
-                                       "f12_exponent": zeta}, aux_only=True)
+                                       "f12_exponent": zeta}, aux_only=True,
+                          cc={"tolerance": 1e-11} if "ccsd" in method else None)
             path = VALIDATION / deck
             path.parent.mkdir(parents=True, exist_ok=True)
             _write_deck(path, json.dumps(d, indent=4) + "\n")
         entries.append({
-            "name": f"RI-MP2-F12 {mol.label} {basis}/{aux} exponent {zeta} frozen {frozen} (CPU)",
+            "name": f"{method.upper()} {mol.label} {basis}/{aux} exponent {zeta} frozen {frozen} (CPU)",
             "input": deck,
             "expected_energy": round(reference.total, 12),
             "expected_output": {
                 f"correlation_parts.{part}": round(float(getattr(reference, part)), 12)
-                for part in ("mp2_same_spin", "mp2_opposite_spin", "f12", "cabs_singles")},
+                for part in (*parts, "f12", "cabs_singles")},
             "type": "unfragmented",
             "requires": "f12",
         })
-        print(f"{mol.label:6s} {basis:12s} RI-MP2-F12 F12={reference.f12:.12f} "
+        print(f"{mol.label:6s} {basis:12s} {method.upper():14s} F12={reference.f12:.12f} "
               f"singles={reference.cabs_singles:.12f} E={reference.total:.12f}", flush=True)
     return entries
 
@@ -5897,7 +5906,7 @@ def main():
                          "entries into the existing manifest, leaving every "
                          "other entry and deck untouched")
     ap.add_argument("--only-f12", action="store_true",
-                    help="write only the RI-MP2-F12 decks and splice their "
+                    help="write only the F12 decks and splice their "
                          "entries into the existing manifest, leaving every "
                          "other entry and deck untouched. Needs F12_SHIM; see "
                          "ri_f12_reference.py")

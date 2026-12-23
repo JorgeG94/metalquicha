@@ -351,6 +351,8 @@ Here's how different calculation types use the configuration:
     config%f12%geminal_exponent = 1.0_dp
     config%f12%cabs_basis = 'cc-pvtz-f12-optri'
 
+The same block serves ``METHOD_TYPE_CCSD_F12`` and ``METHOD_TYPE_CCSD_T_F12``.
+
 **Linear-response excited states**::
 
     config%method_type = METHOD_TYPE_DFT

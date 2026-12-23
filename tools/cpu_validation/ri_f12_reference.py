@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A reference RI-MP2-F12 energy, in numpy.
+"""Reference RI-MP2-F12 and RI-CCSD(T)-F12 energies, in numpy.
 
 No package this suite can install computes what `ri-mp2-f12` does: PySCF's
 `mp2f12_slow` has no coupling term, and Psi4's `mp2-f12` replaces the Slater
@@ -11,6 +11,10 @@ four-index tensor over all occupied pairs, assembled from the operator
 expressions; there, two elements per pair come out of one matrix. Its equations
 were checked against Psi4 on four hydrogens in an s-only basis, where both can
 use the same Gaussian fit in closed form: the two agree to 1e-9.
+
+The coupled cluster correction takes its amplitudes from PySCF. It contracts the
+kernels with them over the atomic orbitals; the Fortran works per pair in the
+molecular ones.
 
 The Slater integrals come from libfint, which is what the program uses too, so
 an integral error would be common to both. They were checked separately: s
@@ -120,9 +124,11 @@ def intermediates(mol, cabs_basis, zeta, frozen=0, aux_basis=None, conv_tol=1e-1
     ca = c[:, frozen:no]
 
     if aux_basis is None:
+        def ao(yukawa, z):
+            return geminal(union, yukawa, z, (0, nbu, 0, nb, 0, nbu, 0, nb))
+
         def half(yukawa, z):
-            g = geminal(union, yukawa, z, (0, nbu, 0, nb, 0, nbu, 0, nb))
-            g = np.einsum("PiQj,ia,jb->PaQb", g, ca, ca, optimize=True)
+            g = np.einsum("PiQj,ia,jb->PaQb", ao(yukawa, z), ca, ca, optimize=True)
             return np.einsum("PaQb,PR,QS->abRS", g, cu, cu, optimize=True)
     else:
         full = union + ghosts(mol, aux_basis)
@@ -130,19 +136,31 @@ def intermediates(mol, cabs_basis, zeta, frozen=0, aux_basis=None, conv_tol=1e-1
         na = full.nbas
         xx = (nbu, na, na, na + 1)
 
+        def three_ao(yukawa, z):
+            return geminal(unit, yukawa, z, (0, nbu, 0, nb) + xx)[..., 0]
+
         def three(yukawa, z):
-            t = geminal(unit, yukawa, z, (0, nbu, 0, nb) + xx)[..., 0]
-            return np.einsum("PmA,PR,mi->iRA", t, cu, ca, optimize=True)
+            return np.einsum("PmA,PR,mi->iRA", three_ao(yukawa, z), cu, ca, optimize=True)
 
         def two(yukawa, z):
             return geminal(unit, yukawa, z, xx + xx)[:, 0, :, 0]
 
         d = np.linalg.solve(two(1, 0.0), three(1, 0.0).transpose(0, 2, 1)).transpose(0, 2, 1)
 
+        def ao(yukawa, z):
+            fit = np.linalg.solve(two(1, 0.0), three_ao(1, 0.0).reshape(nu*n, -1).T).T
+            g = three_ao(yukawa, z).reshape(nu*n, -1) - 0.5*fit @ two(yukawa, z)
+            t = fit @ g.T
+            return (t + t.T).reshape(nu, n, nu, n)
+
         def half(yukawa, z):
             g = three(yukawa, z) - 0.5*d @ two(yukawa, z)
             t = np.einsum("iPA,jQA->ijPQ", d, g, optimize=True)
             return t + t.transpose(1, 0, 3, 2)
+
+    def on_pairs(yukawa, z, tau):
+        """The kernel on pair functions tau[i, j, m, n] over the atomic orbitals."""
+        return np.einsum("PmQn,ijmn,PR,QS->ijRS", ao(yukawa, z), tau, cu, cu, optimize=True)
 
     # J and K over the union are exact in either case.
     dm = 2*c[:, :no] @ c[:, :no].T
@@ -157,7 +175,7 @@ def intermediates(mol, cabs_basis, zeta, frozen=0, aux_basis=None, conv_tol=1e-1
     f2 = half(0, 2*zeta)/zeta**2
     return SimpleNamespace(
         mf=mf, e=mf.mo_energy, n=n, no=no, nr=cu.shape[1], frozen=frozen, zeta=zeta,
-        hj=hj, k=k, f=hj - k, cu=cu,
+        hj=hj, k=k, f=hj - k, cu=cu, on_pairs=on_pairs,
         F=-half(0, zeta)/zeta, G=half(1, 0.0), F2=f2,
         FG=-half(1, zeta)[:, :, act, act]/zeta)
 
@@ -234,6 +252,58 @@ def ri_mp2_f12(mol, cabs_basis, zeta, frozen=0, aux_basis=None):
         total=float(m.mf.e_tot) + ss_part + os_part + singlet + triplet + singles)
 
 
+def ri_ccsd_f12(mol, cabs_basis, zeta, frozen=0, aux_basis=None, triples=True):
+    """CCSD(T) with the perturbative correction (2)_F12-bar.
+
+    Eqs. (F12 energy) to (C) of Kumar, Neese and Valeev, J. Chem. Phys. 153,
+    094105 (2020), arXiv:2008.03237, without its pair-natural-orbital
+    truncation: E = 2 V~ + B~, where V~ is V plus (V + C) contracted with the
+    converged doubles and V with the converged singles, and B~ has no coupling
+    to the conventional doubles. (T) is the ordinary one.
+    """
+    from pyscf.cc import ccsd, dfccsd
+    m = intermediates(mol, cabs_basis, zeta, frozen, aux_basis)
+    if aux_basis is None:
+        mycc = ccsd.CCSD(m.mf, frozen=frozen or None)
+    else:
+        mycc = dfccsd.RCCSD(m.mf, frozen=frozen or None)
+        mycc.with_df = mycc.with_df.__class__(mol, auxbasis=aux_basis)
+    mycc.conv_tol, mycc.conv_tol_normt, mycc.max_cycle = 1e-12, 1e-9, 200
+    eris = mycc.ao2mo()
+    mycc.kernel(eris=eris)
+    e_t = float(mycc.ccsd_t(eris=eris)) if triples else 0.0
+    t1, t2 = mycc.t1, mycc.t2
+
+    V, X, B, C = f12_tensors(m)
+    eo = m.e[m.frozen:m.no]
+    na, act = len(eo), slice(m.frozen, m.no)
+    co, cv = m.mf.mo_coeff[:, act], m.mf.mo_coeff[:, m.no:]
+
+    # What the amplitudes turn |ij> into, over the atomic orbitals.
+    dressed = cv @ t1.T
+    tau = (np.einsum("ijab,ma,nb->ijmn", t2, cv, cv, optimize=True)
+           + np.einsum("mi,nj->ijmn", co, dressed) + np.einsum("mi,nj->ijmn", dressed, co))
+    g = m.on_pairs(1, 0.0, tau)
+    fg = -m.on_pairs(1, zeta, tau)/zeta
+    o, p, x = slice(0, m.no), slice(0, m.n), slice(m.n, m.nr)
+    held = con(g[:, :, x, o], m.F[:, :, x, o])
+    held = con(g[:, :, p, p], m.F[:, :, p, p]) + held + swap(held)
+    V = V + fg[:, :, act, act] - held + np.einsum("ijab,klab->ijkl", t2, C, optimize=True)
+
+    singlet = triplet = 0.0
+    for i in range(na):
+        for j in range(i + 1):
+            b, v = B[i, j] - (eo[i] + eo[j])*X[i, j], V[i, j]
+            singlet += (0.5 if i == j else 1.0)*((v[i, j] + v[j, i]) + 0.25*(b[i, j] + b[j, i]))
+            if i != j:
+                triplet += 3*(0.5*(v[i, j] - v[j, i]) + 0.0625*(b[i, j] - b[j, i]))
+    singles = cabs_singles(m)
+    return SimpleNamespace(
+        scf=float(m.mf.e_tot), ccsd=float(mycc.e_corr), cc_triples=e_t, singlet=singlet,
+        triplet=triplet, f12=singlet + triplet, cabs_singles=singles, t1=t1, t2=t2,
+        total=float(m.mf.e_tot + mycc.e_corr) + e_t + singlet + triplet + singles)
+
+
 if __name__ == "__main__":
     from gen_cpu_validation import bse_to_pyscf
 
@@ -245,3 +315,5 @@ if __name__ == "__main__":
             r = ri_mp2_f12(molecule, table("cc-pvdz-f12-optri"), 1.0, n_frozen,
                            table(aux_name) if aux_name else None)
             print(f"{aux_name or 'exact':18s} frozen {n_frozen}: {r}", flush=True)
+    r = ri_ccsd_f12(molecule, table("cc-pvdz-f12-optri"), 1.0, 1, table("aug-cc-pvtz-rifit"))
+    print(f"CCSD(T) {r.singlet=} {r.triplet=} {r.cc_triples=} {r.cabs_singles=}", flush=True)
