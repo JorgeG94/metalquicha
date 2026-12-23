@@ -327,7 +327,33 @@ polarizability differenced, through `cphf.solve`.
 
 Under `properties`, beside `keywords`: `bonding_analysis` (the quasi-atomic
 analysis), `charges`, `bond_orders`, `fukui` and `natural_orbitals`. None
-changes an energy, and a failure in one is a warning, not an error.
+changes an energy, and a failure in one *that only the converged wave function
+decides* is a warning, not an error.
+
+**What the deck decides about the bonding analysis is an error before the
+SCF.** `check_quao_request` in `mqc_czt_bonding` holds every refusal that
+needs the molecule and the request and no orbital: an effective core
+potential, a set that does not exist or lacks an element, a set of another
+Hamiltonian than the molecule's, an energy table under X2C, and for
+`adaptation_split` a charge, a ghost centre and Cartesian d. `run_czt_hf` and
+`run_czt_mcscf` call it through `check_bonding_request` right after the
+molecule is built, which is the first point where the potential and the
+Cartesian shells are facts, and `run_quao_analysis` calls it again for a
+caller without a deck. Before this, all of them surfaced in
+`run_czt_bonding_analysis` as "the bonding analysis could not run" after a
+converged SCF, on a run that exited 0 -- and on main any bonding analysis
+under X2C had been a hard error, so the minimal-basis work had made it
+weaker. Three things found on the way: **`no_sharing` alone got past the PCM
+and the chain-of-spheres refusals**, which tested `energy_decomposition` and
+`adaptation_split` while the analysis switches the tables on for all three;
+**a triplet with an even electron count was analysed as a closed shell**,
+since the counting refuses an odd count and nothing else, and the bridge now
+refuses on the reference being unrestricted; and **an effective core
+potential was not refused at all unless the count happened to go negative**
+-- a molecule with enough light atoms beside one heavy one has more occupied
+orbitals than all-electron cores, and would have had orbitals that are not
+there counted as core. A refusal test should assert `result%has_error` *and*
+`.not. result%has_energy`: the first alone passes for a refusal made too late.
 
 **Bond orders and the QUAO bond index are assembled over an MBE** (any driver
 but `InteractionEnergy`, disjoint fragments only; GMBE and the embedded

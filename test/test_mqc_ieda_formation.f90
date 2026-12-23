@@ -37,6 +37,10 @@ module test_mqc_ieda_formation
                            quasi_atomic_orbitals, quao_result_t, &
                            orient_quasi_atomic_orbitals
    use mqc_czt_bonding, only: run_quao_analysis
+   use mqc_czt_bridge, only: run_czt_hf, run_czt_mcscf
+   use mqc_cuest_iface, only: cuest_scf_settings_t
+   use mqc_physical_fragment, only: physical_fragment_t
+   use mqc_result_types, only: calculation_result_t
    use mqc_czt_free_atom, only: free_atom_t, free_atom_provider_t, uhf_free_atom_t, &
                                 minimal_shells
    use mqc_czt_ieda_formation, only: adapted_atomic_orbitals, free_atom_hybrids, &
@@ -202,6 +206,16 @@ contains
                   new_unittest("far_atoms_leave_nothing", far_atoms_leave_nothing), &
                   new_unittest("provider_is_swappable", provider_is_swappable), &
                   new_unittest("refuses_a_charged_molecule", refuses_a_charged_molecule), &
+                  new_unittest("bridge_refuses_the_split_before_the_scf", &
+                               bridge_refuses_the_split_before_the_scf), &
+                  new_unittest("bridge_refuses_the_resolution_by_environment", &
+                               bridge_refuses_the_resolution_by_environment), &
+                  new_unittest("bridge_refuses_a_set_that_cannot_take_the_molecule", &
+                               bridge_refuses_a_set_that_cannot_take_the_molecule), &
+                  new_unittest("bridge_refuses_an_open_shell_reference", &
+                               bridge_refuses_an_open_shell_reference), &
+                  new_unittest("mcscf_bridge_refuses_before_its_reference", &
+                               mcscf_bridge_refuses_before_its_reference), &
                   new_unittest("destroy_releases_every_component", &
                                destroy_releases_every_component) &
                   ]
@@ -1486,6 +1500,282 @@ contains
                  "a refused resolution must not be marked available")
       call mol%destroy()
    end subroutine refuses_a_charged_molecule
+
+   ! -------------------------------------------------------------------------
+   ! what the deck alone decides is refused by the bridge, before any SCF
+   ! -------------------------------------------------------------------------
+
+   subroutine small_fragment(atomic_numbers, coordinates, charge, multiplicity, fragment)
+      !! A fragment of a few atoms, as the driver would hand it to the bridge
+      integer, intent(in) :: atomic_numbers(:)
+      real(dp), intent(in) :: coordinates(:, :)     !! (3, n_atoms), Bohr
+      integer, intent(in) :: charge, multiplicity
+      type(physical_fragment_t), intent(out) :: fragment
+
+      fragment%n_atoms = size(atomic_numbers)
+      fragment%charge = charge
+      fragment%multiplicity = multiplicity
+      fragment%nelec = sum(atomic_numbers) - charge
+      fragment%n_caps = 0
+      fragment%element_numbers = atomic_numbers
+      fragment%coordinates = coordinates
+   end subroutine small_fragment
+
+   subroutine expect_bridge_refusal(settings, fragment, says, error, mcscf)
+      !! The bridge turns the run away with an error naming every word in `says`
+      !!
+      !! An error on the result, which is what stops a run with a non-zero
+      !! exit, and not the warning an analysis that fails after the SCF
+      !! leaves in the log. The energy must not have been computed: the
+      !! refusal is meant to come before any SCF.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      character(len=*), intent(in) :: says(:)
+      type(error_type), allocatable, intent(out) :: error
+      logical, intent(in), optional :: mcscf
+
+      type(calculation_result_t) :: result
+      logical :: multiconfigurational
+      integer :: i
+
+      multiconfigurational = .false.
+      if (present(mcscf)) multiconfigurational = mcscf
+      if (multiconfigurational) then
+         call run_czt_mcscf(settings, fragment, result)
+      else
+         call run_czt_hf(settings, fragment, result)
+      end if
+      call check(error, result%has_error, "the bridge ran a deck it should refuse: "// &
+                 trim(says(1)))
+      if (allocated(error)) return
+      call check(error,.not. result%has_energy, &
+                 "the refusal came after an energy had been computed: "//trim(says(1)))
+      if (allocated(error)) return
+      do i = 1, size(says)
+         call check(error, index(result%error%get_message(), trim(says(i))) > 0, &
+                    "the refusal does not say '"//trim(says(i))//"': "// &
+                    result%error%get_message())
+         if (allocated(error)) return
+      end do
+      call result%destroy()
+   end subroutine expect_bridge_refusal
+
+   subroutine bridge_refuses_the_split_before_the_scf(error)
+      !! A charge, a potential, Cartesian d and a bad CI route, each by name
+      !!
+      !! All four used to reach the analysis, which refused them after the
+      !! SCF; the bridge logged that as a warning and the run exited cleanly
+      !! with no table.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: HI_Z(2) = [1, 53]
+      real(dp), parameter :: HI(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 3.04_dp], [3, 2])
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      settings%basis_set = "6-31g"
+      settings%bonding_analysis = "gms_quao"
+      settings%bonding_adaptation_split = .true.
+
+      ! Water with two electrons taken off: closed shell, and charged.
+      call small_fragment(WATER_Z, WATER, 2, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "adaptation_split", &
+                                  "carries a charge of 2", "neutral"], error)
+      if (allocated(error)) return
+
+      ! Six Cartesian d functions hold an s, so the free atom has no shells.
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      settings%basis_set = "6-31g*"
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "adaptation_split", "Cartesian d"], &
+                                 error)
+      if (allocated(error)) return
+      settings%basis_set = "6-31g"
+
+      ! A route nobody implements. The schema catches the spelling in a deck;
+      ! a caller through the C or Python interface never passes the schema.
+      settings%bonding_no_sharing_ci = "davidson"
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "no_sharing_ci", "davidson"], error)
+      if (allocated(error)) return
+      settings%bonding_no_sharing_ci = ""
+
+      ! An effective core potential: named as one, and not as a charge, which
+      ! is what the electron count alone would say of neutral HI.
+      call small_fragment(HI_Z, HI, 0, 1, fragment)
+      settings%basis_set = "def2-svp"
+      settings%ecp_set = "def2-ecp"
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "adaptation_split", &
+                                  "effective core potential"], error)
+      if (allocated(error)) return
+
+      ! And the tables alone are refused with one too: the minimal basis is
+      ! all-electron, so its core shells count orbitals that are not there.
+      settings%bonding_adaptation_split = .false.
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "properties.bonding_analysis", &
+                                  "effective core potential", "all-electron"], error)
+   end subroutine bridge_refuses_the_split_before_the_scf
+
+   subroutine bridge_refuses_the_resolution_by_environment(error)
+      !! A relaxed density, a continuum and chain-of-spheres exchange
+      !!
+      !! Each of the three energy tables -- `energy_decomposition`,
+      !! `no_sharing`, `adaptation_split` -- is refused under each. The
+      !! no-sharing analysis on its own switches the atom and atom-pair tables
+      !! on inside the analysis, and used to get past the continuum's and the
+      !! chain-of-spheres refusal because they tested the other two flags.
+      type(error_type), allocatable, intent(out) :: error
+
+      character(len=*), parameter :: KEYS(3) = [character(len=20) :: &
+                                                "energy_decomposition", "no_sharing", &
+                                                "adaptation_split"]
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      integer :: k
+
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      ! The keys go into the constructors below untrimmed: gfortran 13 frees
+      ! an invalid pointer for a `trim()` inside a typed character array
+      ! constructor, and the helper trims each word itself.
+      do k = 1, size(KEYS)
+         call one_table(k, settings)
+         settings%properties_density = "relaxed"
+         call expect_bridge_refusal(settings, fragment, &
+                                    [character(len=48) :: KEYS(k), &
+                                     "properties.density 'relaxed'"], error)
+         if (allocated(error)) return
+
+         call one_table(k, settings)
+         settings%pcm%enabled = .true.
+         call expect_bridge_refusal(settings, fragment, &
+                                    [character(len=48) :: KEYS(k), "keywords.pcm"], &
+                                    error)
+         if (allocated(error)) return
+
+         call one_table(k, settings)
+         settings%density_fitting = .true.
+         settings%cosx = .true.
+         call expect_bridge_refusal(settings, fragment, &
+                                    [character(len=48) :: KEYS(k), &
+                                     "chain-of-spheres"], error)
+         if (allocated(error)) return
+      end do
+
+   contains
+
+      subroutine one_table(which, fresh)
+         !! Default settings asking for the bonding analysis and one energy table
+         integer, intent(in) :: which
+         type(cuest_scf_settings_t), intent(out) :: fresh
+
+         fresh%basis_set = "6-31g"
+         fresh%bonding_analysis = "gms_quao"
+         fresh%bonding_energy = which == 1
+         fresh%bonding_no_sharing = which == 2
+         fresh%bonding_adaptation_split = which == 3
+      end subroutine one_table
+   end subroutine bridge_refuses_the_resolution_by_environment
+
+   subroutine bridge_refuses_a_set_that_cannot_take_the_molecule(error)
+      !! A minimal basis that is not there, and one without one of the elements
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: HBR_Z(2) = [1, 35]
+      real(dp), parameter :: HBR(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                  0.0_dp, 0.0_dp, 2.672_dp], [3, 2])
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      settings%basis_set = "sto-3g"
+      settings%bonding_analysis = "gms_quao"
+
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      settings%bonding_minimal_basis = "no-such-set"
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "no-such-set", &
+                                  "properties.bonding_analysis.minimal_basis"], error)
+      if (allocated(error)) return
+
+      ! The correlated sets stop at argon.
+      call small_fragment(HBR_Z, HBR, 0, 1, fragment)
+      settings%bonding_minimal_basis = "caambs"
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "caambs", "Z = 35", &
+                                  "properties.bonding_analysis.minimal_basis"], error)
+   end subroutine bridge_refuses_a_set_that_cannot_take_the_molecule
+
+   subroutine bridge_refuses_an_open_shell_reference(error)
+      !! A triplet with an even electron count, which the counting let through
+      !!
+      !! The analysis refuses an odd electron count and nothing else, so
+      !! triplet water reached it with ten electrons and had its five alpha
+      !! orbitals read as five doubly occupied ones. The bridge knows the
+      !! reference is unrestricted and refuses on that.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      settings%basis_set = "sto-3g"
+      settings%bonding_analysis = "gms_quao"
+
+      call small_fragment(WATER_Z, WATER, 0, 3, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "properties.bonding_analysis", &
+                                  "unrestricted", "closed-shell"], error)
+      if (allocated(error)) return
+      settings%bonding_adaptation_split = .true.
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "properties.bonding_analysis", &
+                                  "unrestricted"], error)
+      if (allocated(error)) return
+      settings%bonding_adaptation_split = .false.
+
+      ! A doublet is the same refusal, and no longer a warning after its SCF.
+      call small_fragment(WATER_Z, WATER, 1, 2, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "properties.bonding_analysis", &
+                                  "unrestricted"], error)
+      if (allocated(error)) return
+
+      ! And a closed shell forced unrestricted, whose alpha orbitals need not
+      ! be the restricted ones.
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      settings%unrestricted = .true.
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "properties.bonding_analysis", &
+                                  "model.unrestricted"], error)
+   end subroutine bridge_refuses_an_open_shell_reference
+
+   subroutine mcscf_bridge_refuses_before_its_reference(error)
+      !! The multiconfigurational route asks the same question at the same point
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      settings%basis_set = "sto-3g"
+      settings%bonding_analysis = "gms_quao"
+      settings%bonding_adaptation_split = .true.
+      call small_fragment(WATER_Z, WATER, 2, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "adaptation_split", &
+                                  "carries a charge of 2"], error, mcscf=.true.)
+      if (allocated(error)) return
+
+      ! A set made with another Hamiltonian than the molecule's.
+      settings%bonding_adaptation_split = .false.
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      settings%bonding_minimal_basis = "aambs-x2c"
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "aambs-x2c", "sf-X2C-1e", &
+                                  "properties.bonding_analysis.minimal_basis"], error, &
+                                 mcscf=.true.)
+   end subroutine mcscf_bridge_refuses_before_its_reference
 
    subroutine destroy_releases_every_component(error)
       !! `ieda_formation_t%destroy` leaves nothing allocated, the free atom's name included

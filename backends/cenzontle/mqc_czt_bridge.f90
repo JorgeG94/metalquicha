@@ -81,7 +81,7 @@ module mqc_czt_bridge
    use mqc_czt_ri_ccsd_gradient, only: czt_ri_ccsd_gradient
    use mqc_cube_config, only: cube_config_t
    use mqc_io_helpers, only: get_basename
-   use mqc_czt_bonding, only: valence_wavefunction_t, &
+   use mqc_czt_bonding, only: valence_wavefunction_t, check_quao_request, &
                               run_quao_analysis, bonding_analysis_kind, &
                               BONDING_GMS_QUAO
    use mqc_czt_casci, only: casci_result_t, run_czt_casci, &
@@ -1698,11 +1698,18 @@ contains
          ! A vertical IP would freeze the slow polarisation at the neutral's
          ! value, which needs an optical dielectric `pcm_config_t` does not
          ! carry.
-         if (settings%bonding_energy .or. settings%bonding_adaptation_split) then
-            call result%error%set(ERROR_VALIDATION, "the bonding energy decomposition "// &
-                                  "rebuilds its atom energies from gas-phase operators "// &
-                                  "and would drop the dielectric term without saying "// &
-                                  "so. Not wired up; run it without keywords.pcm.")
+         ! `no_sharing` on its own switches the atom and atom-pair tables on
+         ! inside the analysis, so it is the same request as the other two.
+         if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO &
+             .and. (settings%bonding_energy .or. settings%bonding_no_sharing &
+                    .or. settings%bonding_adaptation_split)) then
+            call result%error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                                  "energy_decomposition, no_sharing and "// &
+                                  "adaptation_split under keywords.pcm: the energy "// &
+                                  "resolution rebuilds its atom energies from "// &
+                                  "gas-phase operators and would drop the dielectric "// &
+                                  "term without saying so. Not wired up; run it "// &
+                                  "without keywords.pcm.")
             result%has_error = .true.
             return
          end if
@@ -1893,6 +1900,24 @@ contains
       call logger%verbose("charge "//int_to_text(fragment%charge)// &
                           ", multiplicity "//int_to_text(fragment%multiplicity)// &
                           ", electrons "//int_to_text(nelec))
+
+      ! ---- can the bonding analysis this deck asks for run at all? ----------
+      !
+      ! Asked here, with the molecule built and nothing converged: whether the
+      ! minimal basis exists, holds these elements and shares the molecule's
+      ! Hamiltonian, and whether the adaptation split can take this molecule,
+      ! are all settled by the deck. Left to the analysis they came back as a
+      ! warning after a converged SCF, on a run that then exited cleanly
+      ! without the thing it was asked for.
+      if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO) then
+         call check_bonding_request(settings, fragment, mol, nelec, unrestricted, error)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+      end if
 
       diis_size = settings%diis_size
       if (.not. settings%use_diis) diis_size = 0
@@ -4757,8 +4782,13 @@ contains
          reason = "the second-order SCF"
       else if (allocated(settings%fukui_population)) then
          reason = "Fukui functions, whose ions run their own SCF"
-      else if (settings%bonding_energy .or. settings%bonding_adaptation_split) then
-         reason = "the bonding energy decomposition"
+      else if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO &
+               .and. (settings%bonding_energy .or. settings%bonding_no_sharing &
+                      .or. settings%bonding_adaptation_split)) then
+         ! `no_sharing` alone runs the same tables.
+         reason = "the energy resolution of the bonding analysis "// &
+                  "(properties.bonding_analysis.energy_decomposition, no_sharing "// &
+                  "and adaptation_split), which rebuilds exchange from exact integrals"
       else
          reason = ""
       end if
@@ -5391,6 +5421,18 @@ contains
          call result%error%set(ERROR_VALIDATION, error%get_message())
          result%has_error = .true.
          return
+      end if
+
+      ! What the deck alone decides about the bonding analysis, before the
+      ! reference is spent on. The reference here is always restricted.
+      if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO) then
+         call check_bonding_request(settings, fragment, mol, fragment%nelec, .false., error)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
       end if
 
       ! Before the SCF, so a malformed active space costs nothing to discover.
@@ -6118,6 +6160,44 @@ contains
       result%has_charges = .true.
    end subroutine run_czt_atomic_charges
 
+   subroutine check_bonding_request(settings, fragment, mol, nelec, unrestricted, error)
+      !! Refuse, before any SCF, a bonding analysis the deck already rules out
+      !!
+      !! The reference's spin is the bridge's to know; the rest is
+      !! `check_quao_request`, which the analysis asks again when it runs.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(czt_molecule_t), intent(in) :: mol
+         !! Built, and with sf-X2C-1e applied when the deck asks for it
+      integer, intent(in) :: nelec
+         !! Electrons the SCF solves for, less any effective core potential's
+      logical, intent(in) :: unrestricted
+         !! The reference comes back as two sets of orbitals, restricted
+         !! open-shell included
+      type(error_t), intent(inout) :: error
+
+      if (error%has_error()) return
+      if (unrestricted) then
+         ! Only an odd electron count was caught, by the analysis's own
+         ! counting and after the SCF. A triplet with an even count went
+         ! through: its alpha orbitals analysed as if each held two electrons.
+         call error%set(ERROR_VALIDATION, "properties.bonding_analysis with an "// &
+                        "unrestricted or restricted open-shell reference "// &
+                        "(molecular_multiplicity above 1, an odd electron count, "// &
+                        "model.unrestricted or model.restricted_open): the "// &
+                        "quasi-atomic analysis of a Hartree-Fock reference is of a "// &
+                        "closed-shell determinant, and would read the alpha orbitals "// &
+                        "as doubly occupied. Run it on a closed-shell reference.")
+         return
+      end if
+      call check_quao_request(mol, fragment%element_numbers, nelec, error, &
+                              minimal_basis=trim(settings%bonding_minimal_basis), &
+                              energy_decomposition=settings%bonding_energy, &
+                              no_sharing=settings%bonding_no_sharing, &
+                              no_sharing_ci=settings%bonding_no_sharing_ci, &
+                              adaptation_split=settings%bonding_adaptation_split)
+   end subroutine check_bonding_request
+
    subroutine run_czt_bonding_analysis(settings, mol, fragment, symbols, orbitals, nelec, &
                                        result)
       !! The quasi-atomic bonding analysis of one converged determinant
@@ -6125,7 +6205,9 @@ contains
       !! `orbitals` are `mol`'s, `(n_ao, n_mo)`, from whichever engine converged
       !! them; the analysis itself runs here, on the CPU. The rows and the energy
       !! decomposition land on `result`. A failure is a warning: the energy
-      !! stands.
+      !! stands. `run_czt_hf` has refused what the deck rules out before its
+      !! SCF; a caller that comes here without having asked
+      !! `check_quao_request` first meets the same refusals as that warning.
       type(cuest_scf_settings_t), intent(in) :: settings
       type(czt_molecule_t), intent(in) :: mol
       type(physical_fragment_t), intent(in) :: fragment
@@ -6138,6 +6220,29 @@ contains
       real(dp), allocatable :: ieda_atom(:), ieda_free(:)
       real(dp), allocatable :: ieda_pair(:, :), ieda_classical(:, :)
       real(dp) :: ieda_formation
+      logical :: unrestricted
+
+      ! The two things this routine can know that the analysis cannot, for
+      ! the backend that converges its own orbitals and calls in afterwards.
+      unrestricted = fragment%multiplicity /= 1 .or. mod(fragment%nelec, 2) /= 0 &
+                     .or. settings%unrestricted
+      call check_bonding_request(settings, fragment, mol, nelec, unrestricted, &
+                                 analysis_error)
+      if (.not. analysis_error%has_error() .and. settings%pcm%enabled &
+          .and. (settings%bonding_energy .or. settings%bonding_no_sharing &
+                 .or. settings%bonding_adaptation_split)) then
+         call analysis_error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                                 "energy_decomposition, no_sharing and "// &
+                                 "adaptation_split under keywords.pcm: the energy "// &
+                                 "resolution rebuilds its atom energies from "// &
+                                 "gas-phase operators and would drop the dielectric "// &
+                                 "term.")
+      end if
+      if (analysis_error%has_error()) then
+         call logger%warning("  the bonding analysis could not run: "// &
+                             analysis_error%get_message())
+         return
+      end if
 
       ! The tables print whenever this calculation speaks: always for the run's
       ! only calculation, and in a fragmented run only at the per-fragment

@@ -23,7 +23,7 @@ module mqc_czt_bonding
    use mqc_czt_correlating, only: correlating_result_t, &
                                   quasi_atomic_correlating_orbitals, &
                                   print_correlating_report
-   use mqc_czt_integrals, only: czt_molecule_t, mixed_basis_overlap
+   use mqc_czt_integrals, only: czt_molecule_t, mixed_basis_overlap, subshell_layout
    use mqc_czt_quao, only: build_aambs_molecule, build_correlating_molecule, &
                            mo_aambs_overlap, &
                            valence_virtual_orbitals, vvo_result_t, &
@@ -66,6 +66,7 @@ module mqc_czt_bonding
    private
 
    public :: run_quao_analysis
+   public :: check_quao_request
    public :: BONDING_NONE, BONDING_GMS_QUAO
    public :: NO_SHARING_CI_TRANSFORM, NO_SHARING_CI_RESOLVE
    public :: bonding_analysis_kind
@@ -369,36 +370,17 @@ contains
       loud = .true.
       if (present(verbose)) loud = verbose
       natm = size(atomic_numbers)
-      ! Refused before anything is built: the split measures a molecule
-      ! against its neutral free atoms.
-      if (present(adaptation_split)) then
-         ! Before the charge: `n_electrons` leaves out the electrons an
-         ! effective core potential replaces, so a neutral molecule with one
-         ! would be told it is charged.
-         if (adaptation_split .and. mol%necpbas > 0) then
-            call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
-                           "adaptation_split with an effective core potential: the "// &
-                           "formation resolution is all-electron. A potential leaves "// &
-                           "no core to resolve and no free atom of the same "// &
-                           "Hamiltonian to measure against.")
-            return
-         end if
-         if (adaptation_split .and. sum(atomic_numbers) /= n_electrons) then
-            call error%set(ERROR_VALIDATION, "the adaptation split measures a "// &
-                           "molecule against its neutral free atoms, and this one "// &
-                           "carries a charge of "// &
-                           to_char(sum(atomic_numbers) - n_electrons)//". An energy "// &
-                           "of formation from neutral atoms is defined for a neutral "// &
-                           "molecule.")
-            return
-         end if
-      end if
+      ! Everything the request alone decides, refused before anything is
+      ! built. A caller with a deck in hand makes the same call before its
+      ! SCF; this one is for the caller that did not.
+      call check_quao_request(mol, atomic_numbers, n_electrons, error, minimal_basis, &
+                              energy_decomposition, no_sharing, no_sharing_ci, &
+                              adaptation_split)
+      if (error%has_error()) return
 
-      ! The dimensions first: they are pure counting and they refuse the cases
-      ! this cannot handle -- an element past xenon, an odd electron count --
-      ! before any integral is built.
+      ! The dimensions first: they are pure counting, and the check above has
+      ! already held them to what this can handle.
       call clk%start()
-      call check_minimal_basis_hamiltonian(mol, error, minimal_basis)
       call aambs_dimensions(atomic_numbers, n_electrons, dims, error, minimal_basis)
       if (error%has_error()) return
 
@@ -648,30 +630,11 @@ contains
       ! paper's basis fitting in memory and not.
       want_split = .false.
       if (present(adaptation_split)) want_split = adaptation_split
-      if ((want_energy .or. want_split) .and. allocated(mol%relativistic_hcore)) then
-         ! The resolution needs the attraction to each nucleus on its own. In
-         ! the X2C picture that is R^T (V_A + X^T W_A X / 4c^2) R, with W_A the
-         ! `p . V_A p` of one nucleus, and neither that integral nor the
-         ! decoupling matrices are kept. The tables above need neither.
-         call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
-                        "energy_decomposition, no_sharing and adaptation_split "// &
-                        "with model.relativistic 'sfx2c1e': "// &
-                        "the nuclear attraction is not resolved nucleus by nucleus "// &
-                        "in the X2C picture. The orbitals, populations, bond orders "// &
-                        "and kinetic bond orders above are; the energy resolution "// &
-                        "is not implemented with it.")
-         return
-      end if
-
+      ! Validated by `check_quao_request`, so a name it does not know never
+      ! reaches here.
       ci_route = NO_SHARING_CI_TRANSFORM
       if (present(no_sharing_ci)) then
          if (len_trim(no_sharing_ci) > 0) ci_route = no_sharing_ci_kind(no_sharing_ci)
-      end if
-      if (ci_route < 0) then
-         call error%set(ERROR_VALIDATION, "the no-sharing CI route is '"// &
-                        trim(adjustl(no_sharing_ci))//"'. It is 'transform' or "// &
-                        "'resolve'.")
-         return
       end if
 
       if (want_energy .or. want_split) then
@@ -1170,6 +1133,139 @@ contains
          end select
       end do
    end function file_safe
+
+   subroutine check_quao_request(mol, atomic_numbers, n_electrons, error, minimal_basis, &
+                                 energy_decomposition, no_sharing, no_sharing_ci, &
+                                 adaptation_split)
+      !! Refuse a bonding analysis that the molecule and the request already rule out
+      !!
+      !! Everything here is decided by what a deck holds -- the atoms, the
+      !! electron count, the basis, the one-electron Hamiltonian, the minimal
+      !! basis named and which tables were asked for -- and by no orbital. So
+      !! it can be asked before the SCF, which is where the bridge asks it,
+      !! and `run_quao_analysis` asks it again for a caller that did not.
+      !! Every message names the keyword at fault.
+      type(czt_molecule_t), intent(in) :: mol
+         !! The molecule in its orbital basis, with sf-X2C-1e already applied
+         !! when the calculation uses it
+      integer, intent(in) :: atomic_numbers(:)
+      integer, intent(in) :: n_electrons
+         !! The electrons the SCF solves for: less the ones an effective core
+         !! potential replaces
+      type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: minimal_basis
+         !! As `run_quao_analysis` takes it
+      logical, intent(in), optional :: energy_decomposition, no_sharing
+      character(len=*), intent(in), optional :: no_sharing_ci
+      logical, intent(in), optional :: adaptation_split
+
+      type(aambs_dimensions_t) :: dims
+      type(error_t) :: counting
+      integer, allocatable :: ang(:), first(:), ncomp(:)
+      character(len=:), allocatable :: set_name
+      logical :: want_split, want_resolution
+      integer :: n_sub
+
+      if (error%has_error()) return
+      want_split = .false.
+      if (present(adaptation_split)) want_split = adaptation_split
+      want_resolution = want_split
+      if (present(energy_decomposition)) then
+         want_resolution = want_resolution .or. energy_decomposition
+      end if
+      if (present(no_sharing)) want_resolution = want_resolution .or. no_sharing
+      set_name = aambs_set_name(minimal_basis)
+
+      ! Before the charge: `n_electrons` leaves out the electrons an effective
+      ! core potential replaces, so a neutral molecule with one would be told
+      ! it is charged.
+      if (mol%necpbas > 0) then
+         if (want_split) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                           "adaptation_split with an effective core potential: the "// &
+                           "formation resolution is all-electron. A potential leaves "// &
+                           "no core to resolve and no free atom of the same "// &
+                           "Hamiltonian to measure against.")
+         else
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis with an "// &
+                           "effective core potential: the atomic minimal basis is "// &
+                           "all-electron, and its core shells have no counterpart "// &
+                           "among the orbitals a potential leaves. The analysis would "// &
+                           "count core orbitals that are not there. Run it "// &
+                           "all-electron.")
+         end if
+         return
+      end if
+      if (want_split .and. any(atomic_numbers < 1)) then
+         call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                        "adaptation_split with a centre that has no nucleus: a ghost "// &
+                        "centre has no free atom to be measured against.")
+         return
+      end if
+      if (want_split .and. sum(atomic_numbers) /= n_electrons) then
+         call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                        "adaptation_split on a molecule that carries a charge of "// &
+                        to_char(sum(atomic_numbers) - n_electrons)//": the split "// &
+                        "measures a molecule against its neutral free atoms, and an "// &
+                        "energy of formation from neutral atoms is defined for a "// &
+                        "neutral molecule.")
+         return
+      end if
+
+      ! Whether the set exists is found here, since its Hamiltonian is read
+      ! from its file.
+      call check_minimal_basis_hamiltonian(mol, error, minimal_basis)
+      if (error%has_error()) return
+
+      ! Pure counting: an element the set does not hold, an odd electron
+      ! count, more occupied orbitals than the minimal basis has room for.
+      call aambs_dimensions(atomic_numbers, n_electrons, dims, counting, minimal_basis)
+      if (counting%has_error()) then
+         call error%set(ERROR_VALIDATION, "properties.bonding_analysis on the atomic "// &
+                        "minimal basis '"//set_name//"' (properties.bonding_analysis."// &
+                        "minimal_basis) cannot take this molecule: "// &
+                        counting%get_message())
+         return
+      end if
+
+      if (want_resolution .and. allocated(mol%relativistic_hcore)) then
+         ! The resolution needs the attraction to each nucleus on its own. In
+         ! the X2C picture that is R^T (V_A + X^T W_A X / 4c^2) R, with W_A the
+         ! `p . V_A p` of one nucleus, and neither that integral nor the
+         ! decoupling matrices are kept. The bonding tables need neither.
+         call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                        "energy_decomposition, no_sharing and adaptation_split "// &
+                        "with model.relativistic 'sfx2c1e': "// &
+                        "the nuclear attraction is not resolved nucleus by nucleus "// &
+                        "in the X2C picture. The orbitals, populations, bond orders "// &
+                        "and kinetic bond orders are; the energy resolution "// &
+                        "is not implemented with it.")
+         return
+      end if
+
+      if (present(no_sharing_ci)) then
+         if (no_sharing_ci_kind(no_sharing_ci) < 0) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                           "no_sharing_ci is '"//trim(adjustl(no_sharing_ci))// &
+                           "'. It is 'transform' or 'resolve'.")
+            return
+         end if
+      end if
+
+      if (want_split .and. mol%cartesian) then
+         call subshell_layout(mol, ang, first, ncomp, n_sub)
+         if (any(ang(1:n_sub) >= 2)) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                           "adaptation_split in a basis with Cartesian d or higher "// &
+                           "functions: the free atom each atom is measured against "// &
+                           "takes its minimal orbitals from a spherically averaged "// &
+                           "density, and six Cartesian d functions hold an s, so the "// &
+                           "average cannot be taken shell by shell. Use a basis of "// &
+                           "spherical harmonics.")
+            return
+         end if
+      end if
+   end subroutine check_quao_request
 
    subroutine resolve_correlating_density(mol, atomic_numbers, element_symbols, &
                                           coordinates, orbitals, occupations, n_core, &

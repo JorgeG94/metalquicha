@@ -502,10 +502,6 @@ contains
       driver_config%method_config%properties%bonding_max_sweeps = &
          mqc_config%bonding_max_sweeps
       driver_config%method_config%properties%bonding_cube = mqc_config%bonding_cube
-      ! TODO(mqc): `no_sharing` alone implies the energy decomposition inside
-      ! `run_quao_analysis` and does not set `bonding_energy` here, so a deck
-      ! with `no_sharing` and `keywords.pcm` gets past the bridge's refusal
-      ! of the decomposition and is decomposed with gas-phase operators.
       if (allocated(mqc_config%bonding_no_sharing_ci)) then
          driver_config%method_config%properties%bonding_no_sharing_ci = &
             mqc_config%bonding_no_sharing_ci

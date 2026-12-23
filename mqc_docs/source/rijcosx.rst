@@ -227,7 +227,9 @@ refused by name, not run with a different exchange:
 * conventional MP2, coupled cluster and other correlated methods;
 * excited states, the stability analysis, the second-order SCF and quantum
   nuclei (``keywords.neo``);
-* Fukui functions and the bonding energy decomposition;
+* Fukui functions and the bonding energy decomposition
+  (``energy_decomposition``, ``no_sharing`` and ``adaptation_split`` of
+  ``properties.bonding_analysis``);
 * FMO fragment SCFs;
 * the cuEST and terco backends.
 

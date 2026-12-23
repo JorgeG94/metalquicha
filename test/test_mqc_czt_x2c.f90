@@ -537,17 +537,71 @@ contains
       settings%bonding_energy = .true.
       call run_czt_hf(settings, fragment, result)
       call expect_refusal("energy resolution")
+      if (allocated(error)) return
+      settings%bonding_energy = .false.
+
+      ! The no-sharing analysis and the adaptation split are that resolution
+      ! under two other keywords.
+      settings%bonding_no_sharing = .true.
+      call run_czt_hf(settings, fragment, result)
+      call expect_refusal("energy resolution", also="no_sharing")
+      if (allocated(error)) return
+      settings%bonding_no_sharing = .false.
+
+      settings%bonding_adaptation_split = .true.
+      call run_czt_hf(settings, fragment, result)
+      call expect_refusal("energy resolution", also="adaptation_split")
+      if (allocated(error)) return
+      settings%bonding_adaptation_split = .false.
+
+      ! The tables themselves run under X2C, on a minimal basis made with it.
+      ! The default set was not, and neither was the regenerated one: both
+      ! are refused before the SCF, where they used to be a warning after it.
+      call run_czt_hf(settings, fragment, result)
+      call expect_refusal("properties.bonding_analysis.minimal_basis", also="'aambs'")
+      if (allocated(error)) return
+      settings%bonding_minimal_basis = "aambs-nr"
+      call run_czt_hf(settings, fragment, result)
+      call expect_refusal("'aambs-nr'")
+      if (allocated(error)) return
+
+      ! And the other way round: the X2C set under a non-relativistic molecule.
+      settings%relativistic = "none"
+      settings%bonding_minimal_basis = "aambs-x2c"
+      call run_czt_hf(settings, fragment, result)
+      call check(error, result%has_error, &
+                 "an sf-X2C-1e minimal basis on a non-relativistic molecule was not refused")
+      if (allocated(error)) return
+      call check(error,.not. result%has_energy, &
+                 "the mismatch was found after the SCF and not before it")
+      if (allocated(error)) return
+      call check(error, index(result%error%get_message(), "'aambs-x2c'") > 0 .and. &
+                 index(result%error%get_message(), "non-relativistic") > 0 .and. &
+                 index(result%error%get_message(), &
+                       "properties.bonding_analysis.minimal_basis") > 0, &
+                 "the refusal does not name the set and the keyword: "// &
+                 result%error%get_message())
 
    contains
 
-      subroutine expect_refusal(what)
+      subroutine expect_refusal(what, also)
          character(len=*), intent(in) :: what
+         character(len=*), intent(in), optional :: also
+            !! Something else the message has to say
 
          call check(error, result%has_error, what//" with X2C was not refused")
+         if (allocated(error)) return
+         call check(error,.not. result%has_energy, &
+                    what//" with X2C was refused after the SCF and not before it")
          if (allocated(error)) return
          call check(error, index(result%error%get_message(), "sfx2c1e") > 0 .and. &
                     index(result%error%get_message(), what) > 0, &
                     "the refusal does not name "//what//": "//result%error%get_message())
+         if (allocated(error)) return
+         if (present(also)) then
+            call check(error, index(result%error%get_message(), also) > 0, &
+                       "the refusal does not say "//also//": "//result%error%get_message())
+         end if
          call result%destroy()
       end subroutine expect_refusal
    end subroutine test_bridge_refusals

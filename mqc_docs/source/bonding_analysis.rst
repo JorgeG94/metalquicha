@@ -783,12 +783,16 @@ kinetic, ``nuclear_attraction`` and ``electron_repulsion`` parts and
 ``shells``. Hartree, atom indices from 0, and ``free_atom`` naming the free
 atom used.
 
-Refused by name: a charged molecule (an energy of formation from neutral
-atoms is defined for a neutral one), a fragmented run, a continuum solvent, an
-effective core potential, a basis with Cartesian d or higher functions (a
+Refused by name, with an error before any SCF runs: a charged molecule (an
+energy of formation from neutral atoms is defined for a neutral one), a
+fragmented run, a continuum solvent, chain-of-spheres exchange,
+``model.relativistic: "sfx2c1e"``, ``properties.density: "relaxed"``, an
+effective core potential, and a basis with Cartesian d or higher functions (a
 Cartesian d shell holds an s, so the free atom's density cannot be averaged
-shell by shell), and a localization confined to occupation-restricted
-subspaces that leaves some atom without its own minimal set.
+shell by shell). One thing is known only once the orbitals exist, and is a
+warning that leaves the energy standing: a localization confined to
+occupation-restricted subspaces that leaves some atom without its own minimal
+set.
 
 Ethane, beside the paper
 ^^^^^^^^^^^^^^^^^^^^^^^^
@@ -1084,7 +1088,8 @@ The sets other than ``aambs`` are written by ``tools/aambs/generate_aambs.py``;
 :doc:`developer_aambs_generation` describes how, and what each was checked
 against. A set covers the elements its file holds: an element whose free atom
 did not converge is left out rather than filled in another way, and a molecule
-containing it is refused with the set and the element named.
+containing it is refused with the set and the element named. So is a name no
+file answers to. Both are errors before the SCF.
 
 .. code-block:: json
 
@@ -1097,15 +1102,18 @@ containing it is refused with the set and the element named.
 core orbital is contracted relative to its non-relativistic counterpart, and
 projecting one on the other reports that contraction as a deformation of the
 atom. A non-relativistic set with ``model.relativistic: "sfx2c1e"``, or the
-reverse, is refused.
+reverse, is refused with an error before the SCF. That includes the default:
+a deck with ``model.relativistic: "sfx2c1e"`` and no ``minimal_basis`` asks
+for ``aambs``, which is non-relativistic, and has to name ``aambs-x2c``.
 
 Under sf-X2C-1e the kinetic bond orders are made of the kinetic energy of the
 picture the orbitals are in -- the part of the X2C core Hamiltonian that does
 not come from the nuclear potential -- and not of the non-relativistic
 operator, which for a 1s electron of zinc is 26 hartree too high. The orbitals,
 populations, bond orders and kinetic bond orders all run. The energy tables
-(``energy_decomposition``, ``no_sharing``) do not: they need the attraction to
-each nucleus separately in that picture, which is not built, and are refused.
+(``energy_decomposition``, ``no_sharing``, ``adaptation_split``) do not: they
+need the attraction to each nucleus separately in that picture, which is not
+built, and are refused.
 
 **Full valence changes the picture, by design.** With ``np`` in the minimal
 basis of a transition metal there are three more places for density to be
@@ -1193,10 +1201,37 @@ Which densities reach it:
      "bonding_analysis": {"type": "gms_quao", "minimal_basis": "caambs"}
    }
 
+What is refused, and when
+-------------------------
+
+Whatever the deck alone decides is an **error before any SCF runs**, with the
+keyword named, and the run stops:
+
+- an unrestricted or restricted open-shell reference -- a multiplicity above
+  one, an odd electron count, ``model.unrestricted`` or
+  ``model.restricted_open``. The analysis of a Hartree-Fock reference is of a
+  closed-shell determinant; a triplet's alpha orbitals would be read as doubly
+  occupied;
+- an effective core potential: the minimal basis is all-electron, and its core
+  shells would count orbitals a potential has removed;
+- a ``minimal_basis`` that does not exist, does not hold one of the molecule's
+  elements, or was made with another one-electron Hamiltonian than the
+  molecule's;
+- the energy tables (``energy_decomposition``, ``no_sharing``,
+  ``adaptation_split``) under ``keywords.pcm``, chain-of-spheres exchange,
+  ``model.relativistic: "sfx2c1e"`` or ``properties.density: "relaxed"``;
+- ``adaptation_split`` on a charged molecule, in a fragmented run, or in a
+  basis with Cartesian d or higher functions.
+
+What only the converged wave function decides is a **warning**, and the energy
+stands: an orientation that stalls, a valence space the minimal basis cannot
+separate, a molecular basis too small for the correlating shells, a
+decomposition that fails one of its own checks.
+
 Limits
 ------
 
-- Closed-shell restricted references only.
+- Closed-shell restricted references only; see above.
 - A correlated energy decomposition describes only the part of the wave
   function lying inside the quasi-atomic span, and reports the rest rather than
   hiding it. N\ :sub:`2` in cc-pVDZ with a CAS(6,6) accounts for about 89% of
