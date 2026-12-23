@@ -1911,7 +1911,8 @@ contains
       ! warning after a converged SCF, on a run that then exited cleanly
       ! without the thing it was asked for.
       if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO) then
-         call check_bonding_request(settings, fragment, mol, nelec, unrestricted, error)
+         call check_bonding_request(settings, fragment, mol, nelec, &
+                                    is_open_shell(fragment), error)
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())
             result%has_error = .true.
@@ -2983,8 +2984,15 @@ contains
       ! density exists.
       if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO &
           .and. .not. relaxed_analysis) then
-         call run_czt_bonding_analysis(settings, mol, fragment, symbols, scf%orbitals, &
-                                       nelec, result)
+         if (unrestricted .and. allocated(scf%density_beta)) then
+            call run_czt_bonding_analysis(settings, mol, fragment, symbols, scf%orbitals, &
+                                          nelec, result, &
+                                          spin_density=maxval(abs(scf%density &
+                                                                  - scf%density_beta)))
+         else
+            call run_czt_bonding_analysis(settings, mol, fragment, symbols, scf%orbitals, &
+                                          nelec, result)
+         end if
       end if
 
       ! Nuclear magnetic shieldings: a second derivative of the reference's
@@ -5219,6 +5227,7 @@ contains
       real(dp), allocatable :: ieda_atom(:), ieda_free(:)
       real(dp), allocatable :: ieda_pair(:, :), ieda_classical(:, :)
       real(dp) :: ieda_formation
+      logical :: no_sharing
       type(avas_result_t) :: avas
       logical :: use_avas, use_valence
       real(dp), allocatable :: natural(:, :), occupations(:), reference(:, :)
@@ -5441,9 +5450,14 @@ contains
       end if
 
       ! What the deck alone decides about the bonding analysis, before the
-      ! reference is spent on. The reference here is always restricted.
+      ! reference is spent on. The reference here is always restricted, so an
+      ! open-shell state is analysed; what cannot take one is the no-sharing
+      ! wave function, a singlet's.
       if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO) then
          call check_bonding_request(settings, fragment, mol, fragment%nelec, .false., error)
+         if (.not. error%has_error() .and. .not. is_expansion_term(fragment)) then
+            call check_singlet_tables(settings, fragment, error)
+         end if
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())
             result%has_error = .true.
@@ -5781,6 +5795,15 @@ contains
       ! in which the density is diagonal and told what the diagonal is.
       if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO) then
          call analysis_error%clear()
+         ! Refused before the reference already, unless this is one term of an
+         ! expansion, which keeps its energy and the rest of its analysis.
+         call check_singlet_tables(settings, fragment, analysis_error)
+         no_sharing = settings%bonding_no_sharing .and. .not. analysis_error%has_error()
+         if (analysis_error%has_error()) then
+            call logger%warning("  the no-sharing analysis is skipped for this term of "// &
+                                "the expansion: "//analysis_error%get_message())
+            call analysis_error%clear()
+         end if
          converged%n_inactive = space(1)
          converged%n_active = space(2)
          converged%n_alpha = space(3)
@@ -5823,7 +5846,7 @@ contains
                                       active_dm1=casscf%dm1, active_dm2=casscf%dm2, &
                                       reference_energy=casscf%energy, &
                                       energy_decomposition=settings%bonding_energy, &
-                                      no_sharing=settings%bonding_no_sharing, &
+                                      no_sharing=no_sharing, &
                                       no_sharing_ci=settings%bonding_no_sharing_ci, &
                                       restrict_localization=settings%bonding_restrict_localization, &
                                       max_sweeps=settings%bonding_max_sweeps, &
@@ -5851,7 +5874,7 @@ contains
                                       active_dm1=casci%dm1, active_dm2=casci%dm2, &
                                       reference_energy=casci%energy, &
                                       energy_decomposition=settings%bonding_energy, &
-                                      no_sharing=settings%bonding_no_sharing, &
+                                      no_sharing=no_sharing, &
                                       no_sharing_ci=settings%bonding_no_sharing_ci, &
                                       restrict_localization=settings%bonding_restrict_localization, &
                                       max_sweeps=settings%bonding_max_sweeps, &
@@ -6179,7 +6202,41 @@ contains
       result%has_charges = .true.
    end subroutine run_czt_atomic_charges
 
-   subroutine check_bonding_request(settings, fragment, mol, nelec, unrestricted, error)
+   pure function is_open_shell(fragment) result(open_shell)
+      !! Whether the charge and multiplicity leave no closed-shell determinant
+      type(physical_fragment_t), intent(in) :: fragment
+      logical :: open_shell
+
+      open_shell = fragment%multiplicity /= 1 .or. mod(fragment%nelec, 2) /= 0
+   end function is_open_shell
+
+   pure function is_expansion_term(fragment) result(is_term)
+      !! Whether this is one term of a fragment expansion and not the molecule
+      !!
+      !! Only a fragment cut from a system maps its atoms back to one.
+      type(physical_fragment_t), intent(in) :: fragment
+      logical :: is_term
+
+      is_term = allocated(fragment%local_to_global)
+   end function is_expansion_term
+
+   subroutine check_singlet_tables(settings, fragment, error)
+      !! Refuse the no-sharing wave function for a state that is not a singlet
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(error_t), intent(inout) :: error
+
+      if (error%has_error()) return
+      if (.not. (settings%bonding_no_sharing .or. settings%bonding_adaptation_split)) return
+      if (fragment%multiplicity == 1) return
+      call error%set(ERROR_VALIDATION, "properties.bonding_analysis.no_sharing and "// &
+                     "adaptation_split with molecular_multiplicity "// &
+                     int_to_text(fragment%multiplicity)//": the no-sharing analysis "// &
+                     "resolves the lowest singlet of the full valence space, which is "// &
+                     "not the state this asks for.")
+   end subroutine check_singlet_tables
+
+   subroutine check_bonding_request(settings, fragment, mol, nelec, open_shell, error)
       !! Refuse, before any SCF, a bonding analysis the deck already rules out
       !!
       !! The reference's spin is the bridge's to know; the rest is
@@ -6190,20 +6247,23 @@ contains
          !! Built, and with sf-X2C-1e applied when the deck asks for it
       integer, intent(in) :: nelec
          !! Electrons the SCF solves for, less any effective core potential's
-      logical, intent(in) :: unrestricted
-         !! The reference comes back as two sets of orbitals, restricted
-         !! open-shell included
+      logical, intent(in) :: open_shell
+         !! The reference has two sets of occupied orbitals that differ,
+         !! restricted open-shell included. Refused for a molecule. For a term
+         !! of an expansion nothing is checked and nothing refused: the
+         !! analysis of that term is skipped with a warning, the terms that
+         !! ran before it and the energy being worth keeping.
       type(error_t), intent(inout) :: error
 
       if (error%has_error()) return
-      if (unrestricted) then
+      if (open_shell .and. is_expansion_term(fragment)) return
+      if (open_shell) then
          ! Only an odd electron count was caught, by the analysis's own
          ! counting and after the SCF. A triplet with an even count went
          ! through: its alpha orbitals analysed as if each held two electrons.
          call error%set(ERROR_VALIDATION, "properties.bonding_analysis with an "// &
                         "unrestricted or restricted open-shell reference "// &
-                        "(molecular_multiplicity above 1, an odd electron count, "// &
-                        "model.unrestricted or model.restricted_open): the "// &
+                        "(molecular_multiplicity above 1 or an odd electron count): the "// &
                         "quasi-atomic analysis of a Hartree-Fock reference is of a "// &
                         "closed-shell determinant, and would read the alpha orbitals "// &
                         "as doubly occupied. Run it on a closed-shell reference.")
@@ -6235,7 +6295,7 @@ contains
    end subroutine check_bonding_request
 
    subroutine run_czt_bonding_analysis(settings, mol, fragment, symbols, orbitals, nelec, &
-                                       result)
+                                       result, spin_density)
       !! The quasi-atomic bonding analysis of one converged determinant
       !!
       !! `orbitals` are `mol`'s, `(n_ao, n_mo)`, from whichever engine converged
@@ -6251,19 +6311,43 @@ contains
       real(dp), intent(in) :: orbitals(:, :)
       integer, intent(in) :: nelec
       type(calculation_result_t), intent(inout) :: result
+      real(dp), intent(in), optional :: spin_density
+         !! The largest element of the alpha density less the beta one, from a
+         !! reference that has both. Under `model.unrestricted` this decides
+         !! whether the solution is the closed shell the analysis reads
+         !! `orbitals` as; absent, it is taken not to be.
 
+      real(dp), parameter :: CLOSED_SHELL_TOL = 1.0e-6_dp
+         !! On `spin_density`: what two spins' densities converged to the same
+         !! solution may differ by
       type(error_t) :: analysis_error
       real(dp), allocatable :: ieda_atom(:), ieda_free(:)
       real(dp), allocatable :: ieda_pair(:, :), ieda_classical(:, :)
       real(dp) :: ieda_formation
-      logical :: unrestricted
+      logical :: spin_broken
 
-      ! The two things this routine can know that the analysis cannot, for
-      ! the backend that converges its own orbitals and calls in afterwards.
-      unrestricted = fragment%multiplicity /= 1 .or. mod(fragment%nelec, 2) /= 0 &
-                     .or. settings%unrestricted
-      call check_bonding_request(settings, fragment, mol, nelec, unrestricted, &
+      if (is_open_shell(fragment) .and. is_expansion_term(fragment)) then
+         call logger%warning("  the bonding analysis is skipped for an open-shell term "// &
+                             "of the expansion (charge "//int_to_text(fragment%charge)// &
+                             ", multiplicity "//int_to_text(fragment%multiplicity)//"): "// &
+                             "it reads a closed-shell determinant. The term's energy "// &
+                             "is kept.")
+         return
+      end if
+
+      ! What this routine can know that the analysis cannot: the wave
+      ! function decides the first, and the second is for the backend that
+      ! converges its own orbitals and calls in afterwards.
+      spin_broken = settings%unrestricted
+      if (spin_broken .and. present(spin_density)) spin_broken = spin_density > CLOSED_SHELL_TOL
+      call check_bonding_request(settings, fragment, mol, nelec, is_open_shell(fragment), &
                                  analysis_error)
+      if (.not. analysis_error%has_error() .and. spin_broken) then
+         call analysis_error%set(ERROR_VALIDATION, "model.unrestricted, and the solution "// &
+                                 "it converged is not known to be a closed shell: the "// &
+                                 "quasi-atomic analysis would read its alpha orbitals "// &
+                                 "as doubly occupied. Run it without model.unrestricted.")
+      end if
       if (.not. analysis_error%has_error() .and. settings%pcm%enabled &
           .and. (settings%bonding_energy .or. settings%bonding_no_sharing &
                  .or. settings%bonding_adaptation_split)) then

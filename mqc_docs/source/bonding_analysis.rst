@@ -1331,11 +1331,14 @@ What is refused, and when
 Whatever the deck alone decides is an **error before any SCF runs**, with the
 keyword named, and the run stops:
 
-- an unrestricted or restricted open-shell reference -- a multiplicity above
-  one, an odd electron count, ``model.unrestricted`` or
-  ``model.restricted_open``. The analysis of a Hartree-Fock reference is of a
-  closed-shell determinant; a triplet's alpha orbitals would be read as doubly
-  occupied;
+- an open-shell Hartree-Fock or Kohn-Sham reference -- a multiplicity above
+  one or an odd electron count. The analysis is of a closed-shell determinant;
+  a triplet's alpha orbitals would be read as doubly occupied. An open-shell
+  *term* of a fragment expansion is not an error: its analysis is skipped with
+  a warning, its energy is kept, and the whole system's bond index is then not
+  assembled, which a second warning says;
+- ``no_sharing`` or ``adaptation_split`` on a multiconfigurational state that
+  is not a singlet;
 - an effective core potential: the minimal basis is all-electron, and its core
   shells would count orbitals a potential has removed;
 - a ``minimal_basis`` that does not exist, does not hold one of the molecule's
@@ -1359,7 +1362,10 @@ What only the converged wave function decides is a **warning**, and the energy
 stands: an orientation that stalls, a valence space the minimal basis cannot
 separate, occupied orbitals that mix core and valence, a free atom whose
 orbitals do not correspond to its atom's, a molecular basis too small for the
-correlating shells, a decomposition that fails one of its own checks.
+correlating shells, a decomposition that fails one of its own checks, a full
+valence CI that does not converge on a singlet. So is ``model.unrestricted``
+where the solution breaks spin symmetry; where it is the closed shell after
+all, the analysis runs and gives the restricted answer.
 
 Limits
 ------

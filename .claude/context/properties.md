@@ -348,12 +348,22 @@ and the chain-of-spheres refusals**, which tested `energy_decomposition` and
 `adaptation_split` while the analysis switches the tables on for all three;
 **a triplet with an even electron count was analysed as a closed shell**,
 since the counting refuses an odd count and nothing else, and the bridge now
-refuses on the reference being unrestricted; and **an effective core
+refuses on the charge and multiplicity; and **an effective core
 potential was not refused at all unless the count happened to go negative**
 -- a molecule with enough light atoms beside one heavy one has more occupied
 orbitals than all-electron cores, and would have had orbitals that are not
 there counted as core. A refusal test should assert `result%has_error` *and*
 `.not. result%has_energy`: the first alone passes for a refusal made too late.
+
+**An open-shell term of an expansion is skipped with a warning, not refused.**
+main did that for an odd electron count, kept the energy, and had
+`decide_pair_properties` say that the bond index is not assembled; the refusal
+above, reached from inside an expansion, stopped a run after other terms had
+finished. An up-front refusal would have failed decks that ran on main, for an
+analysis that is optional beside the energy. `is_expansion_term` tells a term
+from a molecule by `local_to_global`, which only a fragment cut from a system
+has. `model.unrestricted` on a closed shell is not the deck's to decide
+either: the analysis runs when the two spins' densities came out the same.
 
 **The chemical core is chosen by projection, not by counting from the
 bottom** (`select_core_orbitals`): of the first `n_occupied` orbitals, the

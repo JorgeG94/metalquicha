@@ -276,6 +276,10 @@ contains
                                bridge_refuses_a_set_that_cannot_take_the_molecule), &
                   new_unittest("bridge_refuses_an_open_shell_reference", &
                                bridge_refuses_an_open_shell_reference), &
+                  new_unittest("open_shell_term_keeps_its_energy", &
+                               open_shell_term_keeps_its_energy), &
+                  new_unittest("unrestricted_closed_shell_is_analysed", &
+                               unrestricted_closed_shell_is_analysed), &
                   new_unittest("lowest_singlet_is_resolved_in_c2", &
                                lowest_singlet_is_resolved_in_c2), &
                   new_unittest("oxygen_singlet_is_resolved", oxygen_singlet_is_resolved), &
@@ -2092,14 +2096,66 @@ contains
                                   "unrestricted"], error)
       if (allocated(error)) return
 
-      ! And a closed shell forced unrestricted, whose alpha orbitals need not
-      ! be the restricted ones.
-      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
-      settings%unrestricted = .true.
+      ! The no-sharing wave function is a singlet's, so a multiconfigurational
+      ! triplet is refused it and keeps the rest of the analysis.
+      call small_fragment(WATER_Z, WATER, 0, 3, fragment)
+      settings%bonding_no_sharing = .true.
       call expect_bridge_refusal(settings, fragment, &
-                                 [character(len=48) :: "properties.bonding_analysis", &
-                                  "model.unrestricted"], error)
+                                 [character(len=48) :: "no_sharing", &
+                                  "molecular_multiplicity 3"], error, mcscf=.true.)
    end subroutine bridge_refuses_an_open_shell_reference
+
+   subroutine open_shell_term_keeps_its_energy(error)
+      !! An open-shell fragment of an expansion loses its analysis, not the run
+      !!
+      !! The same doublet that is refused as a molecule. As a term it used to
+      !! stop the expansion from inside, after other terms had finished.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+
+      settings%basis_set = "sto-3g"
+      settings%bonding_analysis = "gms_quao"
+      settings%bonding_no_sharing = .true.
+      call small_fragment(WATER_Z, WATER, 1, 2, fragment)
+      fragment%local_to_global = [0, 1, 2]
+      call run_czt_hf(settings, fragment, result)
+      call check(error,.not. result%has_error, "an open-shell term must not fail: "// &
+                 result%error%get_message())
+      if (allocated(error)) return
+      call check(error, result%has_energy .and. .not. result%has_quao_rows, &
+                 "an open-shell term should carry its energy and no bonding rows")
+   end subroutine open_shell_term_keeps_its_energy
+
+   subroutine unrestricted_closed_shell_is_analysed(error)
+      !! `model.unrestricted` on water converges the closed shell, and gives its table
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: restricted, unrestricted
+
+      settings%basis_set = "sto-3g"
+      settings%bonding_analysis = "gms_quao"
+      settings%bonding_adaptation_split = .true.
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      call run_czt_hf(settings, fragment, restricted)
+      settings%unrestricted = .true.
+      call run_czt_hf(settings, fragment, unrestricted)
+      call check(error, restricted%formation_resolution%available .and. &
+                 unrestricted%formation_resolution%available, &
+                 "water should be resolved from either reference")
+      if (allocated(error)) return
+      call check(error, maxval(abs(unrestricted%formation_resolution%rows &
+                                   - restricted%formation_resolution%rows)), 0.0_dp, &
+                 thr=TOL_REFERENCE, more="the unrestricted closed shell has another table")
+      if (allocated(error)) return
+
+      call check(error, abs(unrestricted%energy%scf - restricted%energy%scf) < 1.0e-8_dp, &
+                 "water's unrestricted solution is not the restricted one")
+   end subroutine unrestricted_closed_shell_is_analysed
 
    subroutine lowest_singlet_is_resolved_in_c2(error)
       !! C2, where one starting determinant leads the CI to an excited triplet
