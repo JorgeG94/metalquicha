@@ -70,6 +70,8 @@ module mqc_czt_bridge
    use mqc_czt_sf_tda, only: spin_flip_excitations
    use mqc_czt_cphf, only: static_polarizability
    use mqc_czt_ri_mp2_gradient, only: czt_ri_mp2_gradient
+   use mqc_czt_ri_f12, only: run_czt_ri_f12, f12_result_t
+   use mqc_czt_f12_integrals, only: f12_integrals_available
    use mqc_czt_mp2, only: mp2_result_t, run_czt_mp2, run_czt_ri_mp2, &
                           run_czt_ump2, run_czt_uri_mp2
    use mqc_czt_cc, only: cc_result_t, run_czt_ccsd
@@ -111,6 +113,7 @@ module mqc_czt_bridge
    public :: run_czt_sapt2
    public :: czt_backend_available
    public :: xc_available
+   public :: f12_backend_available
    public :: ecp_backend_available
    public :: czt_set_eri_path
       !! Re-exported so a caller that cannot see `mqc_czt_xc` can still ask
@@ -1295,6 +1298,20 @@ contains
                call result%error%set(ERROR_VALIDATION, "model.restricted_open: "// &
                                      why//". Use model.unrestricted, or run the "// &
                                      "reference alone.")
+               result%has_error = .true.
+               return
+            end if
+         end block
+      end if
+      if (settings%run_f12) then
+         block
+            character(len=:), allocatable :: why
+
+            why = f12_decline_reason(settings, unrestricted, do_gradient, do_hessian)
+            if (len(why) > 0) then
+               call result%error%set(ERROR_VALIDATION, "ri-mp2-f12 is implemented as an "// &
+                                     "energy, over a closed-shell non-relativistic "// &
+                                     "all-electron reference, and not for "//why//".")
                result%has_error = .true.
                return
             end if
@@ -3380,6 +3397,10 @@ contains
                ! Released as soon as it has been transformed. It is gigabytes,
                ! and the gradient below builds its own.
                if (allocated(scf_b_ao)) deallocate (scf_b_ao)
+               if (settings%run_f12 .and. .not. error%has_error()) then
+                  call add_f12_correction(settings, fragment, symbols, mol, corr_aux, scf, &
+                                          nelec/2, frozen, result, error)
+               end if
                call corr_aux%destroy()
             else if (unrestricted) then
                call run_czt_ump2(mol, scf%orbitals, scf%orbitals_beta, &
@@ -5956,6 +5977,79 @@ contains
       write (buffer, "(es9.2)") value
       out = trim(adjustl(buffer))
    end function to_real_text
+
+   function f12_backend_available() result(available)
+      !! Whether libfint was built with the Slater-geminal integrals
+      logical :: available
+
+      available = f12_integrals_available()
+   end function f12_backend_available
+
+   function f12_decline_reason(settings, unrestricted, do_gradient, do_hessian) result(reason)
+      !! What this deck asks for that the F12 energy does not cover, or ""
+      type(cuest_scf_settings_t), intent(in) :: settings
+      logical, intent(in) :: unrestricted, do_gradient, do_hessian
+      character(len=:), allocatable :: reason
+
+      reason = ""
+      if (.not. f12_integrals_available()) then
+         reason = "this build: it has no Slater-geminal integrals. Configure with "// &
+                  "-DMQC_ENABLE_F12=ON"
+      else if (do_hessian) then
+         reason = "an analytic Hessian"
+      else if (do_gradient) then
+         reason = "a nuclear gradient"
+      else if (unrestricted) then
+         reason = "an open shell or an unrestricted reference"
+      else if (settings%scs_ss /= 1.0_dp .or. settings%scs_os /= 1.0_dp) then
+         reason = "spin-component scaling"
+      else if (settings%cartesian) then
+         reason = "a Cartesian basis"
+      else if (len_trim(settings%ecp_set) > 0) then
+         reason = "an effective core potential"
+      else if (trim(settings%relativistic) /= "none") then
+         reason = "a relativistic core Hamiltonian"
+      else if (settings%pcm%enabled) then
+         reason = "a continuum solvent"
+      else if (settings%natural_orbitals .or. trim(settings%properties_density) == "relaxed") then
+         reason = "an analysis of the relaxed density, which would be the one without F12"
+      end if
+   end function f12_decline_reason
+
+   subroutine add_f12_correction(settings, fragment, symbols, mol, corr_aux, scf, n_occ, &
+                                 n_frozen, result, error)
+      !! The explicitly correlated part of an RI-MP2-F12 energy, into `result`
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      character(len=*), intent(in) :: symbols(:)
+      type(czt_molecule_t), intent(in) :: mol, corr_aux
+      type(rhf_result_t), intent(in) :: scf
+      integer, intent(in) :: n_occ, n_frozen
+      type(calculation_result_t), intent(inout) :: result
+      type(error_t), intent(inout) :: error
+
+      type(czt_molecule_t) :: cabs
+      type(f12_result_t) :: f12
+      character(len=:), allocatable :: name
+
+      name = trim(settings%cabs_basis_set)
+      if (len(name) == 0) name = trim(settings%basis_set)//"-optri"
+      call build_czt_molecule(fragment%element_numbers, symbols, fragment%coordinates, name, &
+                              cabs, error, ghost=fragment%ghost_mask())
+      if (error%has_error()) then
+         ! Copied first: `set` writes the message it would be reading.
+         name = "the complementary basis '"//name//"' (keywords.correlation.cabs_basis, "// &
+                "by default the orbital basis with -optri appended): "//error%get_message()
+         call error%set(ERROR_VALIDATION, name)
+         return
+      end if
+      call run_czt_ri_f12(mol, cabs, corr_aux, scf%orbitals, scf%orbital_energies, n_occ, &
+                          settings%f12_exponent, f12, error, n_frozen=n_frozen)
+      call cabs%destroy()
+      if (error%has_error()) return
+      result%energy%f12%correction = f12%correction
+      result%energy%f12%cabs_singles = f12%cabs_singles
+   end subroutine add_f12_correction
 
    subroutine correlation_aux_basis(settings, fragment, symbols, aux, error)
       !! Build the auxiliary basis the correlation step will fit with

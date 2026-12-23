@@ -549,6 +549,11 @@ if(MQC_ENABLE_CZT)
   addtest(mqc_czt_mp2)
   target_link_libraries(test_mqc_czt_mp2 PRIVATE ${MQC_INTEGRALS_LIBS})
 
+  # RI-MP2-F12 against tools/cpu_validation/ri_f12_reference.py. Without
+  # MQC_ENABLE_F12 it checks that the method is refused by name.
+  addtest(mqc_czt_ri_f12)
+  target_link_libraries(test_mqc_czt_ri_f12 PRIVATE ${MQC_INTEGRALS_LIBS})
+
   # The unrestricted RI-MP2 gradient, against central differences of the energy
   # it differentiates and against the restricted gradient.
   addtest(mqc_czt_uri_mp2_gradient)

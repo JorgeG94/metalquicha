@@ -151,6 +151,9 @@ is GAMESS. The work is threaded with OpenMP throughout.
   double hybrids, MP2, RI-CCSD and RI-CCSD(T)), and their Hessian by central
   differences of that gradient;
   TDA and RPA excited states, restricted and unrestricted (not spin-flip).
+- **RI-MP2-F12**: explicitly correlated, ansatz 3C(FIX) with CABS singles, for
+  closed-shell energies. Needs ``-DMQC_ENABLE_F12=ON``; see
+  :doc:`input_files`.
 - **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling.
   The same- and opposite-spin components are kept separately. ``freeze_core``
   is on by default. An open shell runs over an unrestricted reference, exact
@@ -1041,8 +1044,9 @@ does not apply.
    multiconfigurational path also needs an even electron count, because it
    starts from a closed-shell SCF. State averaging is singlets only
 4. **Local and explicitly correlated methods**: there is no DLPNO or
-   equivalent, so coupled cluster is canonical and scales like it. The F12
-   method names parse and are then refused
+   equivalent, so coupled cluster is canonical and scales like it. RI-MP2-F12
+   exists for closed-shell energies; the coupled-cluster F12 method names parse
+   and are then refused
 5. **Derivatives that do not exist**: there are no nuclear gradients for
    coupled cluster beyond closed-shell RI-CCSD(T), spin-scaled MP2, excited states,
    or NEO. There is also no CASSCF Hessian, single-state
@@ -1111,7 +1115,8 @@ Planned Features
      Single-state SC-NEVPT2 energies exist; CASPT2 is the other candidate
    - Excited-state gradients. The Z-vector pieces mostly exist; the assembly
      does not
-   - F12 variants: these parse but have no implementation
+   - Explicitly correlated coupled cluster, and gradients or open shells for
+     RI-MP2-F12
 
 2. **Second derivatives beyond a restricted reference**: unrestricted
    Hessians, and correlated ones over a density-fitted reference. The

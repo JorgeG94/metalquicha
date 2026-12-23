@@ -226,6 +226,7 @@ module mqc_czt_integrals
    public :: three_centre
    public :: two_centre
    public :: metric_inverse_sqrt
+   public :: fit_metric_factor
    public :: FIT_METRIC_THRESHOLD
    public :: subshell_layout
 

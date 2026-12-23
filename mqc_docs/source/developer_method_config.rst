@@ -121,11 +121,7 @@ the way to the backend.
 
     type :: f12_config_t
        real(dp) :: geminal_exponent = 1.0_dp
-       character(len=8) :: ansatz = '3c'      ! "3c", "3c(fix)", "2b"
-       character(len=32) :: cabs_basis        ! CABS auxiliary basis
-       character(len=32) :: optri_basis       ! Optional RI basis
-       logical :: use_exponent_fit = .false.
-       logical :: scale_triples = .true.
+       character(len=32) :: cabs_basis = ''   ! empty: <basis>-optri
     end type
 
 Method Type Constants
@@ -346,15 +342,14 @@ Here's how different calculation types use the configuration:
     config%corr%pno_threshold = 1.0e-7_dp
     config%cc%include_triples = .true.
 
-**CCSD(T)-F12**::
+**RI-MP2-F12**::
 
-    config%method_type = METHOD_TYPE_CCSD_T_F12
+    config%method_type = METHOD_TYPE_MP2_F12
     config%basis_set = 'cc-pvtz-f12'
+    config%scf%aux_basis_set = 'aug-cc-pvtz-rifit'
     config%corr%freeze_core = .true.
-    config%cc%include_triples = .true.
-    config%f12%ansatz = '3c'
     config%f12%geminal_exponent = 1.0_dp
-    config%f12%cabs_basis = 'cc-pvtz-f12-cabs'
+    config%f12%cabs_basis = 'cc-pvtz-f12-optri'
 
 **Linear-response excited states**::
 

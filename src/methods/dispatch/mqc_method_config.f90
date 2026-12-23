@@ -701,21 +701,10 @@ module mqc_method_config
    type :: f12_config_t
       !! Settings for explicitly correlated F12 methods (MP2-F12, CCSD-F12, etc.)
       real(dp) :: geminal_exponent = 1.0_dp
-         !! Slater-type geminal exponent (beta)
-      character(len=8) :: ansatz = "3c"
-         !! F12 ansatz: "3c", "3c(fix)", "2b", "2a"
-
-      ! Auxiliary basis sets for F12
+         !! Slater-type geminal exponent (beta), 1/Bohr
       character(len=32) :: cabs_basis = ""
-         !! Complementary auxiliary basis (CABS) for RI
-      character(len=32) :: optri_basis = ""
-         !! Optional RI basis for F12 intermediates
-
-      ! Approximations
-      logical :: use_exponent_fit = .false.
-         !! Fit geminal exponent to basis set
-      logical :: scale_triples = .true.
-         !! Apply F12 scaling to (T) correction
+         !! Complementary basis for the resolutions of the identity. Empty
+         !! means the orbital set's own, `<basis>-optri`.
    end type f12_config_t
 
    !============================================================================
@@ -1000,11 +989,7 @@ contains
 
       ! F12 defaults
       this%f12%geminal_exponent = 1.0_dp
-      this%f12%ansatz = "3c"
       this%f12%cabs_basis = ""
-      this%f12%optri_basis = ""
-      this%f12%use_exponent_fit = .false.
-      this%f12%scale_triples = .true.
    end subroutine config_reset
 
    subroutine config_log_settings(this)

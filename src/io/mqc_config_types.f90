@@ -282,6 +282,11 @@ module mqc_config_types
       logical :: corr_scs = .false.        !! Spin-component scaling
       real(dp) :: corr_scs_ss = 1.0_dp/3.0_dp
       real(dp) :: corr_scs_os = 1.2_dp
+      character(len=:), allocatable :: corr_cabs_basis
+         !! `keywords.correlation.cabs_basis`: the complementary set of an F12
+         !! method. Absent means the orbital set's own, `<basis>-optri`.
+      real(dp) :: corr_f12_exponent = 1.0_dp
+         !! `keywords.correlation.f12_exponent`: the Slater geminal's, 1/Bohr
       ! keywords.cc -- what only an iterative correlation method needs
       integer :: cc_maxiter = 100
       real(dp) :: cc_tolerance = 1.0e-8_dp

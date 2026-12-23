@@ -2613,6 +2613,71 @@ def ri_ccsd_gradient_entries(written, dry_run):
     return entries
 
 
+#: Directory of the F12 decks under the CPU inputs.
+F12_DIR = "ri-mp2-f12"
+
+#: RI-MP2-F12, against `ri_f12_reference.py`: molecule, orbital basis,
+#: fitting basis, geminal exponent, frozen core. The complementary basis is the
+#: orbital one's own -optri set, which is what a deck gets by naming none.
+F12_CASES = [
+    ("water", "cc-pvdz-f12", "aug-cc-pvdz-rifit", 1.0, 0),
+    ("water", "cc-pvdz-f12", "aug-cc-pvtz-rifit", 0.9, 1),
+    ("nh3", "cc-pvdz-f12", "aug-cc-pvdz-rifit", 1.0, 1),
+    ("hf", "cc-pvtz-f12", "aug-cc-pvtz-rifit", 1.0, 1),
+    ("hcl", "cc-pvdz-f12", "aug-cc-pvdz-rifit", 1.0, 5),
+]
+
+
+def f12_entries(written, dry_run):
+    """Write the RI-MP2-F12 decks and return their manifest entries.
+
+    Without F12_SHIM there is nothing to compute the references with, so the
+    entries already in the manifest are kept as they are.
+    """
+    if not os.environ.get("F12_SHIM"):
+        kept = [t for t in json.loads(MANIFEST.read_text())["tests"]
+                if f"/{F12_DIR}/" in t["input"]]
+        for entry in kept:
+            written.add(str((VALIDATION / entry["input"]).relative_to(INPUTS)))
+        print(f"F12_SHIM is not set: kept {len(kept)} RI-MP2-F12 entries as they were")
+        return kept
+
+    from pyscf import gto
+    from ri_f12_reference import ri_mp2_f12
+
+    entries = []
+    for name, basis, aux, zeta, frozen in F12_CASES:
+        mol = MOLECULES[name]
+        symbols = {a[0] for a in mol.atoms}
+        table = lambda b: {s: bse_to_pyscf(b, s) for s in symbols}
+        reference = ri_mp2_f12(
+            gto.M(atom=[(a[0], a[1:]) for a in mol.atoms], basis=table(basis), verbose=0),
+            table(basis + "-optri"), zeta, frozen, table(aux))
+        stem = f"cpu_{name}_{normalize_basis_name(basis)}_{aux.split('-')[2]}_f{frozen}"
+        deck = deck_for(f"{CPU_MQC}/{F12_DIR}", stem)
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            d = deck_json(xyz_for(mol), basis, aux=aux, method="ri-mp2-f12",
+                          correlation={"freeze_core": frozen > 0, "n_frozen_core": frozen,
+                                       "f12_exponent": zeta}, aux_only=True)
+            path = VALIDATION / deck
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _write_deck(path, json.dumps(d, indent=4) + "\n")
+        entries.append({
+            "name": f"RI-MP2-F12 {mol.label} {basis}/{aux} exponent {zeta} frozen {frozen} (CPU)",
+            "input": deck,
+            "expected_energy": round(reference.total, 12),
+            "expected_output": {
+                f"correlation_parts.{part}": round(float(getattr(reference, part)), 12)
+                for part in ("mp2_same_spin", "mp2_opposite_spin", "f12", "cabs_singles")},
+            "type": "unfragmented",
+            "requires": "f12",
+        })
+        print(f"{mol.label:6s} {basis:12s} RI-MP2-F12 F12={reference.f12:.12f} "
+              f"singles={reference.cabs_singles:.12f} E={reference.total:.12f}", flush=True)
+    return entries
+
+
 def ecp_gradient_entries(written, dry_run):
     """Write the gradient decks over an ECP and return their manifest entries.
 
@@ -5831,6 +5896,11 @@ def main():
                     help="write only the sf-X2C-1e decks and splice their "
                          "entries into the existing manifest, leaving every "
                          "other entry and deck untouched")
+    ap.add_argument("--only-f12", action="store_true",
+                    help="write only the RI-MP2-F12 decks and splice their "
+                         "entries into the existing manifest, leaving every "
+                         "other entry and deck untouched. Needs F12_SHIM; see "
+                         "ri_f12_reference.py")
     args = ap.parse_args()
 
     # Reference energies must not depend on how many cores the generating
@@ -5874,6 +5944,24 @@ def main():
             else:
                 mol.xyz = f"sample_inputs/{name}.xyz"
         entries = cosx_entries(set(), args.dry_run)
+        if args.dry_run:
+            return 0
+        manifest = json.loads(MANIFEST.read_text())
+        new_inputs = {e["input"] for e in entries}
+        manifest["tests"] = [t for t in manifest["tests"]
+                             if t["input"] not in new_inputs] + entries
+        MANIFEST.write_text(json.dumps(manifest, indent=4) + "\n")
+        print(f"\nspliced {len(entries)} entries into {MANIFEST}")
+        return 0
+
+    if args.only_f12:
+        for name in {c[0] for c in F12_CASES}:
+            mol = MOLECULES[name]
+            if mol.xyz:
+                mol.atoms = read_xyz(INPUTS / mol.xyz)
+            else:
+                mol.xyz = f"sample_inputs/{name}.xyz"
+        entries = f12_entries(set(), args.dry_run)
         if args.dry_run:
             return 0
         manifest = json.loads(MANIFEST.read_text())
@@ -7258,6 +7346,7 @@ def main():
     tests.extend(ecp_gradient_entries(written, args.dry_run))
     tests.extend(x2c_entries(written, args.dry_run))
     tests.extend(soc_entries(written, args.dry_run))
+    tests.extend(f12_entries(written, args.dry_run))
 
     manifest = {"description": DESCRIPTION, "tolerance": TOLERANCE, "tests": tests}
     if args.dry_run:

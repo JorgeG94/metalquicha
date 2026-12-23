@@ -569,6 +569,8 @@ contains
       call allow(keys, "scs")
       call allow(keys, "scs_ss")
       call allow(keys, "scs_os")
+      call allow(keys, "cabs_basis")
+      call allow(keys, "f12_exponent")
    end function correlation_keys
 
    function dft_keys() result(keys)

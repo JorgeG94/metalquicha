@@ -1090,7 +1090,10 @@
             "name": "SC-NEVPT2 on CASCI CAS(4,4) H2O 6-31g (CPU)",
             "input": "inputs/cpu/mqc/mcscf/cpu_water_6-31g_casci_4e4o_nevpt2.json",
             "expected_energy": -76.111457154372,
-            "expected_output": {"scf_energy": -75.9858572819, "correlation_parts.nevpt2": -0.1255998724},
+            "expected_output": {
+                "scf_energy": -75.9858572819,
+                "correlation_parts.nevpt2": -0.1255998724
+            },
             "output_tolerance": 1e-08,
             "type": "unfragmented"
         },
@@ -1098,7 +1101,10 @@
             "name": "SC-NEVPT2 on CASSCF CAS(6,5) H2O sto-3g (CPU)",
             "input": "inputs/cpu/mqc/mcscf/cpu_water_sto-3g_6e5o_nevpt2.json",
             "expected_energy": -75.010720577053,
-            "expected_output": {"scf_energy": -75.010187221, "correlation_parts.nevpt2": -0.0005333561},
+            "expected_output": {
+                "scf_energy": -75.010187221,
+                "correlation_parts.nevpt2": -0.0005333561
+            },
             "output_tolerance": 1e-08,
             "type": "unfragmented",
             "reference_note": "reference is the lowest of 10 deterministic CASSCF starts (4 converged). The Hartree-Fock guess converges 1.67e-03 Hartree higher; a rotated start reaches this minimum."
@@ -1107,7 +1113,10 @@
             "name": "SC-NEVPT2 on CASSCF CAS(2,2) C2H4-twisted cc-pvdz (CPU)",
             "input": "inputs/cpu/mqc/mcscf/cpu_c2h4_twisted_cc-pvdz_2e2o_nevpt2.json",
             "expected_energy": -78.200920507437,
-            "expected_output": {"scf_energy": -77.9520577365, "correlation_parts.nevpt2": -0.2488627709},
+            "expected_output": {
+                "scf_energy": -77.9520577365,
+                "correlation_parts.nevpt2": -0.2488627709
+            },
             "output_tolerance": 1e-08,
             "type": "unfragmented",
             "reference_note": "reference is the lowest of 10 deterministic CASSCF starts (2 converged). The Hartree-Fock guess converges 4.97e-13 Hartree higher; a rotated start reaches this minimum."
@@ -1854,7 +1863,11 @@
                 ]
             ],
             "hessian_tolerance": 1e-07,
-            "expected_raman_activities": [7.98516460, 45.84388382, 16.73971997],
+            "expected_raman_activities": [
+                7.9851646,
+                45.84388382,
+                16.73971997
+            ],
             "raman_tolerance": 0.001,
             "type": "unfragmented",
             "reference_note": "expected_raman_activities is the three vibrations' activities from the analytic route, in A^4/amu; the finite-field route gives 7.98516434, 45.84383146 and 16.73967926 and the displacement route the same to that route's truncation, 5e-5 away at most, under a tolerance of 1e-3. They are pinned because the energy and the Hessian do not notice the activities: a mean field built with no exchange gave 8.307, 33.758 and 11.782 here and this case stayed green. The energy and Hessian of the plain Hessian case, which asking for Raman activities must not move; the manifest has nowhere to put an activity. What the run exercises is the property end to end: the polarizability's Cartesian derivatives beside the analytic Hessian, their projection on the modes, and the activities and depolarization ratios written to the JSON. The derivatives themselves are pinned against PySCF in test/test_mqc_czt_raman.f90."
@@ -4910,7 +4923,31 @@
         {
             "name": "RHF with Mayer bond orders H2O 6-31g (CPU)",
             "input": "inputs/cpu/mqc/bond_orders/cpu_water_6-31g_mayer.json",
-            "expected_output": {"bond_orders.scheme": "mayer", "bond_orders.matrix": [[0.0, 0.7986245708, 0.7986245708], [0.7986245708, 0.0, 0.0033604673], [0.7986245708, 0.0033604673, 0.0]], "bond_orders.atoms[*].valence": [1.5972491416, 0.8019850382, 0.8019850382]},
+            "expected_output": {
+                "bond_orders.scheme": "mayer",
+                "bond_orders.matrix": [
+                    [
+                        0.0,
+                        0.7986245708,
+                        0.7986245708
+                    ],
+                    [
+                        0.7986245708,
+                        0.0,
+                        0.0033604673
+                    ],
+                    [
+                        0.7986245708,
+                        0.0033604673,
+                        0.0
+                    ]
+                ],
+                "bond_orders.atoms[*].valence": [
+                    1.5972491416,
+                    0.8019850382,
+                    0.8019850382
+                ]
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -75.984779843967,
             "type": "unfragmented",
@@ -4919,7 +4956,23 @@
         {
             "name": "UHF with Mayer bond orders O2 cc-pvdz multiplicity 3 (CPU)",
             "input": "inputs/cpu/mqc/bond_orders/cpu_o2_cc-pvdz_mayer.json",
-            "expected_output": {"bond_orders.scheme": "mayer", "bond_orders.matrix": [[0.0, 1.8542708711], [1.8542708711, 0.0]], "bond_orders.atoms[*].valence": [1.8542708711, 1.8542708711]},
+            "expected_output": {
+                "bond_orders.scheme": "mayer",
+                "bond_orders.matrix": [
+                    [
+                        0.0,
+                        1.8542708711
+                    ],
+                    [
+                        1.8542708711,
+                        0.0
+                    ]
+                ],
+                "bond_orders.atoms[*].valence": [
+                    1.8542708711,
+                    1.8542708711
+                ]
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -149.627757503695,
             "type": "unfragmented",
@@ -4930,7 +4983,213 @@
             "input": "inputs/cpu/mqc/bond_orders/cpu_water3_sto-3g_mbe3_mayer.json",
             "expected_energy": -224.91084882017,
             "tolerance": 1e-08,
-            "expected_output": {"bond_orders.scheme": "mayer", "bond_orders.mbe_level": 3, "bond_orders.matrix": [[0.0, 0.9528621514, 0.9288190247, 0.0388768581, 0.0008384871, 0.0669706445, 0.008155559, 0.000116937, 0.0012032172], [0.9528621514, 0.0, 0.0087445396, 0.0004452627, 3.53612e-05, 0.0001440828, 0.0005003983, -3.571e-07, 5.05268e-05], [0.9288190247, 0.0087445396, 0.0, 0.0011368441, 5.24904e-05, 0.0003657346, 0.0141698198, 7.91e-08, 0.0003514253], [0.0388768581, 0.0004452627, 0.0011368441, 0.0, 0.9651708352, 0.8788496917, 3.62502e-05, 9.2105e-06, 1.37712e-05], [0.0008384871, 3.53612e-05, 5.24904e-05, 0.9651708352, 0.0, 0.0108253797, 5.1809e-06, 1.961e-06, 7.779e-07], [0.0669706445, 0.0001440828, 0.0003657346, 0.8788496917, 0.0108253797, 0.0, 5.7559e-06, 1.32182e-05, 2.6423e-06], [0.008155559, 0.0005003983, 0.0141698198, 3.62502e-05, 5.1809e-06, 5.7559e-06, 0.0, 0.9517870338, 0.9492773309], [0.000116937, -3.571e-07, 7.91e-08, 9.2105e-06, 1.961e-06, 1.32182e-05, 0.9517870338, 0.0, 0.0122104128], [0.0012032172, 5.05268e-05, 0.0003514253, 1.37712e-05, 7.779e-07, 2.6423e-06, 0.9492773309, 0.0122104128, 0.0]], "quao_bond_index.mbe_level": 3, "quao_bond_index.matrix": [[0.0, 0.9382003587, 0.9183194423, 0.0317601895, 0.0003998497, 0.0550291166, 0.0060799559, 0.0001557728, 0.0008006333], [0.9382003587, 0.0, 0.0005924622, 0.0003317572, 8.8053e-06, 0.0005231359, 0.0002635846, 1.2279e-06, 1.5454e-06], [0.9183194423, 0.0005924622, 0.0, 0.0006565949, 2.22932e-05, 0.0003756617, 0.0097106632, 0.0001854266, 3.61876e-05], [0.0317601895, 0.0003317572, 0.0006565949, 0.0, 0.9561913666, 0.8750872312, 3.1938e-05, 5.8703e-06, 9.6473e-06], [0.0003998497, 8.8053e-06, 2.22932e-05, 0.9561913666, 0.0, 0.0002963576, 2.5922e-06, 2.4e-09, 1.0383e-06], [0.0550291166, 0.0005231359, 0.0003756617, 0.8750872312, 0.0002963576, 0.0, 5.1657e-06, 4.7924e-06, 1.9508e-06], [0.0060799559, 0.0002635846, 0.0097106632, 3.1938e-05, 2.5922e-06, 5.1657e-06, 0.0, 0.9422507974, 0.9413471222], [0.0001557728, 1.2279e-06, 0.0001854266, 5.8703e-06, 2.4e-09, 4.7924e-06, 0.9422507974, 0.0, 0.0001510982], [0.0008006333, 1.5454e-06, 3.61876e-05, 9.6473e-06, 1.0383e-06, 1.9508e-06, 0.9413471222, 0.0001510982, 0.0]]},
+            "expected_output": {
+                "bond_orders.scheme": "mayer",
+                "bond_orders.mbe_level": 3,
+                "bond_orders.matrix": [
+                    [
+                        0.0,
+                        0.9528621514,
+                        0.9288190247,
+                        0.0388768581,
+                        0.0008384871,
+                        0.0669706445,
+                        0.008155559,
+                        0.000116937,
+                        0.0012032172
+                    ],
+                    [
+                        0.9528621514,
+                        0.0,
+                        0.0087445396,
+                        0.0004452627,
+                        3.53612e-05,
+                        0.0001440828,
+                        0.0005003983,
+                        -3.571e-07,
+                        5.05268e-05
+                    ],
+                    [
+                        0.9288190247,
+                        0.0087445396,
+                        0.0,
+                        0.0011368441,
+                        5.24904e-05,
+                        0.0003657346,
+                        0.0141698198,
+                        7.91e-08,
+                        0.0003514253
+                    ],
+                    [
+                        0.0388768581,
+                        0.0004452627,
+                        0.0011368441,
+                        0.0,
+                        0.9651708352,
+                        0.8788496917,
+                        3.62502e-05,
+                        9.2105e-06,
+                        1.37712e-05
+                    ],
+                    [
+                        0.0008384871,
+                        3.53612e-05,
+                        5.24904e-05,
+                        0.9651708352,
+                        0.0,
+                        0.0108253797,
+                        5.1809e-06,
+                        1.961e-06,
+                        7.779e-07
+                    ],
+                    [
+                        0.0669706445,
+                        0.0001440828,
+                        0.0003657346,
+                        0.8788496917,
+                        0.0108253797,
+                        0.0,
+                        5.7559e-06,
+                        1.32182e-05,
+                        2.6423e-06
+                    ],
+                    [
+                        0.008155559,
+                        0.0005003983,
+                        0.0141698198,
+                        3.62502e-05,
+                        5.1809e-06,
+                        5.7559e-06,
+                        0.0,
+                        0.9517870338,
+                        0.9492773309
+                    ],
+                    [
+                        0.000116937,
+                        -3.571e-07,
+                        7.91e-08,
+                        9.2105e-06,
+                        1.961e-06,
+                        1.32182e-05,
+                        0.9517870338,
+                        0.0,
+                        0.0122104128
+                    ],
+                    [
+                        0.0012032172,
+                        5.05268e-05,
+                        0.0003514253,
+                        1.37712e-05,
+                        7.779e-07,
+                        2.6423e-06,
+                        0.9492773309,
+                        0.0122104128,
+                        0.0
+                    ]
+                ],
+                "quao_bond_index.mbe_level": 3,
+                "quao_bond_index.matrix": [
+                    [
+                        0.0,
+                        0.9382003587,
+                        0.9183194423,
+                        0.0317601895,
+                        0.0003998497,
+                        0.0550291166,
+                        0.0060799559,
+                        0.0001557728,
+                        0.0008006333
+                    ],
+                    [
+                        0.9382003587,
+                        0.0,
+                        0.0005924622,
+                        0.0003317572,
+                        8.8053e-06,
+                        0.0005231359,
+                        0.0002635846,
+                        1.2279e-06,
+                        1.5454e-06
+                    ],
+                    [
+                        0.9183194423,
+                        0.0005924622,
+                        0.0,
+                        0.0006565949,
+                        2.22932e-05,
+                        0.0003756617,
+                        0.0097106632,
+                        0.0001854266,
+                        3.61876e-05
+                    ],
+                    [
+                        0.0317601895,
+                        0.0003317572,
+                        0.0006565949,
+                        0.0,
+                        0.9561913666,
+                        0.8750872312,
+                        3.1938e-05,
+                        5.8703e-06,
+                        9.6473e-06
+                    ],
+                    [
+                        0.0003998497,
+                        8.8053e-06,
+                        2.22932e-05,
+                        0.9561913666,
+                        0.0,
+                        0.0002963576,
+                        2.5922e-06,
+                        2.4e-09,
+                        1.0383e-06
+                    ],
+                    [
+                        0.0550291166,
+                        0.0005231359,
+                        0.0003756617,
+                        0.8750872312,
+                        0.0002963576,
+                        0.0,
+                        5.1657e-06,
+                        4.7924e-06,
+                        1.9508e-06
+                    ],
+                    [
+                        0.0060799559,
+                        0.0002635846,
+                        0.0097106632,
+                        3.1938e-05,
+                        2.5922e-06,
+                        5.1657e-06,
+                        0.0,
+                        0.9422507974,
+                        0.9413471222
+                    ],
+                    [
+                        0.0001557728,
+                        1.2279e-06,
+                        0.0001854266,
+                        5.8703e-06,
+                        2.4e-09,
+                        4.7924e-06,
+                        0.9422507974,
+                        0.0,
+                        0.0001510982
+                    ],
+                    [
+                        0.0008006333,
+                        1.5454e-06,
+                        3.61876e-05,
+                        9.6473e-06,
+                        1.0383e-06,
+                        1.9508e-06,
+                        0.9413471222,
+                        0.0001510982,
+                        0.0
+                    ]
+                ]
+            },
             "output_tolerance": 1e-06,
             "type": "fragmented",
             "reference_note": "Three waters as three monomers at the order that reaches the whole trimer, where the expansion's weights cancel every smaller term and leave the trimer's own numbers. The energy and the Mayer matrix are PySCF's for the unfragmented trimer, RHF/STO-3G on this repository's basis JSON, from tools/cpu_validation/mbe_bond_orders_reference.py; the run lands 3e-8 from the matrix, the SCF's own convergence. The quasi-atomic bond index has no PySCF counterpart, so quao_bond_index.matrix is this program's unfragmented run of the same geometry, which the assembled one matches to 1e-14. A term's matrix put on the wrong atoms, or weighted wrongly, leaves a difference that does not cancel."
@@ -4940,7 +5199,44 @@
             "input": "inputs/cpu/mqc/bond_orders/cpu_decane_sto-3g_mbe5_mayer.json",
             "expected_energy": -386.93414779164,
             "tolerance": 1e-08,
-            "expected_output": {"bond_orders.scheme": "mayer", "bond_orders.mbe_level": 5, "bond_orders.atoms[*].valence": [3.9678422448, 0.9970609709, 0.9969925164, 0.9969681992, 3.9684146, 0.9974444288, 0.9974025874, 3.9674819099, 0.9976371851, 0.9975813028, 3.9676099273, 0.9975481116, 0.9975464627, 3.9677149988, 0.9975981582, 0.9975572606, 3.9677149988, 0.9975572606, 0.9975981582, 3.9676099273, 0.9975464627, 0.9975481116, 3.9674819099, 0.9975813028, 0.9976371851, 3.9684146, 0.9974025874, 0.9974444288, 3.9678422448, 0.9969681992, 0.9969925164, 0.9970609709]},
+            "expected_output": {
+                "bond_orders.scheme": "mayer",
+                "bond_orders.mbe_level": 5,
+                "bond_orders.atoms[*].valence": [
+                    3.9678422448,
+                    0.9970609709,
+                    0.9969925164,
+                    0.9969681992,
+                    3.9684146,
+                    0.9974444288,
+                    0.9974025874,
+                    3.9674819099,
+                    0.9976371851,
+                    0.9975813028,
+                    3.9676099273,
+                    0.9975481116,
+                    0.9975464627,
+                    3.9677149988,
+                    0.9975981582,
+                    0.9975572606,
+                    3.9677149988,
+                    0.9975572606,
+                    0.9975981582,
+                    3.9676099273,
+                    0.9975464627,
+                    0.9975481116,
+                    3.9674819099,
+                    0.9975813028,
+                    0.9976371851,
+                    3.9684146,
+                    0.9974025874,
+                    0.9974444288,
+                    3.9678422448,
+                    0.9969681992,
+                    0.9969925164,
+                    0.9970609709
+                ]
+            },
             "output_tolerance": 1e-06,
             "type": "fragmented",
             "reference_note": "n-Decane cut at four C-C bonds into five C2 units, at the order that reaches the whole molecule. Every smaller term carries hydrogen caps, whose pairs are dropped and whose terms cancel, so the result has to be the molecule's own. Energy and every atom's Mayer valence are PySCF's for the unfragmented molecule, RHF/STO-3G on this repository's basis JSON, from tools/cpu_validation/mbe_bond_orders_reference.py. The valences are pinned rather than the 32 x 32 matrix: a cap leaking into the system, or a cut C-C bond lost, moves the valence of the carbon at either end by most of 1."
@@ -4948,7 +5244,27 @@
         {
             "name": "RHF with Fukui indices (chelpg) H2O 6-31g (CPU)",
             "input": "inputs/cpu/mqc/fukui/cpu_water_6-31g_fukui_chelpg.json",
-            "expected_output": {"fukui.population_scheme": "chelpg", "fukui.ionisation_potential": 0.4020495103, "fukui.electron_affinity": -0.1944238782, "fukui.hardness": 0.2982366943, "fukui.atoms[*].f_plus": [-0.161689085, 0.5797471086, 0.5819419764], "fukui.atoms[*].f_minus": [0.7803535774, 0.1095566168, 0.1100898058], "fukui.atoms[*].f_zero": [0.3093322462, 0.3446518627, 0.3460158911]},
+            "expected_output": {
+                "fukui.population_scheme": "chelpg",
+                "fukui.ionisation_potential": 0.4020495103,
+                "fukui.electron_affinity": -0.1944238782,
+                "fukui.hardness": 0.2982366943,
+                "fukui.atoms[*].f_plus": [
+                    -0.161689085,
+                    0.5797471086,
+                    0.5819419764
+                ],
+                "fukui.atoms[*].f_minus": [
+                    0.7803535774,
+                    0.1095566168,
+                    0.1100898058
+                ],
+                "fukui.atoms[*].f_zero": [
+                    0.3093322462,
+                    0.3446518627,
+                    0.3460158911
+                ]
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -75.984779843967,
             "type": "unfragmented",
@@ -4957,7 +5273,27 @@
         {
             "name": "RHF with Fukui indices, ions given their own SCF group H2O 6-31g (CPU)",
             "input": "inputs/cpu/mqc/fukui/cpu_water_6-31g_fukui_scf_group.json",
-            "expected_output": {"fukui.population_scheme": "chelpg", "fukui.ionisation_potential": 0.4020495103, "fukui.electron_affinity": -0.1944238782, "fukui.hardness": 0.2982366943, "fukui.atoms[*].f_plus": [-0.1616890949, 0.5797471134, 0.5819419815], "fukui.atoms[*].f_minus": [0.7803535743, 0.1095566183, 0.1100898073], "fukui.atoms[*].f_zero": [0.3093322397, 0.3446518659, 0.3460158944]},
+            "expected_output": {
+                "fukui.population_scheme": "chelpg",
+                "fukui.ionisation_potential": 0.4020495103,
+                "fukui.electron_affinity": -0.1944238782,
+                "fukui.hardness": 0.2982366943,
+                "fukui.atoms[*].f_plus": [
+                    -0.1616890949,
+                    0.5797471134,
+                    0.5819419815
+                ],
+                "fukui.atoms[*].f_minus": [
+                    0.7803535743,
+                    0.1095566183,
+                    0.1100898073
+                ],
+                "fukui.atoms[*].f_zero": [
+                    0.3093322397,
+                    0.3446518659,
+                    0.3460158944
+                ]
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -75.984779843967,
             "type": "unfragmented",
@@ -4966,7 +5302,27 @@
         {
             "name": "RHF with Fukui indices (mulliken) H2O 6-31g (CPU)",
             "input": "inputs/cpu/mqc/fukui/cpu_water_6-31g_fukui_mulliken.json",
-            "expected_output": {"fukui.population_scheme": "mulliken", "fukui.ionisation_potential": 0.4020495103, "fukui.electron_affinity": -0.1944238782, "fukui.hardness": 0.2982366943, "fukui.atoms[*].f_plus": [-0.1423974122, 0.5711987057, 0.5711987065], "fukui.atoms[*].f_minus": [0.6914482199, 0.15427589, 0.1542758901], "fukui.atoms[*].f_zero": [0.2745254038, 0.3627372978, 0.3627372983]},
+            "expected_output": {
+                "fukui.population_scheme": "mulliken",
+                "fukui.ionisation_potential": 0.4020495103,
+                "fukui.electron_affinity": -0.1944238782,
+                "fukui.hardness": 0.2982366943,
+                "fukui.atoms[*].f_plus": [
+                    -0.1423974122,
+                    0.5711987057,
+                    0.5711987065
+                ],
+                "fukui.atoms[*].f_minus": [
+                    0.6914482199,
+                    0.15427589,
+                    0.1542758901
+                ],
+                "fukui.atoms[*].f_zero": [
+                    0.2745254038,
+                    0.3627372978,
+                    0.3627372983
+                ]
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -75.984779843967,
             "type": "unfragmented",
@@ -4975,7 +5331,27 @@
         {
             "name": "RHF with Fukui indices (hirshfeld) H2O 6-31g (CPU)",
             "input": "inputs/cpu/mqc/fukui/cpu_water_6-31g_fukui_hirshfeld.json",
-            "expected_output": {"fukui.population_scheme": "hirshfeld", "fukui.ionisation_potential": 0.4020495103, "fukui.electron_affinity": -0.1944238782, "fukui.hardness": 0.2982366943, "fukui.atoms[*].f_plus": [0.2928569927, 0.3535715034, 0.3535715039], "fukui.atoms[*].f_minus": [0.673277687, 0.1633611565, 0.1633611565], "fukui.atoms[*].f_zero": [0.4830673398, 0.2584663299, 0.2584663302]},
+            "expected_output": {
+                "fukui.population_scheme": "hirshfeld",
+                "fukui.ionisation_potential": 0.4020495103,
+                "fukui.electron_affinity": -0.1944238782,
+                "fukui.hardness": 0.2982366943,
+                "fukui.atoms[*].f_plus": [
+                    0.2928569927,
+                    0.3535715034,
+                    0.3535715039
+                ],
+                "fukui.atoms[*].f_minus": [
+                    0.673277687,
+                    0.1633611565,
+                    0.1633611565
+                ],
+                "fukui.atoms[*].f_zero": [
+                    0.4830673398,
+                    0.2584663299,
+                    0.2584663302
+                ]
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -75.984779843967,
             "type": "unfragmented",
@@ -4985,7 +5361,14 @@
         {
             "name": "RHF with Hirshfeld charges H2O 6-31g (CPU)",
             "input": "inputs/cpu/mqc/charges/cpu_water_6-31g_hirshfeld.json",
-            "expected_output": {"atomic_charges.scheme": "hirshfeld", "atomic_charges.atoms[*].charge": [-0.3459781776, 0.1729890888, 0.1729890888]},
+            "expected_output": {
+                "atomic_charges.scheme": "hirshfeld",
+                "atomic_charges.atoms[*].charge": [
+                    -0.3459781776,
+                    0.1729890888,
+                    0.1729890888
+                ]
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -75.984779843967,
             "type": "unfragmented",
@@ -4995,7 +5378,17 @@
         {
             "name": "UHF with Hirshfeld charges and spin populations O2 cc-pvdz multiplicity 3 (CPU)",
             "input": "inputs/cpu/mqc/charges/cpu_o2_cc-pvdz_hirshfeld.json",
-            "expected_output": {"atomic_charges.scheme": "hirshfeld", "atomic_charges.atoms[*].charge": [-0.0, 0.0], "atomic_charges.atoms[*].spin_population": [1.0, 1.0]},
+            "expected_output": {
+                "atomic_charges.scheme": "hirshfeld",
+                "atomic_charges.atoms[*].charge": [
+                    -0.0,
+                    0.0
+                ],
+                "atomic_charges.atoms[*].spin_population": [
+                    1.0,
+                    1.0
+                ]
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -149.627757503695,
             "type": "unfragmented",
@@ -5005,7 +5398,11 @@
         {
             "name": "RHF with NMR shieldings H2O 6-31g (CPU)",
             "input": "inputs/cpu/mqc/nmr/cpu_water_6-31g_nmr.json",
-            "expected_nmr_isotropic": [326.47613634, 32.49829073, 32.49829072],
+            "expected_nmr_isotropic": [
+                326.47613634,
+                32.49829073,
+                32.49829072
+            ],
             "nmr_tolerance": 0.001,
             "expected_energy": -75.984779843967,
             "type": "unfragmented",
@@ -5015,7 +5412,25 @@
             "name": "RHF static polarizability H2O cc-pvdz (CPU)",
             "input": "inputs/cpu/mqc/polarizability/cpu_water_cc-pvdz_polarizability.json",
             "expected_energy": -76.026435906898,
-            "expected_output": {"polarizability.tensor_bohr3": [[3.0374867, 0.0, 0.0], [0.0, 7.01685312, 0.0], [0.0, 0.0, 4.97729993]]},
+            "expected_output": {
+                "polarizability.tensor_bohr3": [
+                    [
+                        3.0374867,
+                        0.0,
+                        0.0
+                    ],
+                    [
+                        0.0,
+                        7.01685312,
+                        0.0
+                    ],
+                    [
+                        0.0,
+                        0.0,
+                        4.97729993
+                    ]
+                ]
+            },
             "output_tolerance": 5e-06,
             "type": "unfragmented",
             "reference_note": "The energy is RHF H2O cc-pvdz's, PySCF's, which asking for the polarizability must not move. The tensor is PySCF's too, by a route that shares no formula with the coupled-perturbed solve the property runs: the dipole of an SCF in a uniform field of 1e-3 and 2e-3 a.u., central differences, extrapolated to zero field, on this repository's own basis JSON. This program gives 3.03748730, 7.01685298, 4.97729992 on the diagonal, 6e-7 from it at most, which is the finite-field reference's own accuracy and what the tolerance is sized for."
@@ -5024,7 +5439,25 @@
             "name": "KS B3LYP static polarizability H2O cc-pvdz grid 3 (CPU)",
             "input": "inputs/cpu/mqc/polarizability/cpu_water_cc-pvdz_b3lyp_polarizability.json",
             "expected_energy": -76.420035465696,
-            "expected_output": {"polarizability.tensor_bohr3": [[3.20026202, 0.0, 0.0], [0.0, 7.34388342, 0.0], [0.0, 0.0, 5.28039754]]},
+            "expected_output": {
+                "polarizability.tensor_bohr3": [
+                    [
+                        3.20026202,
+                        0.0,
+                        0.0
+                    ],
+                    [
+                        0.0,
+                        7.34388342,
+                        0.0
+                    ],
+                    [
+                        0.0,
+                        0.0,
+                        5.28039754
+                    ]
+                ]
+            },
             "output_tolerance": 5e-06,
             "type": "unfragmented",
             "requires": "libxc",
@@ -5035,7 +5468,32 @@
             "input": "inputs/cpu/mqc/nmr/cpu_gly3_sto-3g_gmbe_nmr.json",
             "expected_energy": -687.343081551244,
             "tolerance": 1e-08,
-            "expected_nmr_isotropic": [292.02524294, 201.98209183, 109.83737758, -116.20315583, 30.56868028, 31.02712337, 31.43579451, 32.20877576, 257.09027770, 202.19898877, 110.03848586, -111.57568223, 29.61389463, 29.88961401, 28.04010207, 258.99446786, 202.09889302, 110.20751352, -138.44535439, 30.00025478, 30.06518691, 27.93645156, 259.54268637, 27.62653794],
+            "expected_nmr_isotropic": [
+                292.02524294,
+                201.98209183,
+                109.83737758,
+                -116.20315583,
+                30.56868028,
+                31.02712337,
+                31.43579451,
+                32.20877576,
+                257.0902777,
+                202.19898877,
+                110.03848586,
+                -111.57568223,
+                29.61389463,
+                29.88961401,
+                28.04010207,
+                258.99446786,
+                202.09889302,
+                110.20751352,
+                -138.44535439,
+                30.00025478,
+                30.06518691,
+                27.93645156,
+                259.54268637,
+                27.62653794
+            ],
             "nmr_tolerance": 0.0001,
             "type": "fragmented",
             "reference_note": "The unfragmented RHF/STO-3G energy of the same geometry from this program, which the inclusion-exclusion terms of three overlapping fragments reproduce at the level that reaches the whole molecule; the fragmented run lands 1.4e-12 away. PySCF with its own STO-3G table gives -687.3430814295, 1.2e-7 off, the usual difference between its Pople tables and this repository's basis JSON. expected_nmr_isotropic is the isotropic shielding of every atom from the unfragmented run of the same geometry by this program, so the case fails if the fragmented run assembles no shieldings, writes no section, or assembles different ones: every term but the whole molecule carries hydrogen caps whose tensors are dropped and whose terms cancel, and the result has to be the molecule's own. The deck converges the density and the orbital gradient to 1e-10 as well as the energy: on the energy alone two converged SCFs leave shieldings 1e-4 ppm apart, which is what a coverage build on two ranks showed against a reference made on four threads. Converged so, one thread against four moves them 2e-8 ppm and two MPI ranks 3e-7; the tolerance is 1e-4. A cap carried onto an atom or a term weighted wrongly is wrong by ppm. The assembly itself is pinned in test/test_mqc_physical_fragment.f90."
@@ -5043,7 +5501,14 @@
         {
             "name": "RHF with MBIS charges H2O 6-31g (CPU)",
             "input": "inputs/cpu/mqc/charges/cpu_water_6-31g_mbis.json",
-            "expected_output": {"atomic_charges.scheme": "mbis", "atomic_charges.atoms[*].charge": [-0.9107227674, 0.4553613837, 0.4553613837]},
+            "expected_output": {
+                "atomic_charges.scheme": "mbis",
+                "atomic_charges.atoms[*].charge": [
+                    -0.9107227674,
+                    0.4553613837,
+                    0.4553613837
+                ]
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -75.984779843967,
             "type": "unfragmented",
@@ -5052,7 +5517,17 @@
         {
             "name": "UHF with MBIS charges and spin populations O2 cc-pvdz multiplicity 3 (CPU)",
             "input": "inputs/cpu/mqc/charges/cpu_o2_cc-pvdz_mbis.json",
-            "expected_output": {"atomic_charges.scheme": "mbis", "atomic_charges.atoms[*].charge": [-0.0, 0.0], "atomic_charges.atoms[*].spin_population": [1.0, 1.0]},
+            "expected_output": {
+                "atomic_charges.scheme": "mbis",
+                "atomic_charges.atoms[*].charge": [
+                    -0.0,
+                    0.0
+                ],
+                "atomic_charges.atoms[*].spin_population": [
+                    1.0,
+                    1.0
+                ]
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -149.627757503695,
             "type": "unfragmented",
@@ -5061,7 +5536,27 @@
         {
             "name": "KS PBE with Fukui indices (hirshfeld default) H2O 6-31g grid 4 (CPU)",
             "input": "inputs/cpu/mqc/fukui/cpu_water_6-31g_pbe_fukui.json",
-            "expected_output": {"fukui.population_scheme": "hirshfeld", "fukui.ionisation_potential": 0.4542949558, "fukui.electron_affinity": -0.1638512338, "fukui.hardness": 0.3090730948, "fukui.atoms[*].f_plus": [0.3009946883, 0.3495026555, 0.3495026562], "fukui.atoms[*].f_minus": [0.6724845101, 0.1637577449, 0.163757745], "fukui.atoms[*].f_zero": [0.4867395992, 0.2566302002, 0.2566302006]},
+            "expected_output": {
+                "fukui.population_scheme": "hirshfeld",
+                "fukui.ionisation_potential": 0.4542949558,
+                "fukui.electron_affinity": -0.1638512338,
+                "fukui.hardness": 0.3090730948,
+                "fukui.atoms[*].f_plus": [
+                    0.3009946883,
+                    0.3495026555,
+                    0.3495026562
+                ],
+                "fukui.atoms[*].f_minus": [
+                    0.6724845101,
+                    0.1637577449,
+                    0.163757745
+                ],
+                "fukui.atoms[*].f_zero": [
+                    0.4867395992,
+                    0.2566302002,
+                    0.2566302006
+                ]
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -76.298635406403,
             "tolerance": 1e-07,
@@ -5072,7 +5567,27 @@
         {
             "name": "RHF with Fukui indices in C-PCM water H2O 6-31g (CPU)",
             "input": "inputs/cpu/mqc/fukui/cpu_water_6-31g_fukui_cpcm.json",
-            "expected_output": {"fukui.population_scheme": "chelpg", "fukui.ionisation_potential": 0.2706708377, "fukui.electron_affinity": -0.080845395, "fukui.hardness": 0.1757581163, "fukui.atoms[*].f_plus": [-0.2205626602, 0.6091509047, 0.6114117554], "fukui.atoms[*].f_minus": [0.8193801733, 0.0900577307, 0.090562096], "fukui.atoms[*].f_zero": [0.2994087566, 0.3496043177, 0.3509869257]},
+            "expected_output": {
+                "fukui.population_scheme": "chelpg",
+                "fukui.ionisation_potential": 0.2706708377,
+                "fukui.electron_affinity": -0.080845395,
+                "fukui.hardness": 0.1757581163,
+                "fukui.atoms[*].f_plus": [
+                    -0.2205626602,
+                    0.6091509047,
+                    0.6114117554
+                ],
+                "fukui.atoms[*].f_minus": [
+                    0.8193801733,
+                    0.0900577307,
+                    0.090562096
+                ],
+                "fukui.atoms[*].f_zero": [
+                    0.2994087566,
+                    0.3496043177,
+                    0.3509869257
+                ]
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -75.997887460269,
             "type": "unfragmented",
@@ -5207,7 +5722,10 @@
         {
             "name": "RHF N2 6-31G at 1.6 A, DIIS lands on a saddle (CPU)",
             "input": "inputs/cpu/mqc/soscf/n2_stretched_saddle.json",
-            "expected_output": {"stability.stable": false, "stability.lowest_curvature": -0.0676630782},
+            "expected_output": {
+                "stability.stable": false,
+                "stability.lowest_curvature": -0.0676630782
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -108.551570996439,
             "tolerance": 1e-08,
@@ -5216,7 +5734,10 @@
         {
             "name": "RHF N2 6-31G at 1.6 A, second order finds the minimum (CPU)",
             "input": "inputs/cpu/mqc/soscf/n2_stretched_second_order.json",
-            "expected_output": {"stability.stable": true, "stability.lowest_curvature": 0.0},
+            "expected_output": {
+                "stability.stable": true,
+                "stability.lowest_curvature": 0.0
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -108.571753302899,
             "tolerance": 1e-08,
@@ -5225,7 +5746,10 @@
         {
             "name": "RHF N2 6-31G at 1.6 A, second order asked for as the accelerator (CPU)",
             "input": "inputs/cpu/mqc/soscf/n2_stretched_soscf_accelerator.json",
-            "expected_output": {"stability.stable": true, "stability.lowest_curvature": 0.0},
+            "expected_output": {
+                "stability.stable": true,
+                "stability.lowest_curvature": 0.0
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -108.571753302899,
             "tolerance": 1e-08,
@@ -5252,7 +5776,10 @@
         {
             "name": "RHF N2 6-31G at 1.6 A, geometric direct minimisation stays on the saddle (CPU)",
             "input": "inputs/cpu/mqc/gdm/n2_stretched_gdm.json",
-            "expected_output": {"stability.stable": false, "stability.lowest_curvature": -0.0676630779},
+            "expected_output": {
+                "stability.stable": false,
+                "stability.lowest_curvature": -0.0676630779
+            },
             "output_tolerance": 1e-05,
             "expected_energy": -108.551570996439,
             "tolerance": 1e-08,
@@ -5436,10 +5963,28 @@
             "name": "UHF spin-flip TDA triplet CH2 sto-3g (CPU)",
             "input": "inputs/cpu/mqc/sf-tda/cpu_ch2_sto-3g_sf-tda.json",
             "expected_energy": -38.434238024646,
-            "expected_excitation_energies": [0.0061093203, 0.0837330033, 0.1091507341, 0.2118764414],
-            "expected_state_spins": ["spin-flip", "spin-flip", "spin-flip", "spin-flip"],
+            "expected_excitation_energies": [
+                0.0061093203,
+                0.0837330033,
+                0.1091507341,
+                0.2118764414
+            ],
+            "expected_state_spins": [
+                "spin-flip",
+                "spin-flip",
+                "spin-flip",
+                "spin-flip"
+            ],
             "excitation_tolerance": 5e-08,
-            "expected_output": {"excited_states.method": "sf-tda", "excited_states.states[*].spin_square": [2.04838733, 0.01954005, 0.0315055, 0.052591]},
+            "expected_output": {
+                "excited_states.method": "sf-tda",
+                "excited_states.states[*].spin_square": [
+                    2.04838733,
+                    0.01954005,
+                    0.0315055,
+                    0.052591
+                ]
+            },
             "output_tolerance": 5e-07,
             "type": "unfragmented",
             "reference_note": "Spin-flip TDA out of the UHF triplet of methylene: one alpha electron moved to a beta orbital, so the M_S = 0 states. The energy is the triplet's, PySCF's. The roots and <S^2> are from tools/cpu_validation/sf_tda_reference.py: PySCF's orbitals and four-index integrals over this repository's STO-3G, A = delta (e_a - e_i) - (ij|ab) written out and diagonalised with NumPy, which shares nothing with the integral-direct operator here but the formula. pyscf-forge's sftda module (TDA_SF, extype 1, collinear) gives the same four roots to 4e-14 hartree. <S^2> there comes from a closed formula checked against the state written out over Slater determinants with S+ applied, to 1e-8. Root 1 is the triplet's own M_S = 0 component (<S^2> 2.05, 6 mEh above the reference: the two are not degenerate because the reference is unrestricted); roots 2 to 4 are singlets."
@@ -5448,10 +5993,28 @@
             "name": "UKS BHHLYP spin-flip TDA triplet CH2 sto-3g grid 3 (CPU)",
             "input": "inputs/cpu/mqc/sf-tda/cpu_ch2_sto-3g_bhhlyp_sf-tda.json",
             "expected_energy": -38.630169295671,
-            "expected_excitation_energies": [0.048502744, 0.0698030541, 0.0972975757, 0.1638916457],
-            "expected_state_spins": ["spin-flip", "spin-flip", "spin-flip", "spin-flip"],
+            "expected_excitation_energies": [
+                0.048502744,
+                0.0698030541,
+                0.0972975757,
+                0.1638916457
+            ],
+            "expected_state_spins": [
+                "spin-flip",
+                "spin-flip",
+                "spin-flip",
+                "spin-flip"
+            ],
             "excitation_tolerance": 5e-08,
-            "expected_output": {"excited_states.method": "sf-tda", "excited_states.states[*].spin_square": [2.01307082, 0.00710599, 0.01461026, 0.02062273]},
+            "expected_output": {
+                "excited_states.method": "sf-tda",
+                "excited_states.states[*].spin_square": [
+                    2.01307082,
+                    0.00710599,
+                    0.01461026,
+                    0.02062273
+                ]
+            },
             "output_tolerance": 5e-07,
             "type": "unfragmented",
             "requires": "libxc",
@@ -10120,6 +10683,71 @@
             "hessian_tolerance": 1e-06,
             "type": "unfragmented",
             "requires": "libxc"
+        },
+        {
+            "name": "RI-MP2-F12 H2O cc-pvdz-f12/aug-cc-pvdz-rifit exponent 1.0 frozen 0 (CPU)",
+            "input": "inputs/cpu/mqc/ri-mp2-f12/cpu_water_cc-pvdz-f12_pvdz_f0.json",
+            "expected_energy": -76.403689818138,
+            "expected_output": {
+                "correlation_parts.mp2_same_spin": -0.065656421769,
+                "correlation_parts.mp2_opposite_spin": -0.199114364252,
+                "correlation_parts.f12": -0.077323574205,
+                "correlation_parts.cabs_singles": -0.003245099598
+            },
+            "type": "unfragmented",
+            "requires": "f12"
+        },
+        {
+            "name": "RI-MP2-F12 H2O cc-pvdz-f12/aug-cc-pvtz-rifit exponent 0.9 frozen 1 (CPU)",
+            "input": "inputs/cpu/mqc/ri-mp2-f12/cpu_water_cc-pvdz-f12_pvtz_f1.json",
+            "expected_energy": -76.357389308056,
+            "expected_output": {
+                "correlation_parts.mp2_same_spin": -0.060813354263,
+                "correlation_parts.mp2_opposite_spin": -0.180288834454,
+                "correlation_parts.f12": -0.054691661427,
+                "correlation_parts.cabs_singles": -0.003245099598
+            },
+            "type": "unfragmented",
+            "requires": "f12"
+        },
+        {
+            "name": "RI-MP2-F12 NH3 cc-pvdz-f12/aug-cc-pvdz-rifit exponent 1.0 frozen 1 (CPU)",
+            "input": "inputs/cpu/mqc/ri-mp2-f12/cpu_nh3_cc-pvdz-f12_pvdz_f1.json",
+            "expected_energy": -56.483055814335,
+            "expected_output": {
+                "correlation_parts.mp2_same_spin": -0.050101117127,
+                "correlation_parts.mp2_opposite_spin": -0.167983257239,
+                "correlation_parts.f12": -0.043828749755,
+                "correlation_parts.cabs_singles": -0.002705344231
+            },
+            "type": "unfragmented",
+            "requires": "f12"
+        },
+        {
+            "name": "RI-MP2-F12 HF cc-pvtz-f12/aug-cc-pvtz-rifit exponent 1.0 frozen 1 (CPU)",
+            "input": "inputs/cpu/mqc/ri-mp2-f12/cpu_hf_cc-pvtz-f12_pvtz_f1.json",
+            "expected_energy": -100.387113489436,
+            "expected_output": {
+                "correlation_parts.mp2_same_spin": -0.072952327336,
+                "correlation_parts.mp2_opposite_spin": -0.215654523785,
+                "correlation_parts.f12": -0.029437567948,
+                "correlation_parts.cabs_singles": -0.0010587703
+            },
+            "type": "unfragmented",
+            "requires": "f12"
+        },
+        {
+            "name": "RI-MP2-F12 HCl cc-pvdz-f12/aug-cc-pvdz-rifit exponent 1.0 frozen 5 (CPU)",
+            "input": "inputs/cpu/mqc/ri-mp2-f12/cpu_hcl_cc-pvdz-f12_pvdz_f5.json",
+            "expected_energy": -460.344558710699,
+            "expected_output": {
+                "correlation_parts.mp2_same_spin": -0.043268210961,
+                "correlation_parts.mp2_opposite_spin": -0.130454172011,
+                "correlation_parts.f12": -0.061616560845,
+                "correlation_parts.cabs_singles": -0.002440729529
+            },
+            "type": "unfragmented",
+            "requires": "f12"
         }
     ]
 }

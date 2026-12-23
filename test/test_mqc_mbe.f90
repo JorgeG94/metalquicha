@@ -202,7 +202,7 @@ contains
       call compute_mbe(polymers, 7_int64, 3, results, mbe_result)
 
       call check(error, all(mbe_result%correlation_part_present .eqv. &
-                            [.true., .true., .false., .false., .false., .false.]), &
+                            [.true., .true., .false., .false., .false., .false., .false., .false.]), &
                  "an MP2 expansion should report its two spin parts and nothing else")
       if (allocated(error)) return
       do n = 1, 3
@@ -241,7 +241,7 @@ contains
       call compute_mbe(polymers, 7_int64, 3, triples_only, triples_mbe)
 
       call check(error, all(mbe_result%correlation_part_present .eqv. &
-                            [.false., .false., .true., .true., .true., .false.]), &
+                            [.false., .false., .true., .true., .true., .false., .false., .false.]), &
                  "a CCSD(T) expansion should report singles, doubles and triples")
       if (allocated(error)) return
       call check(error, size(mbe_result%correlation_parts_by_level, 2), N_CORRELATION_PARTS, &

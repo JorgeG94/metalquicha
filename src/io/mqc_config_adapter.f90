@@ -27,7 +27,7 @@ module mqc_config_adapter
                                   CONICAL_METHOD_LAGRANGE_NEWTON
    use mqc_method_config, only: method_config_t
    use mqc_method_types, only: METHOD_TYPE_CCSD_T, METHOD_TYPE_GFN1, &
-                               METHOD_TYPE_GFN2, METHOD_TYPE_EFP2, METHOD_TYPE_MP2, &
+                               METHOD_TYPE_GFN2, METHOD_TYPE_EFP2, METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, &
                                METHOD_TYPE_CCSD, METHOD_TYPE_MCSCF, method_type_to_string
    use mqc_xc_spec, only: DOUBLE_HYBRID_NAMES
    use mqc_dispersion_apply, only: dispersion_kind_available, dispersion_kind_option
@@ -424,6 +424,10 @@ contains
       driver_config%method_config%corr%use_scs = mqc_config%corr_scs
       driver_config%method_config%corr%scs_ss = mqc_config%corr_scs_ss
       driver_config%method_config%corr%scs_os = mqc_config%corr_scs_os
+      if (allocated(mqc_config%corr_cabs_basis)) then
+         driver_config%method_config%f12%cabs_basis = mqc_config%corr_cabs_basis
+      end if
+      driver_config%method_config%f12%geminal_exponent = mqc_config%corr_f12_exponent
       driver_config%method_config%dft%grid_level = mqc_config%dft_grid_level
       driver_config%method_config%dft%nlc_grid_level = &
          mqc_config%dft_nlc_grid_level
@@ -618,7 +622,8 @@ contains
       integer :: i
 
       message = ""
-      if (mqc_config%method /= METHOD_TYPE_MP2 .and. mqc_config%method /= METHOD_TYPE_CCSD &
+      if (mqc_config%method /= METHOD_TYPE_MP2 .and. mqc_config%method /= METHOD_TYPE_MP2_F12 &
+          .and. mqc_config%method /= METHOD_TYPE_CCSD &
           .and. mqc_config%method /= METHOD_TYPE_CCSD_T) return
       if (.not. allocated(mqc_config%functional)) return
       if (len_trim(mqc_config%functional) == 0) return
