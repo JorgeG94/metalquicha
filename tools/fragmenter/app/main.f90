@@ -6,6 +6,7 @@ program mqc_fragmenter
    use pic_cli, only: cli_t
    use pic_logger, only: global_logger, verbose_level
    use pic_string_type, only: string_type, char
+   use pic_ascii, only: to_lower
    use frg_structure, only: structure_t, read_xyz
    use frg_bonding, only: bond_graph_t, chemistry_t, build_bond_graph, assign_chemistry
    use frg_fragmenter, only: options_t, fragmentation_t, fragment_structure
@@ -97,7 +98,7 @@ program mqc_fragmenter
       if (cli%occurrences("method") == 0) then
          settings%method = "hf"
          if (cli%occurrences("basis") == 0) settings%basis = "sto-3g"
-      else if (index(settings%method, "gfn") > 0 .or. index(settings%method, "xtb") > 0) then
+      else if (index(to_lower(settings%method), "gfn") > 0 .or. index(to_lower(settings%method), "xtb") > 0) then
          call err%set(ERROR_PARSE, "--afo needs an ab initio method; '"//settings%method//"' is tight binding")
          call fail()
       end if

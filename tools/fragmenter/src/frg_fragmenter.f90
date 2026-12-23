@@ -1,7 +1,8 @@
 !! The fragmentation pipeline: molecules, cuts, groups, charges.
 module frg_fragmenter
    !! Turns a bond graph and its chemistry into a list of fragments.
-   use pic_types, only: dp, default_int, int64
+   use pic_types, only: dp, default_int, int64, int_index
+   use pic_sorting, only: sort_index
    use pic_error, only: error_t, ERROR_VALIDATION
    use pic_csr, only: csr_t
    use pic_strings, only: to_string
@@ -279,7 +280,15 @@ contains
             ! A unit moved afterwards means the cut is no longer the one proved cheapest.
             if (k > 0) frag%n_molecules_exact = 0
          end if
-         if (options%frozen_orbitals) call merge_multiply_joined(graph, frag%fragment, frag%n_ring_merges)
+         if (options%frozen_orbitals) then
+            call merge_multiply_joined(graph, frag%fragment, frag%n_ring_merges)
+            if (frag%n_ring_merges > 0) then
+               ! The merges undid cuts: the proof no longer holds, and a
+               ! merge may have removed both cuts an atom was left with.
+               frag%n_molecules_exact = 0
+               frag%n_shared_caps = atoms_with_two_cuts(graph, frag%fragment)
+            end if
+         end if
          if (group_atoms > 0) call group_molecules(group_atoms, whole, molecule_atoms, n_total)
          call renumber(frag%fragment, n_found)
          frag%n_fragments = n_found
@@ -382,29 +391,68 @@ contains
       integer(default_int), intent(out) :: n_merged
          !! Number of merges made
 
-      integer(default_int) :: b, c, fa, fb, lo, hi
-      logical :: found
+      type(disjoint_set_t) :: joined
+      integer(int64), allocatable :: key(:)
+      integer(int_index), allocatable :: order(:)
+      integer(default_int), allocatable :: cut(:)
+      integer(default_int) :: b, k, n_cut, n_fragments, fa, fb, round_merges
 
       n_merged = 0
-      found = .true.
-      do while (found)
-         found = .false.
-         outer: do b = 1, graph%n_bonds
-            fa = fragment(graph%bond(1, b))
-            fb = fragment(graph%bond(2, b))
-            if (fa == fb) cycle outer
-            do c = b + 1, graph%n_bonds
-               lo = fragment(graph%bond(1, c))
-               hi = fragment(graph%bond(2, c))
-               if (.not. ((lo == fa .and. hi == fb) .or. (lo == fb .and. hi == fa))) cycle
-               where (fragment == max(fa, fb)) fragment = min(fa, fb)
-               n_merged = n_merged + 1
-               found = .true.
-               exit outer
-            end do
-         end do outer
+      n_fragments = maxval(fragment)
+      allocate (cut(graph%n_bonds))
+      do
+         ! Each cut bond is keyed by the pair of fragments it joins; after
+         ! sorting, a pair met twice shows as two equal keys side by side.
+         n_cut = 0
+         do b = 1, graph%n_bonds
+            if (fragment(graph%bond(1, b)) == fragment(graph%bond(2, b))) cycle
+            n_cut = n_cut + 1
+            cut(n_cut) = b
+         end do
+         if (n_cut < 2) exit
+         allocate (key(n_cut), order(n_cut))
+         do k = 1, n_cut
+            fa = fragment(graph%bond(1, cut(k)))
+            fb = fragment(graph%bond(2, cut(k)))
+            key(k) = int(min(fa, fb), int64)*int(n_fragments + 1, int64) + int(max(fa, fb), int64)
+         end do
+         call sort_index(key, order)
+         call joined%init(n_fragments)
+         round_merges = 0
+         do k = 2, n_cut
+            if (key(k) /= key(k - 1)) cycle
+            fa = fragment(graph%bond(1, cut(order(k))))
+            fb = fragment(graph%bond(2, cut(order(k))))
+            if (joined%find(fa) == joined%find(fb)) cycle
+            call joined%merge(fa, fb)
+            round_merges = round_merges + 1
+         end do
+         deallocate (key, order)
+         if (round_merges == 0) exit
+         ! A merge can bring two other fragments to meet twice, hence the loop.
+         do b = 1, graph%n_atoms
+            fragment(b) = joined%find(fragment(b))
+         end do
+         n_merged = n_merged + round_merges
       end do
    end subroutine merge_multiply_joined
+
+   pure function atoms_with_two_cuts(graph, fragment) result(n_atoms)
+      !! Number of atoms with more than one bond leading out of their fragment.
+      type(bond_graph_t), intent(in) :: graph
+      integer(default_int), intent(in) :: fragment(:)
+      integer(default_int) :: n_atoms
+      integer(default_int) :: atom, p, n_cut
+
+      n_atoms = 0
+      do atom = 1, graph%n_atoms
+         n_cut = 0
+         do p = graph%adjacency%row_ptr(atom), graph%adjacency%row_ptr(atom + 1) - 1
+            if (fragment(graph%adjacency%col_idx(p)) /= fragment(atom)) n_cut = n_cut + 1
+         end do
+         if (n_cut > 1) n_atoms = n_atoms + 1
+      end do
+   end function atoms_with_two_cuts
 
    subroutine limit_cuts_per_atom(graph, unit_of, max_atoms, fragment, n_left, n_changed)
       !! Move units between fragments until no atom carries more than one cut bond.
@@ -795,6 +843,11 @@ contains
          return
       end if
 
+      if (options%frozen_orbitals .and. frag%n_fragments < 2) then
+         call err%set(ERROR_VALIDATION, "the structure ends as one fragment, and a fragment molecular orbital "// &
+                      "expansion needs two; lower the size bound or run it unfragmented")
+         return
+      end if
       if (frag%n_shared_caps > 0) then
          call err%set(ERROR_VALIDATION, to_string(frag%n_shared_caps)//" atoms are left with more than one cut "// &
                       "bond, whose caps would coincide; raise the size bound")
