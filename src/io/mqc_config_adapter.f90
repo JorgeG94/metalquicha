@@ -45,6 +45,8 @@ module mqc_config_adapter
       !! Refuse an interaction-energy run the reduced expansion cannot honour
    public :: check_bond_order_support
       !! Refuse bond orders where the fragmentation does not assemble them
+   public :: check_adaptation_split_support
+      !! Refuse the resolution of the energy of formation in a fragmented run
 
    type :: driver_config_t
       !! Runtime configuration for the driver (internal use only)
