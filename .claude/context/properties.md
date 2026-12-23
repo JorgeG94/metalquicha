@@ -391,6 +391,16 @@ goes to atoms through core quasi-atomic orbitals; `atom_populations` returns
 the table, which was only ever printed, so a test can hold the two totals
 together.
 
+**That same NaF density is now refused, and the refusal is the right answer.**
+Its natural orbital at 2.0565 is not a core orbital: it has 0.70 of itself in
+the atoms' core shells, and its partner 0.29. The default frozen core takes
+sodium's 2p, which lies beside fluorine's 2s, and the relaxed density's
+frozen-active block divides by that gap. Natural orbitals carry their
+occupations with them, so they can be selected but not rotated apart, and the
+core test refuses the mixture by name. With `n_frozen_core: 2` the core is
+separable and the two totals agree at 19.891057. Hartree-Fock on NaF is
+unaffected: its canonical orbitals are not mixed.
+
 **Three bonding refusals live in the config adapter, because no backend can
 make them** (`check_bonding_analysis_support`): an energy table beside
 `"type": "none"`, which reaches no analysis; the whole analysis on cuEST,
