@@ -1483,7 +1483,8 @@ combination someone will ask for, and one shared flag could not express it.
 - ``cabs_basis``: The complementary basis of an F12 method (default: the orbital
   basis with ``-optri`` appended, which exists for every ``cc-pVnZ-F12`` set)
 - ``f12_exponent``: The exponent of the Slater geminal, in inverse Bohr
-  (default: 1.0)
+  (default: 1.0). The integrals are tabulated for a range that depends on the
+  basis sets, and a value outside it is refused with the range
 - ``aux_basis``: A fitting set for the correlation alone (default:
   ``model.aux_basis``). Refused where nothing correlated is fitted, and over a
   fitted reference for anything but an energy

@@ -156,7 +156,7 @@ contains
       end if
 
       call merge_czt_molecules(mol, cabs, both)
-      call check_f12_basis(both, mol%nbas, aux, error)
+      call check_f12_basis(both, mol%nbas, aux, zeta, error)
       if (error%has_error()) return
 
       call clk%start()

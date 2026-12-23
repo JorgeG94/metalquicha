@@ -39,6 +39,11 @@ module mqc_czt_f12_integrals
       !! Largest sum of the four angular momenta libfint's tabulated
       !! quadrature covers, thirteen roots. It does not check for itself.
    integer, parameter :: ENV_F12_ZETA = 9    !! 0-based slot the exponent is read from
+   real(dp), parameter :: TABLE_MIN = 1.0e-7_dp
+   real(dp), parameter :: TABLE_MAX = 1.0e3_dp
+      !! What libfint's quadrature is tabulated for, in `geminal_argument`. A
+      !! decade beyond either end it returns wrong numbers, and further out it
+      !! stops the program.
    real(dp), parameter :: SCREEN = 1.0e-13_dp
       !! Shell triplets bounded by this are not evaluated
 
@@ -68,16 +73,21 @@ contains
 #endif
    end function f12_integrals_available
 
-   subroutine check_f12_basis(union, n_orbital_shells, aux, error)
+   subroutine check_f12_basis(union, n_orbital_shells, aux, zeta, error)
       !! Refuse what the kernels cannot represent
       !!
-      !! `union` holds the orbital shells first, `n_orbital_shells` of them.
+      !! `union` holds the orbital shells first, `n_orbital_shells` of them. The
+      !! integrals are those of `exp(-zeta r12)`, with and without `1/r12`, and
+      !! of its square.
       type(czt_molecule_t), intent(in) :: union, aux
       integer, intent(in) :: n_orbital_shells
+      real(dp), intent(in) :: zeta               !! 1/Bohr
       type(error_t), intent(inout) :: error
 
       integer :: l_union, l_orbital, l_aux
-      character(len=16) :: text
+      real(dp) :: low_union, high_union, low_orbital, high_orbital, low_aux, high_aux
+      real(dp) :: least, most
+      character(len=16) :: text, text_most
 
       if (.not. f12_integrals_available()) then
          call error%set(ERROR_VALIDATION, "this build has no Slater-geminal integrals: "// &
@@ -96,8 +106,62 @@ contains
          write (text, "(i0)") MAX_TOTAL_L
          call error%set(ERROR_VALIDATION, "the Slater-geminal integrals stop at a total "// &
                         "angular momentum of "//trim(text)//", and these basis sets go beyond it")
+         return
+      end if
+
+      ! The reduced exponent grows with every exponent in it, so its extremes
+      ! are at the extremes of the basis sets. The square of the geminal has
+      ! twice the exponent and so sets the upper limit.
+      call exponent_range(union, 1, union%nbas, low_union, high_union)
+      call exponent_range(union, 1, n_orbital_shells, low_orbital, high_orbital)
+      call exponent_range(aux, 1, aux%nbas, low_aux, high_aux)
+      least = sqrt(4.0_dp*TABLE_MIN*max(reduced(high_union + high_orbital, high_aux), &
+                                        reduced(high_aux, high_aux)))
+      most = 0.5_dp*sqrt(4.0_dp*TABLE_MAX*min(reduced(low_union + low_orbital, low_aux), &
+                                              reduced(low_aux, low_aux)))
+      if (.not. (zeta >= least .and. zeta < most)) then
+         write (text, "(f0.4)") least
+         write (text_most, "(f0.4)") most
+         call error%set(ERROR_VALIDATION, "the geminal exponent "// &
+                        "(keywords.correlation.f12_exponent) is outside what the "// &
+                        "Slater-geminal integrals are tabulated for: with these basis "// &
+                        "sets it must lie between "//trim(text)//" and "//trim(text_most))
       end if
    end subroutine check_f12_basis
+
+   pure subroutine exponent_range(mol, first, last, low, high)
+      !! The smallest and largest primitive exponent of a range of shells
+      type(czt_molecule_t), intent(in) :: mol
+      integer, intent(in) :: first, last         !! 1-based
+      real(dp), intent(out) :: low, high
+
+      integer :: ish, at, n
+
+      low = huge(1.0_dp)
+      high = 0.0_dp
+      do ish = first, last
+         at = mol%bas(LIBCINT_PTR_EXP, ish)
+         n = mol%bas(LIBCINT_NPRIM_OF, ish)
+         low = min(low, minval(mol%env(at + 1:at + n)))
+         high = max(high, maxval(mol%env(at + 1:at + n)))
+      end do
+   end subroutine exponent_range
+
+   pure function reduced(bra, ket) result(rho)
+      !! The reduced exponent of two Gaussian distributions
+      real(dp), intent(in) :: bra, ket
+      real(dp) :: rho
+
+      rho = bra*ket/(bra + ket)
+   end function reduced
+
+   pure function geminal_argument(zeta, rho) result(u)
+      !! What the quadrature is tabulated against, at reduced exponent `rho`
+      real(dp), intent(in) :: zeta, rho
+      real(dp) :: u
+
+      u = 0.25_dp*zeta**2/rho
+   end function geminal_argument
 
    subroutine merge_czt_molecules(first, second, merged)
       !! One molecule with the shells of `first`, then those of `second`
@@ -201,27 +265,48 @@ contains
       if (.not. has_value) n = 0
    end subroutine geminal_block
 
-   subroutine pair_bounds(kernel, shells, n_bra, n_ket, bounds)
-      !! `sqrt(max (mn|k|mn))` for every bra and ket shell of a pass
+   subroutine pair_bounds(orb, kernel, zeta, shells, n_bra, n_ket, bounds)
+      !! At least `sqrt(max (mn|k|mn))` for every bra and ket shell of a pass
+      !!
+      !! A pair of tight orbital shells repels itself at a reduced exponent no
+      !! integral with a fitting function reaches, and can leave the table there.
+      !! Its bound is then Coulomb's: the transform of `exp(-zeta r)/r` is below
+      !! that of `1/r` everywhere, and that of `exp(-zeta r)` below it over
+      !! `2 zeta`.
+      type(czt_molecule_t), intent(in) :: orb
       integer, intent(in) :: kernel, n_bra, n_ket
+      real(dp), intent(in) :: zeta
       type(f12_shells_t), intent(in) :: shells
       real(dp), allocatable, intent(out) :: bounds(:, :)   !! (0:n_bra-1, 0:n_ket-1)
 
       type(cint_ws), allocatable :: ws
-      real(dp), allocatable :: buf(:)
+      type(f12_shells_t) :: coulomb
+      real(dp), allocatable :: buf(:), low(:), high(:)
       integer :: ish, jsh, n, d, i, widest
       real(dp) :: largest
 
-      allocate (bounds(0:n_bra - 1, 0:n_ket - 1))
+      allocate (bounds(0:n_bra - 1, 0:n_ket - 1), low(0:n_bra - 1), high(0:n_bra - 1))
+      do ish = 0, n_bra - 1
+         call exponent_range(orb, ish + 1, ish + 1, low(ish), high(ish))
+      end do
+      coulomb = shells
+      coulomb%env(ENV_F12_ZETA + 1) = 0.0_dp
       widest = maxval(shells%dims)
-      !$omp parallel default(none) shared(kernel, shells, n_bra, n_ket, bounds, widest) &
+      !$omp parallel default(none) &
+      !$omp    shared(kernel, zeta, shells, coulomb, low, high, n_bra, n_ket, bounds, widest) &
       !$omp    private(ish, jsh, n, d, i, largest, buf, ws)
       allocate (ws)
       allocate (buf(widest**4))
       !$omp do schedule(dynamic)
       do ish = 0, n_bra - 1
          do jsh = 0, n_ket - 1
-            call geminal_block(kernel, shells, [ish, jsh, ish, jsh], buf, ws, n)
+            if (geminal_argument(zeta, 0.5_dp*(high(ish) + high(jsh))) >= TABLE_MIN .and. &
+                geminal_argument(zeta, 0.5_dp*(low(ish) + low(jsh))) < TABLE_MAX) then
+               call geminal_block(kernel, shells, [ish, jsh, ish, jsh], buf, ws, n)
+            else
+               call geminal_block(KERNEL_YUKAWA, coulomb, [ish, jsh, ish, jsh], buf, ws, n)
+               if (kernel == KERNEL_SLATER) buf(:n) = buf(:n)/(2.0_dp*zeta)
+            end if
             d = shells%dims(ish)*shells%dims(jsh)
             largest = 0.0_dp
             if (n > 0) then
@@ -266,7 +351,7 @@ contains
       nf_ket = orb%shell_offset(n_ket + 1)
       n_i = size(c_ket, 2)
       call build_shells(orb, aux, zeta, shells)
-      call pair_bounds(kernel, shells, n_bra, n_ket, bounds)
+      call pair_bounds(orb, kernel, zeta, shells, n_bra, n_ket, bounds)
       allocate (three(nf_bra, aux%nao, n_i))
       widest = max_block(orb)
       widest_aux = max_block(aux)
