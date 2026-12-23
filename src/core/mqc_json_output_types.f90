@@ -80,6 +80,8 @@ module mqc_json_output_types
          !! correlation energy. A fragmented run reports its own through the
          !! `*_by_level` arrays below and leaves this false.
       real(dp), allocatable :: gradient(:, :)     !! (3, natoms)
+      real(dp), allocatable :: sigma(:, :)
+         !! (3, 3) dE/d(strain), Hartree. Only for a periodic system.
       real(dp), allocatable :: hessian(:, :)      !! (3*natoms, 3*natoms)
       real(dp), allocatable :: dipole(:)          !! (3)
       logical :: has_energy = .false.
@@ -542,6 +544,7 @@ contains
 
       ! Common data
       if (allocated(this%gradient)) deallocate (this%gradient)
+      if (allocated(this%sigma)) deallocate (this%sigma)
       if (allocated(this%hessian)) deallocate (this%hessian)
       if (allocated(this%dipole)) deallocate (this%dipole)
 

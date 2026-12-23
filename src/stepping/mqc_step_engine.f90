@@ -18,7 +18,10 @@ module mqc_step_engine
    use mqc_config_adapter, only: driver_config_t
    use mqc_config_types, only: bond_t
    use mqc_frag_utils, only: generate_mbe_term_list
-   use mqc_physical_fragment, only: system_geometry_t
+   use mqc_error, only: error_t
+   use mqc_periodic_cell, only: periodic_cell_t
+   use mqc_periodic_images, only: freeze_images, check_periodic_terms
+   use mqc_physical_fragment, only: system_geometry_t, nearest_monomer_image
    use mqc_resources, only: resources_t
    use mqc_result_types, only: calculation_result_t
    implicit none
@@ -41,6 +44,8 @@ module mqc_step_engine
          !! Rank 0 only, and only once `freeze_terms` has chosen one.
       integer(int64) :: n_terms = 0
       logical :: terms_frozen = .false.
+      logical, private :: images_sent = .true.
+         !! False on rank 0 while the workers lack its frozen periodic images
    contains
       procedure :: begin => engine_begin
       procedure :: finish => engine_finish
@@ -78,11 +83,12 @@ contains
       if (allocated(this%terms)) deallocate (this%terms)
       this%n_terms = 0_int64
       this%terms_frozen = .false.
+      this%images_sent = .true.
       call this%sys_geom%destroy()
 
    end subroutine engine_finish
 
-   subroutine engine_freeze_terms(this, wanted)
+   subroutine engine_freeze_terms(this, wanted, error, quiet)
       !! Choose the MBE term list once, here, and keep it for the whole run
       !!
       !! Screening a fragmented run's term list at every geometry lets a dimer
@@ -100,16 +106,25 @@ contains
       !! Rank 0 only. Plain MBE only: GMBE derives its PIE terms from
       !! overlapping primaries rather than from a supplied list, so there is
       !! nothing to freeze and a warning is logged instead.
+      !!
+      !! In a periodic system the copy of each monomer that stands beside another
+      !! is frozen with the list. `error` is set only there, for a cell the terms
+      !! do not fit in; without it such a cell is left to `run_calculation`.
       class(step_engine_t), intent(inout) :: this
       logical, intent(in) :: wanted   !! The deck's `freeze_terms`
+      type(error_t), intent(inout), optional :: error
+      logical, intent(in), optional :: quiet
+         !! Leave the screening's account out of the log. Default false.
 
       integer, allocatable :: polymers(:, :)
       integer(int64) :: n_generated
+      integer :: saved_level
       logical :: screened
 
       this%terms_frozen = .false.
       this%n_terms = 0_int64
       if (allocated(this%terms)) deallocate (this%terms)
+      if (allocated(this%sys_geom%monomer_images)) deallocate (this%sys_geom%monomer_images)
 
       if (this%config%nlevel <= 0) return
       screened = allocated(this%config%fragment_cutoffs)
@@ -139,10 +154,25 @@ contains
 
       ! The same call the driver makes, so the frozen list is the list this run
       ! would have used anyway.
+      saved_level = logger%log_level
+      if (present(quiet)) then
+         if (quiet) call logger%configure(level=min(saved_level, int(warning_level)))
+      end if
       call generate_mbe_term_list(this%sys_geom, this%config, this%config%nlevel, &
                                   polymers, n_generated)
+      call logger%configure(level=saved_level)
 
       if (n_generated <= 0) return
+
+      if (this%sys_geom%cell%active) then
+         if (this%config%nlevel >= 2 .and. present(error)) then
+            call check_periodic_terms(polymers, n_generated, this%sys_geom, &
+                                      this%config%fragment_cutoffs(2), error)
+            if (error%has_error()) return
+         end if
+         call freeze_images(this%sys_geom)
+         this%images_sent = .false.
+      end if
 
       ! `nlevel` columns hold every row of a list without counterpoise. A
       ! counterpoise row can be wider -- a full-cluster-basis row ghosts the
@@ -154,7 +184,7 @@ contains
       this%n_terms = n_generated
       this%terms_frozen = .true.
 
-      call logger%large_info("  Term list frozen at the starting geometry: "// &
+      call logger%large_info("  Term list frozen at this geometry: "// &
                              to_char(this%n_terms)//" terms")
       if (screened) then
          call logger%large_info("    (distance screening applied once, not per step)")
@@ -175,6 +205,8 @@ contains
       logical, allocatable :: kept(:, :)
       integer(int64) :: n_generated, i
       integer :: saved_level, a, b
+      integer :: image(3)
+      real(dp) :: distance
 
       n_new = 0
       if (.not. this%terms_frozen) return
@@ -198,12 +230,18 @@ contains
          if (count(polymers(i, :) /= 0) /= 2) cycle
          a = minval(polymers(i, 1:2))
          b = maxval(polymers(i, 1:2))
-         if (.not. kept(a, b)) n_new = n_new + 1
+         if (.not. kept(a, b)) then
+            n_new = n_new + 1
+         else if (allocated(this%sys_geom%monomer_images)) then
+            ! The pair is there, but with a copy that is no longer the nearest.
+            call nearest_monomer_image(this%sys_geom, a, b, image, distance)
+            if (any(image /= this%sys_geom%monomer_images(:, b, a))) n_new = n_new + 1
+         end if
       end do
 
    end function engine_count_new_pairs
 
-   subroutine engine_compute(this, calc_type, coords, result, quiet, write_output)
+   subroutine engine_compute(this, calc_type, coords, result, quiet, write_output, cell)
       !! Bring every rank to a geometry and compute there. Rank 0 only.
       !!
       !! Collective with the workers' `serve`, which must be running.
@@ -216,6 +254,8 @@ contains
          !! warnings. A deck at `large_info` or above sees it regardless.
       logical, intent(in), optional :: write_output
          !! Write `output_<name>.json`. Default false.
+      type(periodic_cell_t), intent(in), optional :: cell
+         !! The cell, where it changes size. Default: as it was.
 
       integer(int32) :: command
 
@@ -223,7 +263,9 @@ contains
       call bcast(this%resources%mpi_comms%world_comm, command, 1_int32, 0_int32)
 
       this%sys_geom%coordinates = coords
-      call broadcast_coordinates(this%resources%mpi_comms%world_comm, this%sys_geom)
+      if (present(cell)) this%sys_geom%cell = cell
+      call broadcast_coordinates(this%resources%mpi_comms%world_comm, this%sys_geom, this%images_sent)
+      this%images_sent = .true.
 
       call this%run_step(calc_type, result, quiet, write_output)
 
@@ -241,7 +283,8 @@ contains
          call bcast(this%resources%mpi_comms%world_comm, command, 1_int32, 0_int32)
          if (command == COMMAND_STOP) exit
 
-         call broadcast_coordinates(this%resources%mpi_comms%world_comm, this%sys_geom)
+         call broadcast_coordinates(this%resources%mpi_comms%world_comm, this%sys_geom, &
+                                    this%images_sent)
          call this%run_step(command, result, .true.)
       end do
 
@@ -262,13 +305,15 @@ contains
 
    end subroutine engine_stop_workers
 
-   subroutine broadcast_coordinates(comm, sys_geom)
-      !! Rank 0's coordinates on every rank
+   subroutine broadcast_coordinates(comm, sys_geom, images_sent)
+      !! Rank 0's coordinates on every rank, and its cell if there is one
       type(comm_t), intent(in) :: comm
       type(system_geometry_t), intent(inout) :: sys_geom
+      logical, intent(in) :: images_sent
+         !! The workers have the periodic images already. Read on rank 0 only.
 
       real(dp), allocatable :: buffer(:)
-      integer(int32) :: n
+      integer(int32) :: n, fresh
 
       ! Flat, because pic-mpi broadcasts rank-1 arrays and the coordinates are
       ! rank-2.
@@ -277,6 +322,26 @@ contains
       buffer = reshape(sys_geom%coordinates, [3*sys_geom%total_atoms])
       call bcast(comm, buffer, n, 0_int32)
       sys_geom%coordinates = reshape(buffer, [3, sys_geom%total_atoms])
+      if (.not. sys_geom%cell%active) return
+
+      deallocate (buffer)
+      allocate (buffer(18))
+      buffer = [reshape(sys_geom%cell%vectors, [9]), reshape(sys_geom%cell%inverse, [9])]
+      call bcast(comm, buffer, 18_int32, 0_int32)
+      sys_geom%cell%vectors = reshape(buffer(1:9), [3, 3])
+      sys_geom%cell%inverse = reshape(buffer(10:18), [3, 3])
+
+      ! A table of every pair, so it travels only when it has changed.
+      fresh = merge(0_int32, 1_int32, images_sent)
+      call bcast(comm, fresh, 1_int32, 0_int32)
+      if (fresh == 0_int32) return
+      ! As reals: pic-mpi has no broadcast of an integer array.
+      n = int(3*sys_geom%n_monomers**2, int32)
+      deallocate (buffer)
+      allocate (buffer(n), source=0.0_dp)
+      if (comm%rank() == 0) buffer = reshape(real(sys_geom%monomer_images, dp), [n])
+      call bcast(comm, buffer, n, 0_int32)
+      sys_geom%monomer_images = reshape(nint(buffer), [3, sys_geom%n_monomers, sys_geom%n_monomers])
 
    end subroutine broadcast_coordinates
 

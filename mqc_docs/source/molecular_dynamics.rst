@@ -63,13 +63,38 @@ Everything under ``keywords.aimd``. Only ``steps`` has to be given.
        thermostat noise
    * - ``thermostat``
      - ``none``
-     - ``none``, ``langevin`` or ``bussi``
+     - ``none``, ``langevin``, ``bussi``, ``nose-hoover``, ``andersen`` or
+       ``berendsen``
    * - ``thermostat_temperature``
      - ``temperature``
      - Kelvin
    * - ``relaxation_time``
      - ``100.0``
      - Femtoseconds. How quickly the thermostat acts
+   * - ``thermostat_final_temperature``
+     - ``thermostat_temperature``
+     - Kelvin. Reached linearly at ``steps``
+   * - ``chain_length``
+     - ``3``
+     - Thermostats in a ``nose-hoover`` chain
+   * - ``barostat``
+     - ``none``
+     - ``none``, ``crescale``, ``mttk`` or ``berendsen``. Needs a periodic cell
+   * - ``pressure``
+     - ``1.0``
+     - Bar
+   * - ``barostat_time``
+     - ``500.0``
+     - Femtoseconds. How quickly the volume relaxes
+   * - ``compressibility``
+     - ``4.5e-5``
+     - 1/bar. Not for ``mttk``
+   * - ``confinement_radius``
+     - none
+     - Angstrom. A soft wall around a cluster in vacuum
+   * - ``confinement_force_constant``
+     - ``1.0``
+     - kcal/mol/Angstrom\ :sup:`2`
    * - ``output_frequency`` (``output_freq``)
      - ``1``
      - Steps between frames of the trajectory and rows of the table
@@ -83,16 +108,58 @@ Everything under ``keywords.aimd``. Only ``steps`` has to be given.
    * - ``freeze_terms``
      - ``true``
      - Fragmented runs only: keep the starting geometry's list of terms
+   * - ``refresh_terms``
+     - ``0``
+     - Fragmented runs only: choose the list again every so many steps. ``0`` is
+       never
 
-Setting ``thermostat_temperature`` or ``relaxation_time`` without a ``thermostat``
-is an error, since neither would be used. So is a negative temperature, or a
-relaxation time that is not positive.
+A setting whose thermostat, barostat or wall is missing is an error, since it would
+not be used. So is a negative temperature, or a relaxation time that is not positive.
 
-Constant energy and constant temperature
-----------------------------------------
+Choosing an ensemble
+--------------------
 
-Without a thermostat the integrator is velocity Verlet and the total energy is
-conserved.
+The thermostat and the barostat decide it together:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 30 30 26
+
+   * - Ensemble
+     - ``thermostat``
+     - ``barostat``
+     - Needs a cell
+   * - NVE
+     - ``none``
+     - ``none``
+     - no
+   * - NVT
+     - any other
+     - ``none``
+     - no
+   * - NPH
+     - ``none``
+     - ``mttk``
+     - yes
+   * - NPT
+     - any other
+     - ``crescale``
+     - yes
+   * - NPT
+     - ``nose-hoover``
+     - ``mttk``
+     - yes
+
+Good defaults are ``bussi`` for constant temperature and ``bussi`` with
+``crescale`` for constant temperature and pressure.
+
+The centre of mass is held at rest, which leaves ``3N - 3`` degrees of freedom to
+measure the temperature over. Overall rotation is left in.
+
+Thermostats
+~~~~~~~~~~~
+
+Without one the integrator is velocity Verlet and the total energy is conserved.
 
 ``bussi``
     Stochastic velocity rescaling (Bussi, Donadio and Parrinello, 2007). All the
@@ -106,14 +173,110 @@ conserved.
     global factor may not. It also damps the motion, so do not read vibrational
     spectra or diffusion from it.
 
-The centre of mass is held at rest, which leaves ``3N - 3`` degrees of freedom to
-measure the temperature over. Overall rotation is left in.
+``nose-hoover``
+    A chain of ``chain_length`` thermostats (Martyna, Tuckerman, Tobias and Klein,
+    1996). Deterministic and time reversible. ``relaxation_time`` sets the period
+    of the thermostat's own oscillation, ``2 pi`` times as long; keep it well above
+    ten timesteps. A small or stiff molecule may not be sampled properly even with
+    a chain, and ``langevin`` is safer there.
+
+``andersen``
+    Each atom's velocity is drawn afresh at random, once per ``relaxation_time`` on
+    average (Andersen, 1980). Samples the canonical ensemble; destroys the
+    dynamics.
+
+``berendsen``
+    Weak coupling (Berendsen and others, 1984). Brings a system to temperature
+    smoothly, but its fluctuations belong to no ensemble. For equilibration only,
+    and the log says so.
+
+``thermostat_final_temperature`` changes the target linearly, from
+``thermostat_temperature`` at the start to this value at ``steps``: heating, or
+simulated annealing. Works with every thermostat.
+
+Barostats
+~~~~~~~~~
+
+They change the volume of the cell and keep its shape.
+
+``crescale``
+    Stochastic cell rescaling (Bernetti and Bussi, 2020). Samples constant pressure
+    correctly with any thermostat and settles without oscillating. The usual
+    choice.
+
+``mttk``
+    The piston of Martyna, Tobias and Klein. Deterministic. Alone it gives constant
+    enthalpy; with ``nose-hoover`` it gives constant temperature and pressure. The
+    volume oscillates about its mean, so start it from an equilibrated volume.
+
+``berendsen``
+    For equilibration only, as the thermostat of that name.
+
+``compressibility`` is an estimate and sets only how fast ``crescale`` and
+``berendsen`` move the volume. The instantaneous pressure of a small cell
+fluctuates by thousands of bar; only its mean is meaningful.
+
+.. _periodic-systems:
+
+Periodic systems
+----------------
+
+A temperature needs no boundaries. A pressure does, and so does a liquid: a cluster
+in vacuum has no volume, and a warm one evaporates. Give the box in the molecule:
+
+.. code-block:: json
+
+   "molecules": [{
+     "xyz": "water64.xyz",
+     "cell": [12.42, 12.42, 12.42],
+     "fragments": [[0, 1, 2], [3, 4, 5]]
+   }]
+
+``cell`` is three numbers for the edges of a rectangular box, six for edges and
+angles in degrees (``a b c alpha beta gamma``), or nine for the three vectors one
+after another. Lengths are in the unit of the geometry.
+
+Every molecule has to be whole: do not wrap atoms into the box one at a time. The
+program never wraps them either, so the trajectory is continuous and distances
+travelled can be read from it.
+
+Two routes compute a periodic system, for ``Energy``, ``Gradient`` and
+``Dynamics``:
+
+A many-body expansion, with any method that has a gradient
+    Each pair is computed at its nearest images, as an ordinary cluster. A dimer
+    cutoff is required, and cannot be more than half the width of the box. This is
+    a *truncated* expansion and not a lattice sum: interactions past the cutoff are
+    absent, along with everything the expansion leaves out. For polar molecules, and
+    above all for ions, check the result against a longer cutoff in a larger box.
+
+``gfn1`` and ``gfn2`` on the whole system
+    The cell is handed to tblite, which sums over the lattice at the Gamma point.
+    Without fragmentation and without an implicit solvent. This needs tblite 0.8.0 or
+    newer: in earlier versions, the one metalquicha fetches by default included, the
+    energy of a periodic cell is wrong, and the run is refused.
+
+Everything else is refused by name: other expansions, cut bonds, counterpoise,
+Hessians and optimizations.
+
+A gradient of a periodic system comes with ``strain_derivative`` in the output, the
+derivative of the energy with respect to a strain of the box, in Hartree. The
+pressure is ``(2K - trace)/(3V)``.
+
+Holding a cluster together
+--------------------------
+
+``confinement_radius`` puts a soft wall around a cluster in vacuum: nothing inside
+that distance of the centre of mass, and a spring of ``confinement_force_constant``
+pulling back any atom outside it. The potential energy in the table includes it, and
+``final_confinement_energy`` in the JSON says how much. Leave a few Angstrom beyond
+the cluster, so the wall catches what evaporates and nothing else.
 
 Checking a run
 --------------
 
 The table's last energy column is the *conserved energy*: potential plus kinetic,
-less whatever the thermostat has put in. An exact integrator would hold it constant
+less whatever the thermostat and barostat have put in. An exact integrator would hold it constant
 in every ensemble, so its drift is the error of the run. The log ends with the
 largest distance it moved.
 
@@ -132,11 +295,12 @@ Named after the deck:
     comment line.
 
 ``output_<name>_dynamics.restart``
-    Coordinates, velocities and the state of the random numbers. Replaced whole or
-    not at all, so a job killed while writing still has the last one.
+    Coordinates, velocities, the cell, the thermostat's and barostat's own variables
+    and the state of the random numbers. Replaced whole or not at all, so a job killed while writing still has the last one.
 
 ``output_<name>_dynamics.json``
-    The mean temperature, the conserved energy and the final geometry. After a
+    The mean temperature, pressure and volume, the conserved energy and the final
+    geometry. After a
     restart the averages cover the steps since it.
 
 There is no ``output_<name>.json``: that document describes one geometry.
@@ -181,7 +345,16 @@ would not be conserved.
 Molecules move further in a trajectory than in an optimization. A pair that starts
 outside the cutoff and drifts inside it is still left out, and the program warns the
 first time it finds one. Use a cutoff longer than anything is likely to travel, or
-none.
+none, or set ``refresh_terms`` to choose the list again every so many steps. A liquid
+needs it, since its molecules change neighbours.
+
+Each refresh costs one more gradient, and the energy jumps by the interactions gained
+and lost. The jump is kept out of the conserved energy, which goes on measuring the
+integration alone, and the sum of the jumps is ``term_refresh_energy`` in the JSON. Its
+size is a measure of what the cutoff neglects: if it is not small, use a longer one.
+
+In a periodic system the image of each molecule that a pair is computed at is frozen
+with the list, and chosen again with it.
 
 Fragments are bonded groups fixed by the deck. A proton that moves from one to
 another is not reassigned.
@@ -189,8 +362,9 @@ another is not reassigned.
 Limits
 ------
 
-- No periodic boundaries, so no barostat, and nothing holds a cluster together: a
-  warm one evaporates.
+- A barostat scales the whole cell. Its shape and angles do not change.
+- No lattice sums for a fragmented periodic system: see :ref:`periodic-systems`.
+- The number of atoms is constant; there is no grand canonical ensemble.
 - No constraints on bonds to hydrogen.
 - Standard atomic masses only; a deuterium cannot be named.
 - ``system.checkpoint`` is refused. It describes one geometry.

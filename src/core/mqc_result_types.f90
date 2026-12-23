@@ -122,7 +122,8 @@ module mqc_result_types
       !! Each quantity carries a `has_*` flag saying whether it was filled in.
       type(energy_t) :: energy                  !! Energy components (Hartree)
       real(dp), allocatable :: gradient(:, :)   !! Energy gradient (3, natoms) (Hartree/Bohr)
-      real(dp), allocatable :: sigma(:, :)     !! Stress tensor (3,3) (Hartree/Bohr^3)
+      real(dp), allocatable :: sigma(:, :)
+         !! (3, 3) dE/d(strain), Hartree: minus the virial, and the stress times the volume
       real(dp), allocatable :: hessian(:, :)    !! Energy hessian (future implementation)
       real(dp), allocatable :: dipole(:)        !! Dipole moment vector (3) (Debye)
       real(dp), allocatable :: dipole_derivatives(:, :)  !! Dipole derivatives (3, 3N) in a.u. for IR intensities
@@ -404,7 +405,7 @@ module mqc_result_types
          !! component zero. Set on a fragment taken back from a checkpoint,
          !! which records one number per term.
       logical :: has_gradient = .false.  !! Gradient has been computed
-      logical :: has_sigma = .false.     !! Stress tensor has been computed
+      logical :: has_sigma = .false.     !! `sigma` has been computed
       logical :: has_hessian = .false.   !! Hessian has been computed
       logical :: has_dipole = .false.    !! Dipole moment has been computed
       logical :: has_dipole_derivatives = .false.  !! Dipole derivatives have been computed
@@ -438,6 +439,9 @@ module mqc_result_types
 
       real(dp) :: total_energy = 0.0_dp              !! Total MBE energy (Hartree)
       real(dp), allocatable :: gradient(:, :)        !! Total gradient (3, total_atoms) (Hartree/Bohr)
+      real(dp), allocatable :: sigma(:, :)
+         !! (3, 3) dE/d(strain) of a periodic system, Hartree. Allocated by
+         !! `compute_mbe` beside a gradient.
       real(dp), allocatable :: hessian(:, :)         !! Total Hessian (3*natoms, 3*natoms)
       real(dp), allocatable :: dipole(:)             !! Total dipole moment (3) (e*Bohr)
       real(dp), allocatable :: dipole_derivatives(:, :)  !! Dipole derivatives (3, 3*natoms) for IR intensities

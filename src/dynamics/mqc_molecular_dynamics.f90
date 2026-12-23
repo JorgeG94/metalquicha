@@ -14,19 +14,27 @@ module mqc_molecular_dynamics
    use pic_timer, only: timer_type
    use mqc_calc_types, only: CALC_TYPE_GRADIENT
    use mqc_calculation_keywords, only: aimd_keywords_t, MD_THERMOSTAT_NONE, &
-                                       MD_THERMOSTAT_UNKNOWN, md_thermostat_to_string
+                                       MD_THERMOSTAT_UNKNOWN, md_thermostat_to_string, &
+                                       MD_THERMOSTAT_NOSE_HOOVER, MD_THERMOSTAT_BERENDSEN, &
+                                       MD_THERMOSTAT_NAMES, &
+                                       MD_BAROSTAT_NONE, MD_BAROSTAT_UNKNOWN, &
+                                       MD_BAROSTAT_CRESCALE, MD_BAROSTAT_MTTK, &
+                                       MD_BAROSTAT_BERENDSEN, MD_BAROSTAT_NAMES, &
+                                       md_barostat_to_string
    use mqc_config_adapter, only: driver_config_t
    use mqc_config_types, only: bond_t
    use mqc_convergence_report, only: convergence_header
    use mqc_elements, only: element_mass
    use mqc_error, only: error_t, ERROR_GENERIC, ERROR_VALIDATION
+   use mqc_md_confinement, only: add_confinement
    use mqc_md_integrator, only: md_state_t, md_propagator_t, md_draw_velocities, &
                                 md_first_half, md_second_half, md_temperature, &
-                                md_conserved_energy
+                                md_conserved_energy, md_pressure, md_prepare
    use mqc_md_output, only: md_summary_t, open_md_trajectory, write_md_frame, &
                             write_md_json, md_output_path, AU_TIME_TO_FS
-   use mqc_md_restart, only: write_md_restart, read_md_restart
-   use mqc_physical_constants, only: AMU_TO_AU, HARTREE_TO_KCALMOL
+   use mqc_md_restart, only: write_md_restart, read_md_restart, md_reference_t
+   use mqc_physical_constants, only: AMU_TO_AU, HARTREE_TO_KCALMOL, BAR_TO_AU, &
+                                     ANGSTROM_TO_BOHR, BOHR_TO_ANGSTROM
    use mqc_physical_fragment, only: system_geometry_t
    use mqc_resources, only: resources_t
    use mqc_result_types, only: calculation_result_t
@@ -44,8 +52,20 @@ module mqc_molecular_dynamics
    real(dp), parameter :: RESTART_ENERGY_TOLERANCE = 1.0e-6_dp
       !! Hartree. A restart whose energy is reproduced to this is on the same
       !! potential.
-   integer, parameter :: LINE_LEN = 128
+   integer, parameter :: LINE_LEN = 160
    integer, parameter :: TABLE_WIDTH = 79
+   real(dp), parameter :: LEAST_STEPS_PER_PERIOD = 10.0_dp
+      !! A Nose-Hoover thermostat or an MTTK piston swings with a period of
+      !! `2 pi` times its relaxation time. A relaxation time of fewer steps than
+      !! this is integrated too coarsely.
+
+   type :: trajectory_t
+      !! What a run carries from step to step besides the state
+      type(md_summary_t) :: summary
+      type(md_reference_t) :: reference
+      real(dp) :: saved_conserved = 0.0_dp      !! From the restart file
+      real(dp) :: confinement_energy = 0.0_dp   !! In `state%potential`, Hartree
+   end type trajectory_t
 
 contains
 
@@ -62,7 +82,7 @@ contains
 
       type(step_engine_t) :: engine
       type(md_state_t) :: state
-      type(md_summary_t) :: summary
+      type(trajectory_t) :: run
       integer(int32) :: refused
       integer :: rank
 
@@ -73,7 +93,7 @@ contains
       ! returned on its own would leave them waiting.
       if (rank == 0) then
          call check_settings(config, sys_geom, error)
-         if (.not. error%has_error()) call prepare_state(config%aimd, sys_geom, state, summary, error)
+         if (.not. error%has_error()) call prepare_state(config%aimd, sys_geom, state, run, error)
       end if
       refused = 0_int32
       if (rank == 0 .and. error%has_error()) refused = 1_int32
@@ -82,12 +102,15 @@ contains
 
       call engine%begin(resources, config, sys_geom, bonds)
       if (rank == 0) then
-         ! From the deck's geometry and not a restart's, so that a trajectory
-         ! continued is on the surface it was started on.
-         call engine%freeze_terms(config%aimd%freeze_terms)
-         call propagate(engine, state, summary, error)
+         ! Where a restart's own terms were chosen, and not where it stopped, so
+         ! that a trajectory continued is on the surface it left.
+         engine%sys_geom%coordinates = run%reference%coordinates
+         engine%sys_geom%cell = run%reference%cell
+         call engine%freeze_terms(config%aimd%freeze_terms, error)
+         if (.not. error%has_error()) call propagate(engine, state, run, error)
          call engine%stop_workers()
          sys_geom%coordinates = state%coordinates
+         sys_geom%cell = state%cell
       else
          call engine%serve()
       end if
@@ -124,8 +147,8 @@ contains
          else if (md%thermostat == MD_THERMOSTAT_UNKNOWN) then
             ! A backstop for the callers that convert a config without passing
             ! an error to `config_to_driver`.
-            call error%set(ERROR_VALIDATION, "Unknown keywords.aimd.thermostat. Use none, "// &
-                           "langevin or bussi.")
+            call error%set(ERROR_VALIDATION, "Unknown keywords.aimd.thermostat. Use "// &
+                           MD_THERMOSTAT_NAMES//".")
          else if (md%thermostat /= MD_THERMOSTAT_NONE .and. md%relaxation_time <= 0.0_dp) then
             call error%set(ERROR_VALIDATION, "keywords.aimd.relaxation_time has to be positive.")
          else if (names_checkpoint(config)) then
@@ -133,10 +156,69 @@ contains
             call error%set(ERROR_VALIDATION, "system.checkpoint records the fragments of one "// &
                            "geometry and cannot follow a trajectory. Drop it: dynamics "// &
                            "writes its own restart file, which keywords.aimd.restart reads.")
+         else if (md%refresh_terms < 0) then
+            call error%set(ERROR_VALIDATION, "keywords.aimd.refresh_terms cannot be negative.")
+         else if (md%refresh_terms > 0 .and. (config%nlevel <= 0 .or. .not. md%freeze_terms &
+                                              .or. config%allow_overlapping_fragments)) then
+            call error%set(ERROR_VALIDATION, "keywords.aimd.refresh_terms chooses a frozen list "// &
+                           "of fragments again, and this run has none.")
+         else if (sys_geom%cell%active .and. config%nlevel > 0 .and. .not. md%freeze_terms) then
+            call error%set(ERROR_VALIDATION, "keywords.aimd.freeze_terms cannot be false with a "// &
+                           "periodic cell: the energy would jump whenever another copy of a "// &
+                           "fragment became the nearest. Use refresh_terms.")
+         else if (md%confinement_radius < 0.0_dp .or. md%confinement_force_constant < 0.0_dp) then
+            call error%set(ERROR_VALIDATION, "keywords.aimd.confinement_radius and "// &
+                           "confinement_force_constant cannot be negative.")
+         else if (md%confinement_radius > 0.0_dp .and. sys_geom%cell%active) then
+            call error%set(ERROR_VALIDATION, "keywords.aimd.confinement_radius is for a cluster "// &
+                           "in vacuum and this system is periodic. Drop one of the two.")
+         else
+            call check_ensemble(md, sys_geom, error)
          end if
       end associate
 
    end subroutine check_settings
+
+   subroutine check_ensemble(md, sys_geom, error)
+      !! Refuse a thermostat and barostat that cannot work, or not together
+      type(aimd_keywords_t), intent(in) :: md
+      type(system_geometry_t), intent(in) :: sys_geom
+      type(error_t), intent(inout) :: error
+
+      logical :: needs_heat
+
+      needs_heat = md%thermostat == MD_THERMOSTAT_NOSE_HOOVER .or. &
+                   md%barostat == MD_BAROSTAT_CRESCALE .or. md%barostat == MD_BAROSTAT_MTTK
+      if (needs_heat .and. .not. (md%thermostat_temperature > 0.0_dp .and. &
+                                  md%final_temperature > 0.0_dp)) then
+         call error%set(ERROR_VALIDATION, "the nose-hoover thermostat and the crescale and mttk "// &
+                        "barostats need a temperature above zero.")
+      else if (md%thermostat == MD_THERMOSTAT_NOSE_HOOVER .and. md%chain_length < 1) then
+         call error%set(ERROR_VALIDATION, "keywords.aimd.chain_length has to be at least 1.")
+      else if (md%barostat == MD_BAROSTAT_UNKNOWN) then
+         call error%set(ERROR_VALIDATION, "Unknown keywords.aimd.barostat. Use "// &
+                        MD_BAROSTAT_NAMES//".")
+      else if (md%barostat /= MD_BAROSTAT_NONE) then
+         if (.not. sys_geom%cell%active) then
+            call error%set(ERROR_VALIDATION, "keywords.aimd.barostat needs a periodic system: "// &
+                           "a cluster in vacuum has no volume to change. Give the box in "// &
+                           "molecules[0].cell, or drop the barostat.")
+         else if (md%barostat_time <= 0.0_dp .or. md%compressibility <= 0.0_dp) then
+            call error%set(ERROR_VALIDATION, "keywords.aimd.barostat_time and compressibility "// &
+                           "have to be positive.")
+         else if (md%barostat == MD_BAROSTAT_CRESCALE .and. &
+                  md%thermostat == MD_THERMOSTAT_NONE) then
+            call error%set(ERROR_VALIDATION, "the crescale barostat needs a thermostat. For "// &
+                           "constant pressure without one (NPH) use mttk.")
+         else if (md%barostat == MD_BAROSTAT_MTTK .and. .not. &
+                  (md%thermostat == MD_THERMOSTAT_NONE .or. &
+                   md%thermostat == MD_THERMOSTAT_NOSE_HOOVER)) then
+            call error%set(ERROR_VALIDATION, "the mttk barostat goes with the nose-hoover "// &
+                           "thermostat (NPT) or with none (NPH). With "// &
+                           md_thermostat_to_string(md%thermostat)//" use crescale.")
+         end if
+      end if
+   end subroutine check_ensemble
 
    pure function names_checkpoint(config) result(named)
       type(driver_config_t), intent(in) :: config
@@ -158,20 +240,21 @@ contains
       end do
    end function atomic_masses
 
-   subroutine prepare_state(md, sys_geom, state, summary, error)
+   subroutine prepare_state(md, sys_geom, state, run, error)
       !! The trajectory at its first step here: drawn, or read back
       type(aimd_keywords_t), intent(in) :: md
       type(system_geometry_t), intent(in) :: sys_geom
       type(md_state_t), intent(inout) :: state
-      type(md_summary_t), intent(inout) :: summary
+      type(trajectory_t), intent(inout) :: run
       type(error_t), intent(inout) :: error
 
+      state%cell = sys_geom%cell
       allocate (state%masses, source=atomic_masses(sys_geom)*AMU_TO_AU)
       allocate (state%gradient(3, sys_geom%total_atoms), source=0.0_dp)
 
       if (allocated(md%restart)) then
-         call read_md_restart(md%restart, sys_geom%element_numbers, state, &
-                              summary%conserved_start, error)
+         call read_md_restart(md%restart, sys_geom%element_numbers, state, run%reference, &
+                              run%saved_conserved, error)
          if (error%has_error()) return
          if (state%step >= md%nsteps) then
             call error%set(ERROR_VALIDATION, "keywords.aimd.restart is already at step "// &
@@ -182,20 +265,59 @@ contains
          end if
       else
          allocate (state%coordinates, source=sys_geom%coordinates)
+         run%reference%coordinates = sys_geom%coordinates
+         run%reference%cell = sys_geom%cell
          call state%random%seed(md%seed)
          call md_draw_velocities(state, md%initial_temperature)
       end if
 
-      summary%first_step = state%step
-      summary%timestep_fs = md%dt
-      summary%thermostat = md_thermostat_to_string(md%thermostat)
+      associate (summary => run%summary)
+         summary%conserved_start = run%reference%conserved_start
+         summary%first_step = state%step
+         summary%timestep_fs = md%dt
+         summary%ensemble = ensemble_name(md)
+         summary%thermostat = md_thermostat_to_string(md%thermostat)
+         summary%barostat = md_barostat_to_string(md%barostat)
+      end associate
    end subroutine prepare_state
 
-   subroutine propagate(engine, state, summary, error)
+   pure function ensemble_name(md) result(name)
+      !! What is held constant. Said of Berendsen's too, which sample neither.
+      type(aimd_keywords_t), intent(in) :: md
+      character(len=:), allocatable :: name
+
+      if (md%barostat == MD_BAROSTAT_NONE) then
+         name = "NVE"
+         if (md%thermostat /= MD_THERMOSTAT_NONE) name = "NVT"
+      else
+         name = "NPH"
+         if (md%thermostat /= MD_THERMOSTAT_NONE) name = "NPT"
+      end if
+   end function ensemble_name
+
+   pure function propagator_from(md) result(propagator)
+      !! The deck's settings in atomic units
+      type(aimd_keywords_t), intent(in) :: md
+      type(md_propagator_t) :: propagator
+
+      propagator%timestep = md%dt/AU_TIME_TO_FS
+      propagator%thermostat = md%thermostat
+      propagator%temperature = md%thermostat_temperature
+      propagator%final_temperature = md%final_temperature
+      propagator%ramp_steps = md%nsteps
+      propagator%relaxation_time = md%relaxation_time/AU_TIME_TO_FS
+      propagator%chain_length = md%chain_length
+      propagator%barostat = md%barostat
+      propagator%pressure = md%pressure*BAR_TO_AU
+      propagator%barostat_time = md%barostat_time/AU_TIME_TO_FS
+      propagator%compressibility = md%compressibility/BAR_TO_AU
+   end function propagator_from
+
+   subroutine propagate(engine, state, run, error)
       !! The trajectory itself. Rank 0 only, with the workers in `serve`.
       type(step_engine_t), intent(inout) :: engine
       type(md_state_t), intent(inout) :: state
-      type(md_summary_t), intent(inout) :: summary
+      type(trajectory_t), intent(inout) :: run
       type(error_t), intent(inout) :: error
 
       type(aimd_keywords_t) :: md
@@ -210,16 +332,13 @@ contains
       restart_path = md_output_path("_dynamics.restart")
       trajectory_path = md_output_path("_trajectory.xyz")
 
-      propagator%timestep = md%dt/AU_TIME_TO_FS
-      propagator%thermostat = md%thermostat
-      propagator%temperature = md%thermostat_temperature
-      propagator%relaxation_time = md%relaxation_time/AU_TIME_TO_FS
+      propagator = propagator_from(md)
 
       call report_settings(md, state, engine%sys_geom%element_numbers)
 
       ! One gradient before anything is opened for writing: it is where a
       ! method that has none says so.
-      call start_gradient(engine, state, resumed, summary, error)
+      call start_gradient(engine, state, propagator, resumed, run, error)
       if (error%has_error()) return
 
       ! After everything that could refuse the run, so a refusal leaves an
@@ -243,26 +362,26 @@ contains
       ! reported once and not once per SCF.
       call lindep_collect_begin()
       if (.not. error%has_error()) then
-         call take_steps(engine, state, propagator, summary, unit, restart_path, error)
+         call take_steps(engine, state, propagator, run, unit, restart_path, error)
       end if
       call lindep_collect_end(lindep)
       call logger%info("  "//repeat("-", TABLE_WIDTH))
       call report_linear_dependence_tally(lindep, "dynamics steps")
       close (unit)
 
-      call report_summary(state, summary)
+      call report_summary(state, run%summary)
       call logger%info("Trajectory written to "//trajectory_path)
       if (error%has_error()) return
 
-      call write_md_json(md_output_path("_dynamics.json"), summary, state, &
-                         engine%sys_geom%element_numbers, error)
+      call write_md_json(md_output_path("_dynamics.json"), run%summary, state, &
+                         engine%sys_geom%element_numbers, run%confinement_energy, error)
       if (error%has_error()) return
       call logger%info("Dynamics record written to "//md_output_path("_dynamics.json"))
       call logger%info("Restart file written to "//restart_path)
 
    end subroutine propagate
 
-   subroutine take_steps(engine, state, propagator, summary, unit, restart_path, error)
+   subroutine take_steps(engine, state, propagator, run, unit, restart_path, error)
       !! Step to the end of the trajectory, writing as it goes
       !!
       !! A step whose gradient fails is taken back: `state` is returned as it
@@ -274,7 +393,7 @@ contains
       type(step_engine_t), intent(inout) :: engine
       type(md_state_t), intent(inout) :: state
       type(md_propagator_t), intent(in) :: propagator
-      type(md_summary_t), intent(inout) :: summary
+      type(trajectory_t), intent(inout) :: run
       integer, intent(in) :: unit    !! The trajectory, open for writing
       character(len=*), intent(in) :: restart_path
       type(error_t), intent(inout) :: error
@@ -292,12 +411,11 @@ contains
             before = state
             call md_first_half(state, propagator)
             call clock%start()
-            call evaluate(engine, state, error)
+            call evaluate(engine, state, run%confinement_energy, error)
             qc_time = qc_time + clock%get_elapsed_time()
             if (error%has_error()) then
                state = before
-               call write_md_restart(restart_path, state, elements, summary%conserved_start, &
-                                     restart_error)
+               call write_md_restart(restart_path, state, elements, run%reference, restart_error)
                if (.not. restart_error%has_error()) then
                   call logger%error("  The last complete step, "//to_char(state%step)// &
                                     ", was saved to "//restart_path)
@@ -305,9 +423,16 @@ contains
                return
             end if
             call md_second_half(state, propagator)
-            call summary%sample(state)
-
             last = state%step == md%nsteps
+            if (md%refresh_terms > 0 .and. .not. last) then
+               if (modulo(state%step, md%refresh_terms) == 0) then
+                  call refresh_terms(engine, state, run, error)
+                  if (error%has_error()) return
+                  warned = .false.
+               end if
+            end if
+            call run%summary%sample(state)
+
             if (last .or. modulo(state%step, md%output_frequency) == 0) then
                call write_md_frame(unit, state, elements, error)
                if (error%has_error()) return
@@ -318,7 +443,7 @@ contains
             ! After the frame, so the file never names a step the trajectory
             ! has not reached.
             if (last .or. modulo(state%step, md%restart_frequency) == 0) then
-               call write_md_restart(restart_path, state, elements, summary%conserved_start, error)
+               call write_md_restart(restart_path, state, elements, run%reference, error)
                if (error%has_error()) return
             end if
          end do
@@ -326,31 +451,63 @@ contains
 
    end subroutine take_steps
 
-   subroutine start_gradient(engine, state, resumed, summary, error)
+   subroutine refresh_terms(engine, state, run, error)
+      !! Choose the expansion's terms again where the atoms now are
+      !!
+      !! The energy jumps by the interactions gained and lost. The jump is booked
+      !! as work, so the conserved energy still measures the integration alone;
+      !! its size says what the cutoff leaves out.
+      type(step_engine_t), intent(inout) :: engine
+      type(md_state_t), intent(inout) :: state
+      type(trajectory_t), intent(inout) :: run
+      type(error_t), intent(inout) :: error
+
+      real(dp) :: before
+
+      call engine%freeze_terms(.true., error, quiet=.true.)
+      if (error%has_error()) return
+      before = state%potential
+      call evaluate(engine, state, run%confinement_energy, error)
+      if (error%has_error()) return
+      state%surface_work = state%surface_work + state%potential - before
+      run%reference%coordinates = state%coordinates
+      run%reference%cell = state%cell
+   end subroutine refresh_terms
+
+   subroutine start_gradient(engine, state, propagator, resumed, run, error)
       !! The gradient the first step leaves from
       type(step_engine_t), intent(inout) :: engine
       type(md_state_t), intent(inout) :: state
+      type(md_propagator_t), intent(in) :: propagator
       logical, intent(in) :: resumed   !! `state` came from a restart file
-      type(md_summary_t), intent(inout) :: summary
+      type(trajectory_t), intent(inout) :: run
       type(error_t), intent(inout) :: error
 
       real(dp) :: saved_potential
 
       saved_potential = state%potential
-      call evaluate(engine, state, error)
+      call evaluate(engine, state, run%confinement_energy, error)
       if (error%has_error()) return
+      if (propagator%barostat /= MD_BAROSTAT_NONE .and. .not. state%has_virial) then
+         call error%set(ERROR_VALIDATION, "this calculation returned no virial, and a barostat "// &
+                        "needs the pressure.")
+         return
+      end if
+      call md_prepare(state, propagator)
 
       if (.not. resumed) then
-         summary%conserved_start = md_conserved_energy(state)
-      else if (abs(state%potential - saved_potential) > RESTART_ENERGY_TOLERANCE) then
+         run%reference%conserved_start = md_conserved_energy(state)
+         run%summary%conserved_start = run%reference%conserved_start
+      else if (abs(md_conserved_energy(state) - run%saved_conserved) > RESTART_ENERGY_TOLERANCE) then
          ! Legitimate -- equilibrate with one method, sample with another --
          ! but then the energy it began with is no longer a reference.
          call logger%warning("  The restart file's energy is not this deck's at the same "// &
                              "geometry: the")
-         call logger%warning("  method, or the list of fragments, has changed. The conserved "// &
-                             "energy is")
-         call logger%warning("  measured from here.")
-         summary%conserved_start = md_conserved_energy(state)
+         call logger%warning("  method, the list of fragments, or the ensemble has changed. "// &
+                             "The conserved")
+         call logger%warning("  energy is measured from here.")
+         run%reference%conserved_start = md_conserved_energy(state)
+         run%summary%conserved_start = run%reference%conserved_start
       else
          ! The saved value, so that rounding in the SCF does not make a
          ! continued trajectory differ from an uninterrupted one.
@@ -358,15 +515,18 @@ contains
       end if
    end subroutine start_gradient
 
-   subroutine evaluate(engine, state, error)
-      !! Energy and gradient at `state%coordinates`
+   subroutine evaluate(engine, state, confinement_energy, error)
+      !! Energy and gradient at `state%coordinates`, the wall's included
       type(step_engine_t), intent(inout) :: engine
       type(md_state_t), intent(inout) :: state
+      real(dp), intent(out) :: confinement_energy
       type(error_t), intent(inout) :: error
 
       type(calculation_result_t) :: result
 
-      call engine%compute(CALC_TYPE_GRADIENT, state%coordinates, result, quiet=.true.)
+      confinement_energy = 0.0_dp
+      call engine%compute(CALC_TYPE_GRADIENT, state%coordinates, result, quiet=.true., &
+                          cell=state%cell)
 
       ! The gradient array can carry whatever had accumulated before the
       ! failure, which reads as a plausible small gradient.
@@ -389,6 +549,17 @@ contains
 
       state%potential = result%energy%total()
       state%gradient = result%gradient
+      state%has_virial = state%cell%active .and. result%has_sigma
+      if (state%has_virial) state%virial = result%sigma
+
+      associate (md => engine%config%aimd)
+         if (md%confinement_radius <= 0.0_dp) return
+         call add_confinement(state%coordinates, state%masses, &
+                              md%confinement_radius*ANGSTROM_TO_BOHR, &
+                              md%confinement_force_constant/HARTREE_TO_KCALMOL*BOHR_TO_ANGSTROM**2, &
+                              confinement_energy, state%gradient)
+         state%potential = state%potential + confinement_energy
+      end associate
    end subroutine evaluate
 
    subroutine warn_of_new_pairs(engine, warned)
@@ -400,10 +571,20 @@ contains
 
       n_new = engine%count_new_pairs()
       if (n_new == 0) return
-      call logger%warning("  "//to_char(n_new)//" fragment pair(s) screened out at the start "// &
-                          "are now inside the cutoff,")
-      call logger%warning("  and their interaction is not in the energy. Use a longer cutoff, "// &
-                          "or none.")
+      if (engine%sys_geom%cell%active) then
+         call logger%warning("  "//to_char(n_new)//" fragment pair(s) are inside the cutoff in "// &
+                             "a place the list of")
+         call logger%warning("  fragments does not have, and their interaction there is not in "// &
+                             "the energy.")
+         call logger%warning("  Set keywords.aimd.refresh_terms to choose the list again as the "// &
+                             "run goes.")
+      else
+         call logger%warning("  "//to_char(n_new)//" fragment pair(s) screened out at the start "// &
+                             "are now inside the cutoff,")
+         call logger%warning("  and their interaction is not in the energy. Use a longer cutoff, "// &
+                             "or none,")
+         call logger%warning("  or set keywords.aimd.refresh_terms.")
+      end if
       warned = .true.
    end subroutine warn_of_new_pairs
 
@@ -426,13 +607,48 @@ contains
             " K, seed ", md%seed
          call logger%info(trim(line))
       end if
-      if (md%thermostat == MD_THERMOSTAT_NONE) then
-         call logger%info("  Ensemble: NVE")
-      else
-         write (line, "(3a,f8.2,a,f9.2,a)") "  Ensemble: NVT, ", &
-            md_thermostat_to_string(md%thermostat), " thermostat at", &
+      call logger%info("  Ensemble: "//ensemble_name(md))
+      if (md%thermostat /= MD_THERMOSTAT_NONE) then
+         write (line, "(3a,f8.2,a,f9.2,a)") "  Thermostat: ", &
+            md_thermostat_to_string(md%thermostat), " at", &
             md%thermostat_temperature, " K, relaxation time", md%relaxation_time, " fs"
          call logger%info(trim(line))
+         if (md%final_temperature /= md%thermostat_temperature) then
+            write (line, "(a,f8.2,a,i0)") "    changing linearly to", md%final_temperature, &
+               " K at step ", md%nsteps
+            call logger%info(trim(line))
+         end if
+      end if
+      if (state%cell%active) then
+         write (line, "(a,f14.3,a)") "  Periodic cell of", &
+            state%cell%volume()*BOHR_TO_ANGSTROM**3, " Angstrom^3"
+         call logger%info(trim(line))
+      end if
+      if (md%barostat /= MD_BAROSTAT_NONE) then
+         write (line, "(3a,f12.3,a,f9.2,a)") "  Barostat: ", md_barostat_to_string(md%barostat), &
+            " at", md%pressure, " bar, relaxation time", md%barostat_time, " fs"
+         call logger%info(trim(line))
+      end if
+      if (md%confinement_radius > 0.0_dp) then
+         write (line, "(a,f8.3,a,f8.3,a)") "  Confined to", md%confinement_radius, &
+            " Angstrom of the centre of mass,", md%confinement_force_constant, " kcal/mol/Angstrom^2"
+         call logger%info(trim(line))
+      end if
+      if (md%refresh_terms > 0) then
+         call logger%info("  Fragments chosen again every "//to_char(md%refresh_terms)//" steps")
+      end if
+      if (md%thermostat == MD_THERMOSTAT_BERENDSEN .or. md%barostat == MD_BAROSTAT_BERENDSEN) then
+         call logger%warning("  Berendsen coupling equilibrates and does not sample: its "// &
+                             "fluctuations are")
+         call logger%warning("  too small. Average over a run with another thermostat and "// &
+                             "barostat.")
+      end if
+      if ((md%thermostat == MD_THERMOSTAT_NOSE_HOOVER .and. &
+           md%relaxation_time < LEAST_STEPS_PER_PERIOD*md%dt) .or. &
+          (md%barostat == MD_BAROSTAT_MTTK .and. &
+           md%barostat_time < LEAST_STEPS_PER_PERIOD*md%dt)) then
+         call logger%warning("  A nose-hoover or mttk relaxation time under 10 steps is too "// &
+                             "short to integrate.")
       end if
 
       if (md%dt > HYDROGEN_TIMESTEP_FS .and. any(element_numbers == 1)) then
@@ -452,6 +668,10 @@ contains
          state%time*AU_TIME_TO_FS, state%potential, md_temperature(state), &
          md_conserved_energy(state), qc_time, " s"
       call logger%info(trim(line))
+      if (.not. (state%cell%active .and. state%has_virial)) return
+      write (line, "(8x,a,f14.2,a,f14.3,a)") "   pressure", md_pressure(state)/BAR_TO_AU, &
+         " bar, volume", state%cell%volume()*BOHR_TO_ANGSTROM**3, " Angstrom^3"
+      call logger%info(trim(line))
    end subroutine report_step
 
    subroutine report_summary(state, summary)
@@ -467,6 +687,15 @@ contains
       write (line, "(a,f9.2,a,f9.2,a)") "  Mean temperature:", summary%mean_temperature(), &
          " K, standard deviation", summary%temperature_deviation(), " K"
       call logger%info(trim(line))
+      if (state%cell%active) then
+         write (line, "(a,f14.3,a,f12.3,a)") "  Mean volume:", summary%mean_volume(), &
+            " Angstrom^3, standard deviation", summary%volume_deviation(), " Angstrom^3"
+         call logger%info(trim(line))
+      end if
+      if (state%has_virial) then
+         write (line, "(a,f14.2,a)") "  Mean pressure:", summary%mean_pressure(), " bar"
+         call logger%info(trim(line))
+      end if
       write (line, "(a,es10.3,a,es10.3,a)") "  Conserved energy moved by at most ", &
          summary%largest_deviation, " Hartree, ", &
          summary%largest_deviation*HARTREE_TO_KCALMOL/real(size(state%masses), dp), &

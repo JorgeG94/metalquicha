@@ -181,6 +181,20 @@ For fragmented calculations, specify which atoms belong to each fragment:
 - Fragment multiplicities must be consistent with ``molecular_multiplicity``
 - Fragments can overlap under ``method: "gmbe"``
 
+Periodic Cell (Optional)
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+The box a periodic system repeats in, in the unit of the geometry:
+
+.. code-block:: json
+
+   "cell": [12.42, 12.42, 12.42]
+
+Three numbers are the edges of a rectangular box, six the edges and the angles in
+degrees (``a b c alpha beta gamma``), nine the three vectors one after another. The
+deck has to have a single molecule. See :ref:`periodic-systems` for which
+calculations use it; every other one refuses it.
+
 Connectivity (Optional)
 ^^^^^^^^^^^^^^^^^^^^^^^
 

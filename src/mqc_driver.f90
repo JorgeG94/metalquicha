@@ -23,6 +23,7 @@ module mqc_driver
    ! GMBE functions are now called via type-bound procedures in gmbe_context_t
    use mqc_validate, only: validate_system, validate_terms
    use mqc_fraglist, only: fraglist_t
+   use mqc_periodic_images, only: check_periodic_terms
    use mqc_frag_utils, only: get_nfrags, create_monomer_list, generate_fragment_list, generate_intersections, &
                              gmbe_enumerate_pie_terms, binomial, combine, apply_distance_screening, &
                              sort_fragments_by_size, generate_mbe_term_list, add_counterpoise_rows
@@ -31,7 +32,7 @@ module mqc_driver
                                     build_fragment_from_indices, build_fragment_from_atom_list
    use mqc_config_adapter, only: driver_config_t, config_to_driver, config_to_system_geometry, &
                                  check_counterpoise_support, check_interaction_energy_support, &
-                                 check_pieda_support
+                                 check_pieda_support, check_periodic_support
    use mqc_calc_types, only: calc_type_to_string, CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, &
                              CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS, CALC_TYPE_DYNAMICS, &
                              CALC_TYPE_HESSIAN, CALC_TYPE_MAKEFP, &
@@ -218,6 +219,9 @@ contains
          end if
          if (.not. support_error%has_error()) then
             call check_pieda_support(config, support_error)
+         end if
+         if (.not. support_error%has_error()) then
+            call check_periodic_support(config, sys_geom, bonds, support_error)
          end if
          ! A state-averaged CASSCF (`keywords.mcscf.n_states > 1`) has no
          ! fragmented path: nothing carries a fragment's per-root energies,
@@ -416,6 +420,10 @@ contains
       if (allocated(json_data%gradient)) then
          result_out%gradient = json_data%gradient
          result_out%has_gradient = .true.
+      end if
+      if (allocated(json_data%sigma)) then
+         result_out%sigma = json_data%sigma
+         result_out%has_sigma = .true.
       end if
       if (allocated(json_data%hessian)) then
          result_out%hessian = json_data%hessian
@@ -710,6 +718,14 @@ contains
             ! one this would have built.
             call generate_mbe_term_list(sys_geom, config, max_level, polymers, total_fragments, &
                                         n_full=n_full_terms)
+            if (sys_geom%cell%active .and. max_level >= 2) then
+               call check_periodic_terms(polymers, total_fragments, sys_geom, &
+                                         config%fragment_cutoffs(2), validation_error)
+               if (validation_error%has_error()) then
+                  call logger%error(validation_error%get_message())
+                  call abort_run(resources%mpi_comms%world_comm, 1)
+               end if
+            end if
 
             call logger%info("Generated fragments:")
             call logger%info("  Total fragments: "//to_char(total_fragments))

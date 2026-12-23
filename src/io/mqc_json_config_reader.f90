@@ -554,6 +554,19 @@ contains
       call optional_string(json, "keywords.aimd.restart", config%aimd_restart)
       call optional_int(json, "keywords.aimd.restart_frequency", config%aimd_restart_frequency)
       call optional_logical(json, "keywords.aimd.freeze_terms", config%aimd_freeze_terms)
+      call optional_int(json, "keywords.aimd.refresh_terms", config%aimd_refresh_terms)
+      call optional_real_or_absent(json, "keywords.aimd.thermostat_final_temperature", &
+                                   config%aimd_final_temperature)
+      call optional_int_or_absent(json, "keywords.aimd.chain_length", config%aimd_chain_length)
+      call optional_string(json, "keywords.aimd.barostat", config%aimd_barostat)
+      call optional_real_or_absent(json, "keywords.aimd.pressure", config%aimd_pressure)
+      call optional_real_or_absent(json, "keywords.aimd.barostat_time", config%aimd_barostat_time)
+      call optional_real_or_absent(json, "keywords.aimd.compressibility", &
+                                   config%aimd_compressibility)
+      call optional_real_or_absent(json, "keywords.aimd.confinement_radius", &
+                                   config%aimd_confinement_radius)
+      call optional_real_or_absent(json, "keywords.aimd.confinement_force_constant", &
+                                   config%aimd_confinement_force_constant)
 
       ! Geometry optimization. Both spellings of the two that have an obvious
       ! synonym, the way the hessian and aimd blocks above accept theirs.
@@ -654,10 +667,17 @@ contains
                             config%fragments, config%uniform_system, config%nbonds, &
                             config%nbroken, config%bonds, error)
          if (error%has_error()) return
+         call read_cell(json, config, error)
+         if (error%has_error()) return
       else
          config%nmol = n_mol
          allocate (config%molecules(n_mol))
          do imol = 1, n_mol
+            call json%info("molecules("//int_to_key(imol)//").cell", found=found)
+            if (found) then
+               call error%set(ERROR_VALIDATION, "a periodic cell needs a deck with one molecule")
+               return
+            end if
             call read_molecule(json, "molecules("//int_to_key(imol)//")", base_dir, &
                                config%molecules(imol)%charge, &
                                config%molecules(imol)%multiplicity, &
@@ -684,6 +704,23 @@ contains
       if (error%has_error()) return
       call check_bonding_cube_run(config, error)
    end subroutine populate_config
+
+   subroutine read_cell(json, config, error)
+      !! `molecules[0].cell`, kept as the numbers the deck gives
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      logical :: found
+
+      call json%info("molecules(1).cell", found=found)
+      if (.not. found) return
+      call json%get("molecules(1).cell", config%cell, found)
+      if (.not. found .or. .not. allocated(config%cell)) then
+         call error%set(ERROR_VALIDATION, "molecules[0].cell has to be a flat list of 3, 6 or 9 "// &
+                        "numbers")
+      end if
+   end subroutine read_cell
 
    subroutine read_reference_fragment(json, config, error)
       !! `keywords.fragmentation.reference_fragment`, a 0-based fragment index
@@ -2973,6 +3010,19 @@ contains
       call json%get(path, found_value, found)
       if (found) value = found_value
    end subroutine optional_real_or_absent
+
+   subroutine optional_int_or_absent(json, path, value)
+      !! Fetch an integer if present, leaving `value` unallocated otherwise
+      type(json_file), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      integer, allocatable, intent(out) :: value
+
+      integer :: found_value
+      logical :: found
+
+      call json%get(path, found_value, found)
+      if (found) value = found_value
+   end subroutine optional_int_or_absent
 
    subroutine resolve_gpu_request(config, backend_named, error)
       !! Settle `system.gpu` against `backend`, then refuse a request nothing can honour
