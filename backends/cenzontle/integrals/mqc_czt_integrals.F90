@@ -231,7 +231,6 @@ module mqc_czt_integrals
    public :: df_three_centre_optimizer
    public :: df_three_centre_block
    public :: metric_inverse_sqrt
-   public :: fit_metric_factor
    public :: FIT_METRIC_THRESHOLD
    public :: subshell_layout
 
