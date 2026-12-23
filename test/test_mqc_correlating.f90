@@ -22,6 +22,8 @@ module test_mqc_correlating
    use mqc_czt_correlating, only: correlating_result_t, &
                                   quasi_atomic_correlating_orbitals
    use mqc_czt_quao, only: build_correlating_molecule
+   use mqc_czt_bonding, only: run_quao_analysis
+   use mqc_quao_correlating_types, only: quao_correlating_t
    implicit none
    private
 
@@ -52,6 +54,8 @@ contains
                   new_unittest("a_density_inside_the_span_leaves_no_remainder", &
                                test_exact_capture), &
                   new_unittest("too_few_external_orbitals_is_refused", test_refusal), &
+                  new_unittest("the_core_holds_what_the_density_puts_there", &
+                               test_core_occupations), &
                   new_unittest("an_atom_without_shells_claims_nothing", &
                                test_shipped_shells) &
                   ]
@@ -94,6 +98,67 @@ contains
                           *(1.0_dp + 0.5_dp*real(mod(i, 3) - 1, dp))
       end do
    end function sample_occupations
+
+   subroutine test_core_occupations(error)
+      !! The atoms table counts the core's own occupation, not two per orbital
+      !!
+      !! A relaxed density's occupations are not bounded by two: sodium
+      !! fluoride at RI-MP2/cc-pVTZ has one of 2.0565. The atoms table added
+      !! two electrons for every core orbital whatever the density held in
+      !! it, so its total was 19.8379 where the correlating table of the same
+      !! run, counting the same orbitals from the density, had 19.8944.
+      !!
+      !! Water's Hartree-Fock orbitals with occupations of the same kind: the
+      !! core orbital holds 2.04. The populations then sum to the electrons
+      !! the correlating table finds in the quasi-atomic orbitals, and moving
+      !! the core's excess to the valence moves no total.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol, shells
+      type(quao_correlating_t) :: summary
+      type(error_t) :: err
+      real(dp), allocatable :: overlap(:, :), orbitals(:, :), occupations(:)
+      real(dp), allocatable :: populations(:), closed_core(:)
+      integer :: n_mo
+
+      call water_case(mol, shells, overlap, orbitals, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      n_mo = size(orbitals, 2)
+      allocate (occupations(n_mo))
+      occupations = 0.08_dp/real(n_mo - N_OCCUPIED, dp)
+      occupations(1) = 2.04_dp
+      occupations(2:N_OCCUPIED) = 1.97_dp
+
+      call run_quao_analysis(mol, WATER_Z, WATER_SYM, WATER, orbitals, 2*N_OCCUPIED, err, &
+                             verbose=.false., occupations=occupations, &
+                             minimal_basis="caambs", correlating_summary=summary, &
+                             atom_populations=populations)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, summary%available, "the correlating orbitals were not built")
+      if (allocated(error)) return
+      call check(error, sum(populations), summary%quasi_atomic_electrons, &
+                 thr=1.0e-10_dp, more="the atoms table and the correlating table "// &
+                 "count different electrons in the same orbitals")
+      if (allocated(error)) return
+
+      ! The same density with the core closed at two: 0.04 electrons fewer on
+      ! the oxygen, and nothing else moved.
+      occupations(1) = 2.0_dp
+      call run_quao_analysis(mol, WATER_Z, WATER_SYM, WATER, orbitals, 2*N_OCCUPIED, err, &
+                             verbose=.false., occupations=occupations, &
+                             minimal_basis="caambs", atom_populations=closed_core)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, populations(1) - closed_core(1), 0.04_dp, thr=1.0e-10_dp, &
+                 more="the oxygen does not hold what the density puts in its core")
+      if (allocated(error)) return
+      call check(error, maxval(abs(populations(2:) - closed_core(2:))), 0.0_dp, &
+                 thr=1.0e-10_dp, more="a hydrogen moved with the oxygen's core")
+      call mol%destroy()
+      call shells%destroy()
+   end subroutine test_core_occupations
 
    subroutine test_orthonormal(error)
       !! Orthonormal among themselves, and orthogonal to the internal space

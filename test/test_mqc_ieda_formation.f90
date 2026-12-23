@@ -140,6 +140,26 @@ module test_mqc_ieda_formation
                                                               -0.494412666431_dp, 0.000000000000_dp, -0.494412666431_dp, &
                                                              -1.694162655848_dp, -3.041317862141_dp, 1.347155206293_dp], &
                                                                             [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   !! KF at 4.1 bohr, potassium at the origin
+   integer, parameter :: KF_Z(2) = [19, 9]
+   character(len=2), parameter :: KF_SYM(2) = ["K ", "F "]
+   real(dp), parameter :: KF(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                              0.0_dp, 0.0_dp, 4.1_dp], [3, 2])
+   !! `ieda_formation_reference.py kf_def2svp`
+   real(dp), parameter :: KF_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                               0.698382197367_dp, -0.891837210234_dp, 1.590219407601_dp, &
+                                                               1.021095808023_dp, -2.585969604223_dp, 3.607065412247_dp, &
+                                                              -0.002238786335_dp, 0.043061679485_dp, -0.045300465819_dp, &
+                                                              -0.834563214802_dp, 0.000000000000_dp, -0.834563214802_dp, &
+                                                              -0.658897230938_dp, 3.546345439451_dp, -4.205242670389_dp, &
+                                                              -0.266913087802_dp, 0.000000000000_dp, -0.266913087802_dp, &
+                                                             -0.058606717519_dp, -0.082539638687_dp, 0.023932921168_dp], &
+                                                                         [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   real(dp), parameter :: KF_E_PSI = -698.463226636266_dp
+   real(dp), parameter :: KF_E_ZERO = -697.478809600006_dp
+   real(dp), parameter :: K_FREE_DEF2SVP = -599.077434403648_dp
+   real(dp), parameter :: F_FREE_DEF2SVP = -99.284051200613_dp
+
    real(dp), parameter :: WATER_E_PSI = -76.026614811808_dp
    real(dp), parameter :: WATER_E_ZERO = -74.383566629617_dp
    real(dp), parameter :: O_FREE_631G = -74.780309895517_dp
@@ -202,6 +222,12 @@ contains
                   new_unittest("methane_matches_the_reference", methane_matches_the_reference), &
                   new_unittest("hydrogen_matches_the_reference", hydrogen_matches_the_reference), &
                   new_unittest("water_matches_the_reference", water_matches_the_reference), &
+                  new_unittest("potassium_fluoride_matches_the_reference", &
+                               potassium_fluoride_matches_the_reference), &
+                  new_unittest("core_is_chosen_by_projection_not_by_order", &
+                               core_is_chosen_by_projection_not_by_order), &
+                  new_unittest("mixed_core_and_valence_is_refused", &
+                               mixed_core_and_valence_is_refused), &
                   new_unittest("water_identities_hold", water_identities_hold), &
                   new_unittest("far_atoms_leave_nothing", far_atoms_leave_nothing), &
                   new_unittest("provider_is_swappable", provider_is_swappable), &
@@ -767,6 +793,30 @@ contains
                  "an orbital with no counterpart should have been refused")
       if (allocated(error)) return
 
+      ! Nor is one that overlaps its supposed partner by a sixth. KF and GaF
+      ! came through at 0.10 and 0.16 with a fluorine 2s standing where a
+      ! core orbital should, and printed an orbital-modification row of
+      ! seventeen and thirty-six hartree. The factor exists and is well
+      ! conditioned; the correspondence it expresses does not.
+      call err%clear()
+      cross = reshape([0.9_dp, 0.0_dp, 0.0_dp, 0.16_dp], [2, 2])
+      call free_atom_hybrids(cross, 0, rotation, smallest, err)
+      call check(error, err%has_error(), &
+                 "an overlap of 0.16 is not a correspondence and should be refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "correspond") > 0, &
+                 "the refusal should say the orbitals do not correspond: "// &
+                 err%get_message())
+      if (allocated(error)) return
+
+      ! While the weakest sensible case seen, 0.84, goes through.
+      call err%clear()
+      cross = reshape([0.97_dp, 0.0_dp, 0.0_dp, 0.84_dp], [2, 2])
+      call free_atom_hybrids(cross, 0, rotation, smallest, err)
+      call check(error,.not. err%has_error(), "an overlap of 0.84 corresponds: "// &
+                 err%get_message())
+      if (allocated(error)) return
+
       call err%clear()
       call free_atom_hybrids(reshape([1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp], &
                                      [2, 3]), 0, rotation, smallest, err)
@@ -1233,6 +1283,131 @@ contains
          end do
       end do
    end subroutine water_matches_the_reference
+
+   subroutine potassium_fluoride_matches_the_reference(error)
+      !! KF in def2-SVP against the independent implementation
+      !!
+      !! The case where the core is not the lowest orbitals: the fluorine 2s
+      !! lies below the potassium 3p, so the ten lowest of the fourteen
+      !! occupied orbitals are nine of potassium's ten core-shell orbitals
+      !! and a valence orbital of fluorine. Counting the core from the bottom
+      !! made that fluorine 2s core and left a potassium 3p in the valence
+      !! space. The seven rows still summed to the energy of formation, and
+      !! two of them read +17.2 and -18.4 hartree; the free atom's orbitals
+      !! overlapped the atom's by 0.10.
+      !!
+      !! The core is now the orbitals with the most weight in the atoms' core
+      !! shells, here and in the reference script, which had the same count.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ieda_formation_t) :: formation
+      type(error_t) :: err
+
+      call analyse(KF_Z, KF_SYM, KF, "def2-svp", formation, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, formation%available, "the resolution did not run")
+      if (allocated(error)) return
+
+      call check(error, formation%energy, KF_E_PSI, thr=TOL_REFERENCE, more="E(Psi)")
+      if (allocated(error)) return
+      call check(error, formation%energy_no_sharing, KF_E_ZERO, thr=TOL_REFERENCE, &
+                 more="E(Psi0)")
+      if (allocated(error)) return
+      call check(error, formation%free_energy(1), K_FREE_DEF2SVP, thr=TOL_REFERENCE, &
+                 more="the free potassium atom")
+      if (allocated(error)) return
+      call check(error, formation%free_energy(2), F_FREE_DEF2SVP, thr=TOL_REFERENCE, &
+                 more="the free fluorine atom")
+      if (allocated(error)) return
+      call check_rows(error, formation, KF_ROWS, "KF")
+      if (allocated(error)) return
+
+      ! What the wrong core looked like, held apart from the reference: a
+      ! free atom whose orbitals do not match the atom's, and rows an order
+      ! of magnitude past anything a bond is worth.
+      call check(error, formation%free_overlap > 0.9_dp, &
+                 "the free atoms' orbitals should correspond to the atoms' own")
+      if (allocated(error)) return
+      call check(error, maxval(abs(formation%rows)) < 5.0_dp, &
+                 "a row of the table is tens of hartree: the core is not the core")
+   end subroutine potassium_fluoride_matches_the_reference
+
+   subroutine core_is_chosen_by_projection_not_by_order(error)
+      !! Handing the orbitals over with the core second changes nothing
+      !!
+      !! Water's two lowest orbitals exchanged: a determinant does not care
+      !! what order its occupied orbitals come in, and the analysis used to,
+      !! taking whichever came first as the oxygen 1s.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(ieda_formation_t) :: as_given, exchanged
+      type(error_t) :: err
+      real(dp), allocatable :: orbitals(:, :)
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "6-31g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+
+      call run_quao_analysis(mol, WATER_Z, WATER_SYM, WATER, scf%orbitals, 10, err, &
+                             verbose=.false., adaptation_split=.true., &
+                             formation_table=as_given)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+
+      orbitals = scf%orbitals
+      orbitals(:, 1) = scf%orbitals(:, 2)
+      orbitals(:, 2) = scf%orbitals(:, 1)
+      call run_quao_analysis(mol, WATER_Z, WATER_SYM, WATER, orbitals, 10, err, &
+                             verbose=.false., adaptation_split=.true., &
+                             formation_table=exchanged)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, exchanged%available, "the resolution did not run")
+      if (allocated(error)) return
+      call check(error, maxval(abs(exchanged%rows - as_given%rows)), 0.0_dp, &
+                 thr=TOL_IDENTITY, more="the table moved with the order of the orbitals")
+      if (allocated(error)) return
+      call check(error, maxval(abs(exchanged%atom_steps - as_given%atom_steps)), 0.0_dp, &
+                 thr=TOL_IDENTITY, more="an atom's steps moved with the order of the orbitals")
+      call mol%destroy()
+   end subroutine core_is_chosen_by_projection_not_by_order
+
+   subroutine mixed_core_and_valence_is_refused(error)
+      !! Occupied orbitals that are half core and half valence have no core to set apart
+      !!
+      !! Water's two lowest orbitals rotated into each other by 45 degrees.
+      !! The determinant is the same one, but neither orbital is the oxygen
+      !! 1s, and the analysis takes the orbitals as given rather than rotate
+      !! them: a correlated density's natural orbitals may not be rotated at
+      !! all. It says so, where it used to take the first of the two as core.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: orbitals(:, :)
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "6-31g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+
+      orbitals = scf%orbitals
+      orbitals(:, 1) = (scf%orbitals(:, 1) + scf%orbitals(:, 2))/sqrt(2.0_dp)
+      orbitals(:, 2) = (scf%orbitals(:, 1) - scf%orbitals(:, 2))/sqrt(2.0_dp)
+      call run_quao_analysis(mol, WATER_Z, WATER_SYM, WATER, orbitals, 10, err, &
+                             verbose=.false.)
+      call check(error, err%has_error(), &
+                 "orbitals that mix core and valence should have been refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "do not divide") > 0, &
+                 "the refusal should say the orbitals do not divide: "//err%get_message())
+      call mol%destroy()
+   end subroutine mixed_core_and_valence_is_refused
 
    subroutine methane_matches_the_reference(error)
       !! Methane in STO-3G against the independent implementation

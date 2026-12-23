@@ -82,6 +82,13 @@ module mqc_czt_ieda_formation
       !! before the resolution is refused. Every one of these is a regrouping,
       !! so what this allows is the convergence of the CI and rounding.
    real(dp), parameter :: TOL_ORTHONORMAL = 1.0e-8_dp
+   real(dp), parameter :: MIN_CORRESPONDENCE = 0.5_dp
+      !! Smallest singular value the overlap of a free atom's minimal
+      !! orbitals with the atom's molecule-adapted ones may have. Orbitals
+      !! that correspond overlap by 0.9 or more, and 0.84 is the lowest met
+      !! in a molecule whose table made sense (CaO in def2-SVP). KF and GaF
+      !! with a valence orbital counted as core came through at 0.10 and
+      !! 0.16 and printed rows of tens of hartree that cancelled.
    real(dp), parameter :: KINETIC_FLOOR = 1.0e-12_dp
       !! Hartree. A kinetic energy of formation smaller than this gives no
       !! virial ratio worth printing.
@@ -308,6 +315,16 @@ contains
          end if
          rotation(n_core + 1:n, n_core + 1:n) = factor
          smallest = min(smallest, block_smallest)
+      end if
+      if (smallest < MIN_CORRESPONDENCE) then
+         call error%set(ERROR_VALIDATION, "a free atom's minimal orbitals overlap "// &
+                        "the atom's molecule-adapted ones by only "//to_char(smallest)// &
+                        " in their worst direction, where orbitals that correspond "// &
+                        "overlap by 0.9. The atom in the molecule does not hold the "// &
+                        "shells its free atom does, core for core and valence for "// &
+                        "valence, so the adaptation steps between the two would be "// &
+                        "large numbers that cancel and mean nothing.")
+         return
       end if
    end subroutine free_atom_hybrids
 

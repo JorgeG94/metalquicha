@@ -59,9 +59,16 @@ from gen_cpu_validation import (  # noqa: E402
 KINETIC, NUCLEAR, REPULSION = 0, 1, 2
 VALENCE, CORE_VALENCE, CORE = 0, 1, 2
 
-#: Ground-state multiplicities, Hund's rule, hydrogen to argon.
+#: Multiplicity of each atom's ground term, hydrogen to xenon. Not Hund's rule
+#: on the Madelung filling, which gets chromium, niobium, molybdenum and
+#: palladium wrong: their ground terms are 7S (3d5 4s1), 6D (4d4 5s1), 7S
+#: (4d5 5s1) and 1S (4d10).
 HUND = {1: 2, 2: 1, 3: 2, 4: 1, 5: 2, 6: 3, 7: 4, 8: 3, 9: 2, 10: 1,
-        11: 2, 12: 1, 13: 2, 14: 3, 15: 4, 16: 3, 17: 2, 18: 1}
+        11: 2, 12: 1, 13: 2, 14: 3, 15: 4, 16: 3, 17: 2, 18: 1,
+        19: 2, 20: 1, 21: 2, 22: 3, 23: 4, 24: 7, 25: 6, 26: 5, 27: 4, 28: 3,
+        29: 2, 30: 1, 31: 2, 32: 3, 33: 4, 34: 3, 35: 2, 36: 1,
+        37: 2, 38: 1, 39: 2, 40: 3, 41: 6, 42: 7, 43: 6, 44: 5, 45: 4, 46: 1,
+        47: 2, 48: 1, 49: 2, 50: 3, 51: 4, 52: 3, 53: 2, 54: 1}
 
 
 def tetrahedral(r):
@@ -100,6 +107,9 @@ CASES = {
                     ("H", (0.0, -1.43, 1.11))], "6-31g"),
     "methane_sto3g": ([("C", (0.0, 0.0, 0.0))]
                       + [("H", p) for p in tetrahedral(2.05)], "sto-3g"),
+    # The fluorine 2s lies below the potassium 3p: a core counted from the
+    # bottom of the orbital energies takes the wrong orbital.
+    "kf_def2svp": ([("K", (0.0, 0.0, 0.0)), ("F", (0.0, 0.0, 4.1))], "def2-svp"),
     # A full valence CAS(14,14), 11,778,624 determinants: minutes to tens of
     # minutes each, and not run unless named.
     "ethane_sto3g": (ETHANE, "sto-3g", "Angstrom"),
@@ -151,6 +161,50 @@ def build_minimal(atoms, tables, unit="Bohr"):
     mol.verbose = 0
     mol.build()
     return mol
+
+
+def minimal_file_order(mbs, atoms, tables):
+    """The minimal basis functions of `mbs`, listed in the set file's order.
+
+    PySCF lays an atom's shells out by angular momentum, all s before any p.
+    The set file lists the chemical core first -- potassium's 3p before its
+    4s -- and the core and valence ranges below count on that. For hydrogen
+    to neon the two orders are the same one; from sodium on they are not.
+    Shells are matched by what they are, not by position: the same angular
+    momentum and exponents, and contraction coefficients in the same
+    proportion -- the shells of one angular momentum share their primitives,
+    and PySCF hands the coefficients back scaled by the shell's norm.
+    """
+    def same_shell(ib, l, exponents, coefficients):
+        if mbs.bas_angular(ib) != l or len(mbs.bas_exp(ib)) != len(exponents):
+            return False
+        # PySCF sorts a shell's primitives by exponent; the file need not.
+        theirs, here = np.argsort(mbs.bas_exp(ib)), np.argsort(exponents)
+        if not np.allclose(mbs.bas_exp(ib)[theirs], exponents[here], rtol=1e-12, atol=0.0):
+            return False
+        stored = mbs.bas_ctr_coeff(ib)[theirs, 0]
+        ours = coefficients[here]
+        scale = (stored @ ours) / (ours @ ours)
+        return np.allclose(stored, scale * ours, rtol=1e-8, atol=1e-10 * abs(stored).max())
+
+    order = []
+    for ia, (symbol, _) in enumerate(atoms):
+        shells, _, _, _ = aambs_shells(symbol, tables)
+        mine = [ib for ib in range(mbs.nbas) if mbs.bas_atom(ib) == ia]
+        for shell in shells:
+            l = shell[0]
+            exponents = np.array([p[0] for p in shell[1:]])
+            coefficients = np.array([p[1] for p in shell[1:]])
+            match = [ib for ib in mine if same_shell(ib, l, exponents, coefficients)]
+            if len(match) != 1:
+                raise SystemExit(f"a minimal shell of {symbol} was not found once in "
+                                 "the basis PySCF built from it")
+            mine.remove(match[0])
+            start = mbs.ao_loc[match[0]]
+            order += list(range(start, start + 2 * l + 1))
+    if sorted(order) != list(range(mbs.nao)):
+        raise SystemExit("the minimal basis was not put in the set file's order")
+    return np.array(order)
 
 
 def inv_sqrt(m):
@@ -620,23 +674,38 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
     mf = scf.RHF(mol)
     mf.conv_tol = 1e-13
     mf.conv_tol_grad = 1e-9
+    mf.max_cycle = 200
     mf.kernel()
     if not mf.converged:
         raise SystemExit("the molecular SCF did not converge")
     mo = mf.mo_coeff
     n_occ = mol.nelectron // 2
     overlap = mol.intor("int1e_ovlp")
-    mixed = gto.intor_cross("int1e_ovlp", mol, mbs)
+    in_file_order = minimal_file_order(mbs, atoms, tables)
+    mixed = gto.intor_cross("int1e_ovlp", mol, mbs)[:, in_file_order]
+    mbs_overlap = mbs.intor("int1e_ovlp")[np.ix_(in_file_order, in_file_order)]
 
     # The valence-virtual orbitals: the virtual combinations that look most
     # like the symmetrically orthogonalised minimal basis.
     n_vvo = mbs.nao - n_occ
-    proj = mo.T @ mixed @ inv_sqrt(mbs.intor("int1e_ovlp"))
+    proj = mo.T @ mixed @ inv_sqrt(mbs_overlap)
     sigma = proj[n_occ:]
     w, vec = np.linalg.eigh(-(sigma @ sigma.T))
     del w
-    space = np.hstack([mo[:, n_core:n_occ], mo[:, n_occ:] @ vec[:, :n_vvo]])
-    core_space = mo[:, :n_core]
+    # Which occupied orbitals are the chemical core: the ones with the most
+    # weight in the atoms' core minimal-basis shells, and not the lowest in
+    # energy. In KF the fluorine 2s lies below the potassium 3p.
+    core_columns = [k for start, count in ranges_core for k in range(start, start + count)]
+    weight = np.sum(proj[:n_occ, core_columns] ** 2, axis=1)
+    is_core = np.zeros(n_occ, dtype=bool)
+    is_core[np.argsort(weight)[::-1][:n_core]] = True
+    if n_core and n_core < n_occ and (weight[is_core].min() < 0.75 or weight[~is_core].max() > 0.25):
+        raise SystemExit("the occupied orbitals do not divide into core and valence")
+    core_space = mo[:, :n_occ][:, is_core]
+    space = np.hstack([mo[:, :n_occ][:, ~is_core], mo[:, n_occ:] @ vec[:, :n_vvo]])
+    if casscf:
+        # The start below lists the core first, whatever its place in energy.
+        mo = np.hstack([core_space, mo[:, :n_occ][:, ~is_core], mo[:, n_occ:]])
     if casscf:
         n_act = space.shape[1]
         n_act_el = mol.nelectron - 2 * n_core

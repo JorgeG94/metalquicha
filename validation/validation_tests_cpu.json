@@ -10948,6 +10948,101 @@
                     "tolerance": 1e-06
                 }
             }
+        },
+        {
+            "name": "Energy of formation resolved KF def2-svp (CPU)",
+            "input": "inputs/cpu/mqc/quao/cpu_kf_def2-svp_quao_formation.json",
+            "expected_energy": -698.463184966955,
+            "type": "unfragmented",
+            "output_tolerance": 1e-06,
+            "expected_output": {
+                "bonding_formation.energy": -698.4632275776,
+                "bonding_formation.energy_no_sharing": -697.4790834138,
+                "bonding_formation.neutral_weight": 0.0297038068,
+                "bonding_formation.energy_of_formation.energy": -0.1017419733,
+                "bonding_formation.energy_of_formation.kinetic": 0.0286748703,
+                "bonding_formation.energy_of_formation.potential": -0.1304168436,
+                "bonding_formation.rows[*].energy": [
+                    0.6981682723,
+                    1.0197588057,
+                    -0.0021978896,
+                    -0.833326998,
+                    -0.6587065315,
+                    -0.2668360324,
+                    -0.0586015998
+                ],
+                "bonding_formation.rows[*].kinetic": [
+                    -0.8915625744,
+                    -2.5863113913,
+                    0.0431420245,
+                    0.0,
+                    3.5459860693,
+                    0.0,
+                    -0.0825792577
+                ],
+                "bonding_formation.rows[*].potential": [
+                    1.5897308468,
+                    3.606070197,
+                    -0.0453399141,
+                    -0.833326998,
+                    -4.2046926008,
+                    -0.2668360324,
+                    0.0239776579
+                ],
+                "bonding_formation.atoms[*].free_atom": [
+                    -599.0774344036,
+                    -99.2840512006
+                ],
+                "bonding_formation.atoms[*].configurational_promotion.energy": [
+                    6.3215e-05,
+                    0.6981050573
+                ],
+                "bonding_formation.atoms[*].configurational_promotion.kinetic": [
+                    0.0012442464,
+                    -0.8928068208
+                ],
+                "bonding_formation.atoms[*].configurational_promotion.nuclear_attraction": [
+                    -0.0030447333,
+                    1.499853031
+                ],
+                "bonding_formation.atoms[*].configurational_promotion.electron_repulsion": [
+                    0.0018637019,
+                    0.0910588471
+                ],
+                "bonding_formation.atoms[*].orbital_modification.energy": [
+                    0.3727094335,
+                    0.6470493722
+                ],
+                "bonding_formation.atoms[*].orbital_modification.kinetic": [
+                    0.0728241711,
+                    -2.6591355625
+                ],
+                "bonding_formation.atoms[*].orbital_modification.nuclear_attraction": [
+                    0.8437316778,
+                    6.2542713606
+                ],
+                "bonding_formation.atoms[*].orbital_modification.electron_repulsion": [
+                    -0.5438464155,
+                    -2.9480864259
+                ],
+                "bonding_formation.atoms[*].antisymmetry_exclusion.energy": [
+                    -0.0029415485,
+                    0.0007436589
+                ],
+                "bonding_formation.atoms[*].antisymmetry_exclusion.kinetic": [
+                    -0.0143944438,
+                    0.0575364682
+                ],
+                "bonding_formation.atoms[*].antisymmetry_exclusion.nuclear_attraction": [
+                    0.0513961888,
+                    -0.0699000107
+                ],
+                "bonding_formation.atoms[*].antisymmetry_exclusion.electron_repulsion": [
+                    -0.0399432935,
+                    0.0131072013
+                ]
+            },
+            "reference_note": "tools/cpu_validation/ieda_formation_reference.py: the resolution rebuilt in numpy over PySCF integrals, unrestricted Hartree-Fock free atoms. Hartree."
         }
     ]
 }

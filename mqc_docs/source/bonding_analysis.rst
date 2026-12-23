@@ -714,8 +714,11 @@ how well defined it was::
     QUAO on its adapted orbital      0.9142   smallest singular value of the overlap
     free atom on adapted orbital     0.9922   smallest singular value of the overlap
 
-Near one, the correspondence is unambiguous; below 0.1 the resolution is
-refused.
+Near one, the correspondence is unambiguous. A free atom whose orbitals
+overlap the atom's by less than 0.5 does not correspond to it at all, and the
+resolution is refused: orbitals that correspond overlap by 0.9 or more, and
+the weakest case met in a molecule whose table made sense is CaO in def2-SVP,
+at 0.84.
 
 Atom by atom
 ^^^^^^^^^^^^
@@ -899,6 +902,33 @@ Paper I reports 0.99999 against 0.105--0.272; anything much narrower means the
 valence space was not cleanly separable and the analysis rests on a choice
 rather than on a fact.
 
+Which orbitals are core
+^^^^^^^^^^^^^^^^^^^^^^^
+
+The chemical core is counted by the minimal basis -- one orbital for
+fluorine, nine for potassium -- and **chosen by where the orbitals lie, not
+by their energy**: the occupied orbitals with the most weight in the atoms'
+core minimal-basis shells. Usually those are the lowest ones and nothing is
+said. Where a ligand's valence shell lies below a metal's outermost core
+shell they are not, and a line says which orbitals changed places::
+
+    core orbitals               not the lowest: orbital 8 ( 0.022 in the atoms'
+    core shells) is valence, orbital 11 ( 0.959) is core
+
+That is KF, whose fluorine 2s lies below the potassium 3p. Counted from the
+bottom, the fluorine 2s was taken for core and a potassium 3p left in the
+valence space: the bonding tables then showed four fluorine lone pairs of
+p type and no donation into potassium, and the energy of formation resolved
+into an orbital-modification row of +17.2 hartree against a Coulombic one of
+-18.4. Chosen by weight, the fluorine keeps an s lone pair that donates 0.24
+into the potassium, and the two rows are +1.02 and -0.83.
+
+The orbitals are taken as given, never rotated, because a correlated
+density's natural orbitals cannot be. If an occupied orbital is neither --
+less than 0.75 of it in the core shells for a core orbital, or more than 0.25
+for a valence one -- the molecule's orbitals have no core to set apart, and
+the analysis says so instead of guessing.
+
 When the orientation is slow
 ----------------------------
 
@@ -1039,6 +1069,12 @@ density does not, because the valence-virtual orbitals are chosen to look like
 free-atom orbitals rather than to be natural orbitals. The number is the honest
 measure of how much of the wave function the analysis is describing, and it is
 printed rather than hidden.
+
+The core is counted the same way: each atom's population includes what the
+density holds in its core orbitals, which is two electrons apiece for a wave
+function that keeps the core closed and need not be for a relaxed density,
+whose occupations are not bounded by two. The atoms table's total is then the
+``in the quasi-atomic orbitals`` line of `Beyond the valence space`_.
 
 Choosing the free-atom basis
 ----------------------------
@@ -1247,8 +1283,9 @@ keyword named, and the run stops:
 
 What only the converged wave function decides is a **warning**, and the energy
 stands: an orientation that stalls, a valence space the minimal basis cannot
-separate, a molecular basis too small for the correlating shells, a
-decomposition that fails one of its own checks.
+separate, occupied orbitals that mix core and valence, a free atom whose
+orbitals do not correspond to its atom's, a molecular basis too small for the
+correlating shells, a decomposition that fails one of its own checks.
 
 Limits
 ------

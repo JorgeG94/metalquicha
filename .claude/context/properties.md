@@ -355,6 +355,42 @@ orbitals than all-electron cores, and would have had orbitals that are not
 there counted as core. A refusal test should assert `result%has_error` *and*
 `.not. result%has_energy`: the first alone passes for a refusal made too late.
 
+**The chemical core is chosen by projection, not by counting from the
+bottom** (`select_core_orbitals`): of the first `n_occupied` orbitals, the
+`n_core` with the most weight in the atoms' core minimal-basis shells, read
+off the `< MO | A#a >` matrix the valence-virtual step already has. It was
+`orbitals(:, 1:n_core)` in five places, and that is the order of orbital
+energies, or of occupations: in KF the fluorine 2s (-1.26 hartree) lies below
+the potassium 3p (-0.93, -0.91), so a fluorine 2s was core and a potassium 3p
+valence. The ordinary tables were wrong with it -- four fluorine "p lone
+pairs" and no donation -- and `adaptation_split` turned it into rows of +17.2
+and -18.4 hartree for KF and +36.4 and -38.8 for GaF that summed to the right
+total; main has the same count. Chosen by weight the rows are +1.02 and -0.83,
+and they agree with the reference script to 1e-6, **which had the same bug
+and a second one behind it**: PySCF lays an atom's shells out s before p, the
+set file lists the core first, and the script's core and valence ranges
+assumed the file's order -- true for hydrogen to neon, which is all it had
+been run on. `minimal_file_order` matches shells by exponents and
+coefficients, since every s shell of an atom shares its primitives. It is a
+*choice among the orbitals as given*, so everything whose core already came
+first is unchanged to the bit, and a correlated density stays diagonal in its
+natural orbitals; orbitals that are neither (under 0.75 for a core one, over
+0.25 for a valence one; 0.96 and 0.03 are the worst met) are refused.
+**A weight of 0.5 as the dividing line does not catch a 45-degree mixture**:
+its two orbitals come out at 0.65 and 0.37, because the cross term adds to
+one and takes from the other. `free_atom_hybrids` also refuses below 0.5 now
+(`MIN_CORRESPONDENCE`); 0.1 let KF through at 0.103, and the lowest sensible
+value seen is CaO's 0.84.
+
+**A relaxed density's core does not hold two electrons per orbital.** The
+atoms table added `2*core` to each atom whatever the occupations said: NaF at
+RI-MP2/cc-pVTZ on `caambs` totalled 19.8379 where the correlating table of
+the same run had 19.8944 in the same orbitals, the difference being a core
+natural orbital at 2.0565. With `occupations` present the core's own density
+goes to atoms through core quasi-atomic orbitals; `atom_populations` returns
+the table, which was only ever printed, so a test can hold the two totals
+together.
+
 **Three bonding refusals live in the config adapter, because no backend can
 make them** (`check_bonding_analysis_support`): an energy table beside
 `"type": "none"`, which reaches no analysis; the whole analysis on cuEST,

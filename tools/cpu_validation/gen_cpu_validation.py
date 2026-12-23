@@ -193,6 +193,9 @@ MOLECULES = {
     # Schoendorff et al., J. Phys. Chem. A 121, 3588 (2017), whose Figure 1 is
     # what a full-valence minimal basis on copper is for.
     "cucl": _mol("CuCl", "Cu", diatomic("Cu", "Cl", 2.051)),
+    # The fluorine 2s lies below the potassium 3p, so the chemical core is not
+    # the lowest occupied orbitals.
+    "kf": _mol("KF", "K", diatomic("K", "F", 2.17)),
     # Three parallel HBr 3.8 A apart, for a many-body expansion over X2C.
     "hbr3": _mol("(HBr)3", "Br", [atom for k in range(3) for atom in
                                   [("Br", 3.8*k, 0.0, 0.0), ("H", 3.8*k, 0.0, 1.4145)]]),
@@ -5947,11 +5950,15 @@ def nevpt2_entries(written, dry_run):
 #: .adaptation_split`): one case with a core and one without on a
 #: Hartree-Fock deck, where the analysis solves its own full valence CI, and
 #: one on a full valence CASSCF deck, where it inherits the calculation's.
+#: KF is the case whose core is not its lowest orbitals: counted from the
+#: bottom, a fluorine 2s was taken for core and two rows of this table read
+#: +17.2 and -18.4 hartree.
 #: (molecule, basis, whether the orbitals are optimised)
 FORMATION_CASES = [
     ("h2", "6-31g", False),
     ("water", "6-31g", False),
     ("water", "6-31g", True),
+    ("kf", "def2-svp", False),
 ]
 
 #: The orbital gradient the CASSCF deck converges to. The rows are first order
@@ -6572,6 +6579,8 @@ def main():
                 mol.atoms = read_xyz(INPUTS / mol.xyz)
             else:
                 mol.xyz = f"sample_inputs/{name}.xyz"
+                if not args.dry_run:
+                    write_xyz(INPUTS / mol.xyz, mol)
         # Printed rather than spliced, as the spin-orbit entries are:
         # rewriting the manifest through `json.dumps` reflows every compact
         # entry in it.
