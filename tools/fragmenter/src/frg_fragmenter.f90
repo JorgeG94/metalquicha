@@ -19,6 +19,8 @@ module frg_fragmenter
    real(dp), parameter :: CHARGE_DISPUTE = 0.75_dp
       !! Summed computed charges further than this from a fragment's formal charge are reported.
       !! Half an electron is not enough: a cut through a polar bond shifts that much by itself.
+   real(dp), parameter :: ROUNDING_MARGIN = 0.3_dp
+      !! Summed computed charges further than this from a whole number are not taken as a fragment's charge
    real(dp), parameter :: CHARGE_PER_CUT = 0.15_dp
       !! Further allowance per cut bond of the fragment: the sucrose core of
       !! olestra, cut eight times beside ester groups, sums to -0.86 while neutral.
@@ -84,6 +86,9 @@ module frg_fragmenter
       integer(default_int) :: n_assumed_singlet = 0
          !! Fragments written as singlets that may not be: one holding a transition metal, or O2
       integer(default_int) :: charge_by_difference = 0
+         !! Fragment whose charge was set from the total, or zero
+      integer(default_int) :: n_charges_unrounded = 0
+         !! Fragments of unknown charge whose computed charges summed too far from a whole number to use
       integer(default_int) :: n_charges_computed = 0
          !! Fragments whose charge was taken from computed atomic charges
       integer(default_int) :: n_charges_disputed = 0
@@ -91,10 +96,9 @@ module frg_fragmenter
       real(dp), allocatable :: computed_charge(:)
          !! Summed computed atomic charges of each fragment; allocated only when xTB was run
       real(dp) :: worst_rounding = 0.0_dp
-         !! Largest distance of a fragment's summed computed charges from a whole number
+         !! Largest distance from a whole number among the summed charges that were taken as fragment charges
       integer(default_int) :: charge_of_the_rest = 0
          !! Summed charge of every other fragment when one was set from the total
-         !! Fragment whose charge was set from the total, or zero
    end type fragmentation_t
 
    integer(default_int), parameter :: SEARCH_WINDOW = 16
@@ -735,8 +739,15 @@ contains
          do f = 1, frag%n_fragments
             total = sum(chem%partial_charge, mask=frag%fragment == f)
             frag%computed_charge(f) = total
-            frag%worst_rounding = max(frag%worst_rounding, abs(total - anint(total)))
             if (unknown(f)) then
+               ! Two ions a few Angstrom apart share charge in a gas-phase
+               ! tight-binding calculation: a sum of 1.4 is no evidence for
+               ! 1 over 2, so a sum far from a whole number is not used.
+               if (abs(total - anint(total)) > ROUNDING_MARGIN) then
+                  frag%n_charges_unrounded = frag%n_charges_unrounded + 1
+                  cycle
+               end if
+               frag%worst_rounding = max(frag%worst_rounding, abs(total - anint(total)))
                frag%charge(f) = nint(total, default_int)
                unknown(f) = .false.
                frag%n_charges_computed = frag%n_charges_computed + 1
@@ -772,7 +783,7 @@ contains
          frag%charge_by_difference = f
          frag%charge_of_the_rest = known_sum
       else if (known_sum /= options%total_charge) then
-         call err%set(ERROR_VALIDATION, "the formal charges found add up to "//to_string(known_sum)// &
+         call err%set(ERROR_VALIDATION, "the fragment charges found add up to "//to_string(known_sum)// &
                       " but the system charge is "//to_string(options%total_charge)// &
                       "; one of the two is wrong. Run with -v to see which atoms were given a charge")
          return

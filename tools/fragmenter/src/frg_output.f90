@@ -251,6 +251,10 @@ contains
                                        to_string(frag%computed_charge(f), "(f0.2)"))
          end do
       end if
+      if (frag%n_charges_unrounded > 0) then
+         call global_logger%warning(to_string(frag%n_charges_unrounded)//" fragments of unknown charge have xTB "// &
+                                    "atomic charges summing too far from a whole number to be used")
+      end if
       if (frag%n_charges_disputed > 0) then
          call global_logger%warning(to_string(frag%n_charges_disputed)//" fragments have a formal charge far "// &
                                     "from the sum of their xTB atomic charges; the formal one was kept")
