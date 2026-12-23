@@ -109,7 +109,6 @@ contains
                   new_unittest("mcscf_keywords", test_mcscf_keywords), &
                   new_unittest("mcscf_pt2", test_mcscf_pt2), &
                   new_unittest("f12_method_and_keywords", test_f12), &
-                  new_unittest("f12_method_and_keywords", test_f12), &
                   new_unittest("mcscf_state_averaging", test_mcscf_state_averaging), &
                   new_unittest("mcscf_gradient_roots", test_mcscf_gradient_roots), &
                   new_unittest("mcscf_nac_pairs", test_mcscf_nac_pairs), &
@@ -2845,6 +2844,8 @@ contains
                    "positive")
       if (allocated(error)) return
       call refused('"method": "ri-mp2-f12", '//MODEL, '"correlation": {"scs": true}', "scs")
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2-f12", '//MODEL, '"correlation": {"scs": true}', "'ri-mp2-f12'")
       if (allocated(error)) return
       call refused('"method": "ri-mp2-f12", '//MODEL, '"correlation": {"density_fitting": false}', &
                    "density_fitting")

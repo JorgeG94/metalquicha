@@ -546,8 +546,8 @@ Kohn-Sham DFT, on the CPU through libfint and libxc:
   because a functional names the theory the way a basis names the space it is
   solved in.
 
-**Not yet reachable**: ``MCSCF`` and the F12 variants parse but have no
-implementation. Unrestricted MP2 and unrestricted coupled cluster are refused
+The F12 methods are energies over a closed shell; see `Explicitly correlated
+methods`_. Unrestricted MP2 and unrestricted coupled cluster are refused
 rather than quietly run restricted: both transforms take one set of orbitals and
 an occupied count, so an open-shell reference needs separate alpha and beta
 transforms. That also rules out the double hybrids on an open shell, since their
@@ -1481,7 +1481,8 @@ combination someone will ask for, and one shared flag could not express it.
 - ``scs``, ``scs_ss``, ``scs_os``: Spin-component scaling and its factors
   (defaults 1/3 and 1.2, applied only when ``scs`` is on or the method name asks)
 - ``cabs_basis``: The complementary basis of an F12 method (default: the orbital
-  basis with ``-optri`` appended, which exists for every ``cc-pVnZ-F12`` set)
+  basis with ``-optri`` appended, which exists for every ``cc-pVnZ-F12`` set
+  but has no helium)
 - ``f12_exponent``: The exponent of the Slater geminal, in inverse Bohr
   (default: 1.0). The integrals are tabulated for a range that depends on the
   basis sets, and a value outside it is refused with the range
