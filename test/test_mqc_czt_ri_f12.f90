@@ -172,13 +172,23 @@ contains
    subroutine test_refusals(error)
       type(error_type), allocatable, intent(out) :: error
       type(f12_result_t) :: f12
-      type(error_t) :: err_frozen, err_zeta
+      type(error_t) :: err_frozen, err_zeta, err_large, err_small
 
       call run_water("aug-cc-pvdz-rifit", 1.0_dp, 5, f12, err_frozen)
       call check(error, err_frozen%has_error(), "freezing every orbital must be refused")
       if (allocated(error)) return
       call run_water("aug-cc-pvdz-rifit", 0.0_dp, 1, f12, err_zeta)
       call check(error, err_zeta%has_error(), "a zero exponent must be refused")
+      if (allocated(error)) return
+      ! Past either end of the quadrature's table, where the integrals are
+      ! wrong before they stop.
+      call run_water("aug-cc-pvdz-rifit", 10.0_dp, 1, f12, err_large)
+      call check(error, index(err_large%get_message(), "f12_exponent") > 0, &
+                 "an exponent above the table must be refused")
+      if (allocated(error)) return
+      call run_water("aug-cc-pvdz-rifit", 0.001_dp, 1, f12, err_small)
+      call check(error, index(err_small%get_message(), "f12_exponent") > 0, &
+                 "an exponent below the table must be refused")
    end subroutine test_refusals
 
    subroutine test_not_built(error)

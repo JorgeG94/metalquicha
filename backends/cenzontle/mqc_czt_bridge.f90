@@ -6180,6 +6180,8 @@ contains
          reason = "a continuum solvent"
       else if (settings%natural_orbitals .or. trim(settings%properties_density) == "relaxed") then
          reason = "an analysis of the relaxed density, which would be the one without F12"
+      else if (allocated(settings%fukui_population)) then
+         reason = "properties.fukui, whose ionised states are open shells"
       end if
    end function f12_decline_reason
 
