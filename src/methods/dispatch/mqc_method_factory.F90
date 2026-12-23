@@ -3,8 +3,9 @@ module mqc_method_factory
    !! One place that turns a `method_config_t` into an allocated `qc_method_t`.
    use pic_types, only: int32, dp
    use mqc_method_types, only: METHOD_TYPE_GFN1, METHOD_TYPE_GFN2, METHOD_TYPE_HF, &
-                               METHOD_TYPE_DFT, METHOD_TYPE_MCSCF, METHOD_TYPE_MP2, &
+                               METHOD_TYPE_DFT, METHOD_TYPE_MCSCF, METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, &
                                METHOD_TYPE_CCSD, METHOD_TYPE_CCSD_T, &
+                               METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12, &
                                method_type_to_string
    use mqc_method_config, only: scf_options_t, method_config_t
    use mqc_scf_types, only: scf_numerics_t
@@ -117,6 +118,22 @@ contains
             allocate (method, source=hf)
          end block
 
+      case (METHOD_TYPE_MP2_F12)
+         block
+            type(hf_method_t) :: hf
+            call configure_hf(hf, config, with_mp2=.true.)
+            call configure_f12(hf, config)
+            allocate (method, source=hf)
+         end block
+
+      case (METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12)
+         block
+            type(hf_method_t) :: hf
+            call configure_hf(hf, config, with_cc=.true.)
+            call configure_f12(hf, config)
+            allocate (method, source=hf)
+         end block
+
          ! Both spellings land on the same method object. Which of the two ran
          ! is carried by config%cc%include_triples, which the adapter set from
          ! the method type.
@@ -145,6 +162,19 @@ contains
          error stop "Unknown method type in method_factory_t%create"
       end select
    end function factory_create
+
+   subroutine configure_f12(m, config)
+      !! Add explicit correlation to a method already configured for MP2 or
+      !! coupled cluster
+      type(hf_method_t), intent(inout) :: m
+      type(method_config_t), intent(in) :: config
+
+      m%options%run_f12 = .true.
+      m%options%corr_density_fitting = .true.
+      m%options%f12_exponent = config%f12%geminal_exponent
+      m%options%cabs_basis_set = config%f12%cabs_basis
+      m%options%cc_f12_variant = config%f12%cc_variant
+   end subroutine configure_f12
 
 #ifndef MQC_WITHOUT_TBLITE
    subroutine configure_xtb(m, config)

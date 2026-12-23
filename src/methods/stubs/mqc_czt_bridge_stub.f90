@@ -24,6 +24,7 @@ module mqc_czt_bridge
    public :: run_czt_sapt2
    public :: czt_backend_available
    public :: xc_available
+   public :: f12_backend_available
    public :: ecp_backend_available
    public :: czt_set_eri_path
 
@@ -39,6 +40,13 @@ contains
       associate (unused_name => name, unused_error => error)
       end associate
    end subroutine czt_set_eri_path
+
+   pure function f12_backend_available() result(available)
+      !! No CPU integrals, so no geminal ones
+      logical :: available
+
+      available = .false.
+   end function f12_backend_available
 
    pure function ecp_backend_available() result(available)
       !! No libcint means no integral backend at all, so no ECP either.

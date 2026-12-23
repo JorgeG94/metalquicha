@@ -98,6 +98,12 @@ contains
                write (result_line, "(a,f25.15)") "    CC corr:        ", result%energy%cc%total()
                call logger%info(trim(result_line))
             end if
+            if (result%energy%f12%total() /= 0.0_dp) then
+               write (result_line, "(a,f25.15)") "    F12 correction: ", result%energy%f12%correction
+               call logger%info(trim(result_line))
+               write (result_line, "(a,f25.15)") "    CABS singles:   ", result%energy%f12%cabs_singles
+               call logger%info(trim(result_line))
+            end if
             if (result%energy%mrpt2 /= 0.0_dp) then
                write (result_line, "(a,f25.15)") "    NEVPT2 corr:    ", result%energy%mrpt2
                call logger%info(trim(result_line))

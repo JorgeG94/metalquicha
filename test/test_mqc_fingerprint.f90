@@ -20,7 +20,8 @@ module test_mqc_fingerprint
    use mqc_physical_fragment, only: system_geometry_t, bond_t
    use mqc_method_config, only: method_config_t
    use mqc_method_types, only: METHOD_TYPE_GFN2, METHOD_TYPE_DFT, METHOD_TYPE_HF, &
-                               METHOD_TYPE_MP2, METHOD_TYPE_CCSD_T
+                               METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_T, &
+                               METHOD_TYPE_CCSD_T_F12
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT
    use mqc_combinatorics, only: COUNTERPOISE_NONE, COUNTERPOISE_VMFC, COUNTERPOISE_SSFC
    implicit none
@@ -57,6 +58,7 @@ contains
                   new_unittest("correlation_settings_do_not_move_hf", test_correlation_absent), &
                   new_unittest("fitted_reference_moves_it", test_fitted_reference), &
                   new_unittest("local_correlation_settings_move_it", test_local_correlation), &
+                  new_unittest("f12_settings_move_it", test_f12), &
                   new_unittest("a_fixed_calculation_keeps_its_hash", test_golden_hash), &
                   new_unittest("counterpoise_scheme_moves_it", test_counterpoise_scheme), &
                   new_unittest("counterpoise_level_moves_it", test_counterpoise_level), &
@@ -465,6 +467,45 @@ contains
       b%cc%include_triples = .not. a%cc%include_triples
       call differ(error, sys, sys, a, b, "dropping the triples")
    end subroutine test_correlation
+
+   subroutine test_f12(error)
+      !! The geminal and the complementary basis, and the settings F12 shares
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: a, b
+
+      call water_dimer(sys)
+      call correlated(a, METHOD_TYPE_MP2_F12)
+      call correlated(b, METHOD_TYPE_MP2_F12)
+      b%f12%geminal_exponent = 0.9_dp
+      call differ(error, sys, sys, a, b, "changing the geminal exponent")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_MP2_F12)
+      b%f12%cabs_basis = "cc-pvtz-f12-optri"
+      call differ(error, sys, sys, a, b, "naming the complementary basis")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_MP2_F12)
+      b%corr%freeze_core = .false.
+      call differ(error, sys, sys, a, b, "correlating the core of an F12 method")
+      if (allocated(error)) return
+
+      call correlated(a, METHOD_TYPE_CCSD_T_F12)
+      call correlated(b, METHOD_TYPE_CCSD_T_F12)
+      b%f12%geminal_exponent = 0.9_dp
+      call differ(error, sys, sys, a, b, "changing the exponent of coupled cluster's geminal")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_CCSD_T_F12)
+      b%f12%cc_variant = "f12b"
+      call differ(error, sys, sys, a, b, "putting the geminals in the amplitude equations")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_CCSD_T_F12)
+      b%cc%include_triples = .not. a%cc%include_triples
+      call differ(error, sys, sys, a, b, "dropping the triples of an F12 method")
+   end subroutine test_f12
 
    subroutine test_dh_correlation(error)
       !! A double hybrid's perturbative term reads the frozen core too
