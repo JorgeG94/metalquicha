@@ -77,9 +77,9 @@ module frg_fragmenter
       integer(default_int) :: n_assumed_singlet = 0
          !! Fragments written as singlets that may not be: one holding a transition metal, or O2
       integer(default_int) :: charge_by_difference = 0
+         !! Fragment whose charge was set from the total, or zero
       integer(default_int) :: charge_of_the_rest = 0
          !! Summed charge of every other fragment when one was set from the total
-         !! Fragment whose charge was set from the total, or zero
    end type fragmentation_t
 
    integer(default_int), parameter :: SEARCH_WINDOW = 16
