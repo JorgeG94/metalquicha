@@ -14,6 +14,7 @@ module test_frg_cases
    use frg_disjoint_set, only: disjoint_set_t
    use frg_partition, only: partition_tree, partition_greedy, partition_graph, cut_cost
    use frg_structure, only: structure_t
+   use frg_paths, only: normalised, path_from_deck
    use frg_bonding, only: bond_graph_t, chemistry_t, build_bond_graph, assign_chemistry, apply_computed_orders, &
                           BOND_CC_SP3, BOND_FIXED
    use frg_fragmenter, only: options_t, fragmentation_t, fragment_structure, limit_cuts_per_atom
@@ -51,7 +52,11 @@ contains
                   new_unittest("computed_orders_fix_and_cost_bonds", test_computed_orders), &
                   new_unittest("computed_charges_settle_unknown_fragments", test_computed_charges), &
                   new_unittest("octet_count_still_places_these", test_charges_still_found), &
-                  new_unittest("chlorine_trifluoride_is_not_guessed", test_chlorine_trifluoride) &
+                  new_unittest("chlorine_trifluoride_is_not_guessed", test_chlorine_trifluoride), &
+                  new_unittest("anions_keep_their_lone_pairs", test_anions_stay_negative), &
+                  new_unittest("charge_by_difference_needs_a_stated_total", test_difference_needs_total), &
+                  new_unittest("two_atoms_across_an_angle_are_not_bonded", test_angle_exclusion), &
+                  new_unittest("paths_are_normalised_and_named_from_the_deck", test_paths) &
                   ]
    end subroutine collect_frg_tests
 
@@ -685,6 +690,126 @@ contains
       end do
       call expect_charge(structure, 0_default_int, "pyridine N-oxide", error)
    end subroutine test_charges_still_found
+
+   subroutine test_anions_stay_negative(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(structure_t) :: structure
+      real(dp), parameter :: FIFTH_TURN = 1.2566370614359172_dp
+      integer(default_int) :: k
+      real(dp) :: angle
+
+      ! An atom left short beside one with a lone pair used to take that pair,
+      ! which turned an anion into a cation: nitrite came out as NO2(+) and
+      ! every azolate two units too positive. Read alone they were refused by
+      ! the total; beside a metal, or an error of the other sign, they were
+      ! written wrong.
+
+      ! Nitrite, bent: one N=O and one N-O(-).
+      call make_structure([7, 8, 8], [0.0_dp, 0.0_dp, 0.0_dp, 0.65_dp, 1.05_dp, 0.0_dp, &
+                                      0.65_dp, -1.05_dp, 0.0_dp], structure)
+      call expect_charge(structure, -1_default_int, "nitrite", error)
+      if (allocated(error)) return
+
+      ! Hydroperoxide: the terminal oxygen keeps its charge.
+      call make_structure([1, 8, 8], [-0.9_dp, 0.3_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, &
+                                      0.7_dp, -1.25_dp, 0.0_dp], structure)
+      call expect_charge(structure, -1_default_int, "hydroperoxide", error)
+      if (allocated(error)) return
+
+      ! Pyrazolate: a five-ring of two adjacent nitrogens and three carbons,
+      ! nitrogens first so the matching meets them before the carbons.
+      deallocate (structure%z, structure%xyz)
+      structure%n_atoms = 8
+      allocate (structure%z(8), structure%xyz(3, 8))
+      do k = 1, 5
+         angle = real(k - 1, dp)*FIFTH_TURN
+         structure%z(k) = merge(7, 6, k <= 2)
+         structure%xyz(:, k) = [1.15_dp*cos(angle), 1.15_dp*sin(angle), 0.0_dp]
+         if (k <= 2) cycle
+         structure%z(k + 3) = 1
+         structure%xyz(:, k + 3) = [2.23_dp*cos(angle), 2.23_dp*sin(angle), 0.0_dp]
+      end do
+      call expect_charge(structure, -1_default_int, "pyrazolate", error)
+      if (allocated(error)) return
+
+      ! Azide is linear, and there the central nitrogen does give its pair.
+      call make_structure([7, 7, 7], [-1.17_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, &
+                                      1.17_dp, 0.0_dp, 0.0_dp], structure)
+      call expect_charge(structure, -1_default_int, "azide", error)
+   end subroutine test_anions_stay_negative
+
+   subroutine test_difference_needs_total(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(structure_t) :: structure
+      type(options_t) :: options
+      type(bond_graph_t) :: graph
+      type(chemistry_t) :: chem
+      type(fragmentation_t) :: frag
+      type(error_t) :: err
+
+      ! A fragment whose charge is taken by difference absorbs every error in
+      ! the others and in the total. With the total merely defaulted to zero
+      ! that is a guess, so the run must stop and ask.
+      call make_structure([17, 9, 9, 9], [0.0_dp, 0.0_dp, 0.0_dp, 1.60_dp, 0.0_dp, 0.0_dp, &
+                                          0.0_dp, 1.70_dp, 0.0_dp, 0.0_dp, -1.70_dp, 0.0_dp], structure)
+      options%charge_stated = .false.
+      call run(structure, options, graph, chem, frag, err)
+      call check(error, err%has_error(), "a charge was taken by difference from a total nobody stated")
+      if (allocated(error)) return
+      options%charge_stated = .true.
+      call run(structure, options, graph, chem, frag, err)
+      call check(error,.not. err%has_error() .and. frag%charge_by_difference == 1, &
+                 "with the total stated the charge should be taken by difference")
+   end subroutine test_difference_needs_total
+
+   subroutine test_angle_exclusion(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(structure_t) :: structure
+      type(bond_graph_t) :: graph
+      type(error_t) :: err
+
+      ! Three carbons, two bonds of 1.54 A and the third pair 1.80 A apart:
+      ! inside 1.25 times the summed radii, as the bridgeheads of
+      ! bicyclo[1.1.1]pentane are, and not a bond.
+      call make_structure([6, 6, 6], [0.0_dp, 0.0_dp, 0.0_dp, 1.80_dp, 0.0_dp, 0.0_dp, &
+                                      0.90_dp, 1.25_dp, 0.0_dp], structure)
+      call build_bond_graph(structure, BOND_SCALE, graph, err)
+      call check(error, int(graph%n_bonds), 2, "the stretched pair across the angle was bonded")
+      if (allocated(error)) return
+
+      ! A real three-membered ring keeps all three.
+      call make_structure([6, 6, 6], [0.0_dp, 0.0_dp, 0.0_dp, 1.51_dp, 0.0_dp, 0.0_dp, &
+                                      0.755_dp, 1.308_dp, 0.0_dp], structure)
+      call build_bond_graph(structure, BOND_SCALE, graph, err)
+      call check(error, int(graph%n_bonds), 3, "cyclopropane lost a bond")
+   end subroutine test_angle_exclusion
+
+   subroutine test_paths(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+
+      call check(error, normalised("out//d.json"), "out/d.json", "a doubled slash was kept")
+      if (allocated(error)) return
+      call check(error, normalised("./geo/./../g.xyz"), "g.xyz", "dot parts were kept")
+      if (allocated(error)) return
+      call check(error, normalised("../a/b/../c"), "../a/c", "a leading .. must stay")
+      if (allocated(error)) return
+      call check(error, normalised("/a/../../b"), "/b", "nothing lies above the root")
+      if (allocated(error)) return
+
+      ! Beside each other, however the directory is spelt: the file name alone.
+      call check(error, path_from_deck(normalised("geo/g.xyz"), normalised("geo/./d.json"), err), "g.xyz", &
+                 "a deck beside its geometry should name it by file name")
+      if (allocated(error)) return
+      ! An absolute geometry path is written as it is.
+      call check(error, path_from_deck("/data/g.xyz", "out/d.json", err), "/data/g.xyz", &
+                 "an absolute geometry path was changed")
+      if (allocated(error)) return
+      ! In another directory the geometry is named in full, never by counting
+      ! steps out of the deck's directory.
+      call check(error, index(path_from_deck("g.xyz", "out/d.json", err), "..") == 0, &
+                 "a relative path was counted out of the deck's directory")
+   end subroutine test_paths
 
    subroutine test_chlorine_trifluoride(error)
       type(error_type), allocatable, intent(out) :: error

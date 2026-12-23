@@ -190,7 +190,10 @@ contains
       call global_logger%info("fragments: "//to_string(frag%n_fragments)//", atoms per fragment: "// &
                               to_string(minval(frag%n_atoms))//" to "//to_string(maxval(frag%n_atoms))// &
                               ", mean "//to_string(real(graph%n_atoms, dp)/real(frag%n_fragments, dp), "(f0.1)"))
-      if (frag%max_atoms_used > 0) then
+      if (frag%n_wanted > 0) then
+         call global_logger%info("size bound found for "//to_string(frag%n_wanted)//" fragments: "// &
+                                 to_string(frag%max_atoms_used)//" atoms")
+      else if (frag%max_atoms_used > 0) then
          call global_logger%info("size bound: "//to_string(frag%max_atoms_used)//" atoms")
       end if
       if (frag%n_molecules_cut > 0) then
@@ -255,8 +258,9 @@ contains
       if (frag%charge_by_difference > 0) then
          f = frag%charge_by_difference
          call global_logger%warning("the charge of fragment "//to_string(f - 1)//" cannot be told from "// &
-                                    "the geometry; "//to_string(frag%charge(f))// &
-                                    " is what the system charge leaves over")
+                                    "the geometry; "//to_string(frag%charge(f))//" is what the system charge "// &
+                                    "leaves over when the others add up to "// &
+                                    to_string(frag%charge_of_the_rest)//", so an error in those lands here")
       end if
       if (any(frag%multiplicity /= 1)) then
          call global_logger%warning(to_string(int(count(frag%multiplicity /= 1), default_int))// &

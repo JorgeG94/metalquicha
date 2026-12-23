@@ -14,6 +14,11 @@ module frg_spatial
    integer(default_int), parameter :: MAX_CELLS_PER_AXIS = 512
       !! Upper bound on the grid along one axis; cells grow past the cutoff to respect it
 
+   integer(default_int), parameter :: CELLS_PER_POINT = 8
+      !! Grid cells allowed per point before the cells are made larger
+   integer(default_int), parameter :: MIN_CELLS = 4096
+      !! Grid cells allowed whatever the number of points
+
 contains
 
    subroutine neighbour_pairs(xyz, cutoff, pair_i, pair_j, distance)
@@ -49,9 +54,16 @@ contains
 
       lo = minval(xyz, dim=2)
       hi = maxval(xyz, dim=2)
-      width = max(cutoff, maxval(hi - lo)/real(MAX_CELLS_PER_AXIS, dp))
-      do c = 1, 3
-         ncell(c) = max(1_default_int, int((hi(c) - lo(c))/width, default_int) + 1_default_int)
+      ! Cells no smaller than the cutoff, and no more of them than a few per
+      ! point: a handful of points spread far apart must not buy a huge grid.
+      width = max(cutoff, maxval(hi - lo)/real(MAX_CELLS_PER_AXIS - 1, dp))
+      do
+         do c = 1, 3
+            ncell(c) = max(1_default_int, int((hi(c) - lo(c))/width, default_int) + 1_default_int)
+         end do
+         if (real(ncell(1), dp)*real(ncell(2), dp)*real(ncell(3), dp) <= real(CELLS_PER_POINT, dp)*real(n, dp) &
+             + real(MIN_CELLS, dp)) exit
+         width = 2.0_dp*width
       end do
 
       allocate (head(ncell(1), ncell(2), ncell(3)), next(n), cell_of(3, n))
