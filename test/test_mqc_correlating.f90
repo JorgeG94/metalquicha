@@ -21,6 +21,7 @@ module test_mqc_correlating
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
    use mqc_czt_correlating, only: correlating_result_t, &
                                   quasi_atomic_correlating_orbitals
+   use mqc_czt_quao, only: build_correlating_molecule
    implicit none
    private
 
@@ -50,7 +51,9 @@ contains
                   new_unittest("the_electrons_add_up", test_sum_rule), &
                   new_unittest("a_density_inside_the_span_leaves_no_remainder", &
                                test_exact_capture), &
-                  new_unittest("too_few_external_orbitals_is_refused", test_refusal) &
+                  new_unittest("too_few_external_orbitals_is_refused", test_refusal), &
+                  new_unittest("an_atom_without_shells_claims_nothing", &
+                               test_shipped_shells) &
                   ]
    end subroutine collect_mqc_correlating_tests
 
@@ -326,6 +329,62 @@ contains
       call check(error, index(err%get_message(), "outside the minimal") > 0, &
                  "the refusal should say the basis is too small: "//err%get_message())
    end subroutine test_refusal
+
+   subroutine test_shipped_shells(error)
+      !! The shipped correlating basis on water: nine orbitals, all on oxygen
+      !!
+      !! `caambs-correlating` holds a 3s, a 3p and a 3d shell for oxygen and
+      !! nothing for hydrogen, whose free atom has no valence correlation. The
+      !! hydrogens stay in the molecule as centres with no functions, so the
+      !! atom numbering is the molecule's, and every correlating orbital
+      !! belongs to oxygen. The basis is cc-pVTZ here, so that the external
+      !! space has more than one d shell to find oxygen's 3d in.
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol, shells
+      type(rhf_result_t) :: scf
+      type(correlating_result_t) :: found
+      type(error_t) :: err
+      real(dp), allocatable :: overlap(:, :), gram(:, :)
+      logical, allocatable :: has_shells(:)
+      integer :: i
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "cc-pvtz", mol, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call run_czt_rhf(mol, 10, 200, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call build_correlating_molecule(WATER_Z, WATER_SYM, WATER, shells, has_shells, &
+                                      err, "caambs-correlating")
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, has_shells(1) .and. .not. has_shells(2) .and. .not. has_shells(3), &
+                 "oxygen has correlating shells and the hydrogens do not")
+      if (allocated(error)) return
+      call check(error, shells%nao, 9, "3s, 3p and 3d on oxygen are nine functions")
+      if (allocated(error)) return
+
+      call mol%overlap(overlap)
+      call quasi_atomic_correlating_orbitals(mol, shells, overlap, scf%orbitals, &
+                                             sample_occupations(size(scf%orbitals, 2)), &
+                                             scf%orbitals(:, 1:N_INTERNAL), found, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, found%n_orbitals, 9, "nine correlating orbitals")
+      if (allocated(error)) return
+      call check(error, all(found%atom_of == 1), "all of them on oxygen")
+      if (allocated(error)) return
+      call check(error, abs(found%atom_population(2)) < TIGHT .and. &
+                 abs(found%atom_population(3)) < TIGHT, &
+                 "an atom with no shells holds no correlating electrons")
+      if (allocated(error)) return
+      gram = matmul(transpose(found%orbitals), matmul(overlap, found%orbitals))
+      do i = 1, found%n_orbitals
+         gram(i, i) = gram(i, i) - 1.0_dp
+      end do
+      call check(error, maxval(abs(gram)) < TIGHT, &
+                 "the correlating orbitals should be orthonormal")
+   end subroutine test_shipped_shells
 
 end module test_mqc_correlating
 

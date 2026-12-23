@@ -102,7 +102,7 @@ def determinant_label(Z):
     return ('closed shells' + (' + s(a)' if cf['s_open'] else '') + (' + ' + n if n else '')).strip()
 
 
-def generate_element(Z, nlo=1, nhi=2, tiers=1, minimal='natural', log=print):
+def generate_element(Z, nlo=1, nhi=2, tiers=1, minimal='natural', log=print, study_dir=None):
     cf = config(Z)
     lv = 1 if cf['n_p'] > 0 else 0
     tprims, tshells = table_reference(Z)
@@ -122,8 +122,30 @@ def generate_element(Z, nlo=1, nhi=2, tiers=1, minimal='natural', log=print):
     ab = AtomBasis(Z, prims, shells)
     nval = (ab.nelec[0] - ab.ncore, ab.nelec[1] - ab.ncore)
     correlated = sum(nval) >= 2
-    res = run_route(ab, 'uccsd' if correlated else 'scf', frozen_core=True)
-    an = analyse(ab, res)
+    reused = None
+    if study_dir is not None and correlated:
+        # the density of study_atoms.py, route uccsd_fc: the same calls as below, stored as natural shells
+        # (four correlating shells per l) and all occupations. Enough for --minimal natural, tiers <= 2.
+        if minimal != 'natural':
+            raise RuntimeError('--from-study carries natural shells only; --minimal table needs the density')
+        reused = os.path.join(study_dir, f'atom_{Z:02d}.json')
+        st = json.load(open(reused))
+        r = st['routes']['uccsd_fc']
+        if st.get('pyscf_version') != pyscf.__version__ or abs(r['e_ref'] - ab.e_ref) > 1e-9:
+            raise RuntimeError(f'Z={Z}: {reused} does not belong to this reference/PySCF')
+        nat = {}
+        for l in ab.prims:
+            sh = [x for x in r['electron_shells'] if x['angular_momentum'] == [l]]
+            if not np.allclose([float(x) for x in sh[0]['exponents']], ab.prims[l], rtol=1e-9):
+                raise RuntimeError(f'Z={Z}: primitives of {reused} differ')
+            C = np.array([[float(x) for x in x_['coefficients'][0]] for x_ in sh]).T
+            nat[l] = (np.array(r['occupations'][str(l)]), C)
+        res = dict(e_tot=r['e_tot'], e_corr=r['e_corr'])
+        Dl = {l: nat[l][1] @ np.diag(nat[l][0][:nat[l][1].shape[1]]) @ nat[l][1].T for l in nat}
+        an = dict(nat=nat, Dl=Dl, aniso=r['anisotropy_discarded'])
+    else:
+        res = run_route(ab, 'uccsd' if correlated else 'scf', frozen_core=True)
+        an = analyse(ab, res)
     nat = an['nat']
     # a second component of the term must give the same m-averaged reference density
     sph = 0.0
@@ -197,6 +219,8 @@ def generate_element(Z, nlo=1, nhi=2, tiers=1, minimal='natural', log=print):
                        e_reference_determinant=FMT % ab.e_ref, e_term_averaged_scf_recomputed=FMT % e_scf,
                        span_defect_table_vs_recomputed_scf=float('%.3e' % span)),
         correlation=dict(method='UCCSD, unrelaxed lambda one-particle density' if correlated else 'none (fewer than two valence electrons)',
+                         density_source=('computed in this run' if reused is None else
+                                         'study_atoms.py route uccsd_fc (identical calls), read from ' + os.path.basename(reused)),
                          frozen_core_orbitals=int(ab.ncore), e_correlation=FMT % res['e_corr'], e_total=FMT % res['e_tot']),
         primitives=dict(rule='even-tempered members k=kc-nlo..kc+nhi of alpha0*beta^k around alpha_c=(2l+3)/(4<r^2>) '
                              'of each valence shell, for l <= lv+2',
@@ -222,8 +246,10 @@ def generate_element(Z, nlo=1, nhi=2, tiers=1, minimal='natural', log=print):
     return el
 
 
-def check(data, tol_norm=1e-8, tol_orth=1e-7, log=print):
-    """Self-check of a written set. Returns the number of failures."""
+def check(data, tol_norm=1e-7, tol_orth=1e-7, log=print):
+    """Self-check of a written set. Returns the number of failures.
+    The tolerances are those of ten-digit coefficients and of the tabulated core shells, which are
+    written verbatim (their own normalisation is good to ~1e-8)."""
     bad = 0
     tab = aambs_io.table()['elements']
     for z, el in sorted(data['elements'].items(), key=lambda kv: int(kv[0])):
@@ -243,7 +269,7 @@ def check(data, tol_norm=1e-8, tol_orth=1e-7, log=print):
             worst_n = max(worst_n, float(abs(np.diag(G) - 1).max()))
             worst_o = max(worst_o, float(abs(G - np.diag(np.diag(G))).max()))
             occ = [float(s['occupation']) for _, _, s in lst]
-            if any(occ[i] < occ[i + 1] - 1e-12 for i in range(len(occ) - 1)):
+            if any(occ[i] < occ[i + 1] - 1e-7 for i in range(len(occ) - 1)):
                 # shells of one l are stored minimal first, then correlating by tier: occupations descend
                 msgs.append(f'l={l}: occupations do not descend')
         if worst_n > tol_norm:
@@ -275,11 +301,13 @@ def check(data, tol_norm=1e-8, tol_orth=1e-7, log=print):
         for s, t in zip(el['electron_shells'][:nmin], tsh):
             if s['role'] != 'core':
                 continue
-            l = s['angular_momentum'][0]
-            X = prim_overlap(l, [float(x) for x in s['exponents']], [float(x) for x in t['exponents']])
-            ov = np.array([float(x) for x in s['coefficients'][0]]) @ X @ np.array([float(x) for x in t['coefficients'][0]])
-            dcore = max(dcore, abs(1 - ov ** 2))
-        if dcore > 1e-8:
+            # coefficient by coefficient on the tabulated exponents; zero on the added ones
+            tex = np.array([float(x) for x in t['exponents']])
+            tco = np.array([float(x) for x in t['coefficients'][0]])
+            for a_, c_ in zip(s['exponents'], s['coefficients'][0]):
+                j = np.where(np.isclose(tex, float(a_), rtol=1e-9))[0]
+                dcore = max(dcore, abs(float(c_) - (tco[j[0]] if len(j) else 0.0)))
+        if dcore > 1e-9:
             msgs.append(f'core shells differ from aambs.json ({dcore:.2e})')
         # electron count and sphericity of the generating density
         p = el['provenance']
@@ -296,14 +324,88 @@ def check(data, tol_norm=1e-8, tol_orth=1e-7, log=print):
     return bad
 
 
-def install(work, set_name, directory, log=print):
+def tabulated_minimal(el, table_el):
+    """One element of a work file with its valence shells replaced by the tabulated ones.
+
+    The work file holds the dominant natural shells as the minimal basis. This returns the same
+    element with the tabulated AAMBS valence shells instead (zero on the added primitives), and
+    the correlating shells projected off every minimal shell and renormalised, tier by tier, so
+    the whole set stays orthonormal. Occupations become diagonal elements of the averaged density
+    as far as the stored natural shells carry it, which leaves out only the natural shells beyond
+    the stored tiers. Returns the new element and the largest 1 - <tabulated|natural>^2 among the
+    valence shells, which is how far the two variants are apart.
+    """
+    shells = [dict(s) for s in el['electron_shells']]
+    by_l = {}
+    for s in shells:
+        by_l.setdefault(s['angular_momentum'][0], []).append(s)
+    worst = 0.0
+    for l, lst in by_l.items():
+        ex = np.array([float(x) for x in lst[0]['exponents']])
+        S = prim_overlap(l, ex, ex)
+        natural = [np.array([float(x) for x in s['coefficients'][0]]) for s in lst]
+        density = sum(float(s['occupation']) * np.outer(c, c) for s, c in zip(lst, natural))
+        kept = []
+        for s, c in zip(lst, natural):
+            if s['role'] == 'correlating':
+                new = c.copy()
+                for r in kept:
+                    new -= r * float(r @ S @ new) / float(r @ S @ r)
+                new /= np.sqrt(float(new @ S @ new))
+            else:
+                tab = next(t for t in table_el['electron_shells']
+                           if t['n'] == s['n'] and t['angular_momentum'] == [l])
+                tex = np.array([float(x) for x in tab['exponents']])
+                tco = np.array([float(x) for x in tab['coefficients'][0]])
+                new = np.zeros(len(ex))
+                for i, a_ in enumerate(ex):
+                    j = np.where(np.isclose(tex, a_, rtol=1e-9))[0]
+                    if len(j):
+                        new[i] = tco[j[0]]
+                if np.count_nonzero(new) != np.count_nonzero(tco):
+                    raise RuntimeError('a tabulated primitive is missing from the augmented set')
+                if s['role'] == 'valence':
+                    worst = max(worst, 1.0 - float(new @ S @ c) ** 2 / float(new @ S @ new))
+            kept.append(new)
+            s['coefficients'] = [[FMT % x for x in new]]
+            s['occupation'] = FMT % float(new @ S @ density @ S @ new)
+    out = dict(el)
+    out['electron_shells'] = shells
+    prov = dict(el['provenance'])
+    prov['minimal_shells'] = ('tabulated AAMBS shells; correlating shells projected off them and '
+                              'renormalised; occupations are diagonal elements of the averaged density '
+                              'over the stored natural shells')
+    out['provenance'] = prov
+    return out, worst
+
+
+def install(work, set_name, directory, minimal_shells='natural', log=print):
     """Write the two files the program reads from a work file, and check them.
 
     `<set>.json` holds the minimal shells and names `<set>-correlating.json`, which holds the
     correlating shells of every element that has any. The split is the format's, not the
     method's: every reader of an atomic minimal basis counts the minimal basis from
     `electron_shells`, so nothing else may be in that list.
+
+    minimal_shells 'table' installs the tabulated valence shells in place of the dominant natural
+    ones (`tabulated_minimal`): one minimal basis for every level of theory, with the correlating
+    shells made orthogonal to it.
     """
+    if minimal_shells == 'table' and work['generator_settings']['minimal'] != 'table':
+        table = aambs_io.table()['elements']
+        work = dict(work)
+        settings = dict(work['generator_settings'])
+        settings['minimal'] = 'table, from the natural shells at installation'
+        work['generator_settings'] = settings
+        elements = {}
+        for z in sorted(work['elements'], key=int):
+            elements[z], shift = tabulated_minimal(work['elements'][z], table[z])
+            log(f'Z={int(z):2d} tabulated valence shells in place of natural ones: '
+                f'largest 1 - overlap^2 {shift:.1e}')
+        work['elements'] = elements
+        work['description'] = work['description'].replace(
+            'natural shells of the', 'the AAMBS shells as the minimal basis, with the correlating '
+            'shells taken from the natural shells of the')
     companion = set_name + '-correlating'
     minimal = dict(molssi_bse_schema=work['molssi_bse_schema'], name=work['name'],
                    description=work['description'], relativistic='none',
@@ -346,7 +448,7 @@ def install(work, set_name, directory, log=print):
     return bad
 
 
-def check_installed(minimal, corr, tol_norm=1e-8, tol_orth=1e-7, log=print):
+def check_installed(minimal, corr, tol_norm=1e-7, tol_orth=1e-7, log=print):
     """The installed pair, as the program will read it. Returns the number of failures."""
     bad = 0
     tab = aambs_io.table()['elements']
@@ -402,6 +504,9 @@ def main(argv=None):
     ap.add_argument('--set', default='caambs', help='name of the set --install writes')
     ap.add_argument('--directory', default=os.path.dirname(aambs_io.AAMBS_JSON),
                     help='where --install writes (default: basis_sets/aambs)')
+    ap.add_argument('--install-minimal', default='natural', choices=('natural', 'table'),
+                    help='with --install: keep the dominant natural shells as the minimal basis, or put '
+                         'the tabulated AAMBS valence shells in their place')
     ap.add_argument('--aambs', default=aambs_io.AAMBS_JSON, help='the tabulated SCF set (aambs.json)')
     ap.add_argument('--tiers', type=int, default=1, choices=(1, 2), help='correlating tiers to store')
     ap.add_argument('--minimal', default='natural', choices=('natural', 'table'),
@@ -410,6 +515,9 @@ def main(argv=None):
     ap.add_argument('--nhi', type=int, default=2)
     ap.add_argument('--allow-uncorrelated', action='store_true',
                     help='also write H, Li, Na: tabulated minimal shells, no correlating shell')
+    ap.add_argument('--from-study', metavar='DIR',
+                    help='take the correlated natural shells from study_atoms.py results in DIR instead of '
+                         'recomputing the UCCSD (same calls; for machines where the UCCSD does not fit in memory)')
     ap.add_argument('--resume', action='store_true',
                     help='keep the elements already in --out (same settings) and compute only the missing ones')
     ap.add_argument('--check', metavar='FILE', help='only run the self-check on an existing file')
@@ -421,7 +529,7 @@ def main(argv=None):
         work = json.load(open(a.install))
         if check(work):
             sys.exit(f'{a.install} fails its self-check; nothing installed')
-        return 1 if install(work, a.set, a.directory) else 0
+        return 1 if install(work, a.set, a.directory, a.install_minimal) else 0
     zs = parse_elements(a.elements)
     for z in zs:
         if z in ONE_ELECTRON and not a.allow_uncorrelated:
@@ -449,7 +557,7 @@ def main(argv=None):
         if str(z) in done:
             print(f'Z={z:2d} taken from {a.out}')
         else:
-            done[str(z)] = generate_element(z, a.nlo, a.nhi, a.tiers, a.minimal)
+            done[str(z)] = generate_element(z, a.nlo, a.nhi, a.tiers, a.minimal, study_dir=a.from_study)
         # written after every element (elements in order of Z), through a temporary file
         out['elements'] = {k: done[k] for k in sorted(done, key=int) if int(k) in zs or a.resume}
         with open(a.out + '.tmp', 'w') as f:

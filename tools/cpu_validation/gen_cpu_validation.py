@@ -5284,6 +5284,135 @@ def x2c_mp2_entries(written, dry_run):
     return entries
 
 
+#: The quasi-atomic bonding analysis against a named free-atom minimal basis
+#: (`properties.bonding_analysis.minimal_basis`), one deck per generated set
+#: under `basis_sets/aambs/`: (molecule, basis, method, aux, frozen core
+#: orbitals, sf-X2C-1e, set). An `ri-mp2` case sets `properties.density` to
+#: `relaxed`, so the analysis runs on the natural orbitals of the relaxed
+#: density and, with a correlated set, assigns what lies outside the
+#: quasi-atomic span to atoms.
+MINIMAL_BASIS_CASES = [
+    ("water", "6-31g", "hf", "", 0, False, "caambs-natural"),
+    ("water", "cc-pvtz", "ri-mp2", "cc-pvtz-rifit", 1, False, "caambs"),
+]
+
+#: This program's own bonding tables for those decks, keyed by deck stem. No
+#: other program builds quasi-atomic orbitals from these sets, so there is no
+#: third party to take them from: the pins are a guard against drift and
+#: against the table going missing from the output, and the physics is held
+#: elsewhere -- the sets by `tools/aambs/` and `basis_sets/aambs/PROVENANCE.md`,
+#: the construction by `test_mqc_quao` against GAMESS and by
+#: `test_mqc_correlating`. Symmetric in the two hydrogens to the digits kept.
+MINIMAL_BASIS_PINS = {
+    "cpu_water_6-31g_hf_quao_caambs-natural": {
+        "index": [[0.0, 0.87064275, 0.87064275],
+                  [0.87064275, 0.0, 4.24e-06],
+                  [0.87064275, 4.24e-06, 0.0]],
+        "kinetic": [[0.0, -49.25378, -49.25378],
+                    [-49.25378, 0.0, 0.034],
+                    [-49.25378, 0.034, 0.0]],
+    },
+    "cpu_water_cc-pvtz_rimp2_quao_caambs": {
+        "index": [[0.0, 0.81651483, 0.81651483],
+                  [0.81651483, 0.0, 0.00018083],
+                  [0.81651483, 0.00018083, 0.0]],
+        "kinetic": [[0.0, -46.60046, -46.60046],
+                    [-46.60046, 0.0, -0.20434],
+                    [-46.60046, -0.20434, 0.0]],
+    },
+}
+MINIMAL_BASIS_INDEX_TOLERANCE = 1.0e-6
+MINIMAL_BASIS_KINETIC_TOLERANCE = 1.0e-3   # kcal/mol
+
+
+def minimal_basis_entries(written, dry_run):
+    """Write the decks that name a free-atom minimal basis; return their entries."""
+    entries = []
+    for name, basis, method, aux, frozen, x2c, minimal in MINIMAL_BASIS_CASES:
+        mol = MOLECULES[name]
+        if x2c:
+            energy, _ = pyscf_x2c(mol.atoms, basis, method, "", aux, frozen)
+        elif method == "ri-mp2":
+            energy, _ = pyscf_ri_mp2(mol.atoms, basis, aux, frozen)
+        else:
+            energy, _ = pyscf_rhf(mol.atoms, basis)
+        stem = (f"cpu_{name}_{normalize_basis_name(basis)}_"
+                f"{method.replace('-', '')}_quao_{minimal}")
+        deck = deck_for(f"{CPU_MQC}/quao", stem)
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        properties = {"bonding_analysis": {"type": "gms_quao", "minimal_basis": minimal}}
+        correlation = None
+        if method == "ri-mp2":
+            properties["density"] = "relaxed"
+            correlation = {"freeze_core": frozen > 0, "n_frozen_core": frozen}
+        if not dry_run:
+            d = deck_json(xyz_for(mol), basis, method=method, aux=aux,
+                          aux_only=bool(aux), correlation=correlation,
+                          properties=properties,
+                          relativistic="sfx2c1e" if x2c else "")
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        theory = {"hf": "RHF", "ri-mp2": "RI-MP2 (relaxed density)"}[method]
+        if x2c:
+            theory = "sf-X2C-1e " + theory
+        entry = {
+            "name": f"{theory} bonding analysis on {minimal} {mol.label} {basis} (CPU)",
+            "input": deck,
+            "expected_energy": round(energy, 12),
+            "type": "unfragmented",
+            "reference_note": "the energy is PySCF's and the analysis must not move "
+                              "it. The bonding tables in expected_output are this "
+                              "program's own, a guard against drift and absence: "
+                              "no other program builds quasi-atomic orbitals from "
+                              "this minimal basis. What the set was checked against "
+                              "is in basis_sets/aambs/PROVENANCE.md.",
+        }
+        pins = MINIMAL_BASIS_PINS.get(stem)
+        if pins:
+            entry["expected_output"] = {
+                "quao_bond_index.matrix": {
+                    "value": pins["index"], "tolerance": MINIMAL_BASIS_INDEX_TOLERANCE},
+                "quao_bond_index.kinetic_bond_order_kcal_mol": {
+                    "value": pins["kinetic"], "tolerance": MINIMAL_BASIS_KINETIC_TOLERANCE},
+            }
+        entries.append(entry)
+        print(f"{mol.label:6s} {basis:12s} {method:7s} quao on {minimal:16s} "
+              f"E={energy:.12f}", flush=True)
+    return entries
+
+
+def splice_entries_in_place(entries):
+    """Put entries into the manifest without rewriting the rest of it.
+
+    Loading the manifest and dumping it again reflows every entry that was
+    written compactly, several hundred lines of diff for two new cases. This
+    edits the text instead: an entry whose `input` is already there is replaced
+    where it stands, and a new one goes at the end of `tests`. It relies on
+    every entry of `tests` opening with a line that is eight spaces and a
+    brace and closing with one that is eight spaces, a brace and perhaps a
+    comma, which is how this file has always been written.
+    """
+    lines = MANIFEST.read_text().split("\n")
+    for entry in entries:
+        block = ["        " + text for text in json.dumps(entry, indent=4).split("\n")]
+        marker = f'"input": "{entry["input"]}"'
+        at = next((i for i, text in enumerate(lines) if marker in text), None)
+        if at is None:
+            # The last entry closes without a comma, two lines above the
+            # brace that ends the file.
+            close = max(i for i, text in enumerate(lines) if text == "    ]")
+            assert lines[close - 1] == "        }", "the manifest does not end as expected"
+            lines[close - 1] = "        },"
+            lines[close:close] = block
+            continue
+        first = max(i for i in range(at + 1) if lines[i] == "        {")
+        last = min(i for i in range(at, len(lines)) if lines[i] in ("        }", "        },"))
+        if lines[last].endswith(","):
+            block[-1] += ","
+        lines[first:last + 1] = block
+    MANIFEST.write_text("\n".join(lines))
+    json.loads(MANIFEST.read_text())   # still a manifest
+
+
 def x2c_entries(written, dry_run):
     """Write the sf-X2C-1e decks and return their manifest entries."""
     entries = []
@@ -5827,6 +5956,11 @@ def main():
                     help="write only the spin-orbit TDA decks and print their "
                          "manifest entries, leaving every other entry and deck "
                          "untouched")
+    ap.add_argument("--only-minimal-basis", action="store_true",
+                    help="write only the bonding-analysis decks that name a "
+                         "free-atom minimal basis and splice their entries "
+                         "into the existing manifest, leaving every other "
+                         "entry and deck untouched")
     ap.add_argument("--only-x2c", action="store_true",
                     help="write only the sf-X2C-1e decks and splice their "
                          "entries into the existing manifest, leaving every "
@@ -5992,6 +6126,22 @@ def main():
                 if not args.dry_run:
                     write_xyz(INPUTS / mol.xyz, mol)
         print(json.dumps(soc_entries(set(), args.dry_run), indent=4))
+        return 0
+
+    if args.only_minimal_basis:
+        for name in {c[0] for c in MINIMAL_BASIS_CASES}:
+            mol = MOLECULES[name]
+            if mol.xyz:
+                mol.atoms = read_xyz(INPUTS / mol.xyz)
+            else:
+                mol.xyz = f"sample_inputs/{name}.xyz"
+                if not args.dry_run:
+                    write_xyz(INPUTS / mol.xyz, mol)
+        entries = minimal_basis_entries(set(), args.dry_run)
+        if args.dry_run:
+            return 0
+        splice_entries_in_place(entries)
+        print(f"\nspliced {len(entries)} entries into {MANIFEST}")
         return 0
 
     if args.only_x2c:
@@ -7257,6 +7407,7 @@ def main():
     tests.extend(ri_ccsd_gradient_entries(written, args.dry_run))
     tests.extend(ecp_gradient_entries(written, args.dry_run))
     tests.extend(x2c_entries(written, args.dry_run))
+    tests.extend(minimal_basis_entries(written, args.dry_run))
     tests.extend(soc_entries(written, args.dry_run))
 
     manifest = {"description": DESCRIPTION, "tolerance": TOLERANCE, "tests": tests}
