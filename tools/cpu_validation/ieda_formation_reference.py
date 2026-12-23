@@ -549,6 +549,12 @@ def free_atom(symbol, basis, tables, cartesian):
             "n_core": n_core, "n_valence": n_valence}
 
 
+#: Macro iterations PySCF's CASSCF is given before the Newton polish in
+#: `formation` takes over. `ethane_casscf_table.py` lowers it: at 11.8 million
+#: determinants the optimiser reaches the energy in four and then makes no
+#: further progress on the gradient.
+CASSCF_MACRO_CYCLES = 100
+
 #: Determinants up to which the CI matrix is built and diagonalised outright.
 DENSE_CI = 5000
 
@@ -770,7 +776,7 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
         mc = mcscf.CASSCF(mf, n_act, (n_act_el // 2, n_act_el // 2))
         mc.conv_tol = 1e-11
         mc.conv_tol_grad = 1e-7
-        mc.max_cycle_macro = 100
+        mc.max_cycle_macro = CASSCF_MACRO_CYCLES
         mc.fcisolver.conv_tol = 1e-13
         start = np.hstack([core_space, space, mo[:, n_occ:] @ vec[:, n_vvo:]])
         mc.kernel(start)
