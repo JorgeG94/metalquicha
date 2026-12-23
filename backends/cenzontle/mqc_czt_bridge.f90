@@ -83,6 +83,7 @@ module mqc_czt_bridge
    use mqc_czt_rcc_triples_terms, only: rcc_triples_terms_t, rccsd_triples_terms
    use mqc_czt_ri_ccsd_gradient, only: czt_ri_ccsd_gradient
    use mqc_cube_config, only: cube_config_t
+   use mqc_czt_molden, only: check_molden_basis
    use mqc_io_helpers, only: get_basename
    use mqc_czt_bonding, only: valence_wavefunction_t, &
                               run_quao_analysis, bonding_analysis_kind, &
@@ -137,13 +138,31 @@ module mqc_czt_bridge
 contains
 
    function cube_file_stem(cube) result(stem)
-      !! What a cube file name starts with: the deck's output stem, so the files
-      !! sit beside `output_<deck>.json`, then the deck's own `prefix`
+      !! What a cube or Molden file name starts with: the deck's output stem, so
+      !! the files sit beside `output_<deck>.json`, then the deck's own `prefix`
       type(cube_config_t), intent(in) :: cube
       character(len=:), allocatable :: stem
 
       stem = "output_"//trim(get_basename())//"_"//trim(cube%prefix)
    end function cube_file_stem
+
+   subroutine check_molden_request(settings, mol, result)
+      !! Refuse, before the SCF, a Molden file the basis cannot be written to
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(czt_molecule_t), intent(in) :: mol
+      type(calculation_result_t), intent(inout) :: result
+
+      type(error_t) :: error
+
+      if (.not. settings%bonding_molden) return
+      if (bonding_analysis_kind(settings%bonding_analysis) /= BONDING_GMS_QUAO) return
+      call check_molden_basis(mol, error)
+      if (error%has_error()) then
+         call result%error%set(ERROR_VALIDATION, "properties.bonding_analysis.molden: "// &
+                               error%get_message())
+         result%has_error = .true.
+      end if
+   end subroutine check_molden_request
 
    pure function ecp_backend_available() result(available)
       !! Whether this build can evaluate an effective core potential
@@ -1847,6 +1866,11 @@ contains
       if (error%has_error()) then
          call result%error%set(ERROR_VALIDATION, error%get_message())
          result%has_error = .true.
+         return
+      end if
+      call check_molden_request(settings, mol, result)
+      if (result%has_error) then
+         call mol%destroy()
          return
       end if
       if (trim(settings%relativistic) == "sfx2c1e") then
@@ -5378,6 +5402,12 @@ contains
          return
       end if
 
+      call check_molden_request(settings, mol, result)
+      if (result%has_error) then
+         call mol%destroy()
+         return
+      end if
+
       ! Before the SCF, so a malformed active space costs nothing to discover.
       ! Skipped when AVAS is choosing: the selection needs converged orbitals to
       ! project, so the counts do not exist yet.
@@ -5756,6 +5786,7 @@ contains
                                       rows=result%quao_rows, &
                                       cube=settings%bonding_cube, &
                                       cube_stem=cube_file_stem(settings%bonding_cube), &
+                                      molden=settings%bonding_molden, &
                                       valence_wavefunction=converged, &
                                       atom_energy=ieda_atom, &
                                       free_atom_energy=ieda_free, &
@@ -5780,6 +5811,7 @@ contains
                                       rows=result%quao_rows, &
                                       cube=settings%bonding_cube, &
                                       cube_stem=cube_file_stem(settings%bonding_cube), &
+                                      molden=settings%bonding_molden, &
                                       valence_wavefunction=converged, &
                                       atom_energy=ieda_atom, &
                                       free_atom_energy=ieda_free, &
@@ -6135,6 +6167,7 @@ contains
                              rows=result%quao_rows, &
                              cube=settings%bonding_cube, &
                              cube_stem=cube_file_stem(settings%bonding_cube), &
+                             molden=settings%bonding_molden, &
                              atom_energy=ieda_atom, free_atom_energy=ieda_free, &
                              pair_energy=ieda_pair, pair_classical=ieda_classical, &
                              formation_energy=ieda_formation)

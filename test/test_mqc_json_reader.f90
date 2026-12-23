@@ -133,6 +133,7 @@ contains
                   new_unittest("uniform_system_is_checked", test_uniform_rejected), &
                   new_unittest("bonding_analysis_property", test_bonding_analysis), &
                   new_unittest("bonding_analysis_cube", test_bonding_cube), &
+                  new_unittest("bonding_analysis_molden", test_bonding_molden), &
                   new_unittest("charges_property", test_charges_property), &
                   new_unittest("bond_orders_property", test_bond_orders_property), &
                   new_unittest("property_requests_must_be_objects", test_property_objects), &
@@ -4149,6 +4150,86 @@ contains
       end subroutine refused
 
    end subroutine test_bonding_cube
+
+   subroutine test_bonding_molden(error)
+      !! `properties.bonding_analysis.molden`: a logical, false by default, with
+      !! the cube key or without, refused where the cubes are -- and `false`
+      !! never refused
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+      character(len=*), parameter :: HEAD = '"properties": {"bonding_analysis": '// &
+                                     '{"type": "gms_quao", "molden": '
+      character(len=*), parameter :: FRAGMENTS = &
+                                     '"symbols": ["H", "H", "H", "H"], '// &
+                                     '"geometry": [0,0,0, 0.7,0,0, 4,0,0, 4.7,0,0], '// &
+                                     '"molecular_charge": 0, "molecular_multiplicity": 1, '// &
+                                     '"fragments": [[0, 1], [2, 3]]'
+      character(len=*), parameter :: MODEL = '"method": "hf", "basis": "sto-3g"'
+      character(len=*), parameter :: MBE = '"fragmentation": {"method": "MBE", "level": 2}'
+
+      call write_deck(MODEL, "Energy", "", "", two_atoms(), &
+                      '"properties": {"bonding_analysis": {"type": "gms_quao"}}')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error() .and. .not. config%bonding_molden, &
+                 "an absent molden key must not ask for a file")
+      if (allocated(error)) return
+
+      call write_deck(MODEL, "Energy", "", "", two_atoms(), HEAD//"true}}")
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), "molden true should parse")
+      if (allocated(error)) return
+      call check(error, config%bonding_molden .and. &
+                 config%bonding_cube%selection == CUBE_NONE, &
+                 "molden alone asks for the file and no cubes")
+      if (allocated(error)) return
+
+      call write_deck(MODEL, "Gradient", "", "", two_atoms(), HEAD//'true, "cube": {}}}')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error() .and. config%bonding_molden .and. &
+                 config%bonding_cube%selection == CUBE_OCCUPIED, &
+                 "molden and cube together should both be read")
+      if (allocated(error)) return
+
+      call write_deck(MODEL, "Energy", "", "", two_atoms(), HEAD//'"yes"}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "a molden that is not a boolean is refused")
+      if (allocated(error)) return
+
+      call write_deck(MODEL, "Energy", "", "", two_atoms(), &
+                      '"properties": {"bonding_analysis": {"type": "none", "molden": true}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a Molden file with no bonding analysis should be refused")
+      if (allocated(error)) return
+
+      call write_deck(MODEL, "Optimize", "", "", two_atoms(), HEAD//"true}}")
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a Molden file under an optimization should be refused")
+      if (allocated(error)) return
+
+      call write_deck(MODEL, "Energy", MBE, "", FRAGMENTS, HEAD//"true}}")
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a Molden file under fragmentation should be refused")
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), "molden") > 0 .and. &
+                 index(parse_error%get_message(), "fragment") > 0, &
+                 "the refusal should name the key and why: "//parse_error%get_message())
+      if (allocated(error)) return
+
+      call write_deck(MODEL, "Energy", MBE, "", FRAGMENTS, HEAD//"false}}")
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), &
+                 "molden false must never be refused: "//parse_error%get_message())
+      if (allocated(error)) return
+
+      call write_deck(MODEL, "Optimize", "", "", two_atoms(), HEAD//"false}}")
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), &
+                 "molden false under an optimization must not be refused")
+   end subroutine test_bonding_molden
 
    subroutine test_hess_end(error)
       !! `keywords.optimization.hess_end`, read and defaulted off

@@ -153,6 +153,8 @@ module mqc_cuest_iface
          !! Sweep limit for the quasi-atomic orientation
       type(cube_config_t) :: bonding_cube
          !! Quasi-atomic orbitals to write as cube files; nothing by default.
+      logical :: bonding_molden = .false.
+         !! Write the core and quasi-atomic orbitals to one Molden file.
 
       type(pcm_config_t) :: pcm
          !! The polarizable continuum, when one was asked for. Read by the CPU
@@ -278,6 +280,7 @@ contains
       settings%bonding_restrict_localization = properties%bonding_restrict_localization
       settings%bonding_max_sweeps = properties%bonding_max_sweeps
       settings%bonding_cube = properties%bonding_cube
+      settings%bonding_molden = properties%bonding_molden
       if (allocated(properties%fukui_population)) then
          settings%fukui_population = properties%fukui_population
       end if

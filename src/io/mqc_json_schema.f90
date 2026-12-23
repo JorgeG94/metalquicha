@@ -422,6 +422,7 @@ contains
       call allow(keys, "restrict_localization")
       call allow(keys, "orientation_max_sweeps")
       call allow(keys, "cube")
+      call allow(keys, "molden")
       call require(keys, "type")
    end function bonding_analysis_keys
 

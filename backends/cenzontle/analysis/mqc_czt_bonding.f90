@@ -50,7 +50,9 @@ module mqc_czt_bonding
                               CUBE_LISTED
    use mqc_czt_cube, only: cube_grid_t, build_cube_grid, orbitals_on_grid, &
                            write_cube, write_cube_orbitals, cube_square_norm, &
-                           orbitals_per_pass, MAX_ORBITALS_PER_FILE_BYTES
+                           orbitals_per_pass, fix_orbital_phase, &
+                           MAX_ORBITALS_PER_FILE_BYTES
+   use mqc_czt_molden, only: write_molden
    use mqc_quao_rows, only: quao_rows_t
    implicit none
    private
@@ -189,7 +191,8 @@ contains
                                 no_sharing_ci, valence_wavefunction, &
                                 restrict_localization, atom_energy, &
                                 free_atom_energy, pair_energy, pair_classical, &
-                                formation_energy, max_sweeps, rows, cube, cube_stem)
+                                formation_energy, max_sweeps, rows, cube, cube_stem, &
+                                molden)
       !! The quasi-atomic bonding analysis, start to finish
       ! TODO(mqc): the dummy arguments are interrupted by local declarations --
       ! `aambs` through `labels` sit between `occupations` and `active_orbitals`
@@ -219,7 +222,7 @@ contains
 
       type(czt_molecule_t) :: aambs
       type(aambs_dimensions_t) :: dims
-      type(error_t) :: cube_error
+      type(error_t) :: cube_error, molden_error
       type(vvo_result_t) :: vvo
       type(quao_result_t) :: quao
       type(quao_labels_t) :: labels
@@ -287,9 +290,13 @@ contains
          !! what grid. Absent, or with nothing selected, writes none. A failure
          !! writing them is reported and does not stop the analysis.
       character(len=*), intent(in), optional :: cube_stem
-         !! What every cube file name starts with, directory included. Required
-         !! with `cube`; `cube%prefix` is not used here, so the caller decides
-         !! where the files go.
+         !! What every cube and Molden file name starts with, directory
+         !! included. Required with `cube` or `molden`; `cube%prefix` is not
+         !! used here, so the caller decides where the files go.
+      logical, intent(in), optional :: molden
+         !! Write the core and quasi-atomic orbitals to `<cube_stem>.molden`.
+         !! As with the cubes, a failure is reported and does not stop the
+         !! analysis.
 
       real(dp), allocatable :: s_mbs(:, :), mixed(:, :), projection(:, :)
       real(dp), allocatable :: valence_internal(:, :), kinetic(:, :)
@@ -472,6 +479,22 @@ contains
             if (cube_error%has_error()) then
                call logger%warning("  cube files could not be written: "// &
                                    cube_error%get_message())
+            end if
+         end if
+      end if
+      if (present(molden)) then
+         if (molden) then
+            if (.not. present(cube_stem)) then
+               call molden_error%set(ERROR_VALIDATION, "a Molden file was requested "// &
+                                     "without a file name stem to write it under")
+            else
+               call write_quao_molden(mol, quao, labels, element_symbols, &
+                                      orbitals(:, 1:dims%n_core), &
+                                      trim(cube_stem)//".molden", molden_error)
+            end if
+            if (molden_error%has_error()) then
+               call logger%warning("  only the Molden file is missing, it could not "// &
+                                   "be written: "//molden_error%get_message())
             end if
          end if
       end if
@@ -882,7 +905,7 @@ contains
       character(len=:), allocatable :: path, symbol, kind_name, index_text
       character(len=160) :: first_line, second_line, line
       real(dp) :: norm
-      integer :: i, j, k, n_picked, per_pass, last, atom, biggest
+      integer :: i, j, k, n_picked, per_pass, last, atom
 
       if (error%has_error()) return
       allocate (chosen(quao%n_quao))
@@ -952,11 +975,7 @@ contains
          last = min(j + per_pass - 1, n_picked)
          do k = j, last
             coefficients(:, k - j + 1) = quao%orbitals(:, picked(k))
-            ! Phase fixed by the largest component, so a rerun gives the same file.
-            biggest = maxloc(abs(coefficients(:, k - j + 1)), dim=1)
-            if (coefficients(biggest, k - j + 1) < 0.0_dp) then
-               coefficients(:, k - j + 1) = -coefficients(:, k - j + 1)
-            end if
+            call fix_orbital_phase(coefficients(:, k - j + 1))
          end do
          call orbitals_on_grid(mol, grid, coefficients(:, 1:last - j + 1), values, error)
          if (error%has_error()) return
@@ -1004,6 +1023,78 @@ contains
          end if
       end do
    end subroutine write_quao_cubes
+
+   subroutine write_quao_molden(mol, quao, labels, element_symbols, core_orbitals, &
+                                path, error)
+      !! Write the core and every quasi-atomic orbital to one Molden file
+      !!
+      !! The core orbitals the analysis leaves out come first, labelled `core`,
+      !! so that the n-th orbital of the file is orbital n of the report. A
+      !! quasi-atomic orbital is labelled by its atom, 1-based, its strongest
+      !! bonding partner if it has one, and its type. Energies are written as
+      !! zero: these orbitals have none.
+      type(czt_molecule_t), intent(in) :: mol
+      type(quao_result_t), intent(in) :: quao
+      type(quao_labels_t), intent(in) :: labels
+      character(len=*), intent(in) :: element_symbols(:)
+      real(dp), intent(in) :: core_orbitals(:, :)   !! (n_ao, n_core)
+      character(len=*), intent(in) :: path
+      type(error_t), intent(inout) :: error
+
+      integer, parameter :: LABEL_LEN = 31
+
+      real(dp), allocatable :: coefficients(:, :), occupations(:), energies(:)
+      character(len=LABEL_LEN), allocatable :: names(:)
+      character(len=:), allocatable :: name
+      integer :: n_core, n_orb, i, k, partner
+
+      if (error%has_error()) return
+      n_core = size(core_orbitals, 2)
+      n_orb = n_core + quao%n_quao
+      allocate (coefficients(size(quao%orbitals, 1), n_orb), occupations(n_orb))
+      allocate (energies(n_orb), names(n_orb))
+      energies = 0.0_dp
+
+      coefficients(:, 1:n_core) = core_orbitals
+      occupations(1:n_core) = 2.0_dp
+      names(1:n_core) = "core"
+      do i = 1, quao%n_quao
+         k = n_core + i
+         coefficients(:, k) = quao%orbitals(:, i)
+         occupations(k) = quao%population_bond_order(i, i)
+         name = trim(adjustl(element_symbols(quao%atom_of(i))))//to_char(quao%atom_of(i))
+         if (labels%partner_count(i) > 0) then
+            partner = quao%atom_of(labels%partner(i, 1))
+            name = name//"-"//trim(adjustl(element_symbols(partner)))//to_char(partner)
+         end if
+         name = name//"_"//kind_in_label(trim(quao_type_name(labels%orbital_type(i), &
+                                                             labels%dominant_l(i))))
+         names(k) = name
+      end do
+      do k = 1, n_orb
+         call fix_orbital_phase(coefficients(:, k))
+      end do
+
+      call write_molden(path, mol, coefficients, names, occupations, energies, &
+                        "Core and quasi-atomic orbitals, numbered as in the report", &
+                        error)
+      if (error%has_error()) return
+      call logger%info("")
+      call logger%info("  Molden file: "//to_char(n_orb)//" orbitals in "//path)
+   end subroutine write_quao_molden
+
+   pure function kind_in_label(text) result(clean)
+      !! An orbital type name with its blanks and slashes turned into `_`
+      character(len=*), intent(in) :: text
+      character(len=len(text)) :: clean
+
+      integer :: i
+
+      clean = text
+      do i = 1, len(text)
+         if (text(i:i) == " " .or. text(i:i) == "/") clean(i:i) = "_"
+      end do
+   end function kind_in_label
 
    pure function file_safe(text) result(clean)
       !! `text` with everything a file name should not hold turned into `_`
