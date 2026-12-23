@@ -371,6 +371,17 @@ contains
       ! Refused before anything is built: the split measures a molecule
       ! against its neutral free atoms.
       if (present(adaptation_split)) then
+         ! Before the charge: `n_electrons` leaves out the electrons an
+         ! effective core potential replaces, so a neutral molecule with one
+         ! would be told it is charged.
+         if (adaptation_split .and. mol%necpbas > 0) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                           "adaptation_split with an effective core potential: the "// &
+                           "formation resolution is all-electron. A potential leaves "// &
+                           "no core to resolve and no free atom of the same "// &
+                           "Hamiltonian to measure against.")
+            return
+         end if
          if (adaptation_split .and. sum(atomic_numbers) /= n_electrons) then
             call error%set(ERROR_VALIDATION, "the adaptation split measures a "// &
                            "molecule against its neutral free atoms, and this one "// &

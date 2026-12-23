@@ -33,6 +33,7 @@ module test_mqc_config_roundtrip
    use mqc_method_mcscf, only: mcscf_method_t
    use mqc_error, only: error_t
    use mqc_cuest_bridge, only: cuest_backend_available
+   use mqc_cube_config, only: CUBE_LISTED
    use pic_types, only: dp, int32
    implicit none
    private
@@ -62,6 +63,8 @@ contains
                   new_unittest("bond_orders_over_fragments", test_bond_order_support), &
                   new_unittest("adaptation_split_over_fragments", &
                                test_adaptation_split_support), &
+                  new_unittest("bonding_settings_reach_the_method_config", &
+                               test_bonding_roundtrip), &
                   new_unittest("hf_settings_reach_the_method", test_hf_roundtrip), &
                   new_unittest("dft_settings_reach_the_method", test_dft_roundtrip), &
                   new_unittest("mcscf_active_space_reaches_the_method", test_mcscf_roundtrip), &
@@ -932,6 +935,79 @@ contains
          call check(error, .false., "method = hf should build an hf_method_t")
       end select
    end subroutine test_hf_roundtrip
+
+   subroutine test_bonding_roundtrip(error)
+      !! Every `properties.bonding_analysis` field survives the config adapter
+      !!
+      !! Each is set away from its default on the parsed configuration and
+      !! read back from `method_config%properties`. The reader's tests stop at
+      !! `mqc_config_t` and the backends start at `properties`, so the adapter
+      !! is the one hop nothing else holds: three of these fields were once
+      !! dropped there by a change that added a fourth, and their keywords
+      !! went on parsing and did nothing.
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(driver_config_t) :: driver
+      type(error_t) :: parse_error
+
+      call write_input("hf", "")
+      call read_json_config_file(SCRATCH_FILE, config, parse_error)
+      call remove_input()
+      call check(error,.not. parse_error%has_error(), "input should parse: "//parse_error%get_full_trace())
+      if (allocated(error)) return
+
+      config%bonding_analysis = "gms_quao"
+      config%bonding_threshold = 2.5_dp
+      config%bonding_energy = .true.
+      config%bonding_no_sharing = .true.
+      config%bonding_no_sharing_ci = "resolve"
+      config%bonding_adaptation_split = .true.
+      config%bonding_restrict_localization = .true.
+      config%bonding_max_sweeps = 4321
+      config%bonding_minimal_basis = "aambs-nr"
+      config%bonding_cube%selection = CUBE_LISTED
+      config%bonding_cube%indices = [2, 5]
+      config%bonding_cube%single_file = .true.
+      config%bonding_cube%prefix = "roundtrip"
+
+      call config_to_driver(config, driver)
+      associate (p => driver%method_config%properties)
+         call check(error, trim(p%bonding_analysis), "gms_quao", "type must survive the adapter")
+         if (allocated(error)) return
+         call check(error, abs(p%bonding_threshold - 2.5_dp) < 1.0e-12_dp, &
+                    "energy_threshold must survive the adapter")
+         if (allocated(error)) return
+         call check(error, p%bonding_energy, "energy_decomposition must survive the adapter")
+         if (allocated(error)) return
+         call check(error, p%bonding_no_sharing, "no_sharing must survive the adapter")
+         if (allocated(error)) return
+         call check(error, trim(p%bonding_no_sharing_ci), "resolve", &
+                    "no_sharing_ci must survive the adapter")
+         if (allocated(error)) return
+         call check(error, p%bonding_adaptation_split, "adaptation_split must survive the adapter")
+         if (allocated(error)) return
+         call check(error, p%bonding_restrict_localization, &
+                    "restrict_localization must survive the adapter")
+         if (allocated(error)) return
+         call check(error, p%bonding_max_sweeps, 4321, &
+                    "orientation_max_sweeps must survive the adapter")
+         if (allocated(error)) return
+         call check(error, trim(p%bonding_minimal_basis), "aambs-nr", &
+                    "minimal_basis must survive the adapter")
+         if (allocated(error)) return
+         call check(error, p%bonding_cube%selection, CUBE_LISTED, "cube must survive the adapter")
+         if (allocated(error)) return
+         call check(error, allocated(p%bonding_cube%indices), "cube indices must survive the adapter")
+         if (allocated(error)) return
+         call check(error, all(p%bonding_cube%indices == [2, 5]), &
+                    "cube indices must arrive as they were given")
+         if (allocated(error)) return
+         call check(error, p%bonding_cube%single_file, "cube single_file must survive the adapter")
+         if (allocated(error)) return
+         call check(error, trim(p%bonding_cube%prefix), "roundtrip", &
+                    "cube prefix must survive the adapter")
+      end associate
+   end subroutine test_bonding_roundtrip
 
    subroutine test_dft_roundtrip(error)
       !! Error handling

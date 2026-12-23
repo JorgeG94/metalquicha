@@ -497,6 +497,11 @@ contains
          mqc_config%bonding_no_sharing
       driver_config%method_config%properties%bonding_adaptation_split = &
          mqc_config%bonding_adaptation_split
+      driver_config%method_config%properties%bonding_restrict_localization = &
+         mqc_config%bonding_restrict_localization
+      driver_config%method_config%properties%bonding_max_sweeps = &
+         mqc_config%bonding_max_sweeps
+      driver_config%method_config%properties%bonding_cube = mqc_config%bonding_cube
       ! TODO(mqc): `no_sharing` alone implies the energy decomposition inside
       ! `run_quao_analysis` and does not set `bonding_energy` here, so a deck
       ! with `no_sharing` and `keywords.pcm` gets past the bridge's refusal
