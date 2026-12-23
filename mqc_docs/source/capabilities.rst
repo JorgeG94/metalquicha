@@ -24,7 +24,10 @@ Standard many-body expansion for non-overlapping molecular fragments:
   ``ssfc`` solves every term of order two and above in the basis of the whole
   system, so the basis-set superposition error cancels within each term instead
   of accumulating in it. Energies only; see :doc:`counterpoise`
-- **Use cases**: Molecular clusters, water clusters, periodic systems
+- **Periodic systems**: energies, gradients and the virial of a molecular liquid or
+  crystal, each term computed at its nearest images; truncated at the dimer cutoff,
+  with no lattice sums (:ref:`periodic-systems`)
+- **Use cases**: Molecular clusters, water clusters
 
 Generalized Many-Body Expansion (GMBE)
 ---------------------------------------
@@ -637,8 +640,14 @@ Molecular Dynamics
 ------------------
 
 - **Integrator**: this program's own velocity Verlet, in every build
-- **Ensembles**: NVE, and NVT with a Langevin or a stochastic velocity-rescaling
-  (Bussi) thermostat
+- **Ensembles**: NVE, NVT, NPH and NPT
+- **Thermostats**: Bussi (stochastic velocity rescaling), Langevin, Nose-Hoover
+  chains, Andersen and Berendsen, at constant or linearly changing temperature
+- **Barostats**: stochastic cell rescaling, Martyna-Tobias-Klein and Berendsen,
+  isotropic, for a periodic cell
+- **Periodic systems**: a many-body expansion with any method that has a gradient, or
+  GFN1/GFN2-xTB on the whole cell (with tblite 0.8.0 or newer)
+- **Clusters**: an optional soft wall against evaporation
 - **Methods**: any with a gradient, fragmented or not
 - **Output**: an extended-xyz trajectory written as the run goes, a restart file
   and a machine-readable summary
@@ -1107,9 +1116,11 @@ does not apply.
        mixed quantum/EFP system is refused. The gradient is analytic;
        Hessians and optimizations are refused
 
-11. **Periodic boundaries**: not implemented
-12. **Dynamics beyond NVE and NVT**: no barostat, no constraints on bonds to
-    hydrogen, no biasing potential, and no isotopes -- every atom has its
+11. **Periodic boundaries**: a plain many-body expansion with a dimer cutoff, or xTB
+    on the whole cell; energies, gradients and dynamics only. No k-points, and no
+    lattice sums under the expansion
+12. **Dynamics**: barostats scale the cell without changing its shape; no
+    constraints on bonds to hydrogen, no biasing potential, and no isotopes -- every atom has its
     standard atomic mass
 13. **Polarizabilities**: the static one is a deck property for closed-shell
     Hartree-Fock and Kohn-Sham (:doc:`polarizability`). The dynamic one, at
@@ -1150,8 +1161,8 @@ Planned Features
 
 4. **Advanced dynamics**:
 
-   - Barostats, with periodic boundaries
    - Bond constraints
+   - Barostats that change the shape of the cell
    - Trajectory analysis
 
 5. **Property calculations**:

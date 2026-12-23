@@ -659,6 +659,20 @@ module mqc_config_types
       character(len=:), allocatable :: aimd_restart                  !! Restart file to continue from
       integer :: aimd_restart_frequency = DEFAULT_AIMD_RESTART_FREQ  !! Write a restart every N steps
       logical :: aimd_freeze_terms = .true.                          !! Keep the first MBE term list
+      integer :: aimd_refresh_terms = 0                              !! Choose the list again every N steps
+      ! Unallocated where the deck says nothing, so that a setting with nothing to
+      ! act on can be refused.
+      real(dp), allocatable :: aimd_final_temperature                !! K. The thermostat's at the last step
+      integer, allocatable :: aimd_chain_length                      !! Nose-Hoover
+      character(len=:), allocatable :: aimd_barostat                 !! As the deck spells it
+      real(dp), allocatable :: aimd_pressure                         !! bar
+      real(dp), allocatable :: aimd_barostat_time                    !! fs
+      real(dp), allocatable :: aimd_compressibility                  !! 1/bar
+      real(dp), allocatable :: aimd_confinement_radius               !! Angstrom
+      real(dp), allocatable :: aimd_confinement_force_constant       !! kcal/mol/Angstrom^2
+      real(dp), allocatable :: cell(:)
+         !! The periodic cell as the deck gives it: 3, 6 or 9 numbers, lengths in
+         !! the deck's own unit. Unallocated: no periodic boundaries.
 
       ! Geometry optimization settings. The spelled ones stay strings here and
       ! are parsed in the adapter, where a misspelling is refused by name.

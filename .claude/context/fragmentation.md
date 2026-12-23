@@ -155,8 +155,9 @@ owes them `stop_workers`, and a refusal has to be broadcast before they enter it
 
 - The command broadcast before a geometry is the calculation type itself, so a
   new kind of step needs no new command.
-- A restarted trajectory freezes its terms from the **deck's** geometry, not the
-  restart's, or it would continue on a different surface.
+- A restarted trajectory freezes its terms where the run that wrote the file last
+  chose them (`md_reference_t`, stored in it), not where it stopped, or it would
+  continue on a different surface.
 - `quiet` also clears `method_config%verbose`: tblite prints its iteration table
   past the logger, and a 3 ps xTB trajectory wrote 5.7 MB of it.
 - The restart file holds no gradient. It is recomputed, which is also how a deck
@@ -165,3 +166,37 @@ owes them `stop_workers`, and a refusal has to be broadcast before they enter it
   dimer (MBE(2), HF/STO-3G, 20 fs) 0.5, 0.25 and 0.125 fs gave 1.02e-4, 2.47e-5
   and 6.1e-6 Hartree. A gradient that is not the derivative of the energy breaks
   that ratio, so it is a cheap check on a new gradient too.
+- Every thermostat and barostat books `K_after - K_before` as its work, so
+  `md_conserved_energy` means the same in every ensemble. New ones should too.
+- With the centre of mass at rest an ideal gas under a barostat has
+  `rho(V) ~ V^(N-1) exp(-pV/kT)`: mean `N kT/p`, variance `N (kT/p)^2`. That is the
+  exact answer `crescale` is tested against, and `<P> = p` holds for any potential.
+- Andersen redraws against a centre of mass with a thermal velocity of its own.
+  Redrawing and then removing the drift is cold, visibly so for a few atoms.
+
+## Periodic cells
+
+`system_geometry_t%cell`, and `monomer_images` once the images are frozen.
+
+- Coordinates are **never wrapped**. `build_fragment_core` moves each monomer to its
+  image beside the term's lowest-numbered one; the gradient needs no undoing, since a
+  translation does not change it.
+- Only xTB on the whole cell wraps, just before tblite, whose lattice sums run over
+  cells about the origin.
+- Whole-cell xTB is **refused before tblite 0.8.0**, and the pin is 0.6.0. The wiring
+  agrees with tblite 0.6.0's own Python wheel to 1e-10, and that answer is wrong: a
+  doubled cell differs from two cells by 1.5e-4 Hartree in GFN2 (5e-5 in 0.7.0, 2e-8 in
+  0.8.0). Its gradient *is* the derivative of its energy, so no finite difference sees
+  this; double the cell. A build against 0.8.0 agrees with its wheel to 1e-11. Moving the pin needs s-dftd3 1.7.0 and
+  dftd4 4.3.1 with it, and `cpcm_input` / `cpcm_solvation` are gone from
+  `tblite_solvation`, so our CPCM has to be ported first.
+- The virial is assembled per term in the term's own frame,
+  `sum c_T sum_i g_i (x) r_i`. `sigma` is dE/d(strain) in Hartree, tblite's
+  convention, not a stress.
+- Freezing the images with the term list is what makes the energy a smooth function
+  of the coordinates *and* of the cell. `refresh_terms` chooses both again.
+- A cutoff under half the width does not stop a monomer reaching two copies of another:
+  it has a size. `check_single_copies` tests the atoms, at the start and as a run goes.
+- `check_periodic_terms` needs all three of: cutoff at most half the smallest width,
+  one copy of a pair within the cutoff, and images that close round a trimer
+  (`n12 + n23 = n13`). The last fails first in a small cell at level 3.

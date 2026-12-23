@@ -910,6 +910,40 @@ contains
       call check(error,.not. config%aimd_freeze_terms, "freeze_terms should be read")
       if (allocated(error)) return
 
+      call write_deck('"method": "XTB-GFN2"', "Energy", &
+                      '"aimd": {"steps": 5, "thermostat": "nose-hoover", "chain_length": 4, '// &
+                      '"thermostat_final_temperature": 500.0, "barostat": "mttk", '// &
+                      '"pressure": 100.0, "barostat_time": 700.0, "compressibility": 1e-4, '// &
+                      '"refresh_terms": 25, "confinement_radius": 9.0, '// &
+                      '"confinement_force_constant": 2.5}', "", &
+                      '"cell": [9.0, 10.0, 11.0], '//two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%aimd_barostat == "mttk" .and. config%aimd_chain_length == 4 .and. &
+                 config%aimd_refresh_terms == 25, "the barostat, the chain and the refresh")
+      if (allocated(error)) return
+      call check(error, close_enough(config%aimd_final_temperature, 500.0_dp) .and. &
+                 close_enough(config%aimd_pressure, 100.0_dp) .and. &
+                 close_enough(config%aimd_barostat_time, 700.0_dp) .and. &
+                 close_enough(config%aimd_compressibility, 1.0e-4_dp) .and. &
+                 close_enough(config%aimd_confinement_radius, 9.0_dp) .and. &
+                 close_enough(config%aimd_confinement_force_constant, 2.5_dp), "their numbers")
+      if (allocated(error)) return
+      call check(error, size(config%cell) == 3 .and. close_enough(config%cell(2), 10.0_dp), "cell")
+      if (allocated(error)) return
+
+      ! Not a list, and more than one system to put in the box
+      call write_deck('"method": "XTB-GFN2"', "Energy", "", "", '"cell": "cubic", '//two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "a cell that is not numbers must be refused")
+      if (allocated(error)) return
+      call write_deck('"method": "XTB-GFN2"', "Energy", "", "", &
+                      '"cell": [9.0, 10.0, 11.0], '//two_atoms()//'}, {'//two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "a cell with two molecules must be refused")
+      if (allocated(error)) return
+
       call write_deck('"method": "XTB-GFN2"', "Energy", '"aimd": {"steps": 5}', "", two_atoms())
       call read_deck(config, parse_error)
       call check(error,.not. (parse_error%has_error() .or. &

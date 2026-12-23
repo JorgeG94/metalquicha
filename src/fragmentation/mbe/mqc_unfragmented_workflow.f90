@@ -41,6 +41,7 @@ contains
       ! Copy all atoms from system geometry
       full_system%element_numbers = sys_geom%element_numbers
       full_system%coordinates = sys_geom%coordinates
+      full_system%cell = sys_geom%cell
 
       ! Set charge and multiplicity from system
       full_system%charge = sys_geom%charge
@@ -400,6 +401,7 @@ contains
                            allocate (json_data%gradient(3, total_atoms))
                            json_data%gradient = result%gradient
                            json_data%has_gradient = .true.
+                           if (sys_geom%cell%active .and. result%has_sigma) json_data%sigma = result%sigma
                         end if
 
                         ! Copy hessian if available
@@ -471,6 +473,7 @@ contains
                allocate (json_data%gradient(3, total_atoms))
                json_data%gradient = result%gradient
                json_data%has_gradient = .true.
+               if (sys_geom%cell%active .and. result%has_sigma) json_data%sigma = result%sigma
             end if
 
             ! The energy decomposition, when `properties.bonding_analysis`

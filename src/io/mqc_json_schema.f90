@@ -746,6 +746,15 @@ contains
       call allow(keys, "restart")
       call allow(keys, "restart_frequency")
       call allow(keys, "freeze_terms")
+      call allow(keys, "refresh_terms")
+      call allow(keys, "thermostat_final_temperature")
+      call allow(keys, "chain_length")
+      call allow(keys, "barostat")
+      call allow(keys, "pressure")
+      call allow(keys, "barostat_time")
+      call allow(keys, "compressibility")
+      call allow(keys, "confinement_radius")
+      call allow(keys, "confinement_force_constant")
    end function aimd_keys
 
    function optimization_keys() result(keys)
@@ -852,6 +861,7 @@ contains
       ! this is also how a mixed calculation is spelled.
       call allow(keys, "fragment_potentials")
       call allow(keys, "uniform_system")
+      call allow(keys, "cell")
       call require(keys, "molecular_charge")
       call require(keys, "molecular_multiplicity")
    end function molecule_keys
