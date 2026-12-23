@@ -28,7 +28,6 @@ module test_mqc_ieda_formation
    !! added up by hand from numbers small enough to follow.
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
-   use pic_blas_interfaces, only: pic_gemm
    use mqc_error, only: error_t
    use mqc_aambs, only: aambs_dimensions, aambs_dimensions_t
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, mixed_basis_overlap
@@ -46,7 +45,6 @@ module test_mqc_ieda_formation
                                        IEDA_N_PARTS, IEDA_N_SHELLS, IEDA_N_COLUMNS, &
                                        IEDA_ROW_PROMOTION, IEDA_ROW_ORBITAL, &
                                        IEDA_ROW_EXCLUSION, IEDA_ROW_COULOMB, &
-                                       IEDA_ROW_SHARING_INTRA, &
                                        IEDA_ROW_SHARING_COULOMB, &
                                        IEDA_ROW_INTERFERENCE, IEDA_KINETIC, &
                                        IEDA_NUCLEAR, IEDA_REPULSION, IEDA_VALENCE, &

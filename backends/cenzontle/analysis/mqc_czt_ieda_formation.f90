@@ -50,7 +50,7 @@ module mqc_czt_ieda_formation
    use mqc_czt_ieda, only: nuclear_attraction_per_atom, quao_nuclear_attraction, &
                            nuclear_repulsion_pairs
    use mqc_czt_free_atom, only: free_atom_t, free_atom_provider_t
-   use mqc_ieda_formation_types, only: ieda_formation_t, IEDA_N_ROWS, IEDA_N_STEPS, &
+   use mqc_ieda_formation_types, only: ieda_formation_t, IEDA_N_STEPS, &
                                        IEDA_N_PARTS, IEDA_N_SHELLS, IEDA_N_COLUMNS, &
                                        IEDA_ROW_PROMOTION, IEDA_ROW_ORBITAL, &
                                        IEDA_ROW_EXCLUSION, IEDA_ROW_COULOMB, &
