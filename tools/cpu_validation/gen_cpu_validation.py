@@ -2730,16 +2730,18 @@ def ri_ccsd_gradient_entries(written, dry_run):
 #: Explicitly correlated energies, against `ri_f12_reference.py`: molecule,
 #: orbital basis, fitting basis, method, geminal exponent, frozen core. The
 #: complementary basis is the orbital one's own -optri set, which is what a deck
-#: gets by naming none.
+#: gets by naming none. The last entry is the number of atoms in the first of two
+#: fragments, or zero to run the molecule whole.
 F12_CASES = [
-    ("water", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-mp2-f12", 1.0, 0),
-    ("water", "cc-pvdz-f12", "aug-cc-pvtz-rifit", "ri-mp2-f12", 0.9, 1),
-    ("nh3", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-mp2-f12", 1.0, 1),
-    ("hf", "cc-pvtz-f12", "aug-cc-pvtz-rifit", "ri-mp2-f12", 1.0, 1),
-    ("hcl", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-mp2-f12", 1.0, 5),
-    ("water", "cc-pvdz-f12", "aug-cc-pvtz-rifit", "ri-ccsd(t)-f12", 1.0, 1),
-    ("water", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-ccsd-f12", 0.9, 0),
-    ("hf", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-ccsd(t)-f12", 1.0, 1),
+    ("water", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-mp2-f12", 1.0, 0, 0),
+    ("water", "cc-pvdz-f12", "aug-cc-pvtz-rifit", "ri-mp2-f12", 0.9, 1, 0),
+    ("nh3", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-mp2-f12", 1.0, 1, 0),
+    ("hf", "cc-pvtz-f12", "aug-cc-pvtz-rifit", "ri-mp2-f12", 1.0, 1, 0),
+    ("hcl", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-mp2-f12", 1.0, 5, 0),
+    ("water", "cc-pvdz-f12", "aug-cc-pvtz-rifit", "ri-ccsd(t)-f12", 1.0, 1, 0),
+    ("water", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-ccsd-f12", 0.9, 0, 0),
+    ("hf", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-ccsd(t)-f12", 1.0, 1, 0),
+    ("w2dimer", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-mp2-f12", 1.0, 2, 3),
 ]
 
 
@@ -2761,7 +2763,7 @@ def f12_entries(written, dry_run):
     from ri_f12_reference import ri_ccsd_f12, ri_mp2_f12
 
     entries = []
-    for name, basis, aux, method, zeta, frozen in F12_CASES:
+    for name, basis, aux, method, zeta, frozen, cut in F12_CASES:
         mol = MOLECULES[name]
         symbols = {a[0] for a in mol.atoms}
         table = lambda b: {s: bse_to_pyscf(b, s) for s in symbols}
@@ -2775,6 +2777,7 @@ def f12_entries(written, dry_run):
             table(basis + "-optri"), zeta, frozen, table(aux))
         directory = method.replace("(t)", "t")
         stem = f"cpu_{name}_{normalize_basis_name(basis)}_{aux.split('-')[2]}_f{frozen}"
+        stem += "_mbe2" if cut else ""
         deck = deck_for(f"{CPU_MQC}/{directory}", stem)
         written.add(str((VALIDATION / deck).relative_to(INPUTS)))
         if not dry_run:
@@ -2782,17 +2785,25 @@ def f12_entries(written, dry_run):
                           correlation={"freeze_core": frozen > 0, "n_frozen_core": frozen,
                                        "f12_exponent": zeta}, aux_only=True,
                           cc={"tolerance": 1e-11} if "ccsd" in method else None)
+            if cut:
+                # Both fragments and their dimer: the supermolecule's energy.
+                d["molecules"][0].update(
+                    fragments=[list(range(cut)), list(range(cut, len(mol.atoms)))],
+                    fragment_charges=[0, 0], fragment_multiplicities=[1, 1])
+                # The dimer's frozen core is not each monomer's.
+                del d["keywords"]["correlation"]["n_frozen_core"]
+                d["keywords"]["fragmentation"] = {"method": "mbe", "level": 2, "embedding": "none"}
             path = VALIDATION / deck
             path.parent.mkdir(parents=True, exist_ok=True)
             _write_deck(path, json.dumps(d, indent=4) + "\n")
         entries.append({
-            "name": f"{method.upper()} {mol.label} {basis}/{aux} exponent {zeta} frozen {frozen} (CPU)",
+            "name": ("MBE(2) " if cut else "") + f"{method.upper()} {mol.label} {basis}/{aux} exponent {zeta} frozen {frozen} (CPU)",
             "input": deck,
             "expected_energy": round(reference.total, 12),
             "expected_output": {
                 f"correlation_parts.{part}": round(float(getattr(reference, part)), 12)
                 for part in (*parts, "f12", "cabs_singles")},
-            "type": "unfragmented",
+            "type": "fragmented" if cut else "unfragmented",
             "requires": "f12",
         })
         print(f"{mol.label:6s} {basis:12s} {method.upper():14s} F12={reference.f12:.12f} "

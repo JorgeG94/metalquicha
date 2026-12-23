@@ -21,7 +21,7 @@ module test_mqc_czt_ri_f12
    use mqc_czt_f12_integrals, only: f12_integrals_available, f12_two_centre, &
                                     f12_three_centre_half, KERNEL_SLATER, KERNEL_YUKAWA
    use mqc_czt_rcc, only: run_czt_rccsd, rcc_result_t, rcc_state_t
-   use mqc_czt_ri_f12, only: run_czt_ri_f12, f12_result_t
+   use mqc_czt_ri_f12, only: run_czt_ri_f12, f12_reference_t, f12_result_t
    implicit none
    private
    public :: collect_mqc_czt_ri_f12_tests
@@ -74,23 +74,27 @@ contains
       type(rhf_result_t) :: scf
       type(rcc_result_t) :: rcc
       type(rcc_state_t) :: state
+      type(f12_reference_t) :: reference
 
       call water_in("cc-pvdz-f12", mol, err)
       if (.not. err%has_error()) call water_in("cc-pvdz-f12-optri", cabs, err)
       if (.not. err%has_error()) call water_in(aux_name, aux, err)
       if (.not. err%has_error()) call run_czt_rhf(mol, 10, 200, E_TOL, D_TOL, .false., scf, err)
       if (err%has_error()) return
+      reference%n_occ = 5
+      reference%n_frozen = frozen
+      reference%coeff = scf%orbitals
+      reference%orbital_energies = scf%orbital_energies
       if (present(triples)) then
          call run_czt_rccsd(mol, scf%orbitals, scf%orbital_energies, 5, frozen, 100, &
                             E_TOL, .true., .false., rcc, err, aux=aux, state=state)
          if (err%has_error()) return
          triples = rcc%e_triples
-         call run_czt_ri_f12(mol, cabs, aux, scf%orbitals, scf%orbital_energies, 5, zeta, &
-                             f12, err, n_frozen=frozen, t1=state%t1, t2=state%t2)
+         call run_czt_ri_f12(mol, cabs, aux, reference, zeta, f12, err, &
+                             t1=state%t1, t2=state%t2)
          return
       end if
-      call run_czt_ri_f12(mol, cabs, aux, scf%orbitals, scf%orbital_energies, 5, zeta, &
-                          f12, err, n_frozen=frozen)
+      call run_czt_ri_f12(mol, cabs, aux, reference, zeta, f12, err)
    end subroutine run_water
 
    subroutine test_coulomb_limit(error)

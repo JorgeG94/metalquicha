@@ -45,12 +45,21 @@ module mqc_czt_ri_f12
 
    public :: run_czt_ri_f12
    public :: f12_result_t
+   public :: f12_reference_t
 
    real(dp), parameter :: CABS_THRESHOLD = 1.0e-8_dp
       !! Eigenvalue of the projected overlap below which a complementary
       !! direction counts as already held by the orbital basis
    real(dp), parameter :: T_SINGLET = 0.5_dp    !! s-wave cusp amplitude
    real(dp), parameter :: T_TRIPLET = 0.25_dp   !! p-wave cusp amplitude
+
+   type :: f12_reference_t
+      !! The closed-shell reference the correction is built on
+      integer :: n_occ = 0
+      integer :: n_frozen = 0                      !! Of those, left uncorrelated
+      real(dp), allocatable :: coeff(:, :)         !! (nao, n_mo)
+      real(dp), allocatable :: orbital_energies(:) !! (n_mo), hartree
+   end type f12_reference_t
 
    type :: f12_result_t
       !! What the explicit correlation adds, hartree
@@ -107,22 +116,18 @@ module mqc_czt_ri_f12
 
 contains
 
-   subroutine run_czt_ri_f12(mol, cabs, aux, coeff, orbital_energies, n_occ, &
-                             zeta, result, error, n_frozen, t1, t2)
+   subroutine run_czt_ri_f12(mol, cabs, aux, reference, zeta, result, error, t1, t2)
       !! The F12 correction to a closed-shell energy, and the CABS singles
       !!
       !! To RI-MP2, or to RI-CCSD when its amplitudes are given. Both or
-      !! neither, over the orbitals left after `n_frozen`.
+      !! neither, over the orbitals left after the frozen ones.
       type(czt_molecule_t), intent(in) :: mol
       type(czt_molecule_t), intent(in) :: cabs   !! Complementary basis, same atoms
       type(czt_molecule_t), intent(in) :: aux    !! Fitting basis, same atoms
-      real(dp), intent(in) :: coeff(:, :)        !! (nao, n_mo)
-      real(dp), intent(in) :: orbital_energies(:)
-      integer, intent(in) :: n_occ
+      type(f12_reference_t), intent(in) :: reference
       real(dp), intent(in) :: zeta               !! Geminal exponent, 1/Bohr
       type(f12_result_t), intent(out) :: result
       type(error_t), intent(inout) :: error
-      integer, intent(in), optional :: n_frozen
       real(dp), intent(in), optional :: t1(:, :)         !! (n_act, n_vir)
       real(dp), intent(in), optional :: t2(:, :, :, :)   !! (n_act, n_act, n_vir, n_vir)
 
@@ -132,10 +137,10 @@ contains
       type(timing_report_t) :: clk
       character(len=160) :: line
 
-      space%n_occ = n_occ
-      space%n_mo = size(coeff, 2)
-      if (present(n_frozen)) space%n_frozen = n_frozen
-      if (space%n_frozen < 0 .or. space%n_frozen >= n_occ) then
+      space%n_occ = reference%n_occ
+      space%n_mo = size(reference%coeff, 2)
+      space%n_frozen = reference%n_frozen
+      if (space%n_frozen < 0 .or. space%n_frozen >= space%n_occ) then
          call error%set(ERROR_VALIDATION, "F12: the frozen core must leave at "// &
                         "least one occupied orbital to correlate")
          return
@@ -156,18 +161,18 @@ contains
 
       call clk%start()
       call clk%begin("complementary space")
-      call build_union_space(both, mol%nao, coeff, space, error)
+      call build_union_space(both, mol%nao, reference%coeff, space, error)
       if (error%has_error()) return
       result%n_cabs = space%n_all - space%n_mo
       call clk%lap()
 
       call clk%begin("Fock matrix (union)")
-      call build_union_fock(both, mol%nao, coeff, space, error)
+      call build_union_fock(both, mol%nao, reference%coeff, space, error)
       if (error%has_error()) return
       call clk%lap()
 
       call clk%begin("CABS singles")
-      call cabs_singles(space, orbital_energies, result%cabs_singles, error)
+      call cabs_singles(space, reference%orbital_energies, result%cabs_singles, error)
       if (error%has_error()) return
       call clk%lap()
 
@@ -179,7 +184,7 @@ contains
       if (error%has_error()) return
 
       call clk%begin("pair intermediates")
-      call pair_energies(space, fit, orbital_energies, zeta, result%singlet, result%triplet, t2)
+      call pair_energies(space, fit, reference%orbital_energies, zeta, result%singlet, result%triplet, t2)
       result%correction = result%singlet + result%triplet
       call clk%lap()
       call clk%finish()

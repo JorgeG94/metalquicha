@@ -71,13 +71,13 @@ module mqc_czt_bridge
    use mqc_czt_sf_tda, only: spin_flip_excitations
    use mqc_czt_cphf, only: static_polarizability
    use mqc_czt_ri_mp2_gradient, only: czt_ri_mp2_gradient
-   use mqc_czt_ri_f12, only: run_czt_ri_f12, f12_result_t
+   use mqc_czt_ri_f12, only: run_czt_ri_f12, f12_reference_t, f12_result_t
    use mqc_czt_f12_integrals, only: f12_integrals_available
    use mqc_czt_dlpno_mp2, only: dlpno_reference_t, run_czt_dlpno_mp2
    use mqc_czt_mp2, only: mp2_result_t, run_czt_mp2, run_czt_ri_mp2, &
                           run_czt_ump2, run_czt_uri_mp2
    use mqc_czt_cc, only: cc_result_t, run_czt_ccsd
-   use mqc_czt_rcc, only: rcc_result_t, rcc_state_t, run_czt_rccsd
+   use mqc_czt_rcc, only: rcc_eris_t, rcc_result_t, rcc_state_t, run_czt_rccsd
    use mqc_czt_rcc_lambda, only: rcc_lambda_t, run_czt_rccsd_lambda
    use mqc_czt_rcc_triples_terms, only: rcc_triples_terms_t, rccsd_triples_terms
    use mqc_czt_ri_ccsd_gradient, only: czt_ri_ccsd_gradient
@@ -3904,6 +3904,9 @@ contains
                                      diis_vectors=settings%cc_diis_size, aux=corr_aux, &
                                      state=cc_state)
                   if (.not. error%has_error()) then
+                     ! It reads the amplitudes alone, and the integrals are the
+                     ! larger part of the memory.
+                     cc_state%eris = rcc_eris_t()
                      call add_f12_correction(settings, fragment, symbols, mol, corr_aux, scf, &
                                              nelec/2, frozen, result, error, cc_state)
                   end if
@@ -6212,6 +6215,7 @@ contains
          !! Converged RI-CCSD. Absent, the correction is MP2's.
 
       type(czt_molecule_t) :: cabs
+      type(f12_reference_t) :: reference
       type(f12_result_t) :: f12
       character(len=:), allocatable :: name
 
@@ -6226,13 +6230,15 @@ contains
          call error%set(ERROR_VALIDATION, name)
          return
       end if
+      reference%n_occ = n_occ
+      reference%n_frozen = n_frozen
+      reference%coeff = scf%orbitals
+      reference%orbital_energies = scf%orbital_energies
       if (present(cc_state)) then
-         call run_czt_ri_f12(mol, cabs, corr_aux, scf%orbitals, scf%orbital_energies, n_occ, &
-                             settings%f12_exponent, f12, error, n_frozen=n_frozen, &
+         call run_czt_ri_f12(mol, cabs, corr_aux, reference, settings%f12_exponent, f12, error, &
                              t1=cc_state%t1, t2=cc_state%t2)
       else
-         call run_czt_ri_f12(mol, cabs, corr_aux, scf%orbitals, scf%orbital_energies, n_occ, &
-                             settings%f12_exponent, f12, error, n_frozen=n_frozen)
+         call run_czt_ri_f12(mol, cabs, corr_aux, reference, settings%f12_exponent, f12, error)
       end if
       call cabs%destroy()
       if (error%has_error()) return
