@@ -152,6 +152,7 @@ contains
       logical, intent(in), optional :: settings_only  !! Stop before molecules
 
       character(len=:), allocatable :: text
+      character(len=:), allocatable :: method_name   !! `model.method`, as written
       integer :: n_mol, imol
       logical :: found, settings, found_fukui, found_charges, found_bond_orders
       logical :: backend_named
@@ -172,6 +173,7 @@ contains
       ! ---- model -----------------------------------------------------------
       call require_string(json, "model.method", text, error)
       if (error%has_error()) return
+      method_name = text
       config%method = parse_method_string(text)
       ! Refused here rather than by the factory, which can only `ERROR STOP` --
       ! survivable for a deck, and not for a driven run, where it takes the
@@ -424,6 +426,8 @@ contains
       call read_correlation_basis(json, config, error)
       if (error%has_error()) return
       call read_local_correlation(json, config, error)
+      if (error%has_error()) return
+      call read_f12(json, method_name, config, error)
       if (error%has_error()) return
       call optional_int(json, "keywords.cc.maxiter", config%cc_maxiter)
       call optional_real(json, "keywords.cc.tolerance", config%cc_tolerance)
@@ -1411,21 +1415,62 @@ contains
       end select
    end function nmer_name
 
+   subroutine read_f12(json, spelling, config, error)
+      !! The explicitly correlated keywords, and what such a method cannot take
+      type(json_file), intent(inout) :: json
+      character(len=*), intent(in) :: spelling    !! `model.method`, as written
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      logical :: found_cabs, found_exponent
+
+      call json%info("keywords.correlation.cabs_basis", found=found_cabs)
+      call json%info("keywords.correlation.f12_exponent", found=found_exponent)
+      if (config%method /= METHOD_TYPE_MP2_F12) then
+         if (found_cabs .or. found_exponent) then
+            call error%set(ERROR_VALIDATION, "keywords.correlation.cabs_basis and "// &
+                           "f12_exponent describe an explicitly correlated method, and "// &
+                           "model.method is '"//trim(spelling)//"'. Remove them, or ask "// &
+                           "for 'ri-mp2-f12'.")
+         end if
+         return
+      end if
+
+      call optional_string(json, "keywords.correlation.cabs_basis", config%corr_cabs_basis)
+      call optional_real(json, "keywords.correlation.f12_exponent", config%corr_f12_exponent)
+      if (.not. config%corr_f12_exponent > 0.0_dp) then
+         call error%set(ERROR_VALIDATION, "keywords.correlation.f12_exponent must be positive")
+      else if (.not. config%corr_density_fitting) then
+         call error%set(ERROR_VALIDATION, "keywords.correlation.density_fitting is false, "// &
+                        "and '"//trim(spelling)//"' has no conventional form here")
+      else if (config%corr_scs) then
+         call error%set(ERROR_VALIDATION, "keywords.correlation.scs with '"//trim(spelling)// &
+                        "': spin-component scaling is not defined for the F12 correction "// &
+                        "here. Drop it, or run 'ri-mp2'.")
+      else if (.not. allocated(config%aux_basis) .and. .not. allocated(config%corr_aux_basis)) then
+         call error%set(ERROR_VALIDATION, "'"//trim(spelling)//"' needs a "// &
+                        "correlation-fitting basis: set model.aux_basis or "// &
+                        "keywords.correlation.aux_basis, for instance to "// &
+                        "aug-cc-pvtz-rifit beside cc-pvdz-f12")
+      end if
+   end subroutine read_f12
+
    subroutine check_method_supported(spelling, method_type, error)
       !! Refuse a method name nothing downstream can run
       !!
       !! Two failures, and they read the same to whoever typed the name. A
       !! spelling the parser does not know at all comes back UNKNOWN; a
-      !! spelling it knows and no backend implements -- the F12 family, which
-      !! has a method type and no code behind it -- parses cleanly and would
-      !! otherwise stop in the factory, which can only `ERROR STOP`.
+      !! spelling it knows and no backend implements -- explicitly correlated
+      !! coupled cluster, which has a method type and no code behind it --
+      !! parses cleanly and would otherwise stop in the factory, which can only
+      !! `ERROR STOP`.
       character(len=*), intent(in) :: spelling
       integer, intent(in) :: method_type
       type(error_t), intent(inout) :: error
 
       character(len=*), parameter :: known = &
                                      "gfn1, gfn2, hf, dft, mp2 (also scs-, sos-, ri-, df-, dlpno-), ccsd, ccsd(t) "// &
-                                     "(also ri-, df-), casscf, casci, mcscf, sapt0, sapt2, efp2"
+                                     "(also ri-, df-), ri-mp2-f12 (also df-), casscf, casci, mcscf, sapt0, sapt2, efp2"
 
       if (method_type == METHOD_TYPE_UNKNOWN) then
          call error%set(ERROR_VALIDATION, "unknown model.method '"//trim(spelling)// &
@@ -1434,11 +1479,18 @@ contains
       end if
 
       select case (method_type)
-      case (METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12)
+      case (METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12)
          call error%set(ERROR_VALIDATION, "model.method '"//trim(spelling)// &
-                        "' is recognised but not implemented: there is no F12 "// &
-                        "correlation factor in this program. Accepted: "//known)
+                        "' is recognised but not implemented: the F12 correlation "// &
+                        "factor is built for ri-mp2-f12 only. Accepted: "//known)
          return
+      case (METHOD_TYPE_MP2_F12)
+         if (.not. method_wants_density_fitting(spelling)) then
+            call error%set(ERROR_VALIDATION, "model.method '"//trim(spelling)// &
+                           "' is recognised but not implemented: MP2-F12 is density "// &
+                           "fitted here. Ask for 'ri-mp2-f12', with model.aux_basis.")
+            return
+         end if
       case default
          ! Every other type is implemented somewhere. Whether *this build* has
          ! the backend for it is deliberately not asked here: reading a deck

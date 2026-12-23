@@ -678,7 +678,8 @@ contains
 
       parts = correlation_parts(energy)
       if (all(parts == 0.0_dp)) return
-      this%correlation_energy = energy%mp2%total() + energy%cc%total() + energy%mrpt2
+      this%correlation_energy = energy%mp2%total() + energy%cc%total() &
+                                + energy%f12%total() + energy%mrpt2
       this%correlation_parts = parts
       this%correlation_part_present = parts /= 0.0_dp
       this%has_correlation = .true.

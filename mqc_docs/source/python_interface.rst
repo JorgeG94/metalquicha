@@ -330,6 +330,9 @@ runs one whole molecule on one rank, and is refused for fragments.
    * - ``ri-mp2`` / ``df-mp2``
      - ``basis``, ``aux_basis``
      - The prefix is the request; the type is the same
+   * - ``ri-mp2-f12`` / ``df-mp2-f12``
+     - ``basis``, ``aux_basis``
+     - Needs a build with ``MQC_ENABLE_F12``
    * - ``dlpno-mp2``
      - ``basis``, ``aux_basis``
      - Closed shell, energy only; see :doc:`dlpno_mp2`

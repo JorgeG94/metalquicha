@@ -1,6 +1,7 @@
 target_sources(
   ${main_lib}
   PRIVATE mqc_czt_mp2.f90
+          mqc_czt_ri_f12.f90
           mqc_czt_pao.f90
           mqc_czt_lmp2.f90
           mqc_czt_pno.f90

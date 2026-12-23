@@ -546,8 +546,8 @@ Kohn-Sham DFT, on the CPU through libfint and libxc:
   because a functional names the theory the way a basis names the space it is
   solved in.
 
-**Not yet reachable**: ``MCSCF`` and the F12 variants parse but have no
-implementation. Unrestricted MP2 and unrestricted coupled cluster are refused
+The F12 methods are energies over a closed shell; see `Explicitly correlated
+methods`_. Unrestricted MP2 and unrestricted coupled cluster are refused
 rather than quietly run restricted: both transforms take one set of orbitals and
 an occupied count, so an open-shell reference needs separate alpha and beta
 transforms. That also rules out the double hybrids on an open shell, since their
@@ -1480,11 +1480,52 @@ combination someone will ask for, and one shared flag could not express it.
   the method name carries an ``RI-``/``DF-`` prefix -- an explicit keyword wins)
 - ``scs``, ``scs_ss``, ``scs_os``: Spin-component scaling and its factors
   (defaults 1/3 and 1.2, applied only when ``scs`` is on or the method name asks)
+- ``cabs_basis``: The complementary basis of an F12 method (default: the orbital
+  basis with ``-optri`` appended, which exists for every ``cc-pVnZ-F12`` set
+  but has no helium)
+- ``f12_exponent``: The exponent of the Slater geminal, in inverse Bohr
+  (default: 1.0). The integrals are tabulated for a range that depends on the
+  basis sets, and a value outside it is refused with the range
 - ``aux_basis``: A fitting set for the correlation alone (default:
   ``model.aux_basis``). Refused where nothing correlated is fitted, and over a
   fitted reference for anything but an energy
 - ``local``: The thresholds of ``dlpno-mp2``, and for a double hybrid the request
   for it. Every key is in :doc:`dlpno_mp2`
+
+``cabs_basis`` and ``f12_exponent`` are refused beside a method that is not explicitly correlated.
+
+Explicitly correlated MP2
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``ri-mp2-f12`` (or ``df-mp2-f12``) adds a term in the interelectronic distance to
+the MP2 pair functions, so that the correlation energy converges with the basis
+two or three cardinal numbers sooner:
+
+.. code-block:: json
+
+   "model": {
+     "method": "ri-mp2-f12",
+     "basis": "cc-pvdz-f12",
+     "aux_basis": "aug-cc-pvtz-rifit"
+   }
+
+It is ansatz 3C with fixed amplitudes, 1/2 for singlet and 1/4 for triplet pairs,
+an exact Slater geminal, and the coupling to the conventional doubles kept. Two
+numbers come out beside the MP2 components: ``f12``, the correction to the
+correlation energy, and ``cabs_singles``, a second-order correction to the
+Hartree-Fock energy from single excitations into the complementary space. Both
+are in the total and in ``correlation_energy``.
+
+``model.aux_basis`` or ``keywords.correlation.aux_basis`` has to be named: it fits every two-electron integral of the
+correlation step. One cardinal number above the orbital basis is a good choice.
+For water in cc-pVDZ-F12, aug-cc-pVDZ-RIFIT leaves an error of 8e-5 Hartree in
+the F12 correction and aug-cc-pVTZ-RIFIT one of 9e-6.
+
+The build needs ``-DMQC_ENABLE_F12=ON``, which is off by default; see
+:doc:`installation`. Energies only, over a closed-shell, non-relativistic,
+all-electron reference in a spherical basis. A gradient, an open shell, an
+effective core potential, a continuum solvent and spin-component scaling are each
+refused by name.
 
 Coupled Cluster Options
 ^^^^^^^^^^^^^^^^^^^^^^^

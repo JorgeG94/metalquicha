@@ -62,6 +62,12 @@ module mqc_cuest_iface
       ! `density_fitting` and `corr_density_fitting` are separate flags on
       ! purpose: they have to be able to disagree.
       logical :: run_mp2 = .false.
+      logical :: run_f12 = .false.
+         !! Add the F12 correction and the CABS singles to a fitted MP2. CPU
+         !! backend only.
+      real(dp) :: f12_exponent = 1.0_dp          !! Slater geminal's, 1/Bohr
+      character(len=32) :: cabs_basis_set = ""
+         !! Complementary basis; empty means `<basis_set>-optri`
       logical :: aux_basis_named = .false.
          !! Whether `aux_basis_set` was asked for or merely defaulted. The
          !! default exists because cuEST needs one, so its presence says nothing.

@@ -17,7 +17,7 @@ module mqc_fingerprint
    use mqc_physical_fragment, only: system_geometry_t
    use mqc_method_config, only: method_config_t
    use mqc_method_types, only: METHOD_TYPE_GFN1, METHOD_TYPE_GFN2, &
-                               METHOD_TYPE_DFT, METHOD_TYPE_MP2, METHOD_TYPE_CCSD, &
+                               METHOD_TYPE_DFT, METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD, &
                                METHOD_TYPE_CCSD_T
    use mqc_error, only: error_t
    use mqc_xc_spec, only: xc_spec_t, xc_spec_from_name
@@ -277,7 +277,7 @@ contains
       type(error_t) :: error
 
       select case (config%method_type)
-      case (METHOD_TYPE_MP2, METHOD_TYPE_CCSD, METHOD_TYPE_CCSD_T)
+      case (METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD, METHOD_TYPE_CCSD_T)
          correlated = .true.
       case (METHOD_TYPE_DFT)
          call xc_spec_from_name(config%dft%functional, spec, error)
@@ -319,6 +319,11 @@ contains
          call h%real(config%corr%local%integral_threshold)
          call h%real(config%corr%local%convergence)
          call h%int(config%corr%local%max_iter)
+      end if
+      if (config%method_type == METHOD_TYPE_MP2_F12) then
+         call h%text("f12")
+         call h%real(config%f12%geminal_exponent)
+         call h%text(trim(config%f12%cabs_basis))
       end if
       if (config%method_type == METHOD_TYPE_CCSD .or. &
           config%method_type == METHOD_TYPE_CCSD_T) then

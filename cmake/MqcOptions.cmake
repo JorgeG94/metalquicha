@@ -106,6 +106,15 @@ if(DEFINED MQC_ENABLE_LIBCINT)
       "${MQC_ENABLE_LIBCINT}"
       CACHE BOOL "" FORCE)
 endif()
+
+# The Slater-geminal integrals RI-MP2-F12 is built from. libfint carries them
+# behind its own WITH_F12, because their quadrature table is 108 MB of source:
+# minutes and about 3.5 GB of memory to compile, and an archive some 80 MB
+# larger. Off by default for that reason alone. A build without it refuses
+# `ri-mp2-f12` by name.
+option(MQC_ENABLE_F12
+       "Build libfint's Slater-geminal integrals, which ri-mp2-f12 needs" OFF)
+
 option(MQC_ENABLE_LIBXC
        "Fetch libxc for exchange-correlation functionals (CPU DFT)" ON)
 
@@ -200,7 +209,7 @@ set(MQC_LIBFINT_REPOSITORY
     "https://github.com/JorgeG94/libfint.git"
     CACHE STRING "Where to fetch libfint from")
 set(MQC_LIBFINT_TAG
-    "v0.11.0"
+    "9e3818aa2a4ef3294aed059b6b78f58da6db911d"
     CACHE STRING "libfint revision to build against")
 
 set(MQC_CREST_REPOSITORY
@@ -251,6 +260,10 @@ set(MQC_BASIS_SETS
     "aug-cc-pvdz-pp-rifit;aug-cc-pvtz-pp-rifit;aug-cc-pvqz-pp-rifit;aug-cc-pv5z-pp-rifit"
     "aug-cc-pwcvdz-rifit;aug-cc-pwcvtz-rifit;aug-cc-pwcvqz-rifit;aug-cc-pwcv5z-rifit"
     "aug-cc-pwcvdz-pp-rifit;aug-cc-pwcvtz-pp-rifit;aug-cc-pwcvqz-pp-rifit;aug-cc-pwcv5z-pp-rifit"
+    # Explicitly correlated runs: the orbital sets made for them, and the OptRI
+    # sets that fill the complementary space. The matching correlation fit is
+    # the aug-cc-pVnZ-RIFIT above.
+    "cc-pvdz-f12;cc-pvtz-f12;cc-pvqz-f12;cc-pvdz-f12-optri;cc-pvtz-f12-optri;cc-pvqz-f12-optri"
     # Fitted atomic potentials for the `sap` initial guess. Not basis sets: each
     # is one s shell per element whose coefficients expand -Z(r)/r, and the BSE
     # ships them with role `guess`. Both families, since which one is better

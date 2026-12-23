@@ -480,6 +480,14 @@ endif()
 # `LIBCINT_*` names libcint spells them. Nothing under backends/cenzontle/ names
 # the library it links beyond that.
 if(MQC_ENABLE_CZT)
+  if(MQC_ENABLE_F12)
+    # libfint's own option, read when it is added. Forced, so that turning this
+    # one on in an existing build tree is enough.
+    set(WITH_F12
+        ON
+        CACHE BOOL "" FORCE)
+    target_compile_definitions(${main_lib} PRIVATE MQC_WITH_F12)
+  endif()
   find_package(libfint REQUIRED)
   message(STATUS "libfint: ${MQC_LIBFINT_REPOSITORY}@${MQC_LIBFINT_TAG}")
   # "This build has CPU integrals", which is what the preprocessed sources test.

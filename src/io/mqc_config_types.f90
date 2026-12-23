@@ -290,6 +290,11 @@ module mqc_config_types
       character(len=:), allocatable :: corr_aux_basis
          !! `keywords.correlation.aux_basis`: the correlation step's own fitting
          !! set. Unallocated leaves it `aux_basis`.
+      character(len=:), allocatable :: corr_cabs_basis
+         !! `keywords.correlation.cabs_basis`: the complementary set of an F12
+         !! method. Absent means the orbital set's own, `<basis>-optri`.
+      real(dp) :: corr_f12_exponent = 1.0_dp
+         !! `keywords.correlation.f12_exponent`: the Slater geminal's, 1/Bohr
       ! keywords.cc -- what only an iterative correlation method needs
       integer :: cc_maxiter = 100
       real(dp) :: cc_tolerance = 1.0e-8_dp

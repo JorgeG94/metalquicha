@@ -1,0 +1,649 @@
+!! The explicitly correlated correction to closed-shell RI-MP2
+module mqc_czt_ri_f12
+   !! RI-MP2-F12 in ansatz 3C with fixed amplitudes, and the CABS singles
+   !!
+   !! The first-order pair function gains a term `Q12 f12 |ij>`, where
+   !! `f12 = -exp(-zeta r12)/zeta` and `Q12` projects out what the orbital
+   !! basis already holds. The amplitudes are the ones the s- and p-wave cusp
+   !! conditions fix, 1/2 for a singlet pair and 1/4 for a triplet, so nothing
+   !! is solved for: each occupied pair contributes
+   !!
+   !!     E_ij = 2 t V_ij + t^2 B_ij
+   !!
+   !! with V and B including the coupling to the conventional doubles.
+   !! Kedzuch, Milko and Noga, Int. J. Quantum Chem. 105, 929 (2005); Werner,
+   !! Adler and Manby, J. Chem. Phys. 126, 164102 (2007); Ten-no, J. Chem.
+   !! Phys. 121, 117 (2004) for the fixed amplitudes.
+   !!
+   !! Resolutions of the identity run over the union of the orbital basis and
+   !! a complementary one (CABS). Every two-electron integral is density
+   !! fitted with the robust formula, so its error is quadratic in the fitting
+   !! error; the Coulomb and exchange matrices are not fitted at all.
+   !!
+   !! Fixed amplitudes need only the `ij,ij` and `ij,ji` elements of the
+   !! intermediates, and both come from the one matrix `<ij|f12|PQ>`. So the
+   !! work is per pair, and nothing with four indices is stored.
+   use pic_types, only: dp
+   use pic_blas_interfaces, only: pic_gemm, pic_dgemm_x, pic_trsm
+   use pic_lapack_interfaces, only: pic_syevd
+   use pic_logger, only: logger => global_logger
+   use mqc_timing, only: timing_report_t
+   use mqc_error, only: error_t, ERROR_VALIDATION
+   use mqc_czt_integrals, only: czt_molecule_t, fit_metric_factor
+   use mqc_czt_direct, only: schwarz_bounds, build_fock_direct, direct_stats_t
+   use mqc_czt_f12_integrals, only: check_f12_basis, merge_czt_molecules, &
+                                    f12_three_centre_half, f12_two_centre, &
+                                    KERNEL_SLATER, KERNEL_YUKAWA
+   implicit none
+   private
+
+   public :: run_czt_ri_f12
+   public :: f12_result_t
+
+   real(dp), parameter :: CABS_THRESHOLD = 1.0e-8_dp
+      !! Eigenvalue of the projected overlap below which a complementary
+      !! direction counts as already held by the orbital basis
+   real(dp), parameter :: T_SINGLET = 0.5_dp    !! s-wave cusp amplitude
+   real(dp), parameter :: T_TRIPLET = 0.25_dp   !! p-wave cusp amplitude
+
+   type :: f12_result_t
+      !! What the explicit correlation adds, hartree
+      real(dp) :: singlet = 0.0_dp        !! F12 correction from singlet pairs
+      real(dp) :: triplet = 0.0_dp        !! F12 correction from triplet pairs
+      real(dp) :: correction = 0.0_dp     !! Their sum
+      real(dp) :: cabs_singles = 0.0_dp
+         !! Second-order basis-set correction to the Hartree-Fock energy, from
+         !! single excitations into the complementary space
+      integer :: n_cabs = 0               !! Complementary orbitals kept
+   end type f12_result_t
+
+   type :: union_t
+      !! The orbital spaces, as ranges of one orthonormal union basis:
+      !! occupied, virtual, then complementary
+      integer :: n_frozen = 0
+      integer :: n_occ = 0                      !! Frozen ones included
+      integer :: n_mo = 0                       !! Occupied and virtual
+      integer :: n_all = 0
+      real(dp), allocatable :: coeff(:, :)      !! (union functions, n_all)
+      real(dp), allocatable :: fock(:, :)       !! (n_all, n_all)
+      real(dp), allocatable :: exchange(:, :)   !! (n_all, n_all), positive
+      real(dp), allocatable :: h_coulomb(:, :)  !! (n_all, n_all), h + J
+   end type union_t
+
+   type :: fitted_t
+      !! The three-index quantities the pair loop contracts
+      real(dp), allocatable :: b(:, :, :)
+         !! (n_all, naux, n_act) Coulomb, with half the inverse metric folded in
+      real(dp), allocatable :: d(:, :, :)
+         !! (n_all, naux, n_act) Coulomb fitting coefficients of `(P i|`
+      real(dp), allocatable :: g(:, :, :)
+         !! (n_all, naux, n_act) `(P i|f12|A)` less half its fitted part, so
+         !! that `d g^T + g d^T` is the robust fit
+      ! Elements over active occupied pairs only, (n_act, n_act), as (ii|jj)
+      ! and (ij|ij).
+      real(dp), allocatable :: fg_direct(:, :), fg_exchange(:, :)  !! f12/r12
+      real(dp), allocatable :: f2_direct(:, :), f2_exchange(:, :)  !! f12**2
+      real(dp), allocatable :: q_direct(:, :), q_exchange(:, :)
+         !! `f12**2` with `h + J` acting on one of the orbitals, summed over
+         !! which
+   end type fitted_t
+
+contains
+
+   subroutine run_czt_ri_f12(mol, cabs, aux, coeff, orbital_energies, n_occ, &
+                             zeta, result, error, n_frozen)
+      !! The F12 correction to a closed-shell RI-MP2 energy, and the CABS singles
+      type(czt_molecule_t), intent(in) :: mol
+      type(czt_molecule_t), intent(in) :: cabs   !! Complementary basis, same atoms
+      type(czt_molecule_t), intent(in) :: aux    !! Fitting basis, same atoms
+      real(dp), intent(in) :: coeff(:, :)        !! (nao, n_mo)
+      real(dp), intent(in) :: orbital_energies(:)
+      integer, intent(in) :: n_occ
+      real(dp), intent(in) :: zeta               !! Geminal exponent, 1/Bohr
+      type(f12_result_t), intent(out) :: result
+      type(error_t), intent(inout) :: error
+      integer, intent(in), optional :: n_frozen
+
+      type(czt_molecule_t) :: both
+      type(union_t) :: space
+      type(fitted_t) :: fit
+      type(timing_report_t) :: clk
+      character(len=160) :: line
+
+      space%n_occ = n_occ
+      space%n_mo = size(coeff, 2)
+      if (present(n_frozen)) space%n_frozen = n_frozen
+      if (space%n_frozen < 0 .or. space%n_frozen >= n_occ) then
+         call error%set(ERROR_VALIDATION, "RI-MP2-F12: the frozen core must leave at "// &
+                        "least one occupied orbital to correlate")
+         return
+      end if
+      if (.not. zeta > 0.0_dp) then
+         call error%set(ERROR_VALIDATION, "RI-MP2-F12: the geminal exponent must be positive")
+         return
+      end if
+
+      call merge_czt_molecules(mol, cabs, both)
+      call check_f12_basis(both, mol%nbas, aux, zeta, error)
+      if (error%has_error()) return
+
+      call clk%start()
+      call clk%begin("complementary space")
+      call build_union_space(both, mol%nao, coeff, space, error)
+      if (error%has_error()) return
+      result%n_cabs = space%n_all - space%n_mo
+      call clk%lap()
+
+      call clk%begin("Fock matrix (union)")
+      call build_union_fock(both, mol%nao, coeff, space, error)
+      if (error%has_error()) return
+      call clk%lap()
+
+      call clk%begin("CABS singles")
+      call cabs_singles(space, orbital_energies, result%cabs_singles, error)
+      if (error%has_error()) return
+      call clk%lap()
+
+      write (line, "(a,i0,a,i0,a,i0,a,f6.3)") "    F12: ", space%n_mo, " orbitals, ", &
+         result%n_cabs, " complementary, ", aux%nao, " fitting functions, exponent ", zeta
+      call logger%verbose(trim(line))
+
+      call build_fitted(both, mol%nbas, aux, zeta, space, fit, clk, error)
+      if (error%has_error()) return
+
+      call clk%begin("pair intermediates")
+      call pair_energies(space, fit, orbital_energies, zeta, result%singlet, result%triplet)
+      result%correction = result%singlet + result%triplet
+      call clk%lap()
+      call clk%finish()
+      call clk%report("RI-MP2-F12")
+      call both%destroy()
+   end subroutine run_czt_ri_f12
+
+   subroutine build_union_space(both, n_ao, coeff, space, error)
+      !! The orbitals, then an orthonormal basis for what the CABS adds to them
+      !!
+      !! The complementary functions are projected against the orbitals before
+      !! they are orthogonalised, so the orbitals span exactly what the SCF's
+      !! basis spans and only the complement loses near-dependent directions.
+      type(czt_molecule_t), intent(in) :: both
+      integer, intent(in) :: n_ao                !! Leading functions of the orbital basis
+      real(dp), intent(in) :: coeff(:, :)
+      type(union_t), intent(inout) :: space
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: s(:, :), overlap(:, :), projected(:, :), values(:)
+      real(dp), allocatable :: kept(:, :), on_orbitals(:, :), complement(:, :)
+      integer :: n_ri, n_kept, first, i, info
+
+      n_ri = both%nao - n_ao
+      call both%overlap(s)
+      allocate (overlap(space%n_mo, n_ri), values(n_ri))
+      call pic_gemm(coeff, s(:n_ao, n_ao + 1:), overlap, transa="T")
+      projected = s(n_ao + 1:, n_ao + 1:)
+      call pic_gemm(overlap, overlap, projected, transa="T", alpha=-1.0_dp, beta=1.0_dp)
+      call pic_syevd(projected, values, jobz="V", uplo="U", info=info)
+      if (info /= 0) then
+         call error%set(ERROR_VALIDATION, "RI-MP2-F12: the complementary overlap would not "// &
+                        "diagonalise")
+         return
+      end if
+      n_kept = count(values > CABS_THRESHOLD)
+      if (n_kept == 0) then
+         call error%set(ERROR_VALIDATION, "RI-MP2-F12: the complementary basis adds nothing "// &
+                        "to the orbital basis")
+         return
+      end if
+
+      ! Ascending, so the ones to keep are the last.
+      first = n_ri - n_kept
+      allocate (kept(n_ri, n_kept), on_orbitals(space%n_mo, n_kept), complement(n_ao, n_kept))
+      do i = 1, n_kept
+         kept(:, i) = projected(:, first + i)/sqrt(values(first + i))
+      end do
+      call pic_gemm(overlap, kept, on_orbitals)
+      call pic_gemm(coeff, on_orbitals, complement)
+
+      space%n_all = space%n_mo + n_kept
+      allocate (space%coeff(both%nao, space%n_all), source=0.0_dp)
+      space%coeff(:n_ao, :space%n_mo) = coeff
+      space%coeff(:n_ao, space%n_mo + 1:) = -complement
+      space%coeff(n_ao + 1:, space%n_mo + 1:) = kept
+   end subroutine build_union_space
+
+   subroutine build_union_fock(both, n_ao, coeff, space, error)
+      !! F, K and h + J over the union, from the occupied orbitals' density
+      type(czt_molecule_t), intent(in) :: both
+      integer, intent(in) :: n_ao
+      real(dp), intent(in) :: coeff(:, :)
+      type(union_t), intent(inout) :: space
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: density(:, :), occupied(:, :), bounds(:, :)
+      real(dp), allocatable :: h(:, :), zero(:, :), matrix(:, :), small(:, :)
+      type(direct_stats_t) :: stats
+
+      occupied = coeff(:, :space%n_occ)
+      allocate (small(n_ao, n_ao), density(both%nao, both%nao))
+      call pic_gemm(occupied, occupied, small, transb="T", alpha=2.0_dp)
+      density = 0.0_dp
+      density(:n_ao, :n_ao) = small
+      call schwarz_bounds(both, bounds, error)
+      if (error%has_error()) return
+      call both%core_hamiltonian(h)
+
+      allocate (matrix(both%nao, both%nao))
+      call build_fock_direct(both, h, density, bounds, matrix, stats, error, k_scale=0.0_dp)
+      if (error%has_error()) return
+      call to_orbitals(matrix, space%coeff, space%h_coulomb)
+
+      ! `F = H + J - K/2` for a density that counts both spins, so with
+      ! neither H nor J what comes back is minus the exchange matrix.
+      allocate (zero(both%nao, both%nao), source=0.0_dp)
+      call build_fock_direct(both, zero, density, bounds, matrix, stats, error, j_scale=0.0_dp)
+      if (error%has_error()) return
+      matrix = -matrix
+      call to_orbitals(matrix, space%coeff, space%exchange)
+      space%fock = space%h_coulomb - space%exchange
+   end subroutine build_union_fock
+
+   subroutine to_orbitals(matrix, coeff, transformed)
+      !! C^T M C, symmetrised
+      real(dp), intent(in) :: matrix(:, :), coeff(:, :)
+      real(dp), allocatable, intent(out) :: transformed(:, :)
+
+      real(dp), allocatable :: half(:, :)
+
+      allocate (half(size(coeff, 1), size(coeff, 2)), transformed(size(coeff, 2), size(coeff, 2)))
+      call pic_gemm(matrix, coeff, half)
+      call pic_gemm(coeff, half, transformed, transa="T")
+      transformed = 0.5_dp*(transformed + transpose(transformed))
+   end subroutine to_orbitals
+
+   subroutine cabs_singles(space, orbital_energies, energy, error)
+      !! Second-order singles from every occupied orbital into the virtual and
+      !! complementary space together
+      !!
+      !! Frozen orbitals are included: this corrects the Hartree-Fock energy,
+      !! which froze nothing.
+      type(union_t), intent(in) :: space
+      real(dp), intent(in) :: orbital_energies(:)
+      real(dp), intent(out) :: energy
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: vectors(:, :), values(:), coupling(:, :)
+      integer :: i, a, n_v, info
+
+      energy = 0.0_dp
+      n_v = space%n_all - space%n_occ
+      vectors = space%fock(space%n_occ + 1:, space%n_occ + 1:)
+      allocate (values(n_v), coupling(space%n_occ, n_v))
+      call pic_syevd(vectors, values, jobz="V", uplo="U", info=info)
+      if (info /= 0) then
+         call error%set(ERROR_VALIDATION, "RI-MP2-F12: the complementary Fock matrix would "// &
+                        "not diagonalise")
+         return
+      end if
+      call pic_gemm(space%fock(:space%n_occ, space%n_occ + 1:), vectors, coupling)
+      do a = 1, n_v
+         do i = 1, space%n_occ
+            energy = energy + 2.0_dp*coupling(i, a)**2/(orbital_energies(i) - values(a))
+         end do
+      end do
+   end subroutine cabs_singles
+
+   subroutine build_fitted(both, n_orbital_shells, aux, zeta, space, fit, clk, error)
+      !! Every fitted integral the pair loop needs
+      type(czt_molecule_t), intent(in) :: both, aux
+      integer, intent(in) :: n_orbital_shells
+      real(dp), intent(in) :: zeta
+      type(union_t), intent(in) :: space
+      type(fitted_t), intent(out) :: fit
+      type(timing_report_t), intent(inout) :: clk
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: metric(:, :), factor(:, :), half(:, :, :)
+      real(dp), allocatable :: c_act(:, :), h_act(:, :)
+      real(dp), allocatable :: d_pair(:, :, :), d_h(:, :, :), g_pair(:, :, :), g_h(:, :, :)
+      integer :: n_act, n_aux, n_all, n_ao, i
+      logical :: cholesky
+
+      n_act = space%n_occ - space%n_frozen
+      n_aux = aux%nao
+      n_all = space%n_all
+      n_ao = both%shell_offset(n_orbital_shells + 1)
+      c_act = space%coeff(:n_ao, space%n_frozen + 1:space%n_occ)
+      h_act = space%h_coulomb(:, space%n_frozen + 1:space%n_occ)
+
+      call clk%begin("Coulomb 3-index + fit")
+      call f12_two_centre(aux, KERNEL_YUKAWA, 0.0_dp, metric)
+      call f12_three_centre_half(both, aux, KERNEL_YUKAWA, 0.0_dp, both%nbas, &
+                                 n_orbital_shells, c_act, metric, half)
+      call fit_metric_factor(metric, factor, cholesky, error)
+      if (error%has_error()) return
+      call bra_to_orbitals(half, space%coeff, fit%b)
+      allocate (fit%d(n_all, n_aux, n_act))
+      !$omp parallel do default(none) shared(fit, factor, cholesky, n_act) private(i) schedule(static)
+      do i = 1, n_act
+         call apply_metric(factor, cholesky, .false., fit%b(:, :, i))
+         fit%d(:, :, i) = fit%b(:, :, i)
+         call apply_metric(factor, cholesky, .true., fit%d(:, :, i))
+      end do
+      !$omp end parallel do
+      call clk%lap()
+
+      ! The coefficients of the (ij| densities, and of those with h + J acting
+      ! on the second orbital.
+      call contract_bra(fit%d, h_act, d_h)
+      allocate (d_pair(n_aux, n_act, n_act))
+      do i = 1, n_act
+         d_pair(:, :, i) = transpose(fit%d(space%n_frozen + 1:space%n_occ, :, i))
+      end do
+
+      call clk%begin("geminal 3-index")
+      call f12_two_centre(aux, KERNEL_SLATER, zeta, metric)
+      call f12_three_centre_half(both, aux, KERNEL_SLATER, zeta, both%nbas, &
+                                 n_orbital_shells, c_act, metric, half)
+      call bra_to_orbitals(half, space%coeff, fit%g)
+      !$omp parallel do default(none) shared(fit, metric, zeta, n_act) private(i) schedule(static)
+      do i = 1, n_act
+         call pic_gemm(fit%d(:, :, i), metric, fit%g(:, :, i), alpha=0.5_dp/zeta, beta=-1.0_dp/zeta)
+      end do
+      !$omp end parallel do
+      call clk%lap()
+
+      ! f12/r12 = -exp(-zeta r12)/(zeta r12)
+      call clk%begin("geminal/r12 3-index")
+      call f12_two_centre(aux, KERNEL_YUKAWA, zeta, metric)
+      call f12_three_centre_half(both, aux, KERNEL_YUKAWA, zeta, n_orbital_shells, &
+                                 n_orbital_shells, c_act, metric, half)
+      call contract_bra(half, c_act, g_pair)
+      call robust(g_pair, d_pair, metric, -1.0_dp/zeta)
+      call pair_elements(d_pair, g_pair, fit%fg_direct, fit%fg_exchange)
+      call clk%lap()
+
+      ! f12**2 = exp(-2 zeta r12)/zeta**2
+      call clk%begin("geminal**2 3-index")
+      call f12_two_centre(aux, KERNEL_SLATER, 2.0_dp*zeta, metric)
+      call f12_three_centre_half(both, aux, KERNEL_SLATER, 2.0_dp*zeta, both%nbas, &
+                                 n_orbital_shells, c_act, metric, half)
+      call contract_bra(half(:n_ao, :, :), c_act, g_pair)
+      call robust(g_pair, d_pair, metric, 1.0_dp/zeta**2)
+      call pair_elements(d_pair, g_pair, fit%f2_direct, fit%f2_exchange)
+      deallocate (c_act)
+      allocate (c_act(both%nao, n_act))
+      call pic_gemm(space%coeff, h_act, c_act)
+      call contract_bra(half, c_act, g_h)
+      call robust(g_h, d_h, metric, 1.0_dp/zeta**2)
+      call acted_elements(d_pair, g_pair, d_h, g_h, fit%q_direct, fit%q_exchange)
+      call clk%lap()
+   end subroutine build_fitted
+
+   subroutine bra_to_orbitals(half, coeff, transformed)
+      !! The bra of `(mu i|A)` onto the union orbitals; `half` is released
+      real(dp), allocatable, intent(inout) :: half(:, :, :)
+      real(dp), intent(in) :: coeff(:, :)
+      real(dp), allocatable, intent(out) :: transformed(:, :, :)
+
+      integer :: i
+
+      allocate (transformed(size(coeff, 2), size(half, 2), size(half, 3)))
+      !$omp parallel do default(none) shared(half, coeff, transformed) private(i) schedule(static)
+      do i = 1, size(half, 3)
+         call pic_gemm(coeff, half(:, :, i), transformed(:, :, i), transa="T")
+      end do
+      !$omp end parallel do
+      deallocate (half)
+   end subroutine bra_to_orbitals
+
+   subroutine contract_bra(three, vectors, contracted)
+      !! `sum_P three(P, A, i) v(P, j)`, as (A, j, i)
+      real(dp), intent(in) :: three(:, :, :), vectors(:, :)
+      real(dp), allocatable, intent(out) :: contracted(:, :, :)
+
+      integer :: i
+
+      allocate (contracted(size(three, 2), size(vectors, 2), size(three, 3)))
+      !$omp parallel do default(none) shared(three, vectors, contracted) private(i) schedule(static)
+      do i = 1, size(three, 3)
+         call pic_gemm(three(:, :, i), vectors, contracted(:, :, i), transa="T")
+      end do
+      !$omp end parallel do
+   end subroutine contract_bra
+
+   subroutine apply_metric(factor, cholesky, transposed, block)
+      !! Multiply the auxiliary index by one half of the inverse metric
+      !!
+      !! `transposed` false gives the first half and true the second, so the two
+      !! in turn are the whole inverse.
+      real(dp), intent(in) :: factor(:, :)
+      logical, intent(in) :: cholesky, transposed
+      real(dp), intent(inout) :: block(:, :)     !! (:, naux)
+
+      real(dp), allocatable :: copy(:, :)
+
+      if (.not. cholesky) then
+         copy = block
+         call pic_gemm(copy, factor, block)
+      else if (transposed) then
+         call pic_trsm(factor, block, side="R", uplo="U", transa="T")
+      else
+         call pic_trsm(factor, block, side="R", uplo="U")
+      end if
+   end subroutine apply_metric
+
+   subroutine robust(g, d, metric, scale)
+      !! `g <- scale (g - 1/2 J d)`, so that `d.g' + g.d'` is the robust fit
+      real(dp), intent(inout) :: g(:, :, :)      !! (naux, :, :)
+      real(dp), intent(in) :: d(:, :, :), metric(:, :)
+      real(dp), intent(in) :: scale
+
+      integer :: i
+
+      do i = 1, size(g, 3)
+         call pic_gemm(metric, d(:, :, i), g(:, :, i), alpha=-0.5_dp*scale, beta=scale)
+      end do
+   end subroutine robust
+
+   subroutine pair_elements(d, g, direct, exchange)
+      !! `(ii|jj)` and `(ij|ij)` of a robustly fitted kernel
+      real(dp), intent(in) :: d(:, :, :), g(:, :, :)   !! (naux, n_act, n_act)
+      real(dp), allocatable, intent(out) :: direct(:, :), exchange(:, :)
+
+      integer :: i, j, n
+
+      n = size(d, 3)
+      allocate (direct(n, n), exchange(n, n))
+      do j = 1, n
+         do i = 1, n
+            direct(i, j) = dot_product(d(:, i, i), g(:, j, j)) + dot_product(g(:, i, i), d(:, j, j))
+            exchange(i, j) = 2.0_dp*dot_product(d(:, i, j), g(:, i, j))
+         end do
+      end do
+   end subroutine pair_elements
+
+   subroutine acted_elements(d, g, d_h, g_h, direct, exchange)
+      !! `f12**2` with `h + J` on one orbital, summed over the two it can act on
+      !!
+      !! With `j'` for `h + J` applied to `j`: `(ii'|jj) + (jj'|ii)` and
+      !! `(ij'|ij) + (ji'|ij)`.
+      real(dp), intent(in) :: d(:, :, :), g(:, :, :)       !! (naux, n_act, n_act)
+      real(dp), intent(in) :: d_h(:, :, :), g_h(:, :, :)
+         !! (naux, j, i) of the density `i j'`
+      real(dp), allocatable, intent(out) :: direct(:, :), exchange(:, :)
+
+      integer :: i, j, n
+
+      n = size(d, 3)
+      allocate (direct(n, n), exchange(n, n))
+      do j = 1, n
+         do i = 1, n
+            direct(i, j) = dot_product(d_h(:, i, i), g(:, j, j)) + dot_product(g_h(:, i, i), d(:, j, j)) &
+                           + dot_product(d_h(:, j, j), g(:, i, i)) + dot_product(g_h(:, j, j), d(:, i, i))
+            exchange(i, j) = dot_product(d_h(:, j, i), g(:, j, i)) + dot_product(g_h(:, j, i), d(:, j, i)) &
+                             + dot_product(d_h(:, i, j), g(:, j, i)) + dot_product(g_h(:, i, j), d(:, j, i))
+         end do
+      end do
+   end subroutine acted_elements
+
+   subroutine pair_energies(space, fit, orbital_energies, zeta, singlet, triplet)
+      !! The F12 correction, one occupied pair at a time
+      type(union_t), intent(in) :: space
+      type(fitted_t), intent(in) :: fit
+      real(dp), intent(in) :: orbital_energies(:)
+      real(dp), intent(in) :: zeta
+      real(dp), intent(out) :: singlet, triplet
+
+      real(dp), allocatable :: f(:, :), ft(:, :), r(:, :), y(:, :), z(:, :), c(:, :)
+      real(dp), allocatable :: w_occ(:, :), w_vir(:, :)
+      real(dp) :: v(2), x(2), b(2)
+      real(dp) :: pair_energy, sv, sb, inverse
+      integer :: n_act, n_all, n_mo, n_occ, n_vir, n_cabs, n_aux
+      integer :: i, j, a, bb, ij
+
+      n_act = size(fit%d, 3)
+      n_all = space%n_all
+      n_mo = space%n_mo
+      n_occ = space%n_occ
+      n_vir = n_mo - n_occ
+      n_cabs = n_all - n_mo
+      n_aux = size(fit%d, 2)
+
+      ! The one-particle operators of the terms of B whose spectator is
+      ! complementary, and whose spectator is virtual, each with its weight.
+      w_occ = -2.0_dp*space%fock(:n_occ, :)
+      w_occ(:, :n_occ) = w_occ(:, :n_occ) + space%fock(:n_occ, :n_occ)
+      w_vir = -2.0_dp*space%fock(:, :n_mo)
+      w_vir(:n_mo, :) = -space%fock(:n_mo, :n_mo)
+
+      singlet = 0.0_dp
+      triplet = 0.0_dp
+      !$omp parallel default(none) &
+      !$omp    shared(space, fit, orbital_energies, zeta, w_occ, w_vir, n_act, n_all, n_mo, &
+      !$omp           n_occ, n_vir, n_cabs, n_aux) &
+      !$omp    private(ij, i, j, a, bb, f, ft, r, y, z, c, v, x, b, pair_energy, sv, sb, inverse) &
+      !$omp    reduction(+:singlet, triplet)
+      allocate (f(n_all, n_all), ft(n_all, n_all), r(n_all, n_all), y(n_all, n_all), &
+                z(n_all, n_all), c(n_vir, n_vir))
+      !$omp do schedule(dynamic)
+      do ij = 1, n_act*(n_act + 1)/2
+         i = int(0.5_dp*(1.0_dp + sqrt(8.0_dp*real(ij, dp) - 7.0_dp)))
+         j = ij - i*(i - 1)/2
+
+         ! f(P,Q) = <ij|f12|PQ> = (iP|f12|jQ)
+         call pic_gemm(fit%d(:, :, i), fit%g(:, :, j), f, transb="T")
+         call pic_gemm(fit%g(:, :, i), fit%d(:, :, j), f, transb="T", beta=1.0_dp)
+         ft = transpose(f)
+         ! r(P,Q) = <ij|1/r12|PQ>, over the blocks the projector reaches
+         call pic_dgemm_x("N", "T", n_all, n_mo, n_aux, 1.0_dp, fit%b(:, :, i), n_all, &
+                          fit%b(:, :, j), n_all, 0.0_dp, r, n_all)
+         call pic_dgemm_x("N", "T", n_occ, n_cabs, n_aux, 1.0_dp, fit%b(1, 1, i), n_all, &
+                          fit%b(n_mo + 1, 1, j), n_all, 0.0_dp, r(1, n_mo + 1), n_all)
+
+         ! Element 1 is `ij,ij` and element 2 `ij,ji`, here and below.
+         v = [fit%fg_direct(i, j) - projected(f, r, n_occ, n_mo), &
+              fit%fg_exchange(i, j) - projected(ft, r, n_occ, n_mo)]
+         x = [fit%f2_direct(i, j) - projected(f, f, n_occ, n_mo), &
+              fit%f2_exchange(i, j) - projected(ft, f, n_occ, n_mo)]
+
+         ! The double commutator is zeta**2 f12**2.
+         b = [zeta**2*fit%f2_direct(i, j) + fit%q_direct(i, j), &
+              zeta**2*fit%f2_exchange(i, j) + fit%q_exchange(i, j)]
+         call pic_gemm(space%exchange, f, y)
+         call pic_gemm(space%exchange, ft, z)
+         b = b - spectator(f, ft, y, z, 1, n_all, 1, n_all)
+         call pic_dgemm_x("N", "N", n_all, n_occ, n_all, 1.0_dp, space%fock, n_all, f, n_all, &
+                          0.0_dp, y, n_all)
+         call pic_dgemm_x("N", "N", n_all, n_occ, n_all, 1.0_dp, space%fock, n_all, ft, n_all, &
+                          0.0_dp, z, n_all)
+         b = b - spectator(f, ft, y, z, 1, n_all, 1, n_occ)
+         call pic_dgemm_x("N", "N", n_occ, n_cabs, n_all, 1.0_dp, w_occ, n_occ, f(1, n_mo + 1), &
+                          n_all, 0.0_dp, y(1, n_mo + 1), n_all)
+         call pic_dgemm_x("N", "N", n_occ, n_cabs, n_all, 1.0_dp, w_occ, n_occ, ft(1, n_mo + 1), &
+                          n_all, 0.0_dp, z(1, n_mo + 1), n_all)
+         b = b + spectator(f, ft, y, z, 1, n_occ, n_mo + 1, n_all)
+         call pic_dgemm_x("N", "N", n_all, n_vir, n_mo, 1.0_dp, w_vir, n_all, f(1, n_occ + 1), &
+                          n_all, 0.0_dp, y(1, n_occ + 1), n_all)
+         call pic_dgemm_x("N", "N", n_all, n_vir, n_mo, 1.0_dp, w_vir, n_all, ft(1, n_occ + 1), &
+                          n_all, 0.0_dp, z(1, n_occ + 1), n_all)
+         b = b + spectator(f, ft, y, z, 1, n_all, n_occ + 1, n_mo)
+
+         ! The coupling to the conventional doubles: through the
+         ! complementary part of the Fock matrix, on either electron.
+         call pic_dgemm_x("T", "N", n_vir, n_vir, n_cabs, 1.0_dp, ft(n_mo + 1, n_occ + 1), n_all, &
+                          space%fock(n_mo + 1, n_occ + 1), n_all, 0.0_dp, c, n_vir)
+         call pic_dgemm_x("T", "N", n_vir, n_vir, n_cabs, 1.0_dp, space%fock(n_mo + 1, n_occ + 1), &
+                          n_all, f(n_mo + 1, n_occ + 1), n_all, 1.0_dp, c, n_vir)
+         b = b - (orbital_energies(space%n_frozen + i) + orbital_energies(space%n_frozen + j))*x
+         do bb = 1, n_vir
+            do a = 1, n_vir
+               inverse = 1.0_dp/(orbital_energies(n_occ + a) + orbital_energies(n_occ + bb) &
+                                 - orbital_energies(space%n_frozen + i) &
+                                 - orbital_energies(space%n_frozen + j))
+               v(1) = v(1) - r(n_occ + a, n_occ + bb)*c(a, bb)*inverse
+               v(2) = v(2) - r(n_occ + a, n_occ + bb)*c(bb, a)*inverse
+               b(1) = b(1) - c(a, bb)*c(a, bb)*inverse
+               b(2) = b(2) - c(a, bb)*c(bb, a)*inverse
+            end do
+         end do
+
+         sv = v(1) + v(2)
+         sb = b(1) + b(2)
+         pair_energy = 2.0_dp*T_SINGLET*sv + T_SINGLET**2*sb
+         if (i == j) then
+            singlet = singlet + 0.5_dp*pair_energy
+         else
+            singlet = singlet + pair_energy
+            sv = v(1) - v(2)
+            sb = b(1) - b(2)
+            triplet = triplet + 3.0_dp*(2.0_dp*T_TRIPLET*sv + T_TRIPLET**2*sb)
+         end if
+      end do
+      !$omp end do
+      deallocate (f, ft, r, y, z, c)
+      !$omp end parallel
+   end subroutine pair_energies
+
+   pure function projected(left, right, n_occ, n_mo) result(total)
+      !! `sum left*right` over what the ansatz projects out: both indices in the
+      !! orbital basis, or one occupied and the other complementary
+      real(dp), intent(in) :: left(:, :), right(:, :)
+      integer, intent(in) :: n_occ, n_mo
+      real(dp) :: total
+
+      integer :: q
+
+      total = 0.0_dp
+      do q = 1, n_mo
+         total = total + dot_product(left(:n_mo, q), right(:n_mo, q))
+      end do
+      do q = 1, n_occ
+         total = total + dot_product(left(n_mo + 1:, q), right(n_mo + 1:, q))
+      end do
+      do q = n_mo + 1, size(left, 2)
+         total = total + dot_product(left(:n_occ, q), right(:n_occ, q))
+      end do
+   end function projected
+
+   pure function spectator(f, ft, y, z, p1, p2, s1, s2) result(elements)
+      !! One term of B, from `y = O f` and `z = O f^T`
+      !!
+      !! The column is the electron the operator O leaves alone, summed over
+      !! `s1:s2`; the row is the other, summed over `p1:p2`. Both electrons'
+      !! terms are included.
+      real(dp), intent(in) :: f(:, :), ft(:, :), y(:, :), z(:, :)
+      integer, intent(in) :: p1, p2, s1, s2
+      real(dp) :: elements(2)   !! `ij,ij` and `ij,ji`
+
+      integer :: s
+
+      elements = 0.0_dp
+      do s = s1, s2
+         elements(1) = elements(1) + dot_product(f(p1:p2, s), y(p1:p2, s)) &
+                       + dot_product(ft(p1:p2, s), z(p1:p2, s))
+         elements(2) = elements(2) + dot_product(f(p1:p2, s), z(p1:p2, s)) &
+                       + dot_product(ft(p1:p2, s), y(p1:p2, s))
+      end do
+   end function spectator
+
+end module mqc_czt_ri_f12
