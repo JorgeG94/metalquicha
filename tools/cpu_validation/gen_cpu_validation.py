@@ -2751,6 +2751,7 @@ F12_CASES = [
     ("water", "cc-pvdz-f12", "aug-cc-pvtz-rifit", "ri-ccsd(t)-f12", 1.0, 1, 0, "f12c"),
     ("water", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-ccsd-f12", 0.9, 0, 0, "f12c"),
     ("hf", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-ccsd(t)-f12", 1.0, 1, 0, "f12b"),
+    ("h2pair", "cc-pvdz-f12", "aug-cc-pvdz-rifit", "ri-ccsd-f12", 1.0, 0, 2, "f12c"),
 ]
 
 

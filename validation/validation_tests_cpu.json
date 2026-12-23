@@ -11019,6 +11019,17 @@
             },
             "type": "unfragmented",
             "requires": "f12"
+        },
+        {
+            "name": "MBE(2) RI-CCSD-F12 (H2)2 cc-pvdz-f12/aug-cc-pvdz-rifit exponent 1.0 frozen 0 f12c (CPU)",
+            "input": "inputs/cpu/mqc/ri-ccsd-f12/cpu_h2pair_cc-pvdz-f12_pvdz_f0_mbe2_f12c.json",
+            "expected_energy": -2.346447172442,
+            "expected_output": {
+                "correlation_parts.f12": -0.007077823952,
+                "correlation_parts.cabs_singles": -0.000417002586
+            },
+            "type": "fragmented",
+            "requires": "f12"
         }
     ]
 }

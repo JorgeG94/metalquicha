@@ -429,7 +429,7 @@ contains
       if (error%has_error()) return
       call read_f12(json, method_name, config, error)
       if (error%has_error()) return
-      call read_f12_variant(json, text, config, error)
+      call read_f12_variant(json, method_name, config, error)
       if (error%has_error()) return
       call optional_int(json, "keywords.cc.maxiter", config%cc_maxiter)
       call optional_real(json, "keywords.cc.tolerance", config%cc_tolerance)
