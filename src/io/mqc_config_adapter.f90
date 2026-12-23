@@ -1505,14 +1505,18 @@ contains
             return
          end if
 
+         if (method%pcm%enabled .or. (xtb .and. (len_trim(method%xtb%solvent) > 0 .or. &
+                                                 method%xtb%dielectric > 0.0_dp))) then
+            call error%set(ERROR_VALIDATION, WHO//"cannot be combined with an implicit "// &
+                           "solvent: there is no surface for it to start at.")
+            return
+         end if
+
          if (driver_config%nlevel <= 0) then
             if (.not. xtb) then
                call error%set(ERROR_VALIDATION, WHO//"is available without fragmentation for "// &
                               "gfn1 and gfn2 only. For any other method give the system as "// &
                               "fragments and use keywords.fragmentation.")
-            else if (len_trim(method%xtb%solvent) > 0 .or. method%xtb%dielectric > 0.0_dp) then
-               call error%set(ERROR_VALIDATION, WHO//"cannot be combined with an implicit "// &
-                              "solvent: there is no surface for it to start at.")
             else
                call check_periodic_xtb(error)
             end if

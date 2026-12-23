@@ -23,7 +23,7 @@ module mqc_driver
    ! GMBE functions are now called via type-bound procedures in gmbe_context_t
    use mqc_validate, only: validate_system, validate_terms
    use mqc_fraglist, only: fraglist_t
-   use mqc_periodic_images, only: check_periodic_terms
+   use mqc_periodic_images, only: check_periodic_terms, check_whole_monomers
    use mqc_frag_utils, only: get_nfrags, create_monomer_list, generate_fragment_list, generate_intersections, &
                              gmbe_enumerate_pie_terms, binomial, combine, apply_distance_screening, &
                              sort_fragments_by_size, generate_mbe_term_list, add_counterpoise_rows
@@ -723,9 +723,13 @@ contains
             ! one this would have built.
             call generate_mbe_term_list(sys_geom, config, max_level, polymers, total_fragments, &
                                         n_full=n_full_terms)
-            if (sys_geom%cell%active .and. max_level >= 2) then
-               call check_periodic_terms(polymers, total_fragments, sys_geom, &
-                                         config%fragment_cutoffs(2), validation_error)
+            if (sys_geom%cell%active) then
+               if (max_level >= 2) then
+                  call check_periodic_terms(polymers, total_fragments, sys_geom, &
+                                            config%fragment_cutoffs(2), validation_error)
+               else
+                  call check_whole_monomers(sys_geom, validation_error)
+               end if
                if (validation_error%has_error()) then
                   call logger%error(validation_error%get_message())
                   call abort_run(resources%mpi_comms%world_comm, 1)

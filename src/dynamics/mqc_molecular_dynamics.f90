@@ -29,7 +29,8 @@ module mqc_molecular_dynamics
    use mqc_md_confinement, only: add_confinement
    use mqc_md_integrator, only: md_state_t, md_propagator_t, md_draw_velocities, &
                                 md_first_half, md_second_half, md_temperature, &
-                                md_conserved_energy, md_pressure, md_prepare
+                                md_conserved_energy, md_pressure, md_prepare, &
+                                target_temperature
    use mqc_md_output, only: md_summary_t, open_md_trajectory, write_md_frame, &
                             write_md_json, md_output_path, AU_TIME_TO_FS
    use mqc_md_restart, only: write_md_restart, read_md_restart, md_reference_t
@@ -58,6 +59,9 @@ module mqc_molecular_dynamics
       !! A Nose-Hoover thermostat or an MTTK piston swings with a period of
       !! `2 pi` times its relaxation time. A relaxation time of fewer steps than
       !! this is integrated too coarsely.
+
+   real(dp), parameter :: RAMP_TOLERANCE = 1.0e-6_dp
+      !! Kelvin, above the rounding of a target computed twice
 
    type :: trajectory_t
       !! What a run carries from step to step besides the state
@@ -340,6 +344,7 @@ contains
       ! method that has none says so.
       call start_gradient(engine, state, propagator, resumed, run, error)
       if (error%has_error()) return
+      if (resumed) call warn_of_moved_ramp(md, propagator, state%step, run%reference%target_temperature)
 
       ! After everything that could refuse the run, so a refusal leaves an
       ! earlier trajectory of the same name alone.
@@ -387,7 +392,8 @@ contains
       !! A step whose gradient fails is taken back: `state` is returned as it
       !! was before the step, and is what the restart file then holds. That
       !! takes a gradient that returns: a fragment whose SCF fails ends the
-      !! program inside the fragment code instead.
+      !! program inside the fragment code instead. A step after which the terms
+      !! cannot be chosen again is taken back too.
       ! TODO(mqc): so a fragmented run loses the steps since its last restart
       ! file. The expansions would have to return the failure on every rank.
       type(step_engine_t), intent(inout) :: engine
@@ -399,12 +405,12 @@ contains
       type(error_t), intent(inout) :: error
 
       type(md_state_t) :: before
-      type(error_t) :: restart_error
       type(timer_type) :: clock
       real(dp) :: qc_time
-      logical :: last, warned
+      logical :: last, warned, warned_of_width
 
       warned = .false.
+      warned_of_width = .false.
       qc_time = 0.0_dp
       associate (md => engine%config%aimd, elements => engine%sys_geom%element_numbers)
          do while (state%step < md%nsteps)
@@ -415,21 +421,26 @@ contains
             qc_time = qc_time + clock%get_elapsed_time()
             if (error%has_error()) then
                state = before
-               call write_md_restart(restart_path, state, elements, run%reference, restart_error)
-               if (.not. restart_error%has_error()) then
-                  call logger%error("  The last complete step, "//to_char(state%step)// &
-                                    ", was saved to "//restart_path)
-               end if
+               call save_last_step(restart_path, state, elements, run%reference)
                return
             end if
             call md_second_half(state, propagator)
             last = state%step == md%nsteps
-            if (md%refresh_terms > 0 .and. .not. last) then
+            ! After the last step too: the run may be continued, and has to go
+            ! on from the terms an uninterrupted one would have.
+            if (md%refresh_terms > 0) then
                if (modulo(state%step, md%refresh_terms) == 0) then
                   call refresh_terms(engine, state, run, error)
-                  if (error%has_error()) return
+                  if (error%has_error()) then
+                     state = before
+                     call save_last_step(restart_path, state, elements, run%reference)
+                     return
+                  end if
                   warned = .false.
                end if
+            end if
+            if (md%thermostat /= MD_THERMOSTAT_NONE) then
+               run%reference%target_temperature = target_temperature(propagator, state%step - 1)
             end if
             call run%summary%sample(state)
 
@@ -439,6 +450,7 @@ contains
                call report_step(state, qc_time)
                qc_time = 0.0_dp
                if (.not. warned) call warn_of_new_pairs(engine, warned)
+               if (.not. warned_of_width) call warn_of_narrow_cell(engine, warned_of_width)
             end if
             ! After the frame, so the file never names a step the trajectory
             ! has not reached.
@@ -450,6 +462,21 @@ contains
       end associate
 
    end subroutine take_steps
+
+   subroutine save_last_step(path, state, element_numbers, reference)
+      !! Write the restart file of a run that is about to stop on an error
+      character(len=*), intent(in) :: path
+      type(md_state_t), intent(in) :: state   !! As it was after the last good step
+      integer, intent(in) :: element_numbers(:)
+      type(md_reference_t), intent(in) :: reference
+
+      type(error_t) :: restart_error
+
+      call write_md_restart(path, state, element_numbers, reference, restart_error)
+      if (restart_error%has_error()) return
+      call logger%error("  The last complete step, "//to_char(state%step)// &
+                        ", was saved to "//path)
+   end subroutine save_last_step
 
    subroutine refresh_terms(engine, state, run, error)
       !! Choose the expansion's terms again where the atoms now are
@@ -587,6 +614,48 @@ contains
       end if
       warned = .true.
    end subroutine warn_of_new_pairs
+
+   subroutine warn_of_narrow_cell(engine, warned)
+      !! Say so, once, when a barostat has shrunk the cell below twice the cutoff
+      type(step_engine_t), intent(in) :: engine
+      logical, intent(inout) :: warned
+
+      if (.not. engine%sys_geom%cell%active .or. engine%config%nlevel < 2) return
+      if (.not. allocated(engine%config%fragment_cutoffs)) return
+      if (engine%sys_geom%cell%smallest_width()*BOHR_TO_ANGSTROM >= &
+          2.0_dp*engine%config%fragment_cutoffs(2)) return
+      call logger%warning("  The cell is now narrower than twice the dimer cutoff. A fragment "// &
+                          "can be")
+      call logger%warning("  within the cutoff of two copies of another, and only one is in "// &
+                          "the energy.")
+      call logger%warning("  Start from a larger cell or use a shorter cutoff.")
+      warned = .true.
+   end subroutine warn_of_narrow_cell
+
+   subroutine warn_of_moved_ramp(md, propagator, step, earlier)
+      !! Say so when this deck's ramp does not pass where the last run left it
+      !!
+      !! A ramp is spread over all the steps, so asking for more of them moves it.
+      type(aimd_keywords_t), intent(in) :: md
+      type(md_propagator_t), intent(in) :: propagator
+      integer, intent(in) :: step          !! The restart file's
+      real(dp), intent(in) :: earlier
+         !! The target the step before it had, Kelvin. Zero without a thermostat.
+
+      character(len=LINE_LEN) :: line
+      real(dp) :: here
+
+      if (md%thermostat == MD_THERMOSTAT_NONE .or. earlier <= 0.0_dp) return
+      if (md%final_temperature == md%thermostat_temperature) return
+      here = target_temperature(propagator, step - 1)
+      if (abs(here - earlier) <= RAMP_TOLERANCE) return
+      write (line, "(a,f8.2,a,f8.2,a)") "  The thermostat was at", earlier, &
+         " K when the restart file was written, and this deck's ramp is at", here, " K there."
+      call logger%warning(trim(line))
+      call logger%warning("  It runs from step 0 to keywords.aimd.steps. To hold a temperature, "// &
+                          "give it as")
+      call logger%warning("  thermostat_temperature and leave out thermostat_final_temperature.")
+   end subroutine warn_of_moved_ramp
 
    subroutine report_settings(md, state, element_numbers)
       !! What is about to run, and a timestep unlikely to work

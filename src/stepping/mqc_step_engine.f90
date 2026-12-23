@@ -20,7 +20,7 @@ module mqc_step_engine
    use mqc_frag_utils, only: generate_mbe_term_list
    use mqc_error, only: error_t
    use mqc_periodic_cell, only: periodic_cell_t
-   use mqc_periodic_images, only: freeze_images, check_periodic_terms
+   use mqc_periodic_images, only: freeze_images, check_periodic_terms, check_whole_monomers
    use mqc_physical_fragment, only: system_geometry_t, nearest_monomer_image
    use mqc_resources, only: resources_t
    use mqc_result_types, only: calculation_result_t
@@ -165,9 +165,13 @@ contains
       if (n_generated <= 0) return
 
       if (this%sys_geom%cell%active) then
-         if (this%config%nlevel >= 2 .and. present(error)) then
-            call check_periodic_terms(polymers, n_generated, this%sys_geom, &
-                                      this%config%fragment_cutoffs(2), error)
+         if (present(error)) then
+            if (this%config%nlevel >= 2) then
+               call check_periodic_terms(polymers, n_generated, this%sys_geom, &
+                                         this%config%fragment_cutoffs(2), error)
+            else
+               call check_whole_monomers(this%sys_geom, error)
+            end if
             if (error%has_error()) return
          end if
          call freeze_images(this%sys_geom)

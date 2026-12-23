@@ -13,6 +13,11 @@ module mqc_periodic_images
 
    public :: freeze_images
    public :: check_periodic_terms
+   public :: check_whole_monomers
+
+   real(dp), parameter :: BOND_REACH = 2.5_dp
+      !! Angstrom. Atoms of one monomer closer than this through the boundary
+      !! are taken for a molecule the boundary splits.
 
 contains
 
@@ -98,6 +103,23 @@ contains
       end do
    end subroutine check_periodic_terms
 
+   subroutine check_whole_monomers(sys_geom, error)
+      !! Refuse a molecule split by the boundary, where no cutoff finds it
+      !!
+      !! For an expansion of single monomers. `check_periodic_terms` does the same
+      !! and more, but needs a dimer cutoff.
+      type(system_geometry_t), intent(in) :: sys_geom
+      type(error_t), intent(inout) :: error
+
+      integer :: a
+
+      if (.not. sys_geom%cell%active) return
+      do a = 1, sys_geom%n_monomers
+         call check_pair(sys_geom, a, a, to_bohr(BOND_REACH), error)
+         if (error%has_error()) return
+      end do
+   end subroutine check_whole_monomers
+
    subroutine check_pair(sys_geom, a, b, cutoff, error)
       !! One copy of `b` at most within the cutoff of `a`
       type(system_geometry_t), intent(in) :: sys_geom
@@ -124,9 +146,9 @@ contains
             if (found .and. any(image /= seen)) then
                if (a == b) then
                   call error%set(ERROR_VALIDATION, "fragment "//to_char(a - 1)//" (0-based) is "// &
-                                 "within the dimer cutoff of its own periodic copy, or is split "// &
-                                 "by the cell boundary. Give every molecule whole, and use a "// &
-                                 "larger cell or a shorter cutoff.")
+                                 "split by the cell boundary, or too near its own periodic "// &
+                                 "copy. Give every molecule whole, and use a larger cell or a "// &
+                                 "shorter cutoff.")
                else
                   call error%set(ERROR_VALIDATION, "fragments "//to_char(a - 1)//" and "// &
                                  to_char(b - 1)//" (0-based) are within the dimer cutoff of each "// &

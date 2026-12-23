@@ -1069,14 +1069,16 @@ if(MQC_ENABLE_CZT
 
   # The same for a periodic cell that changes size, whose fragments are chosen
   # again on the way: on one rank and two under stochastic cell rescaling, then
-  # stopped and continued under Nose-Hoover chains and an MTTK piston.
+  # stopped and continued under Nose-Hoover chains and an MTTK piston. That run
+  # is hot, so that the fragments chosen again at the step it stops on are
+  # different ones.
   set(md_npt
       " 5\\.00 +-299\\.82603[0-9]+ +399\\.6.*volume +527\\.41.*Total processing time"
   )
   mqc_add_mpi_run(mqc_dynamics_npt_one_rank 1 w4_md_npt "${md_npt}")
   mqc_add_mpi_run(mqc_dynamics_npt_mpi 2 w4_md_npt "${md_npt}")
   set(md_mttk
-      " 5\\.00 +-299\\.83964[0-9]+ +738\\.6.*volume +598\\.42.*Total processing time"
+      " 5\\.00 +-299\\.82947[0-9]+ +1509\\.0.*volume +602\\.94.*Total processing time"
   )
   mqc_add_mpi_run(mqc_dynamics_mttk_stop 1 w4_md_mttk_first
                   "Dynamics stopped at step 5.*Total processing time")
@@ -1086,6 +1088,9 @@ if(MQC_ENABLE_CZT
                        PROPERTIES FIXTURES_SETUP mttk_restart)
   set_tests_properties(${project_name}/mqc_dynamics_mttk_continue
                        PROPERTIES FIXTURES_REQUIRED mttk_restart)
+  # A barostat that takes the cell below twice the cutoff
+  mqc_add_mpi_run(mqc_dynamics_squeezed 1 w4_md_squeezed
+                  "narrower than twice the dimer cutoff.*Total processing time")
   # Refused on every rank, and before the workers wait for a geometry.
   mqc_add_mpi_run(mqc_dynamics_barostat_vacuum 2 w4_md_barostat_vacuum
                   "barostat needs a periodic system")

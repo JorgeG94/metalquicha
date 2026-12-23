@@ -861,6 +861,7 @@ contains
                                    temperature=300.0_dp, relaxation_time=1000.0_dp)
       call cluster(whole, K, 300.0_dp, 2)
       reference%conserved_start = -1.25_dp
+      reference%target_temperature = 300.5_dp
       reference%coordinates = whole%coordinates
       do i = 1, 40
          if (i == 21) then
@@ -883,6 +884,8 @@ contains
       call check(error, resumed%step, 20)
       if (allocated(error)) return
       call check(error, read_back%conserved_start, -1.25_dp, thr=0.0_dp)
+      if (allocated(error)) return
+      call check(error, read_back%target_temperature, 300.5_dp, thr=0.0_dp)
       if (allocated(error)) return
 
       call cluster_gradient(resumed, K)

@@ -14,7 +14,7 @@ module test_mqc_periodic_cell
    use mqc_mbe, only: compute_mbe
    use mqc_method_types, only: METHOD_TYPE_HF, METHOD_TYPE_GFN2, METHOD_TYPE_EFP2
    use mqc_periodic_cell, only: periodic_cell_t
-   use mqc_periodic_images, only: freeze_images, check_periodic_terms
+   use mqc_periodic_images, only: freeze_images, check_periodic_terms, check_whole_monomers
    use mqc_physical_fragment, only: system_geometry_t, physical_fragment_t, &
                                     build_fragment_from_indices, calculate_monomer_distance, &
                                     to_bohr, to_angstrom
@@ -438,6 +438,11 @@ contains
       call check(error, refusal%has_error(), "a molecule cut by the boundary must be refused")
       if (allocated(error)) return
       call refusal%clear()
+      ! And with no dimer cutoff to find it, in an expansion of monomers alone
+      call check_whole_monomers(sys_geom, refusal)
+      call check(error, refusal%has_error(), "nor may level 1 take a molecule cut in two")
+      if (allocated(error)) return
+      call refusal%clear()
 
       ! Three atoms evenly round a cell of 12: each 4 from the next.
       call sys_geom%destroy()
@@ -507,6 +512,15 @@ contains
       config = good
       config%counterpoise = "vmfc"
       call refused("counterpoise")
+      if (allocated(error)) return
+      config = good
+      config%method_config%pcm%enabled = .true.
+      call refused("a continuum solvent around each fragment")
+      if (allocated(error)) return
+      config = good
+      config%method_config%method_type = METHOD_TYPE_GFN2
+      config%method_config%xtb%solvent = "water"
+      call refused("the same through xTB")
       if (allocated(error)) return
       config = good
       config%method_config%method_type = METHOD_TYPE_EFP2

@@ -51,6 +51,7 @@ module mqc_md_integrator
    public :: md_first_half, md_second_half
    public :: md_kinetic_energy, md_temperature, md_conserved_energy
    public :: md_pressure
+   public :: target_temperature
    public :: md_degrees_of_freedom
 
    type :: md_state_t

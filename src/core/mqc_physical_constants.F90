@@ -140,12 +140,12 @@ module mqc_physical_constants
    !! 1 atm = 101325 Pa, 1 Bohr = 5.29177e-11 m, 1 Hartree = 4.3597e-18 J
 
    real(dp), parameter, public :: ATM_TO_PA = 101325.0_dp
+   !! Pressure: 1 atm in Pa (exact by definition)
 
    real(dp), parameter, public :: BAR_TO_AU = &
                                   1.0e5_dp*(BOHR_TO_ANGSTROM*1.0e-10_dp)**3/4.3597447222071e-18_dp
       !! Bar to Hartree/Bohr^3. The last number is the Hartree in Joule,
       !! `HARTREE_TO_JOULE` below.
-   !! Pressure: 1 atm in Pa (exact by definition)
 
    real(dp), parameter, public :: FINE_STRUCTURE = 7.2973525693e-3_dp
       !! The fine-structure constant, CODATA 2018; `1/c` in atomic units

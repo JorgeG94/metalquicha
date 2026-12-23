@@ -30,6 +30,8 @@ module mqc_md_restart
       real(dp), allocatable :: coordinates(:, :)
          !! (3, n_atoms) where the expansion's terms were chosen, Bohr
       type(periodic_cell_t) :: cell                !! and the cell there
+      real(dp) :: target_temperature = 0.0_dp
+         !! The thermostat's during the last step, Kelvin. Zero without one.
    end type md_reference_t
 
    interface
@@ -75,6 +77,8 @@ contains
       if (stat == 0) write (unit, REAL_FORMAT, iostat=stat) "barostat_work", state%barostat_work
       if (stat == 0) write (unit, REAL_FORMAT, iostat=stat) "surface_work", state%surface_work
       if (stat == 0) write (unit, REAL_FORMAT, iostat=stat) "strain_rate", state%strain_rate
+      if (stat == 0) write (unit, REAL_FORMAT, iostat=stat) "target_temperature", &
+         reference%target_temperature
       if (stat == 0) call write_reals(unit, "chain", state%chain, stat)
       if (stat == 0) call write_reals(unit, "piston_chain", state%piston_chain, stat)
       if (stat == 0) call write_cell(unit, "cell", state%cell, stat)
@@ -157,6 +161,9 @@ contains
       if (stat == 0) call read_real(unit, "barostat_work", state%barostat_work, stat)
       if (stat == 0) call read_real(unit, "surface_work", state%surface_work, stat)
       if (stat == 0) call read_real(unit, "strain_rate", state%strain_rate, stat)
+      if (stat == 0) then
+         call read_real(unit, "target_temperature", reference%target_temperature, stat)
+      end if
       if (stat == 0) call read_reals(unit, "chain", state%chain, stat)
       if (stat == 0) call read_reals(unit, "piston_chain", state%piston_chain, stat)
       if (stat == 0) call read_cell(unit, "cell", state%cell, stat)

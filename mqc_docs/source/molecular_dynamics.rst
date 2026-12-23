@@ -192,7 +192,10 @@ Without one the integrator is velocity Verlet and the total energy is conserved.
 
 ``thermostat_final_temperature`` changes the target linearly, from
 ``thermostat_temperature`` at the start to this value at ``steps``: heating, or
-simulated annealing. Works with every thermostat.
+simulated annealing. Works with every thermostat. The ramp is always spread over all of
+``steps``, so continuing a finished one with more steps moves the target back, and the
+log warns of it. To hold the temperature reached, continue with that as
+``thermostat_temperature`` and without ``thermostat_final_temperature``.
 
 Barostats
 ~~~~~~~~~
@@ -257,7 +260,10 @@ A many-body expansion, with any method that has a gradient
     energy of a periodic cell is wrong, and the run is refused.
 
 Everything else is refused by name: other expansions, cut bonds, counterpoise,
-Hessians and optimizations.
+implicit solvents, Hessians and optimizations.
+
+Leave a barostat room above twice the cutoff. If the cell shrinks past that, the log
+warns, and a run with ``refresh_terms`` stops when it next chooses the fragments.
 
 A gradient of a periodic system comes with ``strain_derivative`` in the output, the
 derivative of the energy with respect to a strain of the box, in Hartree. The
@@ -317,8 +323,9 @@ Point ``restart`` at the file and run the same deck:
 
 The run goes on to step 2000 and extends the trajectory file of the deck's name.
 Frames later than the restart file, which a killed job can leave, are dropped and
-computed again. ``temperature`` and ``seed`` are not used: the velocities and the
-random numbers come from the file.
+computed again. The velocities, the random numbers and the cell come from the file, so
+``seed`` and the deck's ``cell`` are not used. ``temperature`` draws no velocities, but is
+still the default of ``thermostat_temperature``.
 
 On one thread the result is the trajectory an uninterrupted run would have given.
 On several, the order of a sum varies from run to run, and trajectories separate

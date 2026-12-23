@@ -3119,6 +3119,8 @@ contains
 
    subroutine optional_real_or_absent(json, path, value)
       !! Fetch a real if present, leaving `value` unallocated otherwise
+      ! TODO(mqc): a value that is not a number, `"1000 bar"`, counts as absent
+      ! here and in the other `optional_*`, so the default is used in silence.
       type(json_file), intent(inout) :: json
       character(len=*), intent(in) :: path
       real(dp), allocatable, intent(out) :: value
