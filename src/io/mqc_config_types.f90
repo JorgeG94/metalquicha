@@ -21,6 +21,7 @@ module mqc_config_types
                                        DEFAULT_GDM_START, DEFAULT_GDM_MAX_ROTATION, &
                                        DEFAULT_AIMD_NSTEPS, DEFAULT_AIMD_TEMPERATURE, &
                                        DEFAULT_AIMD_OUTPUT_FREQ, DEFAULT_SCF_CONV, &
+                                       DEFAULT_AIMD_RESTART_FREQ, DEFAULT_AIMD_SEED, &
                                        DEFAULT_SCF_DENSITY_CONV, DEFAULT_VDW_SCALE, &
                                        DEFAULT_DYNAMIC_TOL, DEFAULT_DYNAMIC_MAXITER, &
                                        DEFAULT_RESPONSE_BATCH, &
@@ -622,9 +623,17 @@ module mqc_config_types
 
       ! AIMD settings
       real(dp) :: aimd_dt = DEFAULT_AIMD_DT                          !! Timestep (femtoseconds)
-      integer :: aimd_nsteps = DEFAULT_AIMD_NSTEPS                   !! Number of MD steps (0 = no AIMD)
+      integer :: aimd_nsteps = DEFAULT_AIMD_NSTEPS                   !! Step the trajectory ends at
       real(dp) :: aimd_initial_temperature = DEFAULT_AIMD_TEMPERATURE  !! Initial temperature for velocity init (K)
       integer :: aimd_output_frequency = DEFAULT_AIMD_OUTPUT_FREQ    !! Write output every N steps
+      character(len=:), allocatable :: aimd_thermostat
+         !! As the deck spells it; parsed in the adapter. Unallocated: none.
+      real(dp), allocatable :: aimd_thermostat_temperature           !! K. Unallocated: the starting one
+      real(dp), allocatable :: aimd_relaxation_time                  !! fs. Unallocated: the default
+      integer :: aimd_seed = DEFAULT_AIMD_SEED                       !! Names the random stream
+      character(len=:), allocatable :: aimd_restart                  !! Restart file to continue from
+      integer :: aimd_restart_frequency = DEFAULT_AIMD_RESTART_FREQ  !! Write a restart every N steps
+      logical :: aimd_freeze_terms = .true.                          !! Keep the first MBE term list
 
       ! Geometry optimization settings. The spelled ones stay strings here and
       ! are parsed in the adapter, where a misspelling is refused by name.

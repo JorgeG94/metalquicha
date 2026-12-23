@@ -32,7 +32,7 @@ module mqc_session
    use mqc_config_adapter, only: driver_config_t, config_to_driver, get_logger_level, &
                                  check_counterpoise_support, check_efp_support, &
                                  functional_ignored_warning
-   use mqc_calc_types, only: CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS
+   use mqc_calc_types, only: CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS, CALC_TYPE_DYNAMICS
    use mqc_method_factory, only: method_backend_built
    use mqc_method_types, only: method_type_to_string
    use mqc_driver, only: run_calculation
@@ -267,6 +267,16 @@ contains
                         "run_calculation rather than being driven by it, so it "// &
                         "works from an input deck for a single molecule only. "// &
                         "Run the deck through the mqc executable.")
+         return
+      end if
+
+      if (driver%calc_type == CALC_TYPE_DYNAMICS) then
+         call error%set(ERROR_VALIDATION, "driver 'dynamics' is not available "// &
+                        "through a session or the C API. The integrator drives "// &
+                        "run_calculation rather than being driven by it, so it "// &
+                        "works from an input deck for a single molecule only. "// &
+                        "Ask for 'gradient' here and move the atoms yourself, or "// &
+                        "run the deck through the mqc executable.")
          return
       end if
 
