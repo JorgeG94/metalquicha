@@ -10,7 +10,7 @@ module frg_fragmenter
    use frg_bonding, only: bond_graph_t, chemistry_t, BOND_FIXED, N_BOND_CLASSES
    use frg_disjoint_set, only: disjoint_set_t
    use frg_spatial, only: neighbour_pairs
-   use frg_partition, only: partition_graph, partition_greedy
+   use frg_partition, only: partition_graph, partition_greedy, absorb_small
    implicit none
    private
 
@@ -82,6 +82,8 @@ module frg_fragmenter
          !! Summed charge of every other fragment when one was set from the total
    end type fragmentation_t
 
+   real(dp), parameter :: GROUP_FILL = 0.9_dp
+      !! Share of the group bound that greedy grouping fills, the rest left for stragglers
    integer(default_int), parameter :: SEARCH_WINDOW = 16
       !! Size bounds tried on each side of the bisection's answer when a fragment count is asked for
 
@@ -289,7 +291,8 @@ contains
          real(dp), allocatable :: vals(:)
          type(csr_t) :: contacts
          type(error_t) :: local_err
-         integer(default_int) :: m, k, n_nodes, n_edges, ma, mb, n_parts, v
+         integer(default_int) :: m, k, n_nodes, n_edges, ma, mb, n_parts, v, n_short
+         integer(default_int), allocatable :: short_part(:)
 
          allocate (node_of(graph%n_molecules))
          node_of = 0
@@ -319,16 +322,47 @@ contains
             n_edges = n_edges + 2
          end do
          call contacts%build_from_coo(n_nodes, n_nodes, rows(1:n_edges), cols(1:n_edges), vals(1:n_edges), local_err)
+         ! Grouped two ways, and the better kept. Filled to the bound, a
+         ! molecule whose neighbours are all taken is left by itself. Filled
+         ! short of it, with such stragglers then let into a group beside
+         ! them, there are fewer of those where a group holds many molecules,
+         ! and more where it holds few, since every group gives up a place.
+         ! Fewer molecules left alone wins, then fewer groups.
          call partition_greedy(contacts, weight, group_atoms, part, n_parts)
+         call partition_greedy(contacts, weight, max(1_default_int, int(GROUP_FILL*real(group_atoms, dp), default_int)), &
+                               short_part, n_short)
+         call absorb_small(contacts, weight, group_atoms, short_part, n_short)
+         if (n_alone(short_part, n_short) < n_alone(part, n_parts) .or. &
+             (n_alone(short_part, n_short) == n_alone(part, n_parts) .and. n_short < n_parts)) then
+            call move_alloc(short_part, part)
+            n_parts = n_short
+         end if
 
          ! Grouped molecules take labels past every existing one; the caller renumbers.
          do v = 1, graph%n_atoms
             m = graph%molecule(v)
             if (node_of(m) > 0) frag%fragment(v) = n_total + part(node_of(m))
          end do
+
       end subroutine group_molecules
 
    end subroutine fragment_structure
+
+   pure function n_alone(labels, n_labels) result(n_single)
+      !! Number of groups in `labels` that hold a single molecule.
+      integer(default_int), intent(in) :: labels(:)
+      integer(default_int), intent(in) :: n_labels
+      integer(default_int) :: n_single
+      integer(default_int), allocatable :: members(:)
+      integer(default_int) :: q
+
+      allocate (members(n_labels))
+      members = 0
+      do q = 1, int(size(labels), default_int)
+         members(labels(q)) = members(labels(q)) + 1
+      end do
+      n_single = int(count(members == 1), default_int)
+   end function n_alone
 
    subroutine build_unit_graph(graph, chem, unit_of, n_units, unit_graph, err)
       !! The graph whose nodes are uncuttable units and whose edges are the cuttable bonds.

@@ -19,7 +19,7 @@ module frg_partition
    private
 
    public :: partition_graph, partition_tree, partition_greedy, partition_inertial, partition_slabs
-   public :: cut_cost, adjacent_pairs
+   public :: cut_cost, adjacent_pairs, absorb_small
 
    integer(int64), parameter :: INFINITE = huge(1_int64)/4
       !! Cost of a state that cannot be reached
