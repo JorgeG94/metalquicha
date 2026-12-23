@@ -71,6 +71,7 @@ module mqc_czt_bridge
    use mqc_czt_sf_tda, only: spin_flip_excitations
    use mqc_czt_cphf, only: static_polarizability
    use mqc_czt_ri_mp2_gradient, only: czt_ri_mp2_gradient
+   use mqc_czt_rcc_f12, only: rcc_f12_t, f12_variant_from_name, F12_PERTURBATIVE
    use mqc_czt_ri_f12, only: run_czt_ri_f12, f12_reference_t, f12_result_t
    use mqc_czt_f12_integrals, only: f12_integrals_available
    use mqc_czt_dlpno_mp2, only: dlpno_reference_t, run_czt_dlpno_mp2
@@ -3856,6 +3857,8 @@ contains
             real(dp) :: cc_tol
             integer :: frozen, cc_iterations
             logical :: cc_converged, spin_adapted
+            type(rcc_f12_t) :: f12_terms
+            integer :: f12_variant
             integer :: n_alpha, n_beta
             real(dp) :: cc_mp2, cc_singles, cc_doubles, cc_triples
 
@@ -3879,6 +3882,7 @@ contains
             ! `test_mqc_czt_rcc` -- so this chooses how the same number is
             ! computed, not which number.
             spin_adapted = settings%cc_spin_adapted
+            f12_variant = f12_variant_from_name(settings%cc_f12_variant)
             ! Not a preference when the reference is unrestricted. The
             ! spin-adapted formulation is derived for a closed shell and has no
             ! beta orbitals to be given; the spin-orbital one takes them.
@@ -3896,7 +3900,22 @@ contains
                   call mol%destroy()
                   return
                end if
-               if (settings%run_f12) then
+               if (settings%run_f12 .and. f12_variant /= F12_PERTURBATIVE) then
+                  ! The geminals come first, because the equations read them.
+                  f12_terms%variant = f12_variant
+                  call add_f12_correction(settings, fragment, symbols, mol, corr_aux, scf, &
+                                          nelec/2, frozen, result, error, dressing=f12_terms)
+                  if (.not. error%has_error()) then
+                     call run_czt_rccsd(mol, scf%orbitals, scf%orbital_energies, &
+                                        nelec/2, frozen, settings%cc_max_iter, &
+                                        settings%cc_tolerance, settings%cc_triples, &
+                                        settings%verbose, rcc, error, &
+                                        diis_vectors=settings%cc_diis_size, aux=corr_aux, &
+                                        f12=f12_terms)
+                     result%energy%f12%correction = result%energy%f12%correction + rcc%e_f12
+                  end if
+                  call f12_terms%destroy()
+               else if (settings%run_f12) then
                   call run_czt_rccsd(mol, scf%orbitals, scf%orbital_energies, &
                                      nelec/2, frozen, settings%cc_max_iter, &
                                      settings%cc_tolerance, settings%cc_triples, &
@@ -6187,6 +6206,8 @@ contains
          reason = "spin-component scaling"
       else if (settings%run_cc .and. .not. settings%cc_spin_adapted) then
          reason = "keywords.cc.spin_adapted false"
+      else if (settings%run_cc .and. f12_variant_from_name(settings%cc_f12_variant) == 0) then
+         reason = "the variant '"//trim(settings%cc_f12_variant)//"' (keywords.cc.f12_variant)"
       else if (settings%cartesian) then
          reason = "a Cartesian basis"
       else if (len_trim(settings%ecp_set) > 0) then
@@ -6203,7 +6224,7 @@ contains
    end function f12_decline_reason
 
    subroutine add_f12_correction(settings, fragment, symbols, mol, corr_aux, scf, n_occ, &
-                                 n_frozen, result, error, cc_state)
+                                 n_frozen, result, error, cc_state, dressing)
       !! The explicitly correlated part of an RI-MP2 or RI-CCSD energy, into `result`
       type(cuest_scf_settings_t), intent(in) :: settings
       type(physical_fragment_t), intent(in) :: fragment
@@ -6214,7 +6235,11 @@ contains
       type(calculation_result_t), intent(inout) :: result
       type(error_t), intent(inout) :: error
       type(rcc_state_t), intent(in), optional :: cc_state
-         !! Converged RI-CCSD. Absent, the correction is MP2's.
+         !! Converged RI-CCSD, for the perturbative correction to it. Without
+         !! this or `dressing`, the correction is MP2's.
+      type(rcc_f12_t), intent(inout), optional :: dressing
+         !! Filled for the coupled cluster equations of its `variant`. The
+         !! correction stored is then only the part no amplitude enters.
 
       type(czt_molecule_t) :: cabs
       type(f12_reference_t) :: reference
@@ -6239,6 +6264,9 @@ contains
       if (present(cc_state)) then
          call run_czt_ri_f12(mol, cabs, corr_aux, reference, settings%f12_exponent, f12, error, &
                              t1=cc_state%t1, t2=cc_state%t2)
+      else if (present(dressing)) then
+         call run_czt_ri_f12(mol, cabs, corr_aux, reference, settings%f12_exponent, f12, error, &
+                             dressing=dressing)
       else
          call run_czt_ri_f12(mol, cabs, corr_aux, reference, settings%f12_exponent, f12, error)
       end if

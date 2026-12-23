@@ -68,6 +68,8 @@ module mqc_cuest_iface
       real(dp) :: f12_exponent = 1.0_dp          !! Slater geminal's, 1/Bohr
       character(len=32) :: cabs_basis_set = ""
          !! Complementary basis; empty means `<basis_set>-optri`
+      character(len=8) :: cc_f12_variant = "(2)"
+         !! How the geminals enter coupled cluster. See `f12_config_t`.
       logical :: aux_basis_named = .false.
          !! Whether `aux_basis_set` was asked for or merely defaulted. The
          !! default exists because cuEST needs one, so its presence says nothing.

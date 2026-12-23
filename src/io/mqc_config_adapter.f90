@@ -444,6 +444,7 @@ contains
          driver_config%method_config%f12%cabs_basis = mqc_config%corr_cabs_basis
       end if
       driver_config%method_config%f12%geminal_exponent = mqc_config%corr_f12_exponent
+      driver_config%method_config%f12%cc_variant = mqc_config%cc_f12_variant
       driver_config%method_config%dft%grid_level = mqc_config%dft_grid_level
       driver_config%method_config%dft%nlc_grid_level = &
          mqc_config%dft_nlc_grid_level

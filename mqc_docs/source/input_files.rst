@@ -1512,11 +1512,56 @@ energy needs a much smaller basis:
 
 The correction is ansatz 3C with fixed amplitudes, 1/2 for singlet and 1/4 for
 triplet pairs, over an exact Slater geminal. For MP2 the coupling to the
-conventional doubles is kept. For coupled cluster it is the perturbative
-CCSD(2)\ :sub:`F12` correction, evaluated once from the converged amplitudes.
-That is not CCSD-F12a or -F12b, which put the geminal terms in the amplitude
-equations, so energies differ from those programs' at finite basis. The triples
-are the ordinary (T), neither corrected nor scaled.
+conventional doubles is kept. For coupled cluster ``keywords.cc.f12_variant``
+chooses how the geminals enter:
+
+- ``(2)``, the default: the perturbative CCSD(2)\ :sub:`F12` correction,
+  evaluated once from the converged amplitudes of ordinary CCSD.
+- ``f12a`` and ``f12b``: CCSD-F12a and CCSD-F12b. The geminals enter the
+  amplitude equations, truncated the same way for both; F12b adds to the energy
+  the terms F12a leaves out.
+- ``(f12*)``, also ``f12c``: CCSD(F12\*). It keeps more of both the equations
+  and the energy.
+
+.. code-block:: json
+
+   "cc": {"f12_variant": "(f12*)"}
+
+The four differ at finite basis and share a basis set limit. The triples are the
+ordinary (T), neither corrected nor scaled; in the last three they are evaluated
+from amplitudes the geminals have changed.
+
+Root-mean-square error of the valence CCSD energy, in millihartree, over water,
+HF, N\ :sub:`2`, NH\ :sub:`3` and H\ :sub:`2`. The limits are conventional
+RI-CCSD in aug-cc-pVnZ extrapolated from n = 5 and 6, or Q and 5 for
+NH\ :sub:`3` and H\ :sub:`2`, and are uncertain by about 0.6:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Basis, exponent
+     - ``(2)``
+     - ``f12a``
+     - ``f12b``
+     - ``(f12*)``
+   * - cc-pVDZ-F12, 0.9
+     - 10.2
+     - 3.7
+     - 9.2
+     - 7.4
+   * - cc-pVTZ-F12, 1.0
+     - 3.8
+     - 1.3
+     - 2.9
+     - 2.4
+   * - cc-pVQZ-F12, 1.1
+     - 1.2
+     - 1.5
+     - 0.9
+     - 1.0
+
+``f12a`` overshoots the limit in the largest basis, so its small errors are
+partly cancellation; ``(f12*)`` is the one to prefer.
 
 Two numbers come out beside the conventional components: ``f12``, the correction to the
 correlation energy, and ``cabs_singles``, a second-order correction to the
@@ -1578,6 +1623,8 @@ What only an iterative correlation method needs.
   exact for a closed shell and agree to machine precision, so this chooses how a
   number is computed and not which number; spatial orbitals are roughly sixteen
   times smaller and several times faster.
+- ``f12_variant``: ``(2)`` (default), ``f12a``, ``f12b`` or ``(f12*)``. Only for
+  the F12 methods; see `Explicitly correlated methods`_
 
 **Open-shell systems** need no keyword. A multiplicity other than 1, an odd
 electron count, or ``model.unrestricted`` puts the reference in an

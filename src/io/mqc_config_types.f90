@@ -296,6 +296,8 @@ module mqc_config_types
       real(dp) :: corr_f12_exponent = 1.0_dp
          !! `keywords.correlation.f12_exponent`: the Slater geminal's, 1/Bohr
       ! keywords.cc -- what only an iterative correlation method needs
+      character(len=8) :: cc_f12_variant = "(2)"
+         !! `keywords.cc.f12_variant`: "(2)", "f12a", "f12b" or "f12c"
       integer :: cc_maxiter = 100
       real(dp) :: cc_tolerance = 1.0e-8_dp
       logical :: cc_triples_set = .false.

@@ -2812,6 +2812,23 @@ contains
       if (allocated(error)) return
       call check(error, close_enough(config%corr_f12_exponent, 0.9_dp), "coupled cluster's too")
       if (allocated(error)) return
+      call check(error, trim(config%cc_f12_variant), "(2)")
+      if (allocated(error)) return
+
+      call spelled("F12a", "f12a")
+      if (allocated(error)) return
+      call spelled("f12b", "f12b")
+      if (allocated(error)) return
+      call spelled("(F12*)", "f12c")
+      if (allocated(error)) return
+      call spelled("f12c", "f12c")
+      if (allocated(error)) return
+      call refused('"method": "ri-ccsd-f12", '//MODEL, '"cc": {"f12_variant": "f12d"}', "f12d")
+      if (allocated(error)) return
+      call refused('"method": "ri-ccsd-f12", '//MODEL, '"cc": {"f12_variant": ["f12a"]}', "a string")
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2-f12", '//MODEL, '"cc": {"f12_variant": "f12b"}', "'ri-mp2-f12'")
+      if (allocated(error)) return
 
       call refused('"method": "mp2-f12", '//MODEL, "", "ri-mp2-f12")
       if (allocated(error)) return
@@ -2851,6 +2868,18 @@ contains
          call check(error, index(parse_error%get_message(), says) > 0, &
                     "the refusal should name '"//says//"': "//parse_error%get_message())
       end subroutine refused
+
+      subroutine spelled(name, variant)
+         !! `keywords.cc.f12_variant` of `name` is read as `variant`
+         character(len=*), intent(in) :: name, variant
+
+         call write_deck('"method": "ri-ccsd(t)-f12", '//MODEL, "Energy", &
+                         '"cc": {"f12_variant": "'//name//'"}', "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error,.not. parse_error%has_error(), parse_error%get_message())
+         if (allocated(error)) return
+         call check(error, trim(config%cc_f12_variant), variant)
+      end subroutine spelled
 
    end subroutine test_f12
 

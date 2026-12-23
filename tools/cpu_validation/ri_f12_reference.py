@@ -175,7 +175,7 @@ def intermediates(mol, cabs_basis, zeta, frozen=0, aux_basis=None, conv_tol=1e-1
     f2 = half(0, 2*zeta)/zeta**2
     return SimpleNamespace(
         mf=mf, e=mf.mo_energy, n=n, no=no, nr=cu.shape[1], frozen=frozen, zeta=zeta,
-        hj=hj, k=k, f=hj - k, cu=cu, on_pairs=on_pairs,
+        hj=hj, k=k, f=hj - k, cu=cu, on_pairs=on_pairs, union=union, half=half,
         F=-half(0, zeta)/zeta, G=half(1, 0.0), F2=f2,
         FG=-half(1, zeta)[:, :, act, act]/zeta)
 
@@ -302,6 +302,157 @@ def ri_ccsd_f12(mol, cabs_basis, zeta, frozen=0, aux_basis=None, triples=True):
         scf=float(m.mf.e_tot), ccsd=float(mycc.e_corr), cc_triples=e_t, singlet=singlet,
         triplet=triplet, f12=singlet + triplet, cabs_singles=singles, t1=t1, t2=t2,
         total=float(m.mf.e_tot + mycc.e_corr) + e_t + singlet + triplet + singles)
+
+
+def dress(t1, t2, W, U, variant, denominators=None):
+    """What the geminals add to the CCSD residuals, from `variant_terms`.
+
+    Indexed as PySCF's amplitudes. Which terms each approximation keeps is
+    Table 3 of Kesharwani, Sylvetsky, Koehn, Tew and Martin, arXiv:1807.06058;
+    the labels are theirs.
+    """
+    na = t1.shape[0]
+    a, v = slice(0, na), slice(na, None)
+    singles = U.l11.copy()                                              # L1.1
+    ladder = W[:, :, v, v].copy()                                       # L2.2
+    half = np.einsum("ijkb,ka->ijab", W[:, :, a, v], t1)                # L2.6
+    ladder -= half + swap(half)
+    doubles = U.coupling + ladder                                       # L2.1
+    if variant == "f12c":
+        singles += U.l12 + U.l13                                        # L1.2, L1.3
+        doubles += U.rings                                              # L2.3
+        hole = (2*np.einsum("ilkl->ik", W[:, :, a, a]) - np.einsum("likl->ik", W[:, :, a, a]))
+        singles -= hole @ t1                                            # L1.4
+        tau = t2 + np.einsum("ka,lb->klab", t1, t1)
+        doubles += np.einsum("ijkl,klab->ijab", W[:, :, a, a], tau, optimize=True)   # L2.4, L2.9
+        half = np.einsum("ik,kjab->ijab", hole, t2)
+        doubles -= half + swap(half)
+    return singles, doubles
+
+
+def variant_energy(t1, t2, W, U, variant):
+    """The geminals' projection of the amplitudes: the R terms of that table."""
+    na = t1.shape[0]
+    v = slice(na, None)
+
+    def paired(t, x):
+        return float(2*(t*x).sum() - (t*x.transpose(0, 1, 3, 2)).sum())
+
+    energy = paired(t2, U.coupling)                                     # R.1
+    if variant != "f12a":
+        tau = t2 + np.einsum("ia,jb->ijab", t1, t1)
+        energy += paired(tau, W[:, :, v, v]) + 2*float((t1*U.l11).sum())   # R.2, R.7, R.4
+    if variant == "f12c":
+        energy += paired(t2, U.rings) + 2*float((t1*U.l12).sum())       # R.3, R.5
+    return energy
+
+
+def rings(r, Bo, Bv, na):
+    """The linear terms of CCSD in doubles with one complementary orbital.
+
+    `r[i, j, a, x]`, and `Bo[A, P, k]`, `Bv[A, P, b]` with P over the active
+    occupied, virtual and complementary orbitals in that order.
+    """
+    nv = Bv.shape[2]
+    a, v, x = slice(0, na), slice(na, na + nv), slice(na + nv, None)
+    kx_jb = np.einsum("Axk,Abj->kxjb", Bo[:, x], Bo[:, v], optimize=True)
+    kj_bx = np.einsum("Akj,Axb->kjbx", Bo[:, a], Bv[:, x], optimize=True)
+    lone = (np.einsum("ikax,kxjb->ijab", 2*r - r.transpose(1, 0, 2, 3), kx_jb, optimize=True)
+            - np.einsum("ikax,kjbx->ijab", r, kj_bx, optimize=True)
+            - np.einsum("kibx,kjax->ijab", r, kj_bx, optimize=True))
+    ki_lx = np.einsum("Aki,Axl->kilx", Bo[:, a], Bo[:, x], optimize=True)
+    single = -np.einsum("klax,kilx->ia", 2*r - r.transpose(1, 0, 2, 3), ki_lx, optimize=True)
+    return single, lone + swap(lone)
+
+
+def variant_terms(m, aux_basis):
+    """The amplitude-independent terms of CCSD-F12a, F12b and (F12*).
+
+    W[i, j, p, q] is `<pq| g Q f |ij>` with the geminal amplitudes in it, over
+    the active occupied and the virtual orbitals.
+    """
+    mol, frozen, no, n, nr, zeta = m.mf.mol, m.frozen, m.no, m.n, m.nr, m.zeta
+    full = m.union + ghosts(mol, aux_basis)
+    unit = full + unit_shell(mol)
+    nb, nbu, na_ = mol.nbas, m.union.nbas, full.nbas
+    xx = (nbu, na_, na_, na_ + 1)
+    metric = geminal(unit, 1, 0.0, xx + xx)[:, 0, :, 0]
+    three = geminal(unit, 1, 0.0, (0, nbu, 0, nb) + xx)[..., 0]
+    low = np.linalg.cholesky(metric)
+    B = np.linalg.solve(low, np.einsum("PmA,PR,mq->ARq", three, m.cu, m.mf.mo_coeff,
+                                       optimize=True).reshape(len(low), -1)).reshape(-1, nr, n)
+    keep = np.r_[frozen:n]
+    F = m.F.copy()
+    held = np.zeros_like(F)
+    held[:, :, :n, :n] = F[:, :, :n, :n]
+    held[:, :, :no, n:] = F[:, :, :no, n:]
+    held[:, :, n:, :no] = F[:, :, n:, :no]
+    V = (-m.half(1, zeta)/zeta)[np.ix_(range(no - frozen), range(no - frozen), keep, keep)]
+    Bk = B[:, :, keep]
+    for i in range(no - frozen):
+        for j in range(no - frozen):
+            V[i, j] -= np.einsum("ARp,RS,ASq->pq", Bk, held[i, j], Bk, optimize=True)
+
+    def amplitudes(t):
+        return 0.375*t + 0.125*t.transpose(1, 0, 2, 3)
+
+    na = no - frozen
+    o, v, x = slice(frozen, no), slice(no, n), slice(n, nr)
+    C = np.einsum("ijax,xb->ijab", F[:, :, v, x], m.f[x, v], optimize=True)
+    C = amplitudes(C + swap(C))
+    W = amplitudes(V)
+    r = amplitudes(F[:, :, v, x])
+    active = np.r_[frozen:nr]
+    l12, ring = rings(r, B[:, active][:, :, o], B[:, active][:, :, v], na)
+    exchanged = r.transpose(1, 0, 2, 3)
+    return W, SimpleNamespace(
+        coupling=C, rings=ring, l12=l12,
+        l11=(2*np.einsum("ikak->ia", W[:, :, na:, :na]) - np.einsum("ikka->ia", W[:, :, :na, na:])),
+        l13=np.einsum("kx,ikax->ia", m.f[o, x], 2*r - exchanged, optimize=True))
+
+
+def ri_ccsd_f12x(mol, cabs_basis, zeta, frozen, aux_basis, variant, triples=True):
+    """CCSD(T)-F12 with the geminals in the amplitude equations.
+
+    `variant` is f12a, f12b or f12c, the last being CCSD(F12*).
+    """
+    from pyscf.cc import dfccsd
+    m = intermediates(mol, cabs_basis, zeta, frozen, aux_basis)
+    V, X, B, _ = f12_tensors(m)
+    W, U = variant_terms(m, aux_basis)
+    mycc = dfccsd.RCCSD(m.mf, frozen=frozen or None)
+    mycc.with_df = mycc.with_df.__class__(mol, auxbasis=aux_basis)
+    mycc.conv_tol, mycc.conv_tol_normt, mycc.max_cycle = 1e-12, 1e-9, 200
+    eris = mycc.ao2mo()
+    eo, ev = m.e[frozen:m.no], m.e[m.no:m.n]
+    na = len(eo)
+    d1 = eo[:, None] - ev
+    d2 = d1[:, None, :, None] + d1[None, :, None, :]
+    plain = mycc.update_amps
+
+    def update(t1, t2, eris):
+        new1, new2 = plain(t1, t2, eris)
+        singles, doubles = dress(t1, t2, W, U, variant)
+        return new1 + singles/d1, new2 + doubles/d2
+
+    mycc.update_amps = update
+    mycc.kernel(eris=eris)
+    t1, t2 = mycc.t1, mycc.t2
+    e_t = float(mycc.ccsd_t(eris=eris)) if triples else 0.0
+    first = 0.0
+    for i in range(na):
+        for j in range(i + 1):
+            b, v = B[i, j] - (eo[i] + eo[j])*X[i, j], V[i, j]
+            first += (0.5 if i == j else 1.0)*((v[i, j] + v[j, i]) + 0.25*(b[i, j] + b[j, i]))
+            if i != j:
+                first += 3*(0.5*(v[i, j] - v[j, i]) + 0.0625*(b[i, j] - b[j, i]))
+    f12 = first + variant_energy(t1, t2, W, U, variant)
+    singles = cabs_singles(m)
+    return SimpleNamespace(
+        scf=float(m.mf.e_tot), ccsd=float(mycc.e_corr), cc_triples=e_t, f12=f12, first=first,
+        cabs_singles=singles, t1=t1, t2=t2, terms=(W, U),
+        total=float(m.mf.e_tot + mycc.e_corr) + e_t + f12 + singles)
+
 
 
 if __name__ == "__main__":

@@ -151,6 +151,7 @@ contains
       m%options%corr_density_fitting = .true.
       m%options%f12_exponent = config%f12%geminal_exponent
       m%options%cabs_basis_set = config%f12%cabs_basis
+      m%options%cc_f12_variant = config%f12%cc_variant
    end subroutine configure_f12
 
 #ifndef MQC_WITHOUT_TBLITE

@@ -711,6 +711,9 @@ module mqc_method_config
       character(len=32) :: cabs_basis = ""
          !! Complementary basis for the resolutions of the identity. Empty
          !! means the orbital set's own, `<basis>-optri`.
+      character(len=8) :: cc_variant = "(2)"
+         !! How the geminals enter coupled cluster: "(2)", "f12a", "f12b" or
+         !! "f12c", the last being (F12*)
    end type f12_config_t
 
    !============================================================================
@@ -995,6 +998,7 @@ contains
       ! F12 defaults
       this%f12%geminal_exponent = 1.0_dp
       this%f12%cabs_basis = ""
+      this%f12%cc_variant = "(2)"
    end subroutine config_reset
 
    subroutine config_log_settings(this)

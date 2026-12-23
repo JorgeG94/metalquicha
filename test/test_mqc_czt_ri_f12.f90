@@ -21,6 +21,7 @@ module test_mqc_czt_ri_f12
    use mqc_czt_f12_integrals, only: f12_integrals_available, f12_two_centre, &
                                     f12_three_centre_half, KERNEL_SLATER, KERNEL_YUKAWA
    use mqc_czt_rcc, only: run_czt_rccsd, rcc_result_t, rcc_state_t
+   use mqc_czt_rcc_f12, only: rcc_f12_t, F12_A, F12_B, F12_STAR
    use mqc_czt_ri_f12, only: run_czt_ri_f12, f12_reference_t, f12_result_t
    implicit none
    private
@@ -46,6 +47,7 @@ contains
                      new_unittest("ri_mp2_f12_matches_the_numpy_reference", test_reference), &
                      new_unittest("ri_mp2_f12_approaches_the_exact_integrals", test_exact), &
                      new_unittest("ri_ccsd_f12_matches_the_numpy_reference", test_ccsd), &
+                     new_unittest("ri_ccsd_f12_variants_match_the_numpy_reference", test_variants), &
                      new_unittest("ri_mp2_f12_of_two_far_apart_atoms_adds_up", test_separated), &
                      new_unittest("ri_mp2_f12_refuses_what_it_cannot_correlate", test_refusals) &
                      ]
@@ -176,6 +178,57 @@ contains
       if (allocated(error)) return
       call check(error, f12%triplet, -0.010861072835170491_dp, thr=1.0e-8_dp)
    end subroutine test_reference
+
+   subroutine test_variants(error)
+      !! The geminals in the amplitude equations: F12a, F12b and (F12*)
+      !!
+      !! F12a and F12b share their amplitudes, so the first two rows agree in
+      !! everything but the F12 energy.
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol, cabs, aux
+      type(rhf_result_t) :: scf
+      type(rcc_result_t) :: rcc
+      type(rcc_f12_t) :: terms
+      type(f12_reference_t) :: reference
+      type(f12_result_t) :: f12
+      type(error_t) :: err
+      integer :: k
+      integer, parameter :: VARIANTS(3) = [F12_A, F12_B, F12_STAR]
+      real(dp), parameter :: CCSD(3) = [-0.24135553350816683_dp, -0.241355533509494_dp, &
+                                        -0.2416441978410933_dp]
+      real(dp), parameter :: GEMINAL(3) = [-0.05411369594896413_dp, -0.048075228712709826_dp, &
+                                           -0.04980027168262018_dp]
+      real(dp), parameter :: TRIPLES(3) = [-0.006829675237851791_dp, -0.006829675237639626_dp, &
+                                           -0.006767517094827993_dp]
+
+      call water_in("cc-pvdz-f12", mol, err)
+      if (.not. err%has_error()) call water_in("cc-pvdz-f12-optri", cabs, err)
+      if (.not. err%has_error()) call water_in("aug-cc-pvtz-rifit", aux, err)
+      if (.not. err%has_error()) call run_czt_rhf(mol, 10, 200, E_TOL, D_TOL, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_full_trace())
+      if (allocated(error)) return
+      reference%n_occ = 5
+      reference%n_frozen = 1
+      reference%coeff = scf%orbitals
+      reference%orbital_energies = scf%orbital_energies
+
+      do k = 1, size(VARIANTS)
+         terms%variant = VARIANTS(k)
+         call run_czt_ri_f12(mol, cabs, aux, reference, 1.0_dp, f12, err, dressing=terms)
+         if (.not. err%has_error()) then
+            call run_czt_rccsd(mol, scf%orbitals, scf%orbital_energies, 5, 1, 100, E_TOL, &
+                               .true., .false., rcc, err, aux=aux, f12=terms)
+         end if
+         call check(error,.not. err%has_error(), err%get_full_trace())
+         if (allocated(error)) return
+         call check(error, rcc%e_singles + rcc%e_doubles, CCSD(k), thr=1.0e-8_dp)
+         if (allocated(error)) return
+         call check(error, f12%correction + rcc%e_f12, GEMINAL(k), thr=1.0e-8_dp)
+         if (allocated(error)) return
+         call check(error, rcc%e_triples, TRIPLES(k), thr=1.0e-8_dp)
+         if (allocated(error)) return
+      end do
+   end subroutine test_variants
 
    subroutine test_ccsd(error)
       !! The perturbative correction to RI-CCSD, and the triples beside it
