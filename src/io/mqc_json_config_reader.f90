@@ -1464,10 +1464,13 @@ contains
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
+      character(len=*), parameter :: KEY = "keywords.cc.f12_variant"
       character(len=:), allocatable :: name
+      integer :: kind
+      logical :: found
 
-      call optional_string(json, "keywords.cc.f12_variant", name)
-      if (.not. allocated(name)) return
+      call json%info(KEY, found=found, var_type=kind)
+      if (.not. found) return
       if (config%method /= METHOD_TYPE_CCSD_F12 .and. config%method /= METHOD_TYPE_CCSD_T_F12) then
          call error%set(ERROR_VALIDATION, "keywords.cc.f12_variant chooses between "// &
                         "explicitly correlated coupled cluster methods, and model.method is '"// &
@@ -1475,6 +1478,11 @@ contains
                         "'ri-ccsd(t)-f12'.")
          return
       end if
+      if (kind /= json_string) then
+         call error%set(ERROR_VALIDATION, KEY//" must be a string, for example 'f12b'")
+         return
+      end if
+      call optional_string(json, KEY, name)
       select case (to_lower(trim(name)))
       case ("(2)")
          config%cc_f12_variant = "(2)"

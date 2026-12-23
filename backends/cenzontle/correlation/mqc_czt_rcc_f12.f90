@@ -19,7 +19,7 @@ module mqc_czt_rcc_f12
    private
 
    public :: rcc_f12_t
-   public :: f12_variant_from_name
+   public :: f12_variant_from_name, f12_variant_label
    public :: F12_PERTURBATIVE, F12_A, F12_B, F12_STAR
 
    integer, parameter :: F12_PERTURBATIVE = 1   !! (2): nothing enters the residuals
@@ -69,6 +69,25 @@ contains
          variant = 0
       end select
    end function f12_variant_from_name
+
+   pure function f12_variant_label(variant) result(label)
+      !! The method one of `F12_*` stands for, for the log
+      integer, intent(in) :: variant
+      character(len=:), allocatable :: label
+
+      select case (variant)
+      case (F12_PERTURBATIVE)
+         label = "CCSD(2)_F12, perturbative"
+      case (F12_A)
+         label = "CCSD-F12a"
+      case (F12_B)
+         label = "CCSD-F12b"
+      case (F12_STAR)
+         label = "CCSD(F12*)"
+      case default
+         label = "unknown variant"
+      end select
+   end function f12_variant_label
 
    subroutine rcc_f12_add_to_step(this, t1, t2, eps_o, eps_v, t1n, t2n)
       !! Add the geminal terms to amplitudes already divided by the denominators

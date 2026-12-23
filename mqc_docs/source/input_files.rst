@@ -1531,6 +1531,38 @@ The four differ at finite basis and share a basis set limit. The triples are the
 ordinary (T), neither corrected nor scaled; in the last three they are evaluated
 from amplitudes the geminals have changed.
 
+Root-mean-square error of the valence CCSD energy, in millihartree, over water,
+HF, N\ :sub:`2`, NH\ :sub:`3` and H\ :sub:`2`. The limits are conventional
+RI-CCSD in aug-cc-pVnZ extrapolated from n = 5 and 6, or Q and 5 for
+NH\ :sub:`3` and H\ :sub:`2`, and are uncertain by about 0.6:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Basis, exponent
+     - ``(2)``
+     - ``f12a``
+     - ``f12b``
+     - ``(f12*)``
+   * - cc-pVDZ-F12, 0.9
+     - 10.2
+     - 3.7
+     - 9.2
+     - 7.4
+   * - cc-pVTZ-F12, 1.0
+     - 3.8
+     - 1.3
+     - 2.9
+     - 2.4
+   * - cc-pVQZ-F12, 1.1
+     - 1.2
+     - 1.5
+     - 0.9
+     - 1.0
+
+``f12a`` overshoots the limit in the largest basis, so its small errors are
+partly cancellation; ``(f12*)`` is the one to prefer.
+
 Two numbers come out beside the conventional components: ``f12``, the correction to the
 correlation energy, and ``cabs_singles``, a second-order correction to the
 Hartree-Fock energy from single excitations into the complementary space. Both

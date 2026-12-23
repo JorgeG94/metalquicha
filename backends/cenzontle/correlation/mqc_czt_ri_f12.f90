@@ -39,7 +39,7 @@ module mqc_czt_ri_f12
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_czt_integrals, only: czt_molecule_t, fit_metric_factor
    use mqc_czt_direct, only: schwarz_bounds, build_fock_direct, direct_stats_t
-   use mqc_czt_rcc_f12, only: rcc_f12_t, F12_A, F12_B, F12_STAR
+   use mqc_czt_rcc_f12, only: rcc_f12_t, f12_variant_label, F12_PERTURBATIVE, F12_A, F12_B, F12_STAR
    use mqc_czt_f12_integrals, only: check_f12_basis, merge_czt_molecules, &
                                     f12_three_centre_half, f12_two_centre, &
                                     KERNEL_SLATER, KERNEL_YUKAWA
@@ -199,6 +199,11 @@ contains
       write (line, "(a,i0,a,i0,a,i0,a,f6.3)") "    F12: ", space%n_mo, " orbitals, ", &
          result%n_cabs, " complementary, ", aux%nao, " fitting functions, exponent ", zeta
       call logger%verbose(trim(line))
+      if (present(dressing)) then
+         call logger%verbose("    F12: "//f12_variant_label(dressing%variant))
+      else if (present(t2)) then
+         call logger%verbose("    F12: "//f12_variant_label(F12_PERTURBATIVE))
+      end if
 
       call build_fitted(both, mol%nbas, aux, zeta, space, fit, clk, error, present(dressing), t1)
       if (error%has_error()) return

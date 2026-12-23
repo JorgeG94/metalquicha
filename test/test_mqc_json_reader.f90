@@ -2825,6 +2825,8 @@ contains
       if (allocated(error)) return
       call refused('"method": "ri-ccsd-f12", '//MODEL, '"cc": {"f12_variant": "f12d"}', "f12d")
       if (allocated(error)) return
+      call refused('"method": "ri-ccsd-f12", '//MODEL, '"cc": {"f12_variant": ["f12a"]}', "a string")
+      if (allocated(error)) return
       call refused('"method": "ri-mp2-f12", '//MODEL, '"cc": {"f12_variant": "f12b"}', "'ri-mp2-f12'")
       if (allocated(error)) return
 
