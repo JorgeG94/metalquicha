@@ -209,7 +209,7 @@ set(MQC_LIBFINT_REPOSITORY
     "https://github.com/JorgeG94/libfint.git"
     CACHE STRING "Where to fetch libfint from")
 set(MQC_LIBFINT_TAG
-    "v0.11.1"
+    "9e3818aa2a4ef3294aed059b6b78f58da6db911d"
     CACHE STRING "libfint revision to build against")
 
 set(MQC_CREST_REPOSITORY
