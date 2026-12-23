@@ -496,6 +496,11 @@ contains
       if (allocated(error)) return
 
       call correlated(b, METHOD_TYPE_CCSD_T_F12)
+      b%f12%cc_variant = "f12b"
+      call differ(error, sys, sys, a, b, "putting the geminals in the amplitude equations")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_CCSD_T_F12)
       b%cc%include_triples = .not. a%cc%include_triples
       call differ(error, sys, sys, a, b, "dropping the triples of an F12 method")
    end subroutine test_f12

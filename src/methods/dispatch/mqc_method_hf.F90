@@ -38,6 +38,7 @@ module mqc_method_hf
          !! correlated pairs. Set only beside `run_mp2` or `run_cc`.
       real(dp) :: f12_exponent = 1.0_dp          !! See `f12_config_t`
       character(len=32) :: cabs_basis_set = ""   !! See `f12_config_t`
+      character(len=8) :: cc_f12_variant = "(2)"  !! See `f12_config_t`
       logical :: corr_density_fitting = .false.
       real(dp) :: scs_ss = 1.0_dp
       real(dp) :: scs_os = 1.0_dp
@@ -91,6 +92,7 @@ contains
       settings%run_f12 = options%run_f12
       settings%f12_exponent = options%f12_exponent
       settings%cabs_basis_set = options%cabs_basis_set
+      settings%cc_f12_variant = options%cc_f12_variant
       settings%corr_density_fitting = options%corr_density_fitting
       settings%run_cc = options%run_cc
       settings%cc_triples = options%cc_triples

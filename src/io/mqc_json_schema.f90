@@ -643,6 +643,7 @@ contains
       call allow(keys, "diis")
       call allow(keys, "diis_size")
       call allow(keys, "spin_adapted")
+      call allow(keys, "f12_variant")
    end function cc_keys
 
    function ormas_keys() result(keys)

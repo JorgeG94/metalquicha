@@ -120,6 +120,7 @@ the way to the backend.
     type :: f12_config_t
        real(dp) :: geminal_exponent = 1.0_dp
        character(len=32) :: cabs_basis = ''   ! empty: <basis>-optri
+       character(len=8) :: cc_variant = '(2)' ! or f12a, f12b, f12c
     end type
 
 Method Type Constants

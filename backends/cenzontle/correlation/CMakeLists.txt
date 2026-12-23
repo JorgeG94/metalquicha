@@ -9,6 +9,7 @@ target_sources(
           mqc_czt_sparse_df.f90
           mqc_czt_dlpno_mp2.f90
           mqc_czt_cc.f90
+          mqc_czt_rcc_f12.f90
           mqc_czt_rcc.f90
           mqc_czt_rcc_triples_terms.f90
           mqc_czt_rcc_lambda.f90

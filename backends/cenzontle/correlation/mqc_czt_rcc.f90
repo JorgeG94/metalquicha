@@ -34,6 +34,7 @@ module mqc_czt_rcc
    !! **What is not held.** `(vv|vv)` is never materialised in the fitted case
    !! and is read once in the conventional one, by `particle_ladder`, a batch of
    !! `(cd)` columns at a time.
+   use mqc_czt_rcc_f12, only: rcc_f12_t
    use pic_types, only: dp, int64
    use pic_blas_interfaces, only: pic_gemm
    use omp_lib, only: omp_get_max_threads
@@ -141,6 +142,8 @@ module mqc_czt_rcc
       real(dp) :: e_singles = 0.0_dp
       real(dp) :: e_doubles = 0.0_dp
       real(dp) :: e_triples = 0.0_dp   !! (T), zero unless it was asked for
+      real(dp) :: e_f12 = 0.0_dp
+         !! What the amplitudes carry of an F12 energy. Not in `e_correlation`.
       real(dp) :: e_mp2 = 0.0_dp
          !! MP2 from these same spatial integrals -- the first iteration's
          !! energy, so free, and a check on the block layout before any
@@ -1737,7 +1740,7 @@ contains
 
    subroutine run_czt_rccsd(mol, coeff, orbital_energies, n_occ, frozen, &
                             max_iter, energy_tol, want_triples, verbose, &
-                            result, error, diis_vectors, aux, state)
+                            result, error, diis_vectors, aux, state, f12)
       !! Drive spin-adapted CCSD to convergence
       !!
       !! Signature identical to `run_czt_ccsd`, so the bridge can choose
@@ -1758,6 +1761,9 @@ contains
       type(czt_molecule_t), intent(in), optional :: aux
       type(rcc_state_t), intent(out), optional :: state
          !! The integrals and converged amplitudes, moved out and not copied
+      type(rcc_f12_t), intent(in), optional :: f12
+         !! What an F12 method adds to the equations. The amplitudes and every
+         !! energy here are then those of that method.
 
       type(rcc_eris_t) :: eris
       type(rcc_scratch_t) :: scratch  !! The iteration's work arrays, kept across iterations
@@ -1856,6 +1862,7 @@ contains
       do iter = 1, max_iter
          t_iter = clk%seconds_of(STAGE_ITER)
          call rccsd_iteration(eris, eps_o, eps_v, no, nv, t1, t2, t1n, t2n, scratch)
+         if (present(f12)) call f12%add_to_step(t1, t2, eps_o, eps_v, t1n, t2n)
          call clk%lap(STAGE_ITER)
          t_iter = clk%seconds_of(STAGE_ITER) - t_iter
 
@@ -1891,6 +1898,8 @@ contains
          call error%set(ERROR_VALIDATION, "RCCSD did not converge")
          return
       end if
+
+      if (present(f12)) result%e_f12 = f12%energy(t1, t2)
 
       ! (T) only on a converged reference: it is evaluated once at the fixed
       ! point, and amplitudes still moving would give a number with no meaning.

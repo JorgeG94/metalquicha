@@ -152,8 +152,9 @@ is GAMESS. The work is threaded with OpenMP throughout.
   differences of that gradient;
   TDA and RPA excited states, restricted and unrestricted (not spin-flip).
 - **RI-MP2-F12, RI-CCSD-F12 and RI-CCSD(T)-F12**: explicitly correlated, ansatz
-  3C(FIX) with CABS singles, for closed-shell energies. Coupled cluster takes
-  the perturbative (2)\ :sub:`F12` correction, with an ordinary (T).
+  3C(FIX) with CABS singles, for closed-shell energies. Coupled cluster is
+  CCSD-F12a, CCSD-F12b, CCSD(F12\*) or, by default, the perturbative
+  (2)\ :sub:`F12` correction, each with an ordinary (T).
   Needs ``-DMQC_ENABLE_F12=ON``; see :doc:`input_files`.
 - **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling,
   and in local pair natural orbitals for large closed shells (:doc:`dlpno_mp2`).
@@ -1060,8 +1061,7 @@ does not apply.
 4. **Local and explicitly correlated methods**: DLPNO-MP2 is a closed-shell
    energy (:doc:`dlpno_mp2`), with no gradient and not for fragments. There is
    no local coupled cluster, so that is canonical and scales like it. The F12
-   methods are closed-shell energies, and coupled cluster has the perturbative
-   correction only, not F12a or F12b
+   methods are closed-shell energies
 5. **Derivatives that do not exist**: there are no nuclear gradients for
    coupled cluster beyond closed-shell RI-CCSD(T), spin-scaled MP2, excited states,
    or NEO. There is also no CASSCF Hessian, single-state

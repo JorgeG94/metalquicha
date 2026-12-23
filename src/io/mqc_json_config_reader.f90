@@ -427,6 +427,8 @@ contains
       if (error%has_error()) return
       call read_f12(json, text, config, error)
       if (error%has_error()) return
+      call read_f12_variant(json, text, config, error)
+      if (error%has_error()) return
       call optional_int(json, "keywords.cc.maxiter", config%cc_maxiter)
       call optional_real(json, "keywords.cc.tolerance", config%cc_tolerance)
       call optional_logical(json, "keywords.cc.diis", config%cc_diis)
@@ -1452,6 +1454,37 @@ contains
                         "aug-cc-pvtz-rifit beside cc-pvdz-f12")
       end if
    end subroutine read_f12
+
+   subroutine read_f12_variant(json, spelling, config, error)
+      !! `keywords.cc.f12_variant`: how the geminals enter coupled cluster
+      type(json_file), intent(inout) :: json
+      character(len=*), intent(in) :: spelling    !! `model.method`, as written
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=:), allocatable :: name
+
+      call optional_string(json, "keywords.cc.f12_variant", name)
+      if (.not. allocated(name)) return
+      if (config%method /= METHOD_TYPE_CCSD_F12 .and. config%method /= METHOD_TYPE_CCSD_T_F12) then
+         call error%set(ERROR_VALIDATION, "keywords.cc.f12_variant chooses between "// &
+                        "explicitly correlated coupled cluster methods, and model.method is '"// &
+                        trim(spelling)//"'. Remove it, or ask for 'ri-ccsd-f12' or "// &
+                        "'ri-ccsd(t)-f12'.")
+         return
+      end if
+      select case (to_lower(trim(name)))
+      case ("(2)")
+         config%cc_f12_variant = "(2)"
+      case ("f12a", "f12b")
+         config%cc_f12_variant = to_lower(trim(name))
+      case ("f12c", "(f12*)", "f12*")
+         config%cc_f12_variant = "f12c"
+      case default
+         call error%set(ERROR_VALIDATION, "keywords.cc.f12_variant '"//trim(name)//"' is not "// &
+                        "one of '(2)', 'f12a', 'f12b' and '(f12*)', which is also 'f12c'")
+      end select
+   end subroutine read_f12_variant
 
    pure function is_f12(method_type) result(explicitly_correlated)
       integer, intent(in) :: method_type

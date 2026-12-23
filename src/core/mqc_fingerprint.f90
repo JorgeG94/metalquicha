@@ -333,6 +333,8 @@ contains
       select case (config%method_type)
       case (METHOD_TYPE_CCSD, METHOD_TYPE_CCSD_T, METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12)
          call h%flag(config%cc%include_triples)
+         if (config%method_type == METHOD_TYPE_CCSD_F12 .or. &
+             config%method_type == METHOD_TYPE_CCSD_T_F12) call h%text(trim(config%f12%cc_variant))
          call h%int(config%cc%max_iter)
          call h%real(config%cc%amplitude_convergence)
       case default

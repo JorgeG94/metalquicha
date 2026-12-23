@@ -10960,6 +10960,65 @@
             },
             "type": "fragmented",
             "requires": "f12"
+        },
+        {
+            "name": "RI-CCSD(T)-F12 H2O cc-pvdz-f12/aug-cc-pvtz-rifit exponent 1.0 frozen 1 f12a (CPU)",
+            "input": "inputs/cpu/mqc/ri-ccsdt-f12/cpu_water_cc-pvdz-f12_pvtz_f1_f12a.json",
+            "expected_energy": -76.363827087415,
+            "expected_output": {
+                "correlation_parts.cc_triples": -0.006823828169,
+                "correlation_parts.f12": -0.054102409516,
+                "correlation_parts.cabs_singles": -0.003245099598
+            },
+            "type": "unfragmented",
+            "requires": "f12"
+        },
+        {
+            "name": "RI-CCSD(T)-F12 H2O cc-pvdz-f12/aug-cc-pvtz-rifit exponent 1.0 frozen 1 f12b (CPU)",
+            "input": "inputs/cpu/mqc/ri-ccsdt-f12/cpu_water_cc-pvdz-f12_pvtz_f1_f12b.json",
+            "expected_energy": -76.357786265052,
+            "expected_output": {
+                "correlation_parts.cc_triples": -0.006823828169,
+                "correlation_parts.f12": -0.048061587152,
+                "correlation_parts.cabs_singles": -0.003245099598
+            },
+            "type": "unfragmented",
+            "requires": "f12"
+        },
+        {
+            "name": "RI-CCSD(T)-F12 H2O cc-pvdz-f12/aug-cc-pvtz-rifit exponent 1.0 frozen 1 f12c (CPU)",
+            "input": "inputs/cpu/mqc/ri-ccsdt-f12/cpu_water_cc-pvdz-f12_pvtz_f1_f12c.json",
+            "expected_energy": -76.359740793548,
+            "expected_output": {
+                "correlation_parts.cc_triples": -0.006761635306,
+                "correlation_parts.f12": -0.04978816726,
+                "correlation_parts.cabs_singles": -0.003245099598
+            },
+            "type": "unfragmented",
+            "requires": "f12"
+        },
+        {
+            "name": "RI-CCSD-F12 H2O cc-pvdz-f12/aug-cc-pvdz-rifit exponent 0.9 frozen 0 f12c (CPU)",
+            "input": "inputs/cpu/mqc/ri-ccsd-f12/cpu_water_cc-pvdz-f12_pvdz_f0_f12c.json",
+            "expected_energy": -76.395235980518,
+            "expected_output": {
+                "correlation_parts.f12": -0.071469972113,
+                "correlation_parts.cabs_singles": -0.003245099598
+            },
+            "type": "unfragmented",
+            "requires": "f12"
+        },
+        {
+            "name": "RI-CCSD(T)-F12 HF cc-pvdz-f12/aug-cc-pvdz-rifit exponent 1.0 frozen 1 f12b (CPU)",
+            "input": "inputs/cpu/mqc/ri-ccsdt-f12/cpu_hf_cc-pvdz-f12_pvdz_f1_f12b.json",
+            "expected_energy": -100.371046255628,
+            "expected_output": {
+                "correlation_parts.cc_triples": -0.005865430577,
+                "correlation_parts.f12": -0.056513295217,
+                "correlation_parts.cabs_singles": -0.003495037374
+            },
+            "type": "unfragmented",
+            "requires": "f12"
         }
     ]
 }
