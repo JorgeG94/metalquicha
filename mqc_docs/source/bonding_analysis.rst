@@ -755,14 +755,16 @@ answer. ``minimal_basis`` names the set by the stem of a file under
        Its valence shells are the ones occupied in the ground state: ``4s`` and
        ``3d`` for a transition metal, ``4s`` alone for potassium.
    * - ``aambs-nr``
-     - The same sets regenerated from the same primitives, with the two shells
-       the transcribed table has wrong (Zn ``4s`` and Xe ``5p``, which are not
-       orthogonal to the shells inside them) repaired. Agreement with ``aambs``
-       element by element is in ``basis_sets/aambs/PROVENANCE.md``.
+     - The same sets regenerated from the same primitives, H-Xe. Fifty elements
+       agree with ``aambs`` to its own precision; zinc, cadmium and xenon have
+       the shells the transcribed table has wrong made canonical (its Zn ``4s``
+       and Xe ``5p`` are not orthogonal to the shells inside them), and
+       ruthenium's ``5s`` differs by 1.5e-4. ``basis_sets/aambs/PROVENANCE.md``
+       has the comparison element by element.
    * - ``aambs-x2c``
-     - Scalar-relativistic (sf-X2C-1e) and *full valence*: ``np`` is added for
-       the transition metals and ``np`` and ``(n-1)d`` for the s block,
-       following Schoendorff *et al.* (2017). For
+     - Scalar-relativistic (sf-X2C-1e) and *full valence*, H-Xe: ``np`` is
+       added for the transition metals and ``np`` and ``(n-1)d`` for the s
+       block, following Schoendorff *et al.* (2017). For
        ``model.relativistic: "sfx2c1e"`` only.
    * - ``caambs``
      - ``aambs`` for H-Ar, with atomic correlating shells from the correlated
@@ -804,7 +806,24 @@ each nucleus separately in that picture, which is not built, and are refused.
 basis of a transition metal there are three more places for density to be
 assigned to the metal, so back-donation into them appears as bonds that a
 truncated valence space cannot show. That is the result of the 2017 paper, not
-an artefact; compare the two sets on the same wave function to see it.
+an artefact. Cuprous chloride at RHF/cc-pVTZ, 2.051 A::
+
+    model.relativistic "sfx2c1e", minimal_basis "aambs-x2c"
+
+     donor             into                order    kcal/mol
+    Cl 2-Cu 1 sigma   Cu 1 empty/bnd        0.7620     -24.28
+    Cl 2 p-lone       Cu 1 empty            0.3996      -6.04
+    Cl 2 p-lone       Cu 1 empty            0.3996      -6.04
+    Cl 2 p-lone       Cu 1 empty            0.3067      -2.22
+
+    non-relativistic, minimal_basis "aambs-nr"
+
+    Cl 2-Cu 1 sigma   Cu 1 empty/bnd        0.6748     -15.53
+
+One bond of order 0.67 without the copper 4p, and four of total order 1.87
+with it: a sigma bond into an sp hybrid that is 71 % s and 27 % p, a second
+sigma, and two pi back-donations. The paper's Figure 1 has 0.69 against 0.76,
+0.31, 0.40 and 0.40.
 
 Beyond the valence space
 ------------------------

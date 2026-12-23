@@ -145,6 +145,10 @@ if(MQC_ENABLE_CZT)
   # outside the minimal-basis span, assigned to atoms.
   addtest(mqc_correlating)
   target_link_libraries(test_mqc_correlating PRIVATE ${MQC_INTEGRALS_LIBS})
+  # Every atom of every generated minimal basis, built as the analysis builds
+  # it: orthonormal shells, correlating shells orthogonal to minimal ones.
+  addtest(mqc_aambs_sets)
+  target_link_libraries(test_mqc_aambs_sets PRIVATE ${MQC_INTEGRALS_LIBS})
   # The grid, the cube writer, and the quasi-atomic orbitals written through it.
   addtest(mqc_czt_cube)
   target_link_libraries(test_mqc_czt_cube PRIVATE ${MQC_INTEGRALS_LIBS})

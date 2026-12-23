@@ -1,0 +1,142 @@
+{
+ "Z": 47,
+ "added_exponents": {
+  "s": [
+   269526972.07,
+   1884034044.7,
+   15730348342.0
+  ],
+  "p": [
+   0.01430978,
+   0.0271376852,
+   0.0514650871,
+   0.0976007422,
+   577660.894,
+   2143664.54,
+   9172013.81,
+   45797679.5,
+   269526972.07
+  ],
+  "d": [
+   9403.82069,
+   22947.6445
+  ]
+ },
+ "saturation": {
+  "criterion_hartree": 1e-06,
+  "master_sequence": {
+   "N": 28,
+   "beta": 1.8964431999766436,
+   "gamma": 1.6329277006245222,
+   "delta": 7.2130815016123755,
+   "max_log_residual": 4.171389456075758e-09
+  },
+  "tight": {
+   "s": [
+    {
+     "exponent": 269526972.0679246,
+     "gain": -0.003761,
+     "kept": true
+    },
+    {
+     "exponent": 1884034044.6622584,
+     "gain": -0.0007003,
+     "kept": true
+    },
+    {
+     "exponent": 15730348341.899351,
+     "gain": -0.0001095,
+     "kept": true
+    },
+    {
+     "exponent": 157459657032.48346,
+     "gain": null,
+     "kept": false,
+     "why": "above the exponent cap"
+    }
+   ],
+   "p": [
+    {
+     "exponent": 577660.894,
+     "gain": -0.0006991,
+     "kept": true
+    },
+    {
+     "exponent": 2143664.54,
+     "gain": -0.0001692,
+     "kept": true
+    },
+    {
+     "exponent": 9172013.81,
+     "gain": -3.849e-05,
+     "kept": true
+    },
+    {
+     "exponent": 45797679.5,
+     "gain": -8.006e-06,
+     "kept": true
+    },
+    {
+     "exponent": 269526972.0679246,
+     "gain": -1.494e-06,
+     "kept": true
+    },
+    {
+     "exponent": 1884034044.6622584,
+     "gain": -2.836e-07,
+     "kept": false
+    }
+   ],
+   "d": [
+    {
+     "exponent": 9403.82069,
+     "gain": -1.715e-05,
+     "kept": true
+    },
+    {
+     "exponent": 22947.6445,
+     "gain": -2.106e-06,
+     "kept": true
+    },
+    {
+     "exponent": 60715.0038,
+     "gain": -1.93e-07,
+     "kept": false
+    }
+   ]
+  },
+  "shells": {
+   "5p": {
+    "seed": [],
+    "tight": [],
+    "diffuse": [
+     {
+      "exponent": 0.0976007422,
+      "gain": -0.09007,
+      "kept": true
+     },
+     {
+      "exponent": 0.0514650871,
+      "gain": -0.02521,
+      "kept": true
+     },
+     {
+      "exponent": 0.0271376852,
+      "gain": -0.004452,
+      "kept": true
+     },
+     {
+      "exponent": 0.01430978,
+      "gain": -0.0002449,
+      "kept": true
+     },
+     {
+      "exponent": 0.007545588499209911,
+      "gain": -8.103e-07,
+      "kept": false
+     }
+    ]
+   }
+  }
+ }
+}

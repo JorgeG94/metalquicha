@@ -483,28 +483,42 @@ Program
    with each set.
 
 Reproduction and study campaign
-   In the order it should be run; each item names what it is checked against.
+   In the order it should be run; each item names what it is checked against
+   and where it stands.
 
    1. *Regeneration*: ``aambs-nr`` against the transcribed table, Z = 1-54.
+      **Done.** Fifty elements to the table's own precision; Zn, Cd and Xe
+      differ by design, Ru is not reproduced. ``PROVENANCE.md`` has the table.
    2. *Sanity*: the bonding tables of a few molecules with each set against
-      the transcribed one.
+      the transcribed one. **Done** for water, HCl, HBr, N\ :sub:`2`; five
+      validation decks pin them.
    3. *CuCl, ScF, NiSi* (2017 paper, Figures 1-3): occupations and bond orders
-      of the oriented quasi-atomic orbitals with and without the ``np`` shell,
-      sf-X2C-1e, the paper's geometries and cc-pVTZ-DK class bases. The
-      full-valence and truncated analyses are ``aambs-x2c`` against a set
-      generated without the second step.
+      of the oriented quasi-atomic orbitals with and without the ``np`` shell.
+      **CuCl reproduced** to the paper's printed digits (bond orders 0.762,
+      0.307, 0.400, 0.400 against 0.76, 0.31, 0.40, 0.40) at RHF/cc-pVTZ under
+      sf-X2C-1e, and pinned as a validation deck. **ScF reproduced in kind**:
+      every bond order 0.03-0.05 above the paper's, the gain from the 4p shell
+      the same; cause not found. **NiSi not attempted**: it needs a CASSCF
+      wave function and the multiconfigurational methods are refused under
+      sf-X2C-1e, because they build their own molecules. Lifting that is the
+      prerequisite.
    4. *Ethane* (2025 paper, Tables 2-4): full-valence CAS(14,14) is
       11,778,624 determinants; the machinery is to be verified first on a
       molecule whose full valence space fits comfortably (H\ :sub:`2`,
       LiH, CH\ :sub:`2`, N\ :sub:`2` at CAS(10,8)) and the same basis family.
-      Depends on the adaptation split from the other branch.
+      Depends on the adaptation split from the other branch. **Not started.**
    5. *What drives the bond*: H\ :sub:`2`\ :sup:`+`, H\ :sub:`2`,
       N\ :sub:`2`, F\ :sub:`2`, C\ :sub:`2`, a charge-shift bond, a
       three-electron bond (He\ :sub:`2`\ :sup:`+`), a hydrogen bond
       ((H\ :sub:`2`\ O)\ :sub:`2`), along the dissociation coordinate, with
       kinetic and potential parts separately and the virial ratio at each
       point. Full-valence CASSCF first; then with dynamic correlation through
-      ``caambs`` where it changes the answer (F\ :sub:`2`).
+      ``caambs`` where it changes the answer (F\ :sub:`2`). **Not started.**
+      Two things it needs that do not exist: the bonding analysis is closed
+      shell only, so H\ :sub:`2`\ :sup:`+` and He\ :sub:`2`\ :sup:`+` are
+      refused today; and the free atoms in the energy of formation are still
+      unrestricted Hartree-Fock ones, where the sets now carry the
+      term-correct atom for the other branch to use.
 
 Attribution
 -----------

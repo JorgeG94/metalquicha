@@ -46,6 +46,17 @@ python3 run_validation.py -t water_sto-3g                       # substring filt
 python3 run_validation.py --mpi --np 4                          # fragmented on 4 ranks
 ```
 
+**The bonding analysis does write to the output**, `quao_bond_index.matrix` and
+`.kinetic_bond_order_kcal_mol`, and the decks that name a minimal basis pin
+both (`MINIMAL_BASIS_CASES`, `--only-minimal-basis`). The older `quao` decks
+pin the energy alone, from when it wrote nothing. `--only-minimal-basis`
+splices its entries into the manifest as text (`splice_entries_in_place`):
+the other `--only-*` branches load and dump it, which reflows every entry
+that was written compactly -- 600 lines of diff for two new cases. **An X2C
+total energy above a thousand hartree is not reproducible to 1e-9**: CuCl in
+cc-pVTZ differs by 1.06e-9 between one thread and four, so that entry carries
+1e-8, with the measurement beside it in the generator.
+
 **A case that pins only the energy says nothing about a property.** What
 `properties` asks for changes no energy, so a deck that requests one and a
 manifest entry holding `expected_energy` alone pass whether the property is

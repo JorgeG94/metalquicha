@@ -189,6 +189,10 @@ MOLECULES = {
     "teh2": _mol("TeH2", "Te", bent_ah2("Te", "H", 1.6580, 90.25)),
     "hbr": _mol("HBr", "Br", diatomic("Br", "H", 1.4145)),
     "hi": _mol("HI", "I", diatomic("I", "H", 1.6090)),
+    # Cuprous chloride at its experimental bond length: the first molecule of
+    # Schoendorff et al., J. Phys. Chem. A 121, 3588 (2017), whose Figure 1 is
+    # what a full-valence minimal basis on copper is for.
+    "cucl": _mol("CuCl", "Cu", diatomic("Cu", "Cl", 2.051)),
     # Three parallel HBr 3.8 A apart, for a many-body expansion over X2C.
     "hbr3": _mol("(HBr)3", "Br", [atom for k in range(3) for atom in
                                   [("Br", 3.8*k, 0.0, 0.0), ("H", 3.8*k, 0.0, 1.4145)]]),
@@ -5292,8 +5296,11 @@ def x2c_mp2_entries(written, dry_run):
 #: density and, with a correlated set, assigns what lies outside the
 #: quasi-atomic span to atoms.
 MINIMAL_BASIS_CASES = [
+    ("water", "6-31g", "hf", "", 0, False, "aambs-nr"),
     ("water", "6-31g", "hf", "", 0, False, "caambs-natural"),
     ("water", "cc-pvtz", "ri-mp2", "cc-pvtz-rifit", 1, False, "caambs"),
+    ("hbr", "cc-pvdz", "hf", "", 0, True, "aambs-x2c"),
+    ("cucl", "cc-pvtz", "hf", "", 0, True, "aambs-x2c"),
 ]
 
 #: This program's own bonding tables for those decks, keyed by deck stem. No
@@ -5304,6 +5311,26 @@ MINIMAL_BASIS_CASES = [
 #: the construction by `test_mqc_quao` against GAMESS and by
 #: `test_mqc_correlating`. Symmetric in the two hydrogens to the digits kept.
 MINIMAL_BASIS_PINS = {
+    "cpu_water_6-31g_hf_quao_aambs-nr": {
+        "index": [[0.0, 0.87142408, 0.87142408],
+                  [0.87142408, 0.0, 4.23e-06],
+                  [0.87142408, 4.23e-06, 0.0]],
+        "kinetic": [[0.0, -48.7688, -48.7688],
+                    [-48.7688, 0.0, 0.03371],
+                    [-48.7688, 0.03371, 0.0]],
+    },
+    "cpu_hbr_cc-pvdz_hf_quao_aambs-x2c": {
+        "index": [[0.0, 0.9803275], [0.9803275, 0.0]],
+        "kinetic": [[0.0, -36.32055], [-36.32055, 0.0]],
+    },
+    # 0.994 is the four bonds of the paper's Figure 1B together, in the
+    # atom-pair index; the bond orders themselves are 0.762, 0.400, 0.400 and
+    # 0.307 against the paper's 0.76, 0.40, 0.40 and 0.31, and are printed,
+    # not written to the output.
+    "cpu_cucl_cc-pvtz_hf_quao_aambs-x2c": {
+        "index": [[0.0, 0.99408975], [0.99408975, 0.0]],
+        "kinetic": [[0.0, -38.57065], [-38.57065, 0.0]],
+    },
     "cpu_water_6-31g_hf_quao_caambs-natural": {
         "index": [[0.0, 0.87064275, 0.87064275],
                   [0.87064275, 0.0, 4.24e-06],
@@ -5321,6 +5348,15 @@ MINIMAL_BASIS_PINS = {
                     [-46.60046, -0.20434, 0.0]],
     },
 }
+#: Tolerance on a total energy above a thousand hartree under sf-X2C-1e.
+#: CuCl at -2111.25 hartree, converged to an SCF tolerance of 1e-12, comes out
+#: 1.06e-9 apart on one thread and on four, and 8e-10 from PySCF: the
+#: conditioning of the X2C core Hamiltonian in an uncontracted cc-pVTZ on
+#: copper, not the convergence. The default 1e-9 would make the case flicker
+#: with the thread count; 1e-8 is what the fragmented X2C entry carries for
+#: the same reason.
+MINIMAL_BASIS_HEAVY_X2C_TOLERANCE = 1.0e-8
+MINIMAL_BASIS_HEAVY_X2C = ("cucl",)
 MINIMAL_BASIS_INDEX_TOLERANCE = 1.0e-6
 MINIMAL_BASIS_KINETIC_TOLERANCE = 1.0e-3   # kcal/mol
 
@@ -5366,6 +5402,8 @@ def minimal_basis_entries(written, dry_run):
                               "this minimal basis. What the set was checked against "
                               "is in basis_sets/aambs/PROVENANCE.md.",
         }
+        if x2c and name in MINIMAL_BASIS_HEAVY_X2C:
+            entry["tolerance"] = MINIMAL_BASIS_HEAVY_X2C_TOLERANCE
         pins = MINIMAL_BASIS_PINS.get(stem)
         if pins:
             entry["expected_output"] = {

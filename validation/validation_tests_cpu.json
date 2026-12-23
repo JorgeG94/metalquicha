@@ -10218,6 +10218,126 @@
                     "tolerance": 0.001
                 }
             }
+        },
+        {
+            "name": "RHF bonding analysis on aambs-nr H2O 6-31g (CPU)",
+            "input": "inputs/cpu/mqc/quao/cpu_water_6-31g_hf_quao_aambs-nr.json",
+            "expected_energy": -75.984779843967,
+            "type": "unfragmented",
+            "reference_note": "the energy is PySCF's and the analysis must not move it. The bonding tables in expected_output are this program's own, a guard against drift and absence: no other program builds quasi-atomic orbitals from this minimal basis. What the set was checked against is in basis_sets/aambs/PROVENANCE.md.",
+            "expected_output": {
+                "quao_bond_index.matrix": {
+                    "value": [
+                        [
+                            0.0,
+                            0.87142408,
+                            0.87142408
+                        ],
+                        [
+                            0.87142408,
+                            0.0,
+                            4.23e-06
+                        ],
+                        [
+                            0.87142408,
+                            4.23e-06,
+                            0.0
+                        ]
+                    ],
+                    "tolerance": 1e-06
+                },
+                "quao_bond_index.kinetic_bond_order_kcal_mol": {
+                    "value": [
+                        [
+                            0.0,
+                            -48.7688,
+                            -48.7688
+                        ],
+                        [
+                            -48.7688,
+                            0.0,
+                            0.03371
+                        ],
+                        [
+                            -48.7688,
+                            0.03371,
+                            0.0
+                        ]
+                    ],
+                    "tolerance": 0.001
+                }
+            }
+        },
+        {
+            "name": "sf-X2C-1e RHF bonding analysis on aambs-x2c HBr cc-pvdz (CPU)",
+            "input": "inputs/cpu/mqc/quao/cpu_hbr_cc-pvdz_hf_quao_aambs-x2c.json",
+            "expected_energy": -2597.626989272115,
+            "type": "unfragmented",
+            "reference_note": "the energy is PySCF's and the analysis must not move it. The bonding tables in expected_output are this program's own, a guard against drift and absence: no other program builds quasi-atomic orbitals from this minimal basis. What the set was checked against is in basis_sets/aambs/PROVENANCE.md.",
+            "expected_output": {
+                "quao_bond_index.matrix": {
+                    "value": [
+                        [
+                            0.0,
+                            0.9803275
+                        ],
+                        [
+                            0.9803275,
+                            0.0
+                        ]
+                    ],
+                    "tolerance": 1e-06
+                },
+                "quao_bond_index.kinetic_bond_order_kcal_mol": {
+                    "value": [
+                        [
+                            0.0,
+                            -36.32055
+                        ],
+                        [
+                            -36.32055,
+                            0.0
+                        ]
+                    ],
+                    "tolerance": 0.001
+                }
+            }
+        },
+        {
+            "name": "sf-X2C-1e RHF bonding analysis on aambs-x2c CuCl cc-pvtz (CPU)",
+            "input": "inputs/cpu/mqc/quao/cpu_cucl_cc-pvtz_hf_quao_aambs-x2c.json",
+            "expected_energy": -2111.250622414604,
+            "type": "unfragmented",
+            "reference_note": "the energy is PySCF's and the analysis must not move it. The bonding tables in expected_output are this program's own, a guard against drift and absence: no other program builds quasi-atomic orbitals from this minimal basis. What the set was checked against is in basis_sets/aambs/PROVENANCE.md.",
+            "tolerance": 1e-08,
+            "expected_output": {
+                "quao_bond_index.matrix": {
+                    "value": [
+                        [
+                            0.0,
+                            0.99408975
+                        ],
+                        [
+                            0.99408975,
+                            0.0
+                        ]
+                    ],
+                    "tolerance": 1e-06
+                },
+                "quao_bond_index.kinetic_bond_order_kcal_mol": {
+                    "value": [
+                        [
+                            0.0,
+                            -38.57065
+                        ],
+                        [
+                            -38.57065,
+                            0.0
+                        ]
+                    ],
+                    "tolerance": 0.001
+                }
+            }
         }
     ]
 }
