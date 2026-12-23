@@ -37,7 +37,8 @@ module test_mqc_ieda_formation
                            quasi_atomic_orbitals, quao_result_t, &
                            orient_quasi_atomic_orbitals
    use mqc_czt_bonding, only: run_quao_analysis
-   use mqc_czt_free_atom, only: free_atom_t, free_atom_provider_t, uhf_free_atom_t
+   use mqc_czt_free_atom, only: free_atom_t, free_atom_provider_t, uhf_free_atom_t, &
+                                minimal_shells
    use mqc_czt_ieda_formation, only: adapted_atomic_orbitals, free_atom_hybrids, &
                                      intra_atomic_parts, resolve_state, state_energy, &
                                      state_resolution_t, quao_operators_t
@@ -191,6 +192,9 @@ contains
                   new_unittest("free_atom_is_whole_shells", free_atom_is_whole_shells), &
                   new_unittest("free_atom_refuses_cartesian_d", free_atom_refuses_cartesian_d), &
                   new_unittest("free_atom_is_the_ground_state", free_atom_is_the_ground_state), &
+                  new_unittest("free_atom_counts_shells_in_its_set", &
+                               free_atom_counts_shells_in_its_set), &
+                  new_unittest("split_runs_on_a_named_set", split_runs_on_a_named_set), &
                   new_unittest("methane_matches_the_reference", methane_matches_the_reference), &
                   new_unittest("hydrogen_matches_the_reference", hydrogen_matches_the_reference), &
                   new_unittest("water_matches_the_reference", water_matches_the_reference), &
@@ -979,6 +983,100 @@ contains
       call mol%destroy()
       call atom_mol%destroy()
    end subroutine free_atom_is_the_ground_state
+
+   subroutine free_atom_counts_shells_in_its_set(error)
+      !! The free atom's shells are those of the set the analysis projects on
+      !!
+      !! Lithium is where two shipped sets disagree: the transcribed table
+      !! gives it 1s and 2s, the full-valence `aambs-x2c` adds the 2p. The
+      !! counts and the shells used to be read from the default set whatever
+      !! the analysis was built on, so a molecule analysed on a full-valence
+      !! set met a free atom with fewer orbitals than its own atom.
+      !!
+      !! Unrestricted lithium leaves 2p empty, and a free atom whose density
+      !! does not define a shell is refused; that refusal is what shows the
+      !! provider asked the named set, since on the default set the same atom
+      !! solves.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: LIH_Z(2) = [3, 1]
+      character(len=2), parameter :: LIH_SYM(2) = ["Li", "H "]
+      real(dp), parameter :: LIH(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                  0.0_dp, 0.0_dp, 3.0_dp], [3, 2])
+      type(czt_molecule_t) :: mol, atom_mol
+      type(uhf_free_atom_t) :: provider, full_valence
+      type(free_atom_t) :: atom
+      type(error_t) :: err
+      integer, allocatable :: shell_l(:)
+
+      call minimal_shells(3, shell_l, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, size(shell_l) == 2, &
+                 "lithium has 1s and 2s in the transcribed table")
+      if (allocated(error)) return
+      call minimal_shells(3, shell_l, err, "aambs-x2c")
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, size(shell_l) == 3, &
+                 "lithium has 1s, 2s and 2p in the full-valence set")
+      if (allocated(error)) return
+      call check(error, all(shell_l == [0, 0, 1]), &
+                 "the full-valence set's third lithium shell should be a p")
+      if (allocated(error)) return
+
+      call build_czt_molecule(LIH_Z, LIH_SYM, LIH, "sto-3g", mol, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call mol%atom_subset(1, atom_mol, err)
+      call provider%solve(atom_mol, 3, atom, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, atom%n_core == 1 .and. atom%n_valence == 1, &
+                 "on the default set lithium is one core and one valence orbital")
+      if (allocated(error)) return
+
+      full_valence%minimal_basis = "aambs-x2c"
+      call full_valence%solve(atom_mol, 3, atom, err)
+      call check(error, err%has_error(), &
+                 "lithium's empty 2p should have been refused on a full-valence set")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "angular momentum 1") > 0, &
+                 "the refusal should name the shell the density does not define: "// &
+                 err%get_message())
+      call mol%destroy()
+      call atom_mol%destroy()
+   end subroutine free_atom_counts_shells_in_its_set
+
+   subroutine split_runs_on_a_named_set(error)
+      !! The adaptation split on a set other than the default adds up the same way
+      !!
+      !! Water on `aambs-nr`, whose counts are the default's and whose shells
+      !! are not: every lookup inside the resolution and its free atoms goes
+      !! to the named set, and the rows still sum to the energy of formation.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(ieda_formation_t) :: formation
+      type(error_t) :: err
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "6-31g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call run_quao_analysis(mol, WATER_Z, WATER_SYM, WATER, scf%orbitals, 10, err, &
+                             verbose=.false., minimal_basis="aambs-nr", &
+                             adaptation_split=.true., formation_table=formation)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, formation%available, "the resolution on aambs-nr did not run")
+      if (allocated(error)) return
+      call check(error, sum(formation%rows(IEDA_ENERGY_COLUMN, :)), &
+                 formation%energy - sum(formation%free_energy), thr=TOL_IDENTITY, &
+                 more="the rows on aambs-nr do not sum to the energy of formation")
+      call mol%destroy()
+   end subroutine split_runs_on_a_named_set
 
    subroutine free_atom_refuses_cartesian_d(error)
       !! Six Cartesian d functions hold an s, so the shell cannot be averaged

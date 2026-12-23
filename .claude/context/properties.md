@@ -350,10 +350,20 @@ argument everywhere and reads three things from a generated file beyond the
 shells: the top-level `relativistic` (`none` or `sfx2c1e`), the top-level
 `correlating_basis` (the stem of a companion file of atomic correlating
 shells), and each element's `free_atom` block. Three facts the code leans on:
-**the chemical core count is the same in every set** (`mqc_czt_ieda` and the
-no-sharing analysis read it from the default set whatever is in use, which is
-right only because a full-valence set adds valence shells and never moves the
-core); **a set and the molecule must share a Hamiltonian**
+**the chemical core count is the same in every shipped set and the valence
+count is not** (`aambs-x2c` is full valence: 28 elements, lithium to cadmium,
+carry more valence orbitals than the transcribed table gives them). Every
+count is read from the set in use -- the populations, the screened-nucleus
+split, the no-sharing analysis, `resolve_formation` and `uhf_free_atom_t`,
+which carries the name as a component because a provider's `solve` has no
+argument for it. They read the default set until review of the pull request;
+no shipped combination moved, because only the core count was read where
+`aambs-x2c` can run and the energy resolution is refused under X2C, but a
+set that stops at argon answered for potassium from another table, and a
+generated full-valence set would have met free atoms with fewer orbitals than
+its own atoms. On such a set the unrestricted free atom is refused by name
+where it leaves a valence shell empty (lithium's 2p);
+**a set and the molecule must share a Hamiltonian**
 (`check_minimal_basis_hamiltonian` refuses a mismatch either way, since a
 relativistic core projected on a non-relativistic one reads as deformation);
 and **correlating shells are never in `electron_shells`**, because every reader

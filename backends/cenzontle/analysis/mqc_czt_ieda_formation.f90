@@ -604,7 +604,7 @@ contains
    end function state_energy
 
    subroutine resolve_formation(mol, atomic_numbers, coordinates, quao, n_core, &
-                                densities, provider, formation, error)
+                                densities, provider, formation, error, minimal_basis)
       !! The energy of formation resolved into the paper's seven contributions
       !!
       !! `E(Psi) - sum_A E_A^f`, as eqs 5.7, 5.11 and 5.22 divide it:
@@ -629,6 +629,9 @@ contains
       class(free_atom_provider_t), intent(in) :: provider
       type(ieda_formation_t), intent(out) :: formation
       type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: minimal_basis
+         !! The atomic minimal basis `quao` was built on: each atom is held
+         !! to that set's core and valence counts. Absent is the default set.
 
       type(state_resolution_t) :: shared, apart
       type(quao_operators_t) :: ops
@@ -687,7 +690,7 @@ contains
             return
          end if
          call aambs_element_counts(atomic_numbers(a), core_orbitals, valence_orbitals, &
-                                   error)
+                                   error, minimal_basis)
          if (error%has_error()) return
          if (count(quao%atom_of(1:n_core) == a) /= core_orbitals .or. &
              count(quao%atom_of(n_core + 1:n) == a) /= valence_orbitals) then

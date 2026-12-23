@@ -566,7 +566,8 @@ contains
                                            + quao%population_bond_order(i, i)
          end do
          do iatom = 1, natm
-            call aambs_element_counts(atomic_numbers(iatom), core, valence, error)
+            call aambs_element_counts(atomic_numbers(iatom), core, valence, error, &
+                                      minimal_basis)
             if (error%has_error()) return
             populations(iatom) = populations(iatom) + 2.0_dp*real(core, dp)
          end do
@@ -721,7 +722,7 @@ contains
          ! that quietly lost part of it would still print two plausible columns.
          call screened_nucleus_split(full_quao, full_quao%population_bond_order, &
                                      v_atom_quao, dims%n_core, atomic_numbers, natm, &
-                                     nuc_core, nuc_val, error)
+                                     nuc_core, nuc_val, error, minimal_basis)
          if (error%has_error()) return
          if (maxval(abs(nuc_core + nuc_val - nuc_intra)) > BALANCE_TOL) then
             call error%set(ERROR_VALIDATION, "the screened-nucleus split does not sum "// &
@@ -838,12 +839,14 @@ contains
                                         atomic_numbers, natm, &
                                         orbitals(:, 1:dims%n_core), valence_internal, &
                                         ci_route, error, valence_wavefunction, &
-                                        densities=valence_densities)
+                                        densities=valence_densities, &
+                                        minimal_basis=minimal_basis)
             else
                call no_sharing_analysis(mol, full_quao, quao, dims%n_core, &
                                         atomic_numbers, natm, &
                                         orbitals(:, 1:dims%n_core), valence_internal, &
-                                        ci_route, error, valence_wavefunction)
+                                        ci_route, error, valence_wavefunction, &
+                                        minimal_basis=minimal_basis)
             end if
             if (error%has_error()) return
             call clk%lap("no-sharing wave function")
@@ -961,20 +964,23 @@ contains
                                      atomic_numbers, natm, &
                                      orbitals(:, 1:dims%n_core), valence_internal, &
                                      ci_route, error, valence_wavefunction, &
-                                     densities=valence_densities)
+                                     densities=valence_densities, &
+                                     minimal_basis=minimal_basis)
             if (error%has_error()) return
             call clk%lap("no-sharing wave function")
          end if
          ! The one place the free atom is chosen. `resolve_formation` takes any
-         ! provider and never learns which it was handed.
+         ! provider and never learns which it was handed. The default one
+         ! counts its shells in the set the molecule's orbitals were built on.
          if (present(free_atom_provider)) then
             call resolve_formation(mol, atomic_numbers, coordinates, full_quao, &
                                    dims%n_core, valence_densities, &
-                                   free_atom_provider, resolution, error)
+                                   free_atom_provider, resolution, error, minimal_basis)
          else
+            if (present(minimal_basis)) default_free_atoms%minimal_basis = minimal_basis
             call resolve_formation(mol, atomic_numbers, coordinates, full_quao, &
                                    dims%n_core, valence_densities, &
-                                   default_free_atoms, resolution, error)
+                                   default_free_atoms, resolution, error, minimal_basis)
          end if
          if (error%has_error()) return
          if (loud) call print_formation_resolution(resolution, element_symbols)
@@ -1564,7 +1570,8 @@ contains
 
    subroutine no_sharing_analysis(mol, full_quao, valence_quao, n_core, &
                                   atomic_numbers, natm, core_orbitals, &
-                                  valence_internal, ci_route, error, offered, densities)
+                                  valence_internal, ci_route, error, offered, densities, &
+                                  minimal_basis)
       !! The no-sharing wave function, and what charge transfer is worth
       !!
       !! Three steps, of which only the first is expensive. A full valence CI is
@@ -1616,6 +1623,9 @@ contains
          !! The density matrices of `Psi` and of `Psi-0` over the valence
          !! quasi-atomic orbitals, with the two energies: what the resolution
          !! of the energy of formation is built from.
+      character(len=*), intent(in), optional :: minimal_basis
+         !! The atomic minimal basis the orbitals were built on, which is
+         !! where each atom's core count is read; absent is the default set
 
       real(dp), allocatable :: h_eff(:, :), eri_act(:, :, :, :)
       real(dp), allocatable :: dm1(:, :), dm2(:, :, :, :), ci(:, :)
@@ -1639,7 +1649,7 @@ contains
       n_valence_electrons = 0
       do iatom = 1, natm
          call aambs_element_counts(atomic_numbers(iatom), core_orbitals_count, &
-                                   valence_orbitals, error)
+                                   valence_orbitals, error, minimal_basis)
          if (error%has_error()) return
          neutral(iatom) = atomic_numbers(iatom) - 2*core_orbitals_count
          n_valence_electrons = n_valence_electrons + neutral(iatom)

@@ -25,7 +25,7 @@ module mqc_aambs
    public :: aambs_holds_element    !! Whether a set has shells for one Z
    public :: aambs_free_atom        !! The free atom a set was generated from
    public :: aambs_free_atom_t
-   public :: AAMBS_DEFAULT_SET
+   public :: AAMBS_DEFAULT_SET, AAMBS_MAX_SET_NAME
    public :: AAMBS_HAMILTONIAN_NONRELATIVISTIC, AAMBS_HAMILTONIAN_SFX2C1E
 
    character(len=*), parameter :: AAMBS_DEFAULT_SET = "aambs"
@@ -43,7 +43,7 @@ module mqc_aambs
       !! The transcribed non-relativistic table covers hydrogen to xenon. A
       !! generated set covers whatever elements its file holds.
 
-   integer, parameter :: MAX_SET_NAME = 64
+   integer, parameter :: AAMBS_MAX_SET_NAME = 64
       !! Longest set name accepted, which is a file stem.
 
    type :: aambs_free_atom_t
@@ -211,7 +211,7 @@ contains
       character(len=*), intent(in) :: name
       logical :: valid
 
-      valid = len(name) >= 1 .and. len(name) <= MAX_SET_NAME
+      valid = len(name) >= 1 .and. len(name) <= AAMBS_MAX_SET_NAME
       if (.not. valid) return
       valid = verify(name, "abcdefghijklmnopqrstuvwxyz0123456789-_.") == 0
       if (.not. valid) return

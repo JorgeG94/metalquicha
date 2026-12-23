@@ -24,7 +24,7 @@ module mqc_czt_free_atom
    use pic_lapack_interfaces, only: pic_syev
    use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
-   use mqc_aambs, only: aambs_element_counts, aambs_shell_labels
+   use mqc_aambs, only: aambs_element_counts, aambs_shell_labels, AAMBS_MAX_SET_NAME
    use mqc_atomic_guess_common, only: hund_multiplicity
    use mqc_czt_integrals, only: czt_molecule_t, subshell_layout
    use mqc_czt_rhf, only: rhf_result_t, run_czt_uhf, SCF_GUESS_GWH, SCF_GUESS_CORE, &
@@ -160,6 +160,11 @@ module mqc_czt_free_atom
       !! density, one radial function per shell, with the shells of one
       !! angular momentum told apart by the Fock operator of that averaged
       !! density.
+      character(len=AAMBS_MAX_SET_NAME) :: minimal_basis = ""
+         !! The atomic minimal basis whose shells the free atom's orbitals are
+         !! counted by, a file stem under `basis_sets/aambs/`. It has to be
+         !! the set the molecule's quasi-atomic orbitals were built on, or the
+         !! two have different numbers of orbitals. Empty is the default set.
    contains
       procedure :: solve => uhf_solve
       procedure :: describe => uhf_describe
@@ -249,7 +254,8 @@ contains
 
       atom%atomic_number = atomic_number
       atom%energy = scf%energy
-      call aambs_element_counts(atomic_number, atom%n_core, atom%n_valence, error)
+      call aambs_element_counts(atomic_number, atom%n_core, atom%n_valence, error, &
+                                trim(this%minimal_basis))
       if (error%has_error()) return
 
       call atom_mol%kinetic(kinetic)
@@ -273,7 +279,8 @@ contains
       total = scf%density
       if (allocated(scf%density_beta)) total = total + scf%density_beta
       call natural_minimal_orbitals(atom_mol, atomic_number, total, packed, core_h, &
-                                    overlap, atom%orbitals, atom%angular, error)
+                                    overlap, atom%orbitals, atom%angular, error, &
+                                    trim(this%minimal_basis))
       if (error%has_error()) return
       if (size(atom%orbitals, 2) /= atom%n_core + atom%n_valence) then
          call error%set(ERROR_VALIDATION, "the free atom Z="//to_char(atomic_number)// &
@@ -369,21 +376,23 @@ contains
       parts(IEDA_NUCLEAR, IEDA_VALENCE) = (1.0_dp - core_share)*valence_attraction
    end subroutine spin_orbital_parts
 
-   subroutine minimal_shells(atomic_number, shell_l, error)
+   subroutine minimal_shells(atomic_number, shell_l, error, set)
       !! The angular momentum of each shell of an element's minimal basis
       !!
-      !! In the order the accurate atomic minimal basis lists them, which puts
-      !! the chemical core first and, within one angular momentum, the shells
-      !! in ascending energy.
+      !! In the order the atomic minimal basis lists them, which puts the
+      !! chemical core first and, within one angular momentum, the shells in
+      !! ascending energy.
       integer, intent(in) :: atomic_number
       integer, allocatable, intent(out) :: shell_l(:)
       type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: set
+         !! Which minimal basis; absent is the default set
 
       integer, allocatable :: atom_of(:), principal(:), angular(:), buffer(:)
       integer :: i, n_shells
 
       if (error%has_error()) return
-      call aambs_shell_labels([atomic_number], atom_of, principal, angular, error)
+      call aambs_shell_labels([atomic_number], atom_of, principal, angular, error, set)
       if (error%has_error()) return
       allocate (buffer(size(angular)))
       n_shells = 0
@@ -397,7 +406,7 @@ contains
    end subroutine minimal_shells
 
    subroutine natural_minimal_orbitals(atom_mol, atomic_number, density, packed, &
-                                       core_h, overlap, orbitals, angular, error)
+                                       core_h, overlap, orbitals, angular, error, set)
       !! A minimal set of whole shells from a density that need not be spherical
       !!
       !! The density is averaged over rotations, which leaves one radial
@@ -415,6 +424,9 @@ contains
          !! (n_ao, n_minimal), shell by shell in the minimal basis's order
       integer, allocatable, intent(out) :: angular(:)
       type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: set
+         !! Which minimal basis the shells are counted in; absent is the
+         !! default set
 
       real(dp), allocatable :: averaged(:, :), fock(:, :), gram(:, :)
       real(dp), allocatable :: s_r(:, :), d_r(:, :), f_r(:, :), half(:, :), inv_half(:, :)
@@ -440,7 +452,7 @@ contains
       end if
       call fock_from_packed(packed, core_h, averaged, fock)
 
-      call minimal_shells(atomic_number, shell_l, error)
+      call minimal_shells(atomic_number, shell_l, error, set)
       if (error%has_error()) return
       call subshell_layout(atom_mol, ang, first, ncomp, n_sub)
       n_minimal = sum(2*shell_l + 1)
