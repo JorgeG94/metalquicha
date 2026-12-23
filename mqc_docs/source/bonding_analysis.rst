@@ -369,9 +369,17 @@ and what remains is renormalised::
        neutral determinants 44 of 225, holding    31.52% of the squared norm
                         E(Psi)  -75.011224995270 hartree
                       E(Psi-0)  -73.342868821289 hartree
+                  <S^2> of Psi    0.0000
                charge transfer       -1.668356 hartree   -1046.909 kcal/mol
 
-Two things are worth knowing about what this is.
+Three things are worth knowing about what this is.
+
+**The wave function is the lowest one with as many alpha as beta electrons,
+which is a singlet only where the singlet is lowest.** O\ :sub:`2` given as
+multiplicity 1 converges a closed-shell reference, and the full valence CI
+over it then finds the triplet's component with no net spin, which lies
+below any singlet: ``<S^2> of Psi`` reads 2.0000 and a warning says so. The
+tables describe the state that line names.
 
 **It is a projection, not a separate optimisation.** A CI solved inside the
 neutral space would give a lower energy and a different state; that is a

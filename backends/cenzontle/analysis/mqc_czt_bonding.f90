@@ -109,6 +109,11 @@ module mqc_czt_bonding
       !! orbital between the two lines is a mixture, and the molecule's
       !! orbitals as given have no core to set apart.
 
+   real(dp), parameter :: SINGLET_TOL = 0.05_dp
+      !! How far `<S^2>` of the wave function the no-sharing analysis resolves
+      !! may sit from zero before it is said not to be a singlet. A triplet's
+      !! is two.
+
    real(dp), parameter :: OCCUPATION_FLOOR = 1.0e-14_dp
       !! Occupations below this contribute nothing and are skipped, which also
       !! keeps them out of divisions.
@@ -1782,6 +1787,26 @@ contains
       deallocate (to_valence)
    end subroutine inherit_valence_ci
 
+   pure function spin_square(dm2, n_electrons) result(s_squared)
+      !! `<S^2>` of a wave function from its spin-traced two-particle density
+      !!
+      !! `-N(N-4)/4 - (1/2) sum_pq dm2(p,q,q,p)` with `dm2(p,q,r,s) =
+      !! <E_pq E_rs - delta_qr E_ps>`, as `mqc_rdm` writes it. Over the active
+      !! orbitals and electrons alone: closed inactive shells add nothing.
+      real(dp), intent(in) :: dm2(:, :, :, :)
+      integer, intent(in) :: n_electrons
+      real(dp) :: s_squared
+
+      integer :: p, q
+
+      s_squared = -0.25_dp*real(n_electrons, dp)*real(n_electrons - 4, dp)
+      do q = 1, size(dm2, 1)
+         do p = 1, size(dm2, 1)
+            s_squared = s_squared - 0.5_dp*dm2(p, q, q, p)
+         end do
+      end do
+   end function spin_square
+
    pure subroutine sort_ascending(values, order)
       !! Index permutation putting `values` in ascending order
       !!
@@ -1877,7 +1902,8 @@ contains
       integer, allocatable :: neutral(:)
       character(len=160) :: line
       character(len=:), allocatable :: declined
-      real(dp) :: core_energy, e_psi, e_zero, recovered, e_check
+      real(dp) :: core_energy, e_psi, e_zero, recovered, e_check, s_squared
+      logical :: have_spin
       integer :: n_active, n_valence_electrons, na, nb, iatom, core_orbitals_count
       integer :: valence_orbitals, n_kept, n_total, n_ao
       logical :: inherited
@@ -1918,6 +1944,7 @@ contains
       call ns%lap("active space integrals")
 
       inherited = .false.
+      have_spin = .false.
       if (ci_route == NO_SHARING_CI_RESOLVE) then
          call logger%info("     CI solved in the quasi-atomic basis")
          call run_czt_casci(mol, full_quao%orbitals, n_core, n_active, na, nb, &
@@ -1934,6 +1961,8 @@ contains
             if (error%has_error()) return
             call alpha%destroy()
             call beta%destroy()
+            s_squared = spin_square(densities%dm2, na + nb)
+            have_spin = .true.
          end if
       else
          ! Is there already a wave function over this space? A full valence
@@ -2030,6 +2059,8 @@ contains
          call active_space_rdms(ci, alpha, beta, dm1, dm2, error)
          if (error%has_error()) return
          e_check = rdm_energy(h_eff, eri_act, dm1, dm2) + core_energy
+         s_squared = spin_square(dm2, na + nb)
+         have_spin = .true.
          call ns%lap("invariance check (density matrices)")
          call alpha%destroy()
          call beta%destroy()
@@ -2107,6 +2138,22 @@ contains
       call logger%info(trim(line))
       write (line, "(4x,a24,f18.12,a)") "E(Psi-0)", e_zero, " hartree"
       call logger%info(trim(line))
+      if (have_spin) then
+         ! The CI is the lowest root with as many alpha as beta electrons,
+         ! which is a singlet only if the singlet is the lowest state: for O2
+         ! it is the triplet's component, whatever multiplicity the deck gave.
+         ! Never below zero; rounding leaves a singlet's a hair under it.
+         write (line, "(4x,a24,f10.4)") "<S^2> of Psi", max(s_squared, 0.0_dp)
+         call logger%info(trim(line))
+         if (abs(s_squared) > SINGLET_TOL) then
+            call logger%warning("  the full valence wave function the no-sharing "// &
+                                "analysis resolves is not a singlet (<S^2> = "// &
+                                to_char(s_squared)//"): the CI takes the lowest root "// &
+                                "with as many alpha as beta electrons, and for this "// &
+                                "molecule that is a component of a higher "// &
+                                "multiplicity. The tables describe that state.")
+         end if
+      end if
       write (line, "(4x,a24,f16.6,a,f12.3,a)") "charge transfer", e_psi - e_zero, &
          " hartree", (e_psi - e_zero)*HARTREE_TO_KCALMOL, " kcal/mol"
       call logger%info(trim(line))

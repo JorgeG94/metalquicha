@@ -617,6 +617,16 @@ gradients agreed with each other and both were wrong, because both took the
 same vector. `ground_state` in the reference script holds the vector to a
 residual instead; with it the CASSCF route agrees to 4e-8, from 2e-4.
 
+**The no-sharing CI is the lowest root with as many alpha as beta electrons,
+which is a singlet only where the singlet is lowest.** O2 given as
+multiplicity 1 converges a closed-shell reference and then has its triplet's
+`M_S = 0` component resolved, while the reference script picks the singlet.
+`no_sharing_analysis` prints `<S^2>` of the wave function it resolves, from
+the two-particle density it already has (`-N(N-4)/4 - (1/2) sum_pq
+dm2(p,q,q,p)`), and warns when it is not a singlet. It does not refuse or
+pick another root: checked by hand on O2 (2.0000) and water (0.0000), with
+no unit test, since the number is printed and not stored.
+
 **The pair arrays hold the whole pair energy in both `(A,B)` and `(B,A)`, so
 every term is deposited in full and the total is half the sum.** It is
 tempting to halve a term because the loop reaches the pair in both orders;
