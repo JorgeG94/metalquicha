@@ -31,9 +31,10 @@ module mqc_driver
                                     build_fragment_from_indices, build_fragment_from_atom_list
    use mqc_config_adapter, only: driver_config_t, config_to_driver, config_to_system_geometry, &
                                  check_counterpoise_support, check_interaction_energy_support, &
-                                 check_pieda_support
+                                 check_efp_support, &
+                                 check_pieda_support, check_local_correlation_support
    use mqc_calc_types, only: calc_type_to_string, CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, &
-                             CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS, &
+                             CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS, CALC_TYPE_DYNAMICS, &
                              CALC_TYPE_HESSIAN, CALC_TYPE_MAKEFP, &
                              CALC_TYPE_INTERACTION_ENERGY
    use mqc_config_types, only: bond_t, mqc_config_t
@@ -177,6 +178,18 @@ contains
          call abort_run(resources%mpi_comms%world_comm, 1)
       end if
 
+      if (config%calc_type == CALC_TYPE_DYNAMICS) then
+         if (resources%mpi_comms%world_comm%rank() == 0) then
+            call logger%error('driver "Dynamics" is not available on this path.')
+            call logger%error("  It is driven above run_calculation, so it works for a "// &
+                              "single molecule")
+            call logger%error("  from an input deck, and not from a multi-molecule deck, "// &
+                              "a session")
+            call logger%error("  or the C API.")
+         end if
+         call abort_run(resources%mpi_comms%world_comm, 1)
+      end if
+
       if (config%calc_type == CALC_TYPE_OPTIMIZE) then
          if (resources%mpi_comms%world_comm%rank() == 0) then
             call logger%error('driver "Optimize" is not available on this path.')
@@ -207,6 +220,10 @@ contains
          if (.not. support_error%has_error()) then
             call check_pieda_support(config, support_error)
          end if
+         if (.not. support_error%has_error()) then
+            call check_local_correlation_support(config, support_error)
+         end if
+         if (.not. support_error%has_error()) call check_efp_support(config, support_error)
          ! A state-averaged CASSCF (`keywords.mcscf.n_states > 1`) has no
          ! fragmented path: nothing carries a fragment's per-root energies,
          ! spins or gradients through the fragment machinery or MPI packing
@@ -1463,7 +1480,8 @@ contains
       !!
       !! Each fragment of the deck names a potential; the backend loads them,
       !! places each on the atoms the deck gave it, turns it into that
-      !! orientation and evaluates the five EFP2 terms. There is no SCF here:
+      !! orientation and evaluates the five EFP2 terms, and under a Gradient
+      !! driver what each rigid fragment feels. There is no SCF here:
       !! the wavefunctions were solved when the potentials were made.
       !!
       !! Rank zero only. The work is in `run_czt_efp`, which lives behind
@@ -1471,6 +1489,7 @@ contains
       !! names the build option.
       use mqc_czt_bridge, only: run_czt_efp
       use mqc_program_limits, only: N_EFP_TERMS
+      use mqc_rigid_gradient, only: rigid_gradient_t
       use mqc_json_output_types, only: OUTPUT_MODE_UNFRAGMENTED
       type(driver_config_t), intent(in) :: config
       type(system_geometry_t), intent(in) :: sys_geom
@@ -1481,7 +1500,10 @@ contains
       type(error_t) :: err
       type(json_output_data_t) :: json_data
       real(dp) :: terms(N_EFP_TERMS)
-      integer :: n
+      type(rigid_gradient_t) :: gradient
+      real(dp), allocatable :: atom_gradient(:, :)
+      logical :: want_gradient
+      integer :: n, k
 
       if (rank /= 0) return
 
@@ -1499,8 +1521,15 @@ contains
          return
       end if
 
-      call run_czt_efp(config%fragment_potentials, sys_geom%fragment_sizes, &
-                       sys_geom%fragment_atoms, sys_geom%coordinates, terms, err)
+      want_gradient = config%calc_type == CALC_TYPE_GRADIENT
+      if (want_gradient) then
+         call run_czt_efp(config%fragment_potentials, sys_geom%fragment_sizes, &
+                          sys_geom%fragment_atoms, sys_geom%coordinates, terms, err, &
+                          gradient=gradient, atom_gradient=atom_gradient)
+      else
+         call run_czt_efp(config%fragment_potentials, sys_geom%fragment_sizes, &
+                          sys_geom%fragment_atoms, sys_geom%coordinates, terms, err)
+      end if
       if (err%has_error()) then
          call refuse(result_out, "EFP: "//err%get_message())
          return
@@ -1515,6 +1544,16 @@ contains
       call logger%info("    charge transfer     "//to_char(terms(5)))
       call logger%info("    total               "//to_char(terms(6)))
       call logger%info("============================================")
+      if (want_gradient) then
+         call logger%info("  Fragment gradients: dE/dX in Hartree/Bohr, dE/dw in Hartree/radian")
+         call logger%info("  about the centre of mass; force and torque are minus these")
+         do k = 1, n
+            call logger%info("    fragment "//to_char(k))
+            call logger%info("      dE/dX  "//vector_text(gradient%translational(:, k)))
+            call logger%info("      dE/dw  "//vector_text(gradient%rotational(:, k)))
+         end do
+         call logger%info("============================================")
+      end if
 
       if (present(result_out)) then
          ! In the `scf` slot because that is the one `energy_t%total()` sums as
@@ -1522,6 +1561,12 @@ contains
          ! here at all.
          result_out%energy%scf = terms(6)
          result_out%has_energy = .true.
+         if (want_gradient) then
+            result_out%gradient = atom_gradient
+            result_out%has_gradient = .true.
+            result_out%fragment_gradient = gradient
+            result_out%has_fragment_gradient = .true.
+         end if
       end if
 
       ! `UNFRAGMENTED` because that is the shape of what is written -- one
@@ -1530,10 +1575,27 @@ contains
          json_data%output_mode = OUTPUT_MODE_UNFRAGMENTED
          json_data%total_energy = terms(6)
          json_data%has_energy = .true.
+         json_data%efp_terms = terms
+         if (want_gradient) then
+            json_data%gradient = atom_gradient
+            json_data%has_gradient = .true.
+            json_data%efp_gradient = gradient
+         end if
          json_data%fragment_breakdown = config%fragment_breakdown
          call write_json_output(json_data)
          call json_data%destroy()
       end if
+
+   contains
+
+      pure function vector_text(vector) result(text)
+         !! Three numbers in one line
+         real(dp), intent(in) :: vector(3)
+         character(len=54) :: text
+
+         write (text, "(3F18.12)") vector
+      end function vector_text
+
    end subroutine run_efp
 
    subroutine refuse(result_out, message)

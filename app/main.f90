@@ -13,7 +13,8 @@ program main
    use mqc_resources, only: resources_t
    use mqc_driver, only: run_calculation, run_multi_molecule_calculations
    use mqc_geometry_optimizer, only: run_geometry_optimization
-   use mqc_calc_types, only: CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS
+   use mqc_calc_types, only: CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS, CALC_TYPE_DYNAMICS
+   use mqc_molecular_dynamics, only: run_molecular_dynamics
    use mqc_crest_driver, only: run_conformer_search
    use mqc_physical_fragment, only: system_geometry_t
    use mqc_config_types, only: mqc_config_t
@@ -175,6 +176,14 @@ program main
             end if
             call abort_run(resources%mpi_comms%world_comm, 1)
          end if
+      else if (config%calc_type == CALC_TYPE_DYNAMICS) then
+         call run_molecular_dynamics(resources, config, sys_geom, mqc_config%bonds, error)
+         if (error%has_error()) then
+            if (resources%mpi_comms%world_comm%rank() == 0) then
+               call logger%error("Molecular dynamics failed: "//error%get_message())
+            end if
+            call abort_run(resources%mpi_comms%world_comm, 1)
+         end if
       else if (config%calc_type == CALC_TYPE_CONFORMERS) then
          ! A conformer search is a sampling run wrapped around tens of
          ! thousands of calculations, so like an optimization it dispatches
@@ -187,6 +196,16 @@ program main
             call abort_run(resources%mpi_comms%world_comm, 1)
          end if
       else
+         ! One molecule taken whole runs on rank 0. For the method chosen
+         ! because the molecule is large, idle ranks are said and not hidden.
+         if (config%method_config%corr%local%enabled .and. &
+             resources%mpi_comms%world_comm%size() > 1) then
+            if (resources%mpi_comms%world_comm%rank() == 0) then
+               call logger%error("DLPNO-MP2 (keywords.correlation.local) does not share its "// &
+                                 "pairs between MPI ranks. Run one rank, with threads.")
+            end if
+            call abort_run(resources%mpi_comms%world_comm, 1)
+         end if
          ! TODO(mqc): `run_calculation` hands back no status, so a refusal
          ! inside it -- an unsupported method, a partition the backend will not
          ! answer for -- is logged and then exits 0. A script driving mqc

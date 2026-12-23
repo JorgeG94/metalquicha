@@ -115,7 +115,7 @@ module mqc_czt_efmo
    use mqc_physical_fragment, only: system_geometry_t
    use mqc_bond_perception, only: connected_components
    use mqc_czt_subsets, only: subtract_subsets, n_choose
-   use mqc_cuest_iface, only: cuest_scf_settings_t
+   use mqc_cuest_iface, only: cuest_scf_settings_t, correlation_fitting_set
    use mqc_czt_fragment_solver, only: fragment_request_t, fragment_outcome_t, &
                                       solve_fragment_method
    use mqc_czt_efp_serialize, only: EFP_HEADER_INTS, fragment_header, &
@@ -211,7 +211,7 @@ module mqc_czt_efmo
          !! Hartree-Fock density either way -- that is the method, not an
          !! approximation taken here: MAKEFP is a Hartree-Fock construction.
          !!
-         !! `method%aux_basis_set` is the fitting set RI-MP2 uses. Distinct
+         !! `correlation_fitting_set(method)` is the set RI-MP2 fits with. Distinct
          !! from `aux_basis` below, which fits MAKEFP's response Hessian: one
          !! is a correlation-fitting set and the other a Coulomb-fitting one,
          !! and a run may want both or neither.
@@ -851,7 +851,7 @@ contains
             if (error%has_error()) return
             if (opts%method%corr_density_fitting) then
                call build_czt_molecule(z(idx), symbols(idx), xyz(:, idx), &
-                                       trim(opts%method%aux_basis_set), aux_mol, error, &
+                                       correlation_fitting_set(opts%method), aux_mol, error, &
                                        force_cartesian=.true.)
                if (error%has_error()) then
                   call corr_mol%destroy()
@@ -1366,7 +1366,7 @@ contains
       ! the sum of its fragments' cores and both sides of the difference
       ! freeze the same set.
       if (opts%method%run_mp2 .and. opts%method%corr_density_fitting) then
-         call build_czt_molecule(z, symbols, xyz, trim(opts%method%aux_basis_set), aux, &
+         call build_czt_molecule(z, symbols, xyz, correlation_fitting_set(opts%method), aux, &
                                  error, force_cartesian=.true.)
          if (error%has_error()) then
             call mol%destroy()

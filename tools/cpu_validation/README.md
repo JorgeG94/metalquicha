@@ -82,6 +82,7 @@ that `hf_water_*.json` already points at.
 | def2-TZVP, all of H-Ar | Karlsruhe, f shells on B-Ne and Al-Ar |
 | 6-31G\*, 6-31G\*\*, all of H-Ar | the Cartesian convention |
 | four density-fitted cases | the three- and two-centre path, both conventions |
+| twelve DLPNO-MP2 cases | the exact limit against canonical DF-MP2, and each threshold against `dlpno_mp2_reference.py`; spliced in with `--only-dlpno-mp2` |
 | nineteen ECP cases | effective core potentials; see below |
 
 Closed-shell singlets and energies only: the libcint CPU path is RHF and has no

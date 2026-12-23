@@ -5,6 +5,7 @@ module mqc_result_types
    use pic_mpi_lib, only: comm_t, isend, irecv, send, recv, wait, request_t, MPI_Status
    use mqc_error, only: error_t
    use mqc_quao_rows, only: quao_rows_t
+   use mqc_rigid_gradient, only: rigid_gradient_t
    use mqc_calculation_defaults, only: STATE_SPIN_UNKNOWN, STATE_SPIN_SINGLET, &
                                        STATE_SPIN_TRIPLET, STATE_SPIN_UNRESTRICTED, &
                                        STATE_SPIN_SPIN_FLIP
@@ -122,6 +123,11 @@ module mqc_result_types
       !! Each quantity carries a `has_*` flag saying whether it was filled in.
       type(energy_t) :: energy                  !! Energy components (Hartree)
       real(dp), allocatable :: gradient(:, :)   !! Energy gradient (3, natoms) (Hartree/Bohr)
+      type(rigid_gradient_t) :: fragment_gradient
+         !! The gradient of an EFP2 run, whose fragments are rigid: six numbers
+         !! each, of which `gradient` is then a per-atom spreading. Filled when
+         !! `has_fragment_gradient`, on rank zero, and not sent between ranks.
+      logical :: has_fragment_gradient = .false.
       real(dp), allocatable :: sigma(:, :)     !! Stress tensor (3,3) (Hartree/Bohr^3)
       real(dp), allocatable :: hessian(:, :)    !! Energy hessian (future implementation)
       real(dp), allocatable :: dipole(:)        !! Dipole moment vector (3) (Debye)
@@ -633,6 +639,7 @@ contains
       ! keeps the previous fragment's arrays at the previous fragment's size
       ! while `has_bond_orders` still says they are current.
       class(calculation_result_t), intent(inout) :: this
+      call this%fragment_gradient%destroy()
       if (allocated(this%gradient)) deallocate (this%gradient)
       if (allocated(this%natural_occupations)) deallocate (this%natural_occupations)
       this%has_natural_orbitals = .false.
@@ -719,6 +726,7 @@ contains
       call this%error%clear()
       this%has_energy = .false.
       this%energy_total_only = .false.
+      this%has_fragment_gradient = .false.
       this%has_gradient = .false.
       this%has_sigma = .false.
       this%has_hessian = .false.

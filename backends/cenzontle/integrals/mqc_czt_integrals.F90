@@ -225,6 +225,11 @@ module mqc_czt_integrals
    ! modes than the SCF's would not differentiate the energy the SCF converged.
    public :: three_centre
    public :: two_centre
+   public :: aux_shell_bounds
+   public :: screened_pair_list
+   public :: fit_metric_factor
+   public :: df_three_centre_optimizer
+   public :: df_three_centre_block
    public :: metric_inverse_sqrt
    public :: FIT_METRIC_THRESHOLD
    public :: subshell_layout
@@ -2378,13 +2383,11 @@ contains
          !! there is wrong in the first figure while the energy stays right to
          !! 1e-11.
 
-      ! TODO(mqc): `tmp`, `full` and `p_index` are never read here -- leftovers
-      ! from before the loop moved into `transform_pair_index`.
-      real(dp), allocatable :: metric(:, :), half(:, :), three(:, :)
+      real(dp), allocatable :: metric(:, :), half(:, :)
       logical :: cholesky, allow_fast
       real(dp), allocatable :: aux_bound(:)
-      real(dp), allocatable :: ovl(:, :), tmp(:, :), full(:)
-      integer :: nao, naux, n_l, n_r, p_index
+      real(dp), allocatable :: ovl(:, :)
+      integer :: nao, naux, n_l, n_r
 
       if (orb%cartesian .neqv. aux%cartesian) then
          call error%set(ERROR_VALIDATION, "density fitting: the orbital basis is "// &
@@ -2420,17 +2423,86 @@ contains
       if (error%has_error()) return
       deallocate (metric)
 
-      call three_centre(orb, aux, three, aux_bound=aux_bound)
-
       ! (mu nu|P) -> (pq|P). Transforming before fitting rather than after keeps
       ! the metric contraction off the AO pair space.
-      allocate (ovl(n_l*n_r, naux))
-      call transform_pair_index(three, c_left, c_right, ovl, nao, n_l, n_r)
-      deallocate (three)
+      call three_centre_mo(orb, aux, c_left, c_right, ovl, aux_bound)
 
       call apply_fit(ovl, half, cholesky, b)
       deallocate (half)
    end subroutine build_df_mo_block
+
+   subroutine three_centre_mo(orb, aux, c_left, c_right, mo, aux_bound)
+      !! (pq | P) straight from the integrals, never holding (mu nu | P)
+      !!
+      !! `three_centre` followed by `transform_pair_index`, one auxiliary shell
+      !! at a time: the same integrals through the same two products, so the
+      !! same numbers. What it does not have is the `nao^2 * naux` array
+      !! between them, which outgrows the result by `nao^2/(n_left n_right)`.
+      type(czt_molecule_t), intent(in) :: orb, aux
+      real(dp), intent(in) :: c_left(:, :), c_right(:, :)   !! (nao, n_left), (nao, n_right)
+      real(dp), allocatable, intent(out) :: mo(:, :)        !! (n_left*n_right, naux)
+      real(dp), intent(in) :: aux_bound(:)                  !! As for `three_centre`
+
+      integer, allocatable :: bas(:, :), pair_i(:), pair_j(:)
+      real(dp), allocatable :: env(:), buf(:), q_pair(:, :), slab(:, :, :), tmp(:, :), full(:)
+      type(c_ptr) :: opt
+      integer :: dummy, npair, nao, n_l, n_r
+      integer :: ipair, ish, jsh, ksh, di, dj, dk, i, j, k, io, jo, ko, ret, idx
+
+      nao = orb%nao
+      n_l = size(c_left, 2)
+      n_r = size(c_right, 2)
+      call build_df_shell_table(orb, aux, bas, env, dummy)
+      call screened_pair_list(orb, aux_bound, pair_i, pair_j, npair, q_pair)
+      call df_three_centre_optimizer(orb, aux, bas, env, opt)
+      allocate (mo(n_l*n_r, aux%nao))
+
+      ! Threaded over auxiliary shells, each of which owns its columns of `mo`.
+      ! A thread holds one shell's worth of AO pairs, `nao^2` times the largest
+      ! auxiliary shell.
+      !$omp parallel default(none) &
+      !$omp    shared(orb, aux, bas, env, dummy, opt, npair, pair_i, pair_j, q_pair, aux_bound, &
+      !$omp           c_left, c_right, mo, nao, n_l, n_r) &
+      !$omp    private(ipair, ish, jsh, ksh, di, dj, dk, i, j, k, io, jo, ko, ret, idx, &
+      !$omp            buf, slab, tmp, full)
+      allocate (buf(max_block(orb)**2*max_block(aux)))
+      allocate (slab(nao, nao, max_block(aux)), tmp(n_l, nao), full(n_l*n_r))
+      !$omp do schedule(dynamic)
+      do ksh = 1, aux%nbas
+         ko = aux%shell_offset(ksh)
+         dk = aux%shell_offset(ksh + 1) - ko
+         slab(:, :, 1:dk) = 0.0_dp
+         do ipair = 1, npair
+            ish = pair_i(ipair)
+            jsh = pair_j(ipair)
+            if (q_pair(ish, jsh)*aux_bound(ksh) < DF_PAIR_SCREEN) cycle
+            call df_three_centre_block(orb, aux, bas, env, dummy, opt, ish, jsh, ksh, buf, ret)
+            if (ret == 0) cycle
+            io = orb%shell_offset(ish)
+            di = orb%shell_offset(ish + 1) - io
+            jo = orb%shell_offset(jsh)
+            dj = orb%shell_offset(jsh + 1) - jo
+            do k = 1, dk
+               do j = 1, dj
+                  do i = 1, di
+                     idx = i + (j - 1)*di + (k - 1)*di*dj
+                     slab(io + i, jo + j, k) = buf(idx)
+                     slab(jo + j, io + i, k) = buf(idx)
+                  end do
+               end do
+            end do
+         end do
+         do k = 1, dk
+            call df_mo_slice(slab(:, :, k), c_left, c_right, tmp, full, nao, n_l, n_r)
+            mo(:, ko + k) = full
+         end do
+      end do
+      !$omp end do
+      deallocate (buf, slab, tmp, full)
+      !$omp end parallel
+
+      call libcint_del_optimizer(opt)
+   end subroutine three_centre_mo
 
    subroutine transform_pair_index(ao, c_left, c_right, mo, nao, n_l, n_r)
       !! (mu nu | P) -> (pq | P), for every auxiliary function

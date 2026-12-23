@@ -22,6 +22,12 @@ module mqc_program_limits
    !! Terms in an EFP2 interaction energy: electrostatics, polarization,
    !! exchange repulsion, dispersion, charge transfer, and their total.
 
+   character(len=*), parameter, public :: EFP_TERM_NAMES(N_EFP_TERMS) = &
+                                          [character(len=18) :: "electrostatics", &
+                                                                 "polarization", "exchange_repulsion", &
+                                                                 "dispersion", "charge_transfer", "total"]
+   !! The slot each EFP2 term occupies, and the name it is written out under.
+
    integer, parameter, public :: N_EFMO_TERMS = 8
    !! The sums an EFMO energy is reported as; `EFMO_TERM_NAMES` names them in
    !! slot order. Eight rather than the six of the energy expression because the far half is
