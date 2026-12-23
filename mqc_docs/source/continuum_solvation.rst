@@ -335,8 +335,10 @@ the output to say so.
   is Kohn-Sham and neither scheme has been validated over one.
 - **PTD beyond closed-shell RI-MP2**: conventional or spin-scaled MP2, whose
   relaxed densities this path does not produce, and an open shell.
-- **The bonding energy decomposition**, which rebuilds atom energies from
-  gas-phase operators and would drop the dielectric term without saying so.
+- **The bonding energy decomposition** -- ``energy_decomposition``,
+  ``no_sharing`` and ``adaptation_split`` of ``properties.bonding_analysis``
+  -- which rebuilds atom energies from gas-phase operators and would drop the
+  dielectric term without saying so.
 - **The analytic Hessian** quietly stands down rather than refusing: a solvated
   run falls through to the finite-difference path, which is *correct* for the
   continuum -- each displaced energy rebuilds its own cavity.

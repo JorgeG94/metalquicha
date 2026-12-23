@@ -142,6 +142,14 @@ if(MQC_ENABLE_CZT)
   # The quasi-atomic orbitals themselves, and the density in their basis.
   addtest(mqc_quao)
   target_link_libraries(test_mqc_quao PRIVATE ${MQC_INTEGRALS_LIBS})
+  # The quasi-atomic correlating orbitals: the part of a correlated density
+  # outside the minimal-basis span, assigned to atoms.
+  addtest(mqc_correlating)
+  target_link_libraries(test_mqc_correlating PRIVATE ${MQC_INTEGRALS_LIBS})
+  # Every atom of every generated minimal basis, built as the analysis builds
+  # it: orthonormal shells, correlating shells orthogonal to minimal ones.
+  addtest(mqc_aambs_sets)
+  target_link_libraries(test_mqc_aambs_sets PRIVATE ${MQC_INTEGRALS_LIBS})
   # The grid, the cube writer, and the quasi-atomic orbitals written through it.
   addtest(mqc_czt_cube)
   target_link_libraries(test_mqc_czt_cube PRIVATE ${MQC_INTEGRALS_LIBS})
@@ -238,6 +246,15 @@ if(MQC_ENABLE_CZT)
   # Regrouping the kinetic energy onto atoms and atom pairs.
   addtest(mqc_ieda)
   target_link_libraries(test_mqc_ieda PRIVATE ${MQC_INTEGRALS_LIBS})
+  # The energy of formation resolved: molecule-adapted orbitals, the free atom,
+  # and the seven-row table against an independent PySCF reference.
+  addtest(mqc_ieda_formation)
+  target_link_libraries(test_mqc_ieda_formation PRIVATE ${MQC_INTEGRALS_LIBS})
+  # Every free atom the adaptation split accepts, hydrogen to krypton in two
+  # basis sets, against an independent search for its lowest solution. LONG:
+  # seventy-one atoms, each some tens of SCFs.
+  addlongtest(mqc_free_atoms)
+  target_link_libraries(test_mqc_free_atoms PRIVATE ${MQC_INTEGRALS_LIBS})
   # CASCI on real molecules: the seam between the CI machinery and a basis set.
   addtest(mqc_casci)
   target_link_libraries(test_mqc_casci PRIVATE ${MQC_INTEGRALS_LIBS})

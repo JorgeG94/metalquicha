@@ -61,6 +61,10 @@ module mqc_config_adapter
       !! Refuse an interaction-energy run the reduced expansion cannot honour
    public :: check_bond_order_support
       !! Refuse bond orders where the fragmentation does not assemble them
+   public :: check_adaptation_split_support
+      !! Refuse the resolution of the energy of formation in a fragmented run
+   public :: check_bonding_analysis_support
+      !! Refuse a bonding analysis request the run would drop or get wrong
 
    type :: driver_config_t
       !! Runtime configuration for the driver (internal use only)
@@ -509,6 +513,8 @@ contains
       driver_config%method_config%properties%fukui_scf = mqc_config%fukui_scf
       driver_config%method_config%properties%bonding_no_sharing = &
          mqc_config%bonding_no_sharing
+      driver_config%method_config%properties%bonding_adaptation_split = &
+         mqc_config%bonding_adaptation_split
       driver_config%method_config%properties%bonding_restrict_localization = &
          mqc_config%bonding_restrict_localization
       driver_config%method_config%properties%bonding_max_sweeps = &
@@ -517,6 +523,10 @@ contains
       if (allocated(mqc_config%bonding_no_sharing_ci)) then
          driver_config%method_config%properties%bonding_no_sharing_ci = &
             mqc_config%bonding_no_sharing_ci
+      end if
+      if (allocated(mqc_config%bonding_minimal_basis)) then
+         driver_config%method_config%properties%bonding_minimal_basis = &
+            mqc_config%bonding_minimal_basis
       end if
 
       driver_config%method_config%pcm%enabled = mqc_config%pcm_enabled
@@ -621,6 +631,8 @@ contains
          if (.not. error%has_error()) call check_property_support(driver_config, error)
          if (.not. error%has_error()) call check_raman_support(driver_config, error)
          if (.not. error%has_error()) call check_bond_order_support(driver_config, error)
+         if (.not. error%has_error()) call check_adaptation_split_support(driver_config, error)
+         if (.not. error%has_error()) call check_bonding_analysis_support(driver_config, error)
          if (.not. error%has_error()) call check_local_correlation_support(driver_config, error)
       end if
 
@@ -1633,6 +1645,136 @@ contains
                      "'mbe'). Overlapping fragments and the embedded schemes compute "// &
                      "each term's and do not carry them into the whole system's.")
    end subroutine check_bond_order_support
+
+   subroutine check_adaptation_split_support(driver_config, error)
+      !! Refuse `properties.bonding_analysis.adaptation_split` in a fragmented run
+      !!
+      !! The resolution measures a molecule against its free atoms. A fragment
+      !! is not the molecule, a hydrogen cap has no free atom it stands for,
+      !! and nothing assembles the terms' tables into the whole system's.
+      type(driver_config_t), intent(in) :: driver_config
+      type(error_t), intent(inout) :: error
+
+      if (.not. driver_config%method_config%properties%bonding_adaptation_split) return
+      if (driver_config%nlevel <= 0) return
+      call error%set(ERROR_VALIDATION, "properties.bonding_analysis.adaptation_split "// &
+                     "resolves a whole molecule's energy of formation from its free "// &
+                     "atoms and is not assembled over fragments. Run it without "// &
+                     "keywords.fragmentation.")
+   end subroutine check_adaptation_split_support
+
+   subroutine check_bonding_analysis_support(driver_config, error)
+      !! Refuse a `properties.bonding_analysis` request the run would drop or get wrong
+      !!
+      !! Four things no backend is in a position to refuse for itself. An
+      !! energy table asked for beside `"type": "none"` reaches no analysis at
+      !! all. cuEST never looks at the bonding keywords, so it would converge,
+      !! say nothing and write no table. terco converges its own orbitals and
+      !! hands them to the CPU analysis, which under `keywords.pcm` would
+      !! rebuild the atom energies from gas-phase operators; the CPU bridge
+      !! refuses that for its own SCF, before it, and terco has no counterpart.
+      !! And a fragmented run on a correlated density with a minimal basis
+      !! that carries correlating shells would have every term build its
+      !! quasi-atomic correlating orbitals, which nothing assembles or sends
+      !! between ranks, and finish with none in the output.
+      !!
+      !! Here rather than in the two GPU drivers so that the refusals are
+      !! compiled and tested on a build without either.
+      use mqc_cuest_iface, only: parse_backend_name, BACKEND_AUTO, BACKEND_CUEST, &
+                                 BACKEND_TERCO
+      use mqc_aambs, only: aambs_correlating_set, aambs_set_name
+      use mqc_method_types, only: METHOD_TYPE_MCSCF
+      type(driver_config_t), intent(in) :: driver_config
+      type(error_t), intent(inout) :: error
+
+      type(error_t) :: parse_error, set_error
+      character(len=:), allocatable :: asked, companion
+      integer :: backend_kind
+      logical :: on_cuest
+
+      associate (method => driver_config%method_config, &
+                 properties => driver_config%method_config%properties)
+         ! The first of the three energy tables the deck asks for, if any.
+         asked = ""
+         if (properties%bonding_energy) then
+            asked = "energy_decomposition"
+         else if (properties%bonding_no_sharing) then
+            asked = "no_sharing"
+         else if (properties%bonding_adaptation_split) then
+            asked = "adaptation_split"
+         end if
+
+         if (len_trim(properties%bonding_analysis) == 0 &
+             .or. trim(adjustl(properties%bonding_analysis)) == "none") then
+            if (len(asked) > 0) then
+               call error%set(ERROR_VALIDATION, "properties.bonding_analysis."//asked// &
+                              " is true and properties.bonding_analysis.type is "// &
+                              "'none', so no analysis runs and the table would be "// &
+                              "missing without a word. Set type to 'gms_quao', or "// &
+                              "drop "//asked//".")
+            end if
+            return
+         end if
+
+         call parse_backend_name(method%backend, backend_kind, parse_error)
+         ! An unknown name is the reader's to refuse, not this check's.
+         if (parse_error%has_error()) return
+
+         on_cuest = backend_kind == BACKEND_CUEST
+         if (backend_kind == BACKEND_AUTO) then
+            ! `auto` is cuEST where the build has it and the method runs there,
+            ! unless the deck needs what only the CPU backend carries.
+            on_cuest = counterpoise_reaches_cuest(method) &
+                       .and. trim(method%relativistic) == "none" &
+                       .and. .not. method%corr%local%enabled
+         end if
+         if (on_cuest) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis is not "// &
+                           "available on the cuEST backend: it does not hand its "// &
+                           "orbitals to the quasi-atomic analysis, so the request -- "// &
+                           "minimal_basis, energy_decomposition, no_sharing and "// &
+                           "adaptation_split with it -- would be dropped and the run "// &
+                           "would finish without a table. Ask for backend 'libcint' "// &
+                           "or 'terco'.")
+            return
+         end if
+
+         if (backend_kind == BACKEND_TERCO .and. method%pcm%enabled &
+             .and. len(asked) > 0) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis."//asked// &
+                           " under keywords.pcm on the terco backend: the energy "// &
+                           "resolution rebuilds its atom energies from gas-phase "// &
+                           "operators and would drop the dielectric term without "// &
+                           "saying so. Not wired up on any backend; run it without "// &
+                           "keywords.pcm.")
+            return
+         end if
+
+         ! The two routes that hand the analysis a correlated density. A set
+         ! that cannot be read is the backend's to refuse, with the molecule.
+         if (driver_config%nlevel > 0 &
+             .and. (trim(properties%density) == "relaxed" &
+                    .or. method%method_type == METHOD_TYPE_MCSCF)) then
+            call aambs_correlating_set(companion, set_error, &
+                                       trim(properties%bonding_minimal_basis))
+            if (.not. set_error%has_error()) then
+               if (len(companion) > 0) then
+                  call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                                 "minimal_basis '"// &
+                                 aambs_set_name(trim(properties%bonding_minimal_basis))// &
+                                 "' carries atomic correlating shells ('"//companion// &
+                                 "'), and the quasi-atomic correlating orbitals they "// &
+                                 "give a correlated density are not assembled over "// &
+                                 "fragments: every term would build its own and the "// &
+                                 "output would hold none. Run it without "// &
+                                 "keywords.fragmentation, or name a minimal basis "// &
+                                 "without correlating shells, such as 'aambs'.")
+                  return
+               end if
+            end if
+         end if
+      end associate
+   end subroutine check_bonding_analysis_support
 
    subroutine check_local_correlation_support(driver_config, error)
       !! Refuse what DLPNO-MP2 has not been built for, by the name the deck used

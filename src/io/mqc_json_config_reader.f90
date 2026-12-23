@@ -295,6 +295,13 @@ contains
       if (allocated(config%bonding_no_sharing_ci)) then
          config%bonding_no_sharing_ci = to_lower(trim(adjustl(config%bonding_no_sharing_ci)))
       end if
+      call optional_string(json, "properties.bonding_analysis.minimal_basis", &
+                           config%bonding_minimal_basis)
+      if (allocated(config%bonding_minimal_basis)) then
+         config%bonding_minimal_basis = to_lower(trim(adjustl(config%bonding_minimal_basis)))
+      end if
+      call optional_logical(json, "properties.bonding_analysis.adaptation_split", &
+                            config%bonding_adaptation_split)
       call optional_logical(json, "properties.bonding_analysis.restrict_localization", &
                             config%bonding_restrict_localization)
       call optional_int(json, "properties.bonding_analysis.orientation_max_sweeps", &

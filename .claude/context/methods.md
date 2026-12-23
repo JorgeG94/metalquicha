@@ -63,9 +63,18 @@ its heavy atom first passes.
 `molecule_core_hamiltonian` returns it whenever it is allocated, so every
 consumer of `core_hamiltonian` -- SCF, MP2, CC, the SCF inside an MBE fragment --
 is relativistic with no change of its own. `molecule_kinetic` stays
-non-relativistic; anything that splits `core - T` into a potential (the RHF
-energy breakdown, the bonding analysis) is wrong under X2C, so it is skipped or
-refused. `atom_subset` builds fresh molecules, so the SAD guess and the
+non-relativistic; anything that splits `core - T` into a potential with it (the
+RHF energy breakdown) is wrong under X2C, so it is skipped or refused.
+**The kinetic part of the X2C matrix is `mol%relativistic_kinetic`**, set with
+it: `L^T T S + S^T T L - S^T T S` over the large and small components of the
+electronic solutions, through the same renormalisation, so `relativistic_hcore`
+less it is `L^T V L + S^T W S / 4c^2`. These are the Dirac kinetic energy (rest
+energy removed) and the nuclear attraction: on the 1s of Zn 29+ they give the
+closed forms `c^2 (g - 1) + Z^2/g` and `-Z^2/g`, where `molecule_kinetic` on the
+same state is 26 hartree high. The kinetic bond orders use it, which is what
+let the bonding tables run under X2C. The energy resolution still does not: it
+needs the attraction to each nucleus separately, `R^T (V_A + X^T W_A X / 4c^2)
+R`, and neither `W_A` nor `X` and `R` are kept. `atom_subset` builds fresh molecules, so the SAD guess and the
 projection guesses are non-relativistic, which only costs SCF iterations.
 `run_czt_hf` is the only caller of `apply_sfx2c1e`; the schema
 (`check_relativistic`) refuses every path that builds its own molecules, on the

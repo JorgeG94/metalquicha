@@ -145,8 +145,12 @@ module mqc_cuest_iface
          !! `properties.bond_orders`, unallocated when none were asked for.
       logical :: bonding_energy = .false.
       logical :: bonding_no_sharing = .false.
+      logical :: bonding_adaptation_split = .false.
+         !! `properties.bonding_analysis.adaptation_split`
       logical :: bonding_restrict_localization = .false.
       character(len=32) :: bonding_no_sharing_ci = "transform"
+      character(len=64) :: bonding_minimal_basis = "aambs"
+         !! The free-atom minimal basis the bonding analysis projects on
       real(dp) :: bonding_threshold = 1.0_dp
          !! kcal/mol; pairs weaker than this are counted rather than printed.
       integer :: bonding_max_sweeps = 2000
@@ -274,7 +278,9 @@ contains
       settings%bonding_threshold = properties%bonding_threshold
       settings%bonding_energy = properties%bonding_energy
       settings%bonding_no_sharing = properties%bonding_no_sharing
+      settings%bonding_adaptation_split = properties%bonding_adaptation_split
       settings%bonding_no_sharing_ci = properties%bonding_no_sharing_ci
+      settings%bonding_minimal_basis = properties%bonding_minimal_basis
       settings%bonding_restrict_localization = properties%bonding_restrict_localization
       settings%bonding_max_sweeps = properties%bonding_max_sweeps
       settings%bonding_cube = properties%bonding_cube

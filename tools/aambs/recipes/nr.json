@@ -1,0 +1,2671 @@
+{
+ "name": "AAMBS-NR-regenerated",
+ "relativistic": "none",
+ "description": "Accurate atomic minimal basis set, non-relativistic, regenerated with PySCF over the primitive exponents of the GAMESS table: the state averages that reproduce that table. AAMBS: Schmidt, Hull, Windus, J. Phys. Chem. A 119, 10408 (2015); Lu, Wang, Schmidt, Bytautas, Ho, Ruedenberg, J. Chem. Phys. 120, 2629 (2004). Primitives: Schmidt, Ruedenberg, J. Chem. Phys. 71, 3951 (1979) for H-Ar; Huzinaga, Klobukowski, Chem. Phys. Lett. 212, 260 (1993) from K on.",
+ "primitive_source": "aambs.json",
+ "primitive_saturation": "none",
+ "term_weighting": "each L-S term carries the weight given; inside a term every M_L component carries the same weight",
+ "elements": {
+  "1": {
+   "symbol": "H",
+   "guess_occupations": {
+    "1s": 1
+   },
+   "steps": [
+    {
+     "method": "ROHF",
+     "core": [],
+     "active": [
+      "1s"
+     ],
+     "nelecas": [
+      1,
+      0
+     ],
+     "terms": [
+      [
+       "2S",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "roothaan"
+    }
+   ],
+   "shell_order": [
+    "1s"
+   ],
+   "n_core_shells": 0
+  },
+  "2": {
+   "symbol": "He",
+   "guess_occupations": {
+    "1s": 2
+   },
+   "steps": [
+    {
+     "method": "RHF",
+     "core": [
+      "1s"
+     ]
+    }
+   ],
+   "shell_order": [
+    "1s"
+   ],
+   "n_core_shells": 0
+  },
+  "3": {
+   "symbol": "Li",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 1
+   },
+   "steps": [
+    {
+     "method": "ROHF",
+     "core": [
+      "1s"
+     ],
+     "active": [
+      "2s"
+     ],
+     "nelecas": [
+      1,
+      0
+     ],
+     "terms": [
+      [
+       "2S",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "roothaan"
+    }
+   ],
+   "shell_order": [
+    "1s",
+    "2s"
+   ],
+   "n_core_shells": 1
+  },
+  "4": {
+   "symbol": "Be",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2
+   },
+   "steps": [
+    {
+     "method": "RHF",
+     "core": [
+      "1s",
+      "2s"
+     ]
+    }
+   ],
+   "shell_order": [
+    "1s",
+    "2s"
+   ],
+   "n_core_shells": 1
+  },
+  "5": {
+   "symbol": "B",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 1
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p"
+   ],
+   "n_core_shells": 1,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s"
+     ],
+     "active": [
+      "2p"
+     ],
+     "nelecas": [
+      1,
+      0
+     ],
+     "terms": [
+      [
+       "2P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "6": {
+   "symbol": "C",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 2
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p"
+   ],
+   "n_core_shells": 1,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s"
+     ],
+     "active": [
+      "2p"
+     ],
+     "nelecas": [
+      2,
+      0
+     ],
+     "terms": [
+      [
+       "3P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "7": {
+   "symbol": "N",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 3
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p"
+   ],
+   "n_core_shells": 1,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s"
+     ],
+     "active": [
+      "2p"
+     ],
+     "nelecas": [
+      3,
+      0
+     ],
+     "terms": [
+      [
+       "4S",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "roothaan"
+    }
+   ]
+  },
+  "8": {
+   "symbol": "O",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 4
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p"
+   ],
+   "n_core_shells": 1,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s"
+     ],
+     "active": [
+      "2p"
+     ],
+     "nelecas": [
+      3,
+      1
+     ],
+     "terms": [
+      [
+       "3P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "9": {
+   "symbol": "F",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 5
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p"
+   ],
+   "n_core_shells": 1,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s"
+     ],
+     "active": [
+      "2p"
+     ],
+     "nelecas": [
+      3,
+      2
+     ],
+     "terms": [
+      [
+       "2P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "10": {
+   "symbol": "Ne",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6
+   },
+   "steps": [
+    {
+     "method": "RHF",
+     "core": [
+      "1s",
+      "2s",
+      "2p"
+     ]
+    }
+   ],
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p"
+   ],
+   "n_core_shells": 1
+  },
+  "11": {
+   "symbol": "Na",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 1
+   },
+   "steps": [
+    {
+     "method": "ROHF",
+     "core": [
+      "1s",
+      "2s",
+      "2p"
+     ],
+     "active": [
+      "3s"
+     ],
+     "nelecas": [
+      1,
+      0
+     ],
+     "terms": [
+      [
+       "2S",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "roothaan"
+    }
+   ],
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s"
+   ],
+   "n_core_shells": 3
+  },
+  "12": {
+   "symbol": "Mg",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2
+   },
+   "steps": [
+    {
+     "method": "RHF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s"
+     ]
+    }
+   ],
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s"
+   ],
+   "n_core_shells": 3
+  },
+  "13": {
+   "symbol": "Al",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 1
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p"
+   ],
+   "n_core_shells": 3,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s"
+     ],
+     "active": [
+      "3p"
+     ],
+     "nelecas": [
+      1,
+      0
+     ],
+     "terms": [
+      [
+       "2P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "14": {
+   "symbol": "Si",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 2
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p"
+   ],
+   "n_core_shells": 3,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s"
+     ],
+     "active": [
+      "3p"
+     ],
+     "nelecas": [
+      2,
+      0
+     ],
+     "terms": [
+      [
+       "3P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "15": {
+   "symbol": "P",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 3
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p"
+   ],
+   "n_core_shells": 3,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s"
+     ],
+     "active": [
+      "3p"
+     ],
+     "nelecas": [
+      3,
+      0
+     ],
+     "terms": [
+      [
+       "4S",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "roothaan"
+    }
+   ]
+  },
+  "16": {
+   "symbol": "S",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 4
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p"
+   ],
+   "n_core_shells": 3,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s"
+     ],
+     "active": [
+      "3p"
+     ],
+     "nelecas": [
+      3,
+      1
+     ],
+     "terms": [
+      [
+       "3P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "17": {
+   "symbol": "Cl",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 5
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p"
+   ],
+   "n_core_shells": 3,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s"
+     ],
+     "active": [
+      "3p"
+     ],
+     "nelecas": [
+      3,
+      2
+     ],
+     "terms": [
+      [
+       "2P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "18": {
+   "symbol": "Ar",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6
+   },
+   "steps": [
+    {
+     "method": "RHF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ]
+    }
+   ],
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p"
+   ],
+   "n_core_shells": 3
+  },
+  "19": {
+   "symbol": "K",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "4s": 1
+   },
+   "steps": [
+    {
+     "method": "ROHF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s"
+     ],
+     "nelecas": [
+      1,
+      0
+     ],
+     "terms": [
+      [
+       "2S",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ],
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "4s"
+   ],
+   "n_core_shells": 5
+  },
+  "20": {
+   "symbol": "Ca",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "4s": 2
+   },
+   "steps": [
+    {
+     "method": "RHF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "4s"
+     ]
+    }
+   ],
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "4s"
+   ],
+   "n_core_shells": 5
+  },
+  "21": {
+   "symbol": "Sc",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "4s",
+    "3d"
+   ],
+   "n_core_shells": 5,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 1,
+    "4s": 2
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "nelecas": [
+      2,
+      1
+     ],
+     "terms": [
+      [
+       "2D",
+       0,
+       1.0
+      ],
+      [
+       "4F",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "22": {
+   "symbol": "Ti",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "4s",
+    "3d"
+   ],
+   "n_core_shells": 5,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 2,
+    "4s": 2
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "nelecas": [
+      3,
+      1
+     ],
+     "terms": [
+      [
+       "3F",
+       0,
+       1.0
+      ],
+      [
+       "5F",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "23": {
+   "symbol": "V",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "4s",
+    "3d"
+   ],
+   "n_core_shells": 5,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 3,
+    "4s": 2
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "nelecas": [
+      4,
+      1
+     ],
+     "terms": [
+      [
+       "4F",
+       0,
+       1.0
+      ],
+      [
+       "6D",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "24": {
+   "symbol": "Cr",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "4s",
+    "3d"
+   ],
+   "n_core_shells": 5,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 5,
+    "4s": 1
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "nelecas": [
+      5,
+      1
+     ],
+     "terms": [
+      [
+       "7S",
+       0,
+       1.0
+      ],
+      [
+       "5D",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "25": {
+   "symbol": "Mn",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "4s",
+    "3d"
+   ],
+   "n_core_shells": 5,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 5,
+    "4s": 2
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "nelecas": [
+      6,
+      1
+     ],
+     "terms": [
+      [
+       "6S",
+       0,
+       1.0
+      ],
+      [
+       "6D",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "26": {
+   "symbol": "Fe",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "4s",
+    "3d"
+   ],
+   "n_core_shells": 5,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 6,
+    "4s": 2
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "nelecas": [
+      6,
+      2
+     ],
+     "terms": [
+      [
+       "5D",
+       0,
+       1.0
+      ],
+      [
+       "5F",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "27": {
+   "symbol": "Co",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "4s",
+    "3d"
+   ],
+   "n_core_shells": 5,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 7,
+    "4s": 2
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "nelecas": [
+      6,
+      3
+     ],
+     "terms": [
+      [
+       "4F",
+       0,
+       1.0
+      ],
+      [
+       "4F",
+       1,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "28": {
+   "symbol": "Ni",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "4s",
+    "3d"
+   ],
+   "n_core_shells": 5,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 8,
+    "4s": 2
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "nelecas": [
+      6,
+      4
+     ],
+     "terms": [
+      [
+       "3F",
+       0,
+       1.0
+      ],
+      [
+       "3D",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "29": {
+   "symbol": "Cu",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "4s",
+    "3d"
+   ],
+   "n_core_shells": 5,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 1
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "nelecas": [
+      6,
+      5
+     ],
+     "terms": [
+      [
+       "2S",
+       0,
+       1.0
+      ],
+      [
+       "2D",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "30": {
+   "symbol": "Zn",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "4s",
+    "3d"
+   ],
+   "n_core_shells": 5,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2
+   },
+   "steps": [
+    {
+     "method": "RHF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "4s",
+      "3d"
+     ]
+    }
+   ]
+  },
+  "31": {
+   "symbol": "Ga",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 1
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p"
+   ],
+   "n_core_shells": 6,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s"
+     ],
+     "active": [
+      "4p"
+     ],
+     "nelecas": [
+      1,
+      0
+     ],
+     "terms": [
+      [
+       "2P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ],
+   "exponent_overrides": {
+    "s": {
+     "0": 73580197.0,
+     "1": 14657018.0,
+     "2": 3366679.4
+    }
+   }
+  },
+  "32": {
+   "symbol": "Ge",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 2
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p"
+   ],
+   "n_core_shells": 6,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s"
+     ],
+     "active": [
+      "4p"
+     ],
+     "nelecas": [
+      2,
+      0
+     ],
+     "terms": [
+      [
+       "3P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ],
+   "exponent_overrides": {
+    "s": {
+     "0": 83575245.0,
+     "1": 16849738.0,
+     "2": 3896374.3
+    }
+   }
+  },
+  "33": {
+   "symbol": "As",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 3
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p"
+   ],
+   "n_core_shells": 6,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s"
+     ],
+     "active": [
+      "4p"
+     ],
+     "nelecas": [
+      3,
+      0
+     ],
+     "terms": [
+      [
+       "4S",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ],
+   "exponent_overrides": {
+    "s": {
+     "0": 92628131.0,
+     "1": 18914773.0,
+     "2": 4410892.9
+    }
+   }
+  },
+  "34": {
+   "symbol": "Se",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 4
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p"
+   ],
+   "n_core_shells": 6,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s"
+     ],
+     "active": [
+      "4p"
+     ],
+     "nelecas": [
+      3,
+      1
+     ],
+     "terms": [
+      [
+       "3P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ],
+   "exponent_overrides": {
+    "s": {
+     "0": 97160301.0,
+     "1": 20098751.0,
+     "2": 4734337.5
+    }
+   }
+  },
+  "35": {
+   "symbol": "Br",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 5
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p"
+   ],
+   "n_core_shells": 6,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s"
+     ],
+     "active": [
+      "4p"
+     ],
+     "nelecas": [
+      3,
+      2
+     ],
+     "terms": [
+      [
+       "2P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ],
+   "exponent_overrides": {
+    "s": {
+     "0": 104204020.0,
+     "1": 21720406.0,
+     "2": 5142183.4
+    }
+   }
+  },
+  "36": {
+   "symbol": "Kr",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6
+   },
+   "steps": [
+    {
+     "method": "RHF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ]
+    }
+   ],
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p"
+   ],
+   "n_core_shells": 6,
+   "exponent_overrides": {
+    "s": {
+     "0": 111199310.0,
+     "1": 23409280.0,
+     "2": 5579605.1
+    }
+   }
+  },
+  "37": {
+   "symbol": "Rb",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "5s": 1
+   },
+   "steps": [
+    {
+     "method": "ROHF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s"
+     ],
+     "nelecas": [
+      1,
+      0
+     ],
+     "terms": [
+      [
+       "2S",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ],
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "5s"
+   ],
+   "n_core_shells": 8
+  },
+  "38": {
+   "symbol": "Sr",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "5s": 2
+   },
+   "steps": [
+    {
+     "method": "RHF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "5s"
+     ]
+    }
+   ],
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "5s"
+   ],
+   "n_core_shells": 8
+  },
+  "39": {
+   "symbol": "Y",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s"
+   ],
+   "n_core_shells": 8,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 1,
+    "5s": 2
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "nelecas": [
+      2,
+      1
+     ],
+     "terms": [
+      [
+       "2D",
+       0,
+       1.0
+      ],
+      [
+       "4F",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "40": {
+   "symbol": "Zr",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s"
+   ],
+   "n_core_shells": 8,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 2,
+    "5s": 2
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "nelecas": [
+      3,
+      1
+     ],
+     "terms": [
+      [
+       "3F",
+       0,
+       1.0
+      ],
+      [
+       "5F",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "41": {
+   "symbol": "Nb",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s"
+   ],
+   "n_core_shells": 8,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 4,
+    "5s": 1
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "nelecas": [
+      4,
+      1
+     ],
+     "terms": [
+      [
+       "6D",
+       0,
+       1.0
+      ],
+      [
+       "4F",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "42": {
+   "symbol": "Mo",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s"
+   ],
+   "n_core_shells": 8,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 5,
+    "5s": 1
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "nelecas": [
+      6,
+      0
+     ],
+     "terms": [
+      [
+       "7S",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "43": {
+   "symbol": "Tc",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s"
+   ],
+   "n_core_shells": 8,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 5,
+    "5s": 2
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "nelecas": [
+      6,
+      1
+     ],
+     "terms": [
+      [
+       "6S",
+       0,
+       1.0
+      ],
+      [
+       "6D",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "44": {
+   "symbol": "Ru",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s"
+   ],
+   "n_core_shells": 8,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 7,
+    "5s": 1
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "nelecas": [
+      6,
+      2
+     ],
+     "terms": [
+      [
+       "5F",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "45": {
+   "symbol": "Rh",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s"
+   ],
+   "n_core_shells": 8,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 8,
+    "5s": 1
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "nelecas": [
+      5,
+      4
+     ],
+     "terms": [
+      [
+       "4F",
+       0,
+       1.0
+      ],
+      [
+       "2D",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "46": {
+   "symbol": "Pd",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s"
+   ],
+   "n_core_shells": 8,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 10,
+    "5s": 0
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "nelecas": [
+      5,
+      5
+     ],
+     "terms": [
+      [
+       "1S",
+       0,
+       1.0
+      ],
+      [
+       "3D",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "47": {
+   "symbol": "Ag",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s"
+   ],
+   "n_core_shells": 8,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 10,
+    "5s": 1
+   },
+   "steps": [
+    {
+     "method": "SA-MCSCF, complete active space",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "nelecas": [
+      6,
+      5
+     ],
+     "terms": [
+      [
+       "2S",
+       0,
+       1.0
+      ],
+      [
+       "2D",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "48": {
+   "symbol": "Cd",
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s"
+   ],
+   "n_core_shells": 8,
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 10,
+    "5s": 2
+   },
+   "steps": [
+    {
+     "method": "RHF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "5s",
+      "4d"
+     ]
+    }
+   ]
+  },
+  "49": {
+   "symbol": "In",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 10,
+    "5s": 2,
+    "5p": 1
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s",
+    "5p"
+   ],
+   "n_core_shells": 9,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "4d",
+      "5s"
+     ],
+     "active": [
+      "5p"
+     ],
+     "nelecas": [
+      1,
+      0
+     ],
+     "terms": [
+      [
+       "2P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "50": {
+   "symbol": "Sn",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 10,
+    "5s": 2,
+    "5p": 2
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s",
+    "5p"
+   ],
+   "n_core_shells": 9,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "4d",
+      "5s"
+     ],
+     "active": [
+      "5p"
+     ],
+     "nelecas": [
+      2,
+      0
+     ],
+     "terms": [
+      [
+       "3P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "51": {
+   "symbol": "Sb",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 10,
+    "5s": 2,
+    "5p": 3
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s",
+    "5p"
+   ],
+   "n_core_shells": 9,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "4d",
+      "5s"
+     ],
+     "active": [
+      "5p"
+     ],
+     "nelecas": [
+      3,
+      0
+     ],
+     "terms": [
+      [
+       "4S",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "52": {
+   "symbol": "Te",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 10,
+    "5s": 2,
+    "5p": 4
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s",
+    "5p"
+   ],
+   "n_core_shells": 9,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "4d",
+      "5s"
+     ],
+     "active": [
+      "5p"
+     ],
+     "nelecas": [
+      3,
+      1
+     ],
+     "terms": [
+      [
+       "3P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "53": {
+   "symbol": "I",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 10,
+    "5s": 2,
+    "5p": 5
+   },
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s",
+    "5p"
+   ],
+   "n_core_shells": 9,
+   "steps": [
+    {
+     "method": "term-averaged open-shell SCF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "4d",
+      "5s"
+     ],
+     "active": [
+      "5p"
+     ],
+     "nelecas": [
+      3,
+      2
+     ],
+     "terms": [
+      [
+       "2P",
+       0,
+       1.0
+      ]
+     ],
+     "canon": "mcscf"
+    }
+   ]
+  },
+  "54": {
+   "symbol": "Xe",
+   "guess_occupations": {
+    "1s": 2,
+    "2s": 2,
+    "2p": 6,
+    "3s": 2,
+    "3p": 6,
+    "3d": 10,
+    "4s": 2,
+    "4p": 6,
+    "4d": 10,
+    "5s": 2,
+    "5p": 6
+   },
+   "steps": [
+    {
+     "method": "RHF",
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "4d",
+      "5s",
+      "5p"
+     ]
+    }
+   ],
+   "shell_order": [
+    "1s",
+    "2s",
+    "2p",
+    "3s",
+    "3p",
+    "3d",
+    "4s",
+    "4p",
+    "4d",
+    "5s",
+    "5p"
+   ],
+   "n_core_shells": 9
+  }
+ }
+}

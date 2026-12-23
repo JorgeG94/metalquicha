@@ -4,6 +4,8 @@ module mqc_json_output_types
    use pic_types, only: int64, dp
    use mqc_thermochemistry, only: thermochemistry_result_t
    use mqc_quao_rows, only: quao_rows_t
+   use mqc_ieda_formation_types, only: ieda_formation_t
+   use mqc_quao_correlating_types, only: quao_correlating_t
    use mqc_rigid_gradient, only: rigid_gradient_t
    use mqc_result_types, only: N_CORRELATION_PARTS, energy_t, correlation_parts
    implicit none
@@ -281,6 +283,12 @@ module mqc_json_output_types
       real(dp), allocatable :: ieda_classical(:, :)
       real(dp) :: ieda_formation = 0.0_dp
       logical :: has_ieda = .false.
+      type(ieda_formation_t) :: formation_resolution
+         !! The energy of formation resolved, copied from
+         !! `calculation_result_t`; written when its `available` is set
+      type(quao_correlating_t) :: quao_correlating
+         !! The quasi-atomic correlating orbitals' electron counts, copied
+         !! from `calculation_result_t`; written when its `available` is set
       real(dp), allocatable :: atomic_charges(:)
       real(dp), allocatable :: spin_populations(:)
       character(len=32) :: analysis_density = ""
@@ -611,6 +619,8 @@ contains
          deallocate (this%fmo_pair_doubly_cut_neighbor)
       end if
       if (allocated(this%ieda_atom)) deallocate (this%ieda_atom)
+      call this%formation_resolution%destroy()
+      call this%quao_correlating%destroy()
       if (allocated(this%atomic_charges)) deallocate (this%atomic_charges)
       if (allocated(this%spin_populations)) deallocate (this%spin_populations)
       if (allocated(this%bond_orders)) deallocate (this%bond_orders)
