@@ -19,7 +19,8 @@ program main
    use mqc_physical_fragment, only: system_geometry_t
    use mqc_config_types, only: mqc_config_t
    use mqc_json_config_reader, only: read_json_config_file
-   use mqc_config_adapter, only: driver_config_t, config_to_driver, config_to_system_geometry, get_logger_level, &
+   use mqc_config_adapter, only: check_periodic_support, driver_config_t, config_to_driver, &
+                                 config_to_system_geometry, get_logger_level, &
                                  functional_ignored_warning
    use mqc_io_helpers, only: set_output_json_filename, ends_with
    use mqc_logo, only: print_logo
@@ -162,6 +163,13 @@ program main
          if (resources%mpi_comms%world_comm%rank() == 0) then
             call logger%error("Error converting geometry: "//error%get_message())
          end if
+         call abort_run(resources%mpi_comms%world_comm, 1)
+      end if
+      ! Here as well as in `run_calculation`, which an optimization or a
+      ! conformer search calls under another driver's name.
+      call check_periodic_support(config, sys_geom, mqc_config%bonds, error)
+      if (error%has_error()) then
+         if (resources%mpi_comms%world_comm%rank() == 0) call logger%error(error%get_message())
          call abort_run(resources%mpi_comms%world_comm, 1)
       end if
 

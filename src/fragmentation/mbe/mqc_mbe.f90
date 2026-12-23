@@ -264,6 +264,23 @@ contains
       bond_index = .false.
       if (present(do_bond_index)) bond_index = do_bond_index
 
+      ! Each term in its own frame, its monomers at the copies it was computed
+      ! with. A cap moves with the two atoms it lies between, so it counts too.
+      if (do_grad .and. allocated(mbe_result%sigma)) then
+         call build_fragment_from_indices(sys_geom, monomers, fragment, error, sys_geom%bonds)
+         if (error%has_error()) then
+            call logger%error(error%get_full_trace())
+            if (present(world_comm)) then
+               call abort_run(world_comm, 1)
+            else
+               error stop "Failed to build fragment while accumulating the virial"
+            end if
+         end if
+         mbe_result%sigma = mbe_result%sigma + &
+                            coeff*matmul(frag_result%gradient, transpose(fragment%coordinates))
+         call fragment%destroy()
+      end if
+
       if (allocated(sys_geom%bonds)) then
          ! Rebuild fragment to recover local->global mapping and cap information
          call build_fragment_from_indices(sys_geom, monomers, fragment, error, sys_geom%bonds)
@@ -1149,6 +1166,10 @@ contains
       ! no per-fragment delta arrays are needed for them -- only the zeroed targets.
       if (compute_grad) mbe_result%gradient = 0.0_dp
       if (compute_hess) mbe_result%hessian = 0.0_dp
+      if (allocated(mbe_result%sigma)) deallocate (mbe_result%sigma)
+      if (compute_grad .and. present(sys_geom)) then
+         if (sys_geom%cell%active) allocate (mbe_result%sigma(3, 3), source=0.0_dp)
+      end if
 
       ! Allocate dipole delta arrays if needed (O(fragment_count) scalars, kept as-is)
       if (compute_dipole) then
@@ -1524,6 +1545,7 @@ contains
                   if (mbe_result%has_gradient) then
                      allocate (json_data%gradient, source=mbe_result%gradient)
                      json_data%has_gradient = .true.
+                     if (allocated(mbe_result%sigma)) json_data%sigma = mbe_result%sigma
                   end if
 
                   if (allocated(mbe_result%nmr_shielding)) then
@@ -1695,6 +1717,7 @@ contains
          if (mbe_result%has_gradient) then
             allocate (json_data%gradient, source=mbe_result%gradient)
             json_data%has_gradient = .true.
+            if (allocated(mbe_result%sigma)) json_data%sigma = mbe_result%sigma
          end if
 
          if (allocated(mbe_result%nmr_shielding)) then

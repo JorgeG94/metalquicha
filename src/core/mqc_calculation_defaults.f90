@@ -179,6 +179,13 @@ module mqc_calculation_defaults
    integer, parameter, public :: DEFAULT_AIMD_SEED = 1
    !! Fixed, so that a deck run twice is the same trajectory.
    real(dp), parameter, public :: DEFAULT_AIMD_RELAXATION_TIME = 100.0_dp  !! fs
+   integer, parameter, public :: DEFAULT_AIMD_CHAIN_LENGTH = 3
+   real(dp), parameter, public :: DEFAULT_AIMD_PRESSURE = 1.0_dp           !! bar
+   real(dp), parameter, public :: DEFAULT_AIMD_BAROSTAT_TIME = 500.0_dp    !! fs
+   real(dp), parameter, public :: DEFAULT_AIMD_COMPRESSIBILITY = 4.5e-5_dp
+   !! 1/bar, that of water at room temperature. It sets how fast the volume
+   !! moves and not where it settles, so its order of magnitude is enough.
+   real(dp), parameter, public :: DEFAULT_AIMD_CONFINEMENT = 1.0_dp        !! kcal/mol/Angstrom^2
 
    ! =========================================================================
    ! Geometry optimization

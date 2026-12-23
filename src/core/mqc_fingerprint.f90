@@ -4,7 +4,7 @@ module mqc_fingerprint
    !! energy can be matched against the calculation asking to reuse it.
    !!
    !! In, because they change the number: coordinates, elements, charge and
-   !! multiplicity; the monomer partition, since a term names monomers by index;
+   !! multiplicity; the periodic cell, if there is one; the monomer partition, since a term names monomers by index;
    !! the bonds, since they decide where caps go; the method, basis, functional
    !! and the thresholds the SCF converges to; and, when a counterpoise scheme
    !! is in use, which scheme and at what MBE level. Out: log level, output
@@ -115,6 +115,11 @@ contains
       if (allocated(sys%element_numbers)) call h%int_array(sys%element_numbers)
       if (allocated(sys%coordinates)) call h%real_array(reshape(sys%coordinates, &
                                                                 [size(sys%coordinates)]))
+      ! Guarded, so a system without one hashes as it did before cells existed.
+      if (sys%cell%active) then
+         call h%text("cell")
+         call h%real_array(reshape(sys%cell%vectors, [9]))
+      end if
 
       ! The partition. A term list names monomers by index, so term (1,2) is a
       ! different dimer under a different grouping of the same atoms.

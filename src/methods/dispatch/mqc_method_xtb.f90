@@ -115,6 +115,7 @@ contains
       ! tblite calculation variables
       type(error_type), allocatable :: error
       type(structure_type) :: mol
+      integer :: i_atom
       real(wp), allocatable :: xyz(:, :)
       integer, allocatable :: num(:)
       type(xtb_calculator) :: calc
@@ -153,8 +154,20 @@ contains
 
       ! Create molecular structure
       ! charge is real(wp), multiplicity converted to uhf (unpaired electrons)
-      call new(mol, num, xyz, charge=real(fragment%charge, wp), &
-               uhf=fragment%multiplicity - 1)
+      if (fragment%cell%active) then
+         ! tblite's lattice sums run over cells around the origin and expect the
+         ! atoms inside it, where a trajectory lets them wander off.
+         do i_atom = 1, fragment%n_atoms
+            xyz(:, i_atom) = xyz(:, i_atom) - real(fragment%cell%shift( &
+                                                   floor(matmul(fragment%cell%inverse, &
+                                                                fragment%coordinates(:, i_atom)))), wp)
+         end do
+         call new(mol, num, xyz, charge=real(fragment%charge, wp), &
+                  uhf=fragment%multiplicity - 1, lattice=real(fragment%cell%vectors, wp))
+      else
+         call new(mol, num, xyz, charge=real(fragment%charge, wp), &
+                  uhf=fragment%multiplicity - 1)
+      end if
 
       ! Select and create appropriate GFN calculator
       select case (this%variant)
@@ -262,6 +275,7 @@ contains
       ! tblite calculation variables
       type(error_type), allocatable :: error
       type(structure_type) :: mol
+      integer :: i_atom
       real(wp), allocatable :: xyz(:, :)
       integer, allocatable :: num(:)
       type(xtb_calculator) :: calc
@@ -299,8 +313,20 @@ contains
       xyz = fragment%coordinates  ! Already in Bohr
 
       ! Create molecular structure
-      call new(mol, num, xyz, charge=real(fragment%charge, wp), &
-               uhf=fragment%multiplicity - 1)
+      if (fragment%cell%active) then
+         ! tblite's lattice sums run over cells around the origin and expect the
+         ! atoms inside it, where a trajectory lets them wander off.
+         do i_atom = 1, fragment%n_atoms
+            xyz(:, i_atom) = xyz(:, i_atom) - real(fragment%cell%shift( &
+                                                   floor(matmul(fragment%cell%inverse, &
+                                                                fragment%coordinates(:, i_atom)))), wp)
+         end do
+         call new(mol, num, xyz, charge=real(fragment%charge, wp), &
+                  uhf=fragment%multiplicity - 1, lattice=real(fragment%cell%vectors, wp))
+      else
+         call new(mol, num, xyz, charge=real(fragment%charge, wp), &
+                  uhf=fragment%multiplicity - 1)
+      end if
 
       ! Select and create appropriate GFN calculator
       select case (this%variant)

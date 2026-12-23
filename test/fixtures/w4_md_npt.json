@@ -1,0 +1,79 @@
+{
+    "schema": {
+        "name": "w4-md-npt",
+        "version": "1.0"
+    },
+    "molecules": [
+        {
+            "xyz": "w4_box.xyz",
+            "fragments": [
+                [
+                    0,
+                    1,
+                    2
+                ],
+                [
+                    3,
+                    4,
+                    5
+                ],
+                [
+                    6,
+                    7,
+                    8
+                ],
+                [
+                    9,
+                    10,
+                    11
+                ]
+            ],
+            "fragment_charges": [
+                0,
+                0,
+                0,
+                0
+            ],
+            "fragment_multiplicities": [
+                1,
+                1,
+                1,
+                1
+            ],
+            "molecular_charge": 0,
+            "molecular_multiplicity": 1,
+            "cell": [
+                8.0,
+                8.0,
+                8.0
+            ]
+        }
+    ],
+    "model": {
+        "method": "hf",
+        "basis": "sto-3g"
+    },
+    "keywords": {
+        "fragmentation": {
+            "method": "MBE",
+            "level": 2,
+            "cutoff_method": "distance",
+            "cutoffs": {
+                "dimer": 3.5
+            }
+        },
+        "aimd": {
+            "timestep": 0.5,
+            "steps": 10,
+            "temperature": 300.0,
+            "thermostat": "bussi",
+            "relaxation_time": 50.0,
+            "barostat": "crescale",
+            "pressure": 1000.0,
+            "barostat_time": 50.0,
+            "refresh_terms": 4,
+            "output_frequency": 5
+        }
+    },
+    "driver": "Dynamics"
+}

@@ -300,6 +300,11 @@ contains
       if (data%has_gradient .and. allocated(data%gradient)) then
          call add_gradient(json, main_obj, data%gradient)
       end if
+      if (allocated(data%sigma)) then
+         ! dE/d(strain), three rows of three; symmetric.
+         call json%add(main_obj, "strain_derivative_units", "hartree")
+         call json%add(main_obj, "strain_derivative", reshape(data%sigma, [9]))
+      end if
       if (data%has_hessian .and. allocated(data%hessian)) then
          call add_hessian(json, main_obj, data%hessian)
       end if

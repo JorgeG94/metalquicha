@@ -8,8 +8,8 @@ module mqc_md_output
    use mqc_elements, only: element_number_to_symbol
    use mqc_error, only: error_t, ERROR_IO
    use mqc_md_integrator, only: md_state_t, md_kinetic_energy, md_temperature, &
-                                md_conserved_energy
-   use mqc_physical_constants, only: BOHR_TO_ANGSTROM, AU_TIME_S
+                                md_conserved_energy, md_pressure
+   use mqc_physical_constants, only: BOHR_TO_ANGSTROM, AU_TIME_S, BAR_TO_AU
    implicit none
    private
 
@@ -30,17 +30,26 @@ module mqc_md_output
       !! exception, and is the energy step 0 had.
       integer :: first_step = 0
       real(dp) :: timestep_fs = 0.0_dp
+      character(len=:), allocatable :: ensemble   !! "NVE", "NVT", "NPH" or "NPT"
       character(len=:), allocatable :: thermostat
+      character(len=:), allocatable :: barostat
       real(dp) :: conserved_start = 0.0_dp         !! Hartree
       real(dp) :: largest_deviation = 0.0_dp
          !! Largest distance of the conserved energy from `conserved_start`, Hartree
       integer :: n_sampled = 0                     !! Steps in the two sums below
       real(dp) :: temperature_sum = 0.0_dp         !! Kelvin
       real(dp) :: temperature_square_sum = 0.0_dp  !! Kelvin squared
+      ! The next three stay zero for a system without a cell.
+      real(dp) :: pressure_sum = 0.0_dp            !! bar
+      real(dp) :: volume_sum = 0.0_dp              !! Angstrom^3
+      real(dp) :: volume_square_sum = 0.0_dp
    contains
       procedure :: sample => summary_sample
       procedure :: mean_temperature => summary_mean_temperature
       procedure :: temperature_deviation => summary_temperature_deviation
+      procedure :: mean_pressure => summary_mean_pressure
+      procedure :: mean_volume => summary_mean_volume
+      procedure :: volume_deviation => summary_volume_deviation
    end type md_summary_t
 
 contains
@@ -68,7 +77,7 @@ contains
       class(md_summary_t), intent(inout) :: this
       type(md_state_t), intent(in) :: state
 
-      real(dp) :: temperature
+      real(dp) :: temperature, volume
 
       temperature = md_temperature(state)
       this%n_sampled = this%n_sampled + 1
@@ -76,6 +85,11 @@ contains
       this%temperature_square_sum = this%temperature_square_sum + temperature**2
       this%largest_deviation = max(this%largest_deviation, &
                                    abs(md_conserved_energy(state) - this%conserved_start))
+      if (.not. state%cell%active) return
+      volume = state%cell%volume()*BOHR_TO_ANGSTROM**3
+      this%volume_sum = this%volume_sum + volume
+      this%volume_square_sum = this%volume_square_sum + volume**2
+      if (state%has_virial) this%pressure_sum = this%pressure_sum + md_pressure(state)/BAR_TO_AU
    end subroutine summary_sample
 
    pure function summary_mean_temperature(this) result(mean)
@@ -97,6 +111,36 @@ contains
                               - this%mean_temperature()**2))
       end if
    end function summary_temperature_deviation
+
+   pure function summary_mean_pressure(this) result(mean)
+      !! bar
+      class(md_summary_t), intent(in) :: this
+      real(dp) :: mean
+
+      mean = 0.0_dp
+      if (this%n_sampled > 0) mean = this%pressure_sum/real(this%n_sampled, dp)
+   end function summary_mean_pressure
+
+   pure function summary_mean_volume(this) result(mean)
+      !! Angstrom^3
+      class(md_summary_t), intent(in) :: this
+      real(dp) :: mean
+
+      mean = 0.0_dp
+      if (this%n_sampled > 0) mean = this%volume_sum/real(this%n_sampled, dp)
+   end function summary_mean_volume
+
+   pure function summary_volume_deviation(this) result(deviation)
+      !! Standard deviation of the volume, Angstrom^3
+      class(md_summary_t), intent(in) :: this
+      real(dp) :: deviation
+
+      deviation = 0.0_dp
+      if (this%n_sampled > 0) then
+         deviation = sqrt(max(0.0_dp, this%volume_square_sum/real(this%n_sampled, dp) &
+                              - this%mean_volume()**2))
+      end if
+   end function summary_volume_deviation
 
    subroutine open_md_trajectory(path, resumed_step, unit, error)
       !! Open the trajectory, ready for the frame after `resumed_step`
@@ -178,7 +222,7 @@ contains
       integer, intent(in) :: element_numbers(:)
       type(error_t), intent(inout) :: error
 
-      character(len=512) :: comment
+      character(len=1024) :: comment
       integer :: i, stat
 
       write (comment, "(a,i0,a,f20.4,4(a,es22.14e3),a,f20.3)") &
@@ -189,6 +233,15 @@ contains
          " conserved_hartree=", md_conserved_energy(state), &
          " thermostat_work_hartree=", state%thermostat_work, &
          " temperature_kelvin=", md_temperature(state)
+      if (state%cell%active) then
+         i = len_trim(comment)
+         write (comment(i + 1:), "(a,9(1x,f0.10),a)") ' pbc="T T T" Lattice="', &
+            state%cell%vectors*BOHR_TO_ANGSTROM, '"'
+         if (state%has_virial) then
+            i = len_trim(comment)
+            write (comment(i + 1:), "(a,es22.14e3)") " pressure_bar=", md_pressure(state)/BAR_TO_AU
+         end if
+      end if
 
       write (unit, "(i0)", iostat=stat) size(element_numbers)
       if (stat == 0) write (unit, "(a)", iostat=stat) without_blanks_after_equals(comment)
@@ -220,12 +273,14 @@ contains
       end do
    end function without_blanks_after_equals
 
-   subroutine write_md_json(path, summary, state, element_numbers, error)
+   subroutine write_md_json(path, summary, state, element_numbers, confinement_energy, error)
       !! What the run did, for a reader that is not a person
       character(len=*), intent(in) :: path
       type(md_summary_t), intent(in) :: summary
       type(md_state_t), intent(in) :: state   !! As the run left it
       integer, intent(in) :: element_numbers(:)
+      real(dp), intent(in) :: confinement_energy
+         !! The part of `state%potential` that is the wall's, Hartree
       type(error_t), intent(inout) :: error
 
       type(json_core) :: json
@@ -244,7 +299,9 @@ contains
       call json%add(main_obj, "final_step", state%step)
       call json%add(main_obj, "timestep_fs", summary%timestep_fs)
       call json%add(main_obj, "final_time_fs", state%time*AU_TIME_TO_FS)
+      call json%add(main_obj, "ensemble", summary%ensemble)
       call json%add(main_obj, "thermostat", summary%thermostat)
+      call json%add(main_obj, "barostat", summary%barostat)
       call json%add(main_obj, "final_potential_energy", state%potential)
       call json%add(main_obj, "final_kinetic_energy", md_kinetic_energy(state))
       call json%add(main_obj, "final_temperature", md_temperature(state))
@@ -253,6 +310,19 @@ contains
       call json%add(main_obj, "initial_conserved_energy", summary%conserved_start)
       call json%add(main_obj, "final_conserved_energy", md_conserved_energy(state))
       call json%add(main_obj, "largest_conserved_deviation", summary%largest_deviation)
+      call json%add(main_obj, "final_confinement_energy", confinement_energy)
+      call json%add(main_obj, "term_refresh_energy", state%surface_work)
+      if (state%cell%active) then
+         call json%add(main_obj, "final_cell_angstrom", &
+                       reshape(state%cell%vectors, [9])*BOHR_TO_ANGSTROM)
+         call json%add(main_obj, "final_volume_angstrom3", state%cell%volume()*BOHR_TO_ANGSTROM**3)
+         call json%add(main_obj, "mean_volume_angstrom3", summary%mean_volume())
+         call json%add(main_obj, "volume_standard_deviation_angstrom3", summary%volume_deviation())
+      end if
+      if (state%has_virial) then
+         call json%add(main_obj, "final_pressure_bar", md_pressure(state)/BAR_TO_AU)
+         call json%add(main_obj, "mean_pressure_bar", summary%mean_pressure())
+      end if
 
       call json%create_object(geom_obj, "final_geometry")
       call json%add(main_obj, geom_obj)
