@@ -355,6 +355,19 @@ orbitals than all-electron cores, and would have had orbitals that are not
 there counted as core. A refusal test should assert `result%has_error` *and*
 `.not. result%has_energy`: the first alone passes for a refusal made too late.
 
+**Three bonding refusals live in the config adapter, because no backend can
+make them** (`check_bonding_analysis_support`): an energy table beside
+`"type": "none"`, which reaches no analysis; the whole analysis on cuEST,
+whose driver never reads a bonding keyword and so dropped the request without
+the warning even `bond_orders` gets; and the energy tables under
+`keywords.pcm` on terco, which converges solvated orbitals and calls
+`run_czt_bonding_analysis` after its own SCF, past the CPU bridge's refusal.
+Neither GPU driver compiles without its library, so a refusal written there
+is one nobody on a CPU build has run; the adapter's are tested on the type,
+as `check_counterpoise_support`'s cuEST refusal is. `run_czt_bonding_analysis`
+repeats the continuum and open-shell checks as a warning, for a caller that
+reaches it without the adapter.
+
 **Bond orders and the QUAO bond index are assembled over an MBE** (any driver
 but `InteractionEnergy`, disjoint fragments only; GMBE and the embedded
 schemes refuse in `check_bond_order_support`). `compute_mbe` folds each term's

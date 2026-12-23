@@ -21,7 +21,8 @@ module test_mqc_config_roundtrip
                                  check_efp_support, &
                                  check_property_support, check_raman_support, &
                                  check_bond_order_support, &
-                                 check_adaptation_split_support
+                                 check_adaptation_split_support, &
+                                 check_bonding_analysis_support
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, &
                              CALC_TYPE_OPTIMIZE, CALC_TYPE_INTERACTION_ENERGY, &
                              CALC_TYPE_CONFORMERS, calc_type_to_string
@@ -63,6 +64,12 @@ contains
                   new_unittest("bond_orders_over_fragments", test_bond_order_support), &
                   new_unittest("adaptation_split_over_fragments", &
                                test_adaptation_split_support), &
+                  new_unittest("bonding_tables_need_an_analysis", &
+                               test_bonding_tables_need_an_analysis), &
+                  new_unittest("bonding_analysis_is_refused_on_cuest", &
+                               test_bonding_cuest_refused), &
+                  new_unittest("bonding_energy_tables_are_refused_under_pcm_on_terco", &
+                               test_bonding_terco_pcm_refused), &
                   new_unittest("bonding_settings_reach_the_method_config", &
                                test_bonding_roundtrip), &
                   new_unittest("hf_settings_reach_the_method", test_hf_roundtrip), &
@@ -537,6 +544,182 @@ contains
       call check_adaptation_split_support(driver, err)
       call check(error,.not. err%has_error(), "no split requested must pass")
    end subroutine test_adaptation_split_support
+
+   subroutine test_bonding_tables_need_an_analysis(error)
+      !! An energy table asked for beside `"type": "none"` is refused by name
+      !!
+      !! The reader requires `type` in the block, so a deck cannot leave it
+      !! out; it can still say `"none"` and ask for a table, and that deck ran
+      !! to the end, wrote nothing and said nothing.
+      type(error_type), allocatable, intent(out) :: error
+      type(driver_config_t) :: driver
+      type(error_t) :: err
+      character(len=20), parameter :: KEYS(3) = ["energy_decomposition", &
+                                                 "no_sharing          ", &
+                                                 "adaptation_split    "]
+      integer :: k
+
+      do k = 1, size(KEYS)
+         driver%method_config%properties%bonding_analysis = "none"
+         driver%method_config%properties%bonding_energy = k == 1
+         driver%method_config%properties%bonding_no_sharing = k == 2
+         driver%method_config%properties%bonding_adaptation_split = k == 3
+         call err%clear()
+         call check_bonding_analysis_support(driver, err)
+         call check(error, err%has_error(), trim(KEYS(k))//" without an analysis "// &
+                    "was not refused")
+         if (allocated(error)) return
+         call check(error, index(err%get_message(), "properties.bonding_analysis."// &
+                                 trim(KEYS(k))) > 0 .and. &
+                    index(err%get_message(), "properties.bonding_analysis.type") > 0, &
+                    "the refusal should name the key and the type: "//err%get_message())
+         if (allocated(error)) return
+
+         ! With the analysis named the same request is none of this check's
+         ! business on the CPU backend.
+         driver%method_config%properties%bonding_analysis = "gms_quao"
+         driver%method_config%backend = "libcint"
+         call err%clear()
+         call check_bonding_analysis_support(driver, err)
+         call check(error,.not. err%has_error(), trim(KEYS(k))//" with the analysis "// &
+                    "named must pass: "//err%get_message())
+         if (allocated(error)) return
+      end do
+
+      ! Nothing asked for, nothing to refuse.
+      driver%method_config%properties%bonding_analysis = "none"
+      driver%method_config%properties%bonding_adaptation_split = .false.
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "a deck without a bonding analysis "// &
+                 "must pass: "//err%get_message())
+   end subroutine test_bonding_tables_need_an_analysis
+
+   subroutine test_bonding_cuest_refused(error)
+      !! The bonding analysis on cuEST is refused before anything runs; terco runs it
+      !!
+      !! cuEST never reads the bonding keywords. A deck asking for the analysis
+      !! there converged, said nothing and wrote no table, where even
+      !! `properties.bond_orders` at least warned. terco hands its orbitals to
+      !! the CPU analysis and is allowed.
+      type(error_type), allocatable, intent(out) :: error
+      type(driver_config_t) :: driver
+      type(error_t) :: err
+      character(len=7), parameter :: REFUSED_NAMES(3) = ["cuest  ", "gpu    ", "CUEST  "]
+      character(len=7), parameter :: ALLOWED_NAMES(4) = ["libcint", "cpu    ", "terco  ", "TERCO  "]
+      integer :: i
+
+      driver%method_config%method_type = METHOD_TYPE_HF
+      driver%method_config%properties%bonding_analysis = "gms_quao"
+      driver%method_config%properties%bonding_minimal_basis = "caambs"
+
+      do i = 1, size(REFUSED_NAMES)
+         driver%method_config%backend = REFUSED_NAMES(i)
+         call err%clear()
+         call check_bonding_analysis_support(driver, err)
+         call check(error, err%has_error(), "the bonding analysis on backend '"// &
+                    trim(REFUSED_NAMES(i))//"' must be refused")
+         if (allocated(error)) return
+         call check(error, index(err%get_message(), "properties.bonding_analysis") > 0 &
+                    .and. index(err%get_message(), "cuEST backend") > 0, &
+                    "the refusal should name the keyword and the backend: "// &
+                    err%get_message())
+         if (allocated(error)) return
+      end do
+
+      do i = 1, size(ALLOWED_NAMES)
+         driver%method_config%backend = ALLOWED_NAMES(i)
+         call err%clear()
+         call check_bonding_analysis_support(driver, err)
+         call check(error,.not. err%has_error(), "the bonding analysis on backend '"// &
+                    trim(ALLOWED_NAMES(i))//"' must be allowed: "//err%get_message())
+         if (allocated(error)) return
+      end do
+
+      ! `auto` is the GPU exactly when this build resolves it to cuEST ...
+      driver%method_config%backend = "auto"
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error, err%has_error() .eqv. cuest_backend_available(), &
+                 "the bonding analysis on 'auto' must be refused exactly when 'auto' "// &
+                 "is cuEST")
+      if (allocated(error)) return
+
+      ! ... and never for a relativistic deck, which `auto` hands to the CPU
+      ! backend on every build.
+      driver%method_config%relativistic = "sfx2c1e"
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "'auto' with model.relativistic runs "// &
+                 "on the CPU backend and must be allowed: "//err%get_message())
+      if (allocated(error)) return
+      driver%method_config%relativistic = "none"
+
+      ! Without the analysis cuEST is none of this check's business.
+      driver%method_config%backend = "cuest"
+      driver%method_config%properties%bonding_analysis = "none"
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "cuEST without a bonding analysis must "// &
+                 "pass: "//err%get_message())
+   end subroutine test_bonding_cuest_refused
+
+   subroutine test_bonding_terco_pcm_refused(error)
+      !! The energy tables under a continuum are refused on terco as on the CPU
+      !!
+      !! terco converges solvated orbitals and passes them to the CPU
+      !! analysis, whose energy resolution is built from gas-phase operators.
+      !! The CPU bridge refuses the combination for its own SCF; nothing did
+      !! for terco's. The bonding tables themselves are overlaps and run.
+      type(error_type), allocatable, intent(out) :: error
+      type(driver_config_t) :: driver
+      type(error_t) :: err
+      character(len=20), parameter :: KEYS(3) = ["energy_decomposition", &
+                                                 "no_sharing          ", &
+                                                 "adaptation_split    "]
+      integer :: k
+
+      driver%method_config%method_type = METHOD_TYPE_HF
+      driver%method_config%backend = "terco"
+      driver%method_config%properties%bonding_analysis = "gms_quao"
+      driver%method_config%pcm%enabled = .true.
+
+      do k = 1, size(KEYS)
+         driver%method_config%properties%bonding_energy = k == 1
+         driver%method_config%properties%bonding_no_sharing = k == 2
+         driver%method_config%properties%bonding_adaptation_split = k == 3
+         call err%clear()
+         call check_bonding_analysis_support(driver, err)
+         call check(error, err%has_error(), trim(KEYS(k))//" under keywords.pcm on "// &
+                    "terco was not refused")
+         if (allocated(error)) return
+         call check(error, index(err%get_message(), "properties.bonding_analysis."// &
+                                 trim(KEYS(k))) > 0 .and. &
+                    index(err%get_message(), "keywords.pcm") > 0 .and. &
+                    index(err%get_message(), "terco") > 0, &
+                    "the refusal should name the key, the continuum and the backend: "// &
+                    err%get_message())
+         if (allocated(error)) return
+      end do
+
+      ! The tables alone are overlaps and are allowed under a continuum.
+      driver%method_config%properties%bonding_energy = .false.
+      driver%method_config%properties%bonding_no_sharing = .false.
+      driver%method_config%properties%bonding_adaptation_split = .false.
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "the bonding tables under keywords.pcm "// &
+                 "on terco must be allowed: "//err%get_message())
+      if (allocated(error)) return
+
+      ! And without the continuum the energy tables are too.
+      driver%method_config%pcm%enabled = .false.
+      driver%method_config%properties%bonding_adaptation_split = .true.
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "the adaptation split on terco in the "// &
+                 "gas phase must be allowed: "//err%get_message())
+   end subroutine test_bonding_terco_pcm_refused
 
    subroutine test_property_support(error)
       !! Which fragmentations may carry `properties.nmr` and

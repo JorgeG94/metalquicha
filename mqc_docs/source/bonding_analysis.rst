@@ -1221,7 +1221,11 @@ keyword named, and the run stops:
   ``adaptation_split``) under ``keywords.pcm``, chain-of-spheres exchange,
   ``model.relativistic: "sfx2c1e"`` or ``properties.density: "relaxed"``;
 - ``adaptation_split`` on a charged molecule, in a fragmented run, or in a
-  basis with Cartesian d or higher functions.
+  basis with Cartesian d or higher functions;
+- ``energy_decomposition``, ``no_sharing`` or ``adaptation_split`` set to
+  ``true`` beside ``"type": "none"``, which would run nothing and say nothing;
+- any of it on the cuEST backend, which does not run the analysis, and the
+  energy tables under ``keywords.pcm`` on the terco backend.
 
 What only the converged wave function decides is a **warning**, and the energy
 stands: an orientation that stalls, a valence space the minimal basis cannot
