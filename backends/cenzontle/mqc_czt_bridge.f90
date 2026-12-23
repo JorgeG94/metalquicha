@@ -1465,7 +1465,24 @@ contains
       end if
       relaxed_analysis = trim(settings%properties_density) == "relaxed" &
                          .and. (allocated(settings%charges_scheme) &
-                                .or. allocated(settings%bond_order_scheme))
+                                .or. allocated(settings%bond_order_scheme) &
+                                .or. bonding_analysis_kind(settings%bonding_analysis) &
+                                == BONDING_GMS_QUAO)
+      if (trim(settings%properties_density) == "relaxed" &
+          .and. bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO &
+          .and. (settings%bonding_energy .or. settings%bonding_no_sharing)) then
+         ! The resolution contracts a two-particle density with the integrals,
+         ! and a relaxed MP2 density is a one-particle one.
+         call result%error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                               "energy_decomposition (or no_sharing) with "// &
+                               "properties.density 'relaxed': the energy resolution "// &
+                               "needs a two-particle density, and the relaxed MP2 "// &
+                               "density is a one-particle one. The orbitals, "// &
+                               "populations and bond orders run on it; the energy "// &
+                               "resolution needs a CASSCF or ORMAS wave function.")
+         result%has_error = .true.
+         return
+      end if
       if (trim(settings%properties_density) == "relaxed" .and. .not. settings%run_mp2) then
          call result%error%set(ERROR_VALIDATION, "properties.density 'relaxed' names a "// &
                                "correlated method's relaxed density, and this "// &
@@ -1707,10 +1724,16 @@ contains
                ! TDA and RPA, restricted and unrestricted, hold PySCF references
                ! over X2C; spin-flip TDA has none yet.
                what = "spin-flip TDA (not validated with the X2C Hamiltonian)"
-            else if (trim(settings%bonding_analysis) /= "none" .or. &
-                     settings%bonding_energy) then
-               what = "the bonding analysis (it partitions the non-relativistic "// &
-                      "kinetic energy)"
+            else if (settings%bonding_energy .or. settings%bonding_no_sharing) then
+               ! The orbitals, populations and bond orders are overlaps and
+               ! run as they are, against a minimal basis made with the same
+               ! Hamiltonian; the kinetic bond orders take the X2C kinetic
+               ! energy from the molecule. The energy resolution is different:
+               ! it needs each nucleus's attraction in the X2C picture.
+               what = "the energy resolution of the bonding analysis "// &
+                      "(properties.bonding_analysis.energy_decomposition and "// &
+                      "no_sharing: the nuclear attraction is not resolved nucleus "// &
+                      "by nucleus in the X2C picture)"
             else if (allocated(settings%charges_scheme)) then
                if (trim(settings%charges_scheme) == "hirshfeld") then
                   what = "Hirshfeld charges (the free-atom densities are "// &
@@ -2854,7 +2877,11 @@ contains
          end block
       end if
 
-      if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO) then
+      ! Of the reference, unless the deck pointed the analyses at the relaxed
+      ! density: then it runs on that density's natural orbitals, once the
+      ! density exists.
+      if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO &
+          .and. .not. relaxed_analysis) then
          call run_czt_bonding_analysis(settings, mol, fragment, symbols, scf%orbitals, &
                                        nelec, result)
       end if
@@ -3465,6 +3492,10 @@ contains
                      end if
                      if (allocated(settings%bond_order_scheme)) then
                         call report_relaxed_bond_orders(relaxed)
+                     end if
+                     if (bonding_analysis_kind(settings%bonding_analysis) &
+                         == BONDING_GMS_QUAO) then
+                        call relaxed_bonding_analysis(relaxed)
                      end if
                   end if
                   ! The dipole of the density the MP2 energy is the derivative
@@ -4435,6 +4466,41 @@ contains
          result%dipole = mu
          result%has_dipole = .true.
       end subroutine publish_dipole
+
+      subroutine relaxed_bonding_analysis(total_density)
+         !! The quasi-atomic analysis of a correlated one-particle density
+         !!
+         !! On its natural orbitals and their occupations, which is how the
+         !! analysis takes any wave function that is not one determinant. No
+         !! energy resolution: there is no two-particle density to contract.
+         !! With a minimal basis that carries atomic correlating shells, the
+         !! density outside the quasi-atomic span is assigned to atoms as well.
+         real(dp), intent(in) :: total_density(:, :)
+
+         real(dp), allocatable :: s_ao(:, :), natural(:, :), occupations(:)
+         type(error_t) :: analysis_error
+
+         call mol%overlap(s_ao)
+         call density_natural_orbitals(total_density, s_ao, natural, occupations, &
+                                       analysis_error)
+         if (.not. analysis_error%has_error()) then
+            call run_quao_analysis(mol, fragment%element_numbers, symbols, &
+                                   fragment%coordinates, natural, nelec, &
+                                   analysis_error, verbose=settings%verbose, &
+                                   threshold=settings%bonding_threshold, &
+                                   occupations=occupations, &
+                                   max_sweeps=settings%bonding_max_sweeps, &
+                                   rows=result%quao_rows, &
+                                   cube=settings%bonding_cube, &
+                                   cube_stem=cube_file_stem(settings%bonding_cube), &
+                                   minimal_basis=trim(settings%bonding_minimal_basis))
+         end if
+         if (analysis_error%has_error()) then
+            call logger%warning("  the bonding analysis could not run: "// &
+                                analysis_error%get_message())
+         end if
+         result%has_quao_rows = allocated(result%quao_rows%atom_bond_index)
+      end subroutine relaxed_bonding_analysis
 
       subroutine report_natural_orbitals(total_density, source)
          !! Diagonalise a total density, print its occupations and store them
@@ -5531,6 +5597,7 @@ contains
                                       no_sharing_ci=settings%bonding_no_sharing_ci, &
                                       restrict_localization=settings%bonding_restrict_localization, &
                                       max_sweeps=settings%bonding_max_sweeps, &
+                                      minimal_basis=trim(settings%bonding_minimal_basis), &
                                       rows=result%quao_rows, &
                                       cube=settings%bonding_cube, &
                                       cube_stem=cube_file_stem(settings%bonding_cube), &
@@ -5555,6 +5622,7 @@ contains
                                       no_sharing_ci=settings%bonding_no_sharing_ci, &
                                       restrict_localization=settings%bonding_restrict_localization, &
                                       max_sweeps=settings%bonding_max_sweeps, &
+                                      minimal_basis=trim(settings%bonding_minimal_basis), &
                                       rows=result%quao_rows, &
                                       cube=settings%bonding_cube, &
                                       cube_stem=cube_file_stem(settings%bonding_cube), &
@@ -5910,6 +5978,7 @@ contains
                              no_sharing_ci=settings%bonding_no_sharing_ci, &
                              restrict_localization=settings%bonding_restrict_localization, &
                              max_sweeps=settings%bonding_max_sweeps, &
+                             minimal_basis=trim(settings%bonding_minimal_basis), &
                              rows=result%quao_rows, &
                              cube=settings%bonding_cube, &
                              cube_stem=cube_file_stem(settings%bonding_cube), &

@@ -183,6 +183,11 @@ module mqc_config_types
          !! occupation-restricted subspaces, so that no rotation mixes two of
          !! them and the wave function stays invariant under the
          !! transformation. Off by default.
+      character(len=:), allocatable :: bonding_minimal_basis
+         !! From `properties.bonding_analysis.minimal_basis`. Which free-atom
+         !! minimal basis the analysis projects on: the stem of a file under
+         !! `basis_sets/aambs/`. Unallocated means `aambs`, the table
+         !! transcribed from GAMESS.
       character(len=:), allocatable :: bonding_no_sharing_ci
          !! From `properties.bonding_analysis.no_sharing_ci`. How the CI
          !! expansion over quasi-atomic orbitals is obtained: `"transform"`

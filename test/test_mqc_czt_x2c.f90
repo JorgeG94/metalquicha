@@ -24,6 +24,8 @@ module test_mqc_czt_x2c
    use pic_types, only: dp
    use mqc_error, only: error_t
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
+   use mqc_cgto, only: molecular_basis_type, ANGULAR_FORM_SPHERICAL
+   use pic_lapack_interfaces, only: pic_syev
    use mqc_czt_x2c, only: apply_sfx2c1e, sfx2c1e_core_hamiltonian, sfx2c1e_hcore_gradient
    use mqc_czt_rhf, only: run_czt_rhf, rhf_result_t
    use mqc_czt_bridge, only: run_czt_hf
@@ -66,9 +68,120 @@ contains
                   new_unittest("hbr_ccpvdz_mp2_gradient_matches_pyscf", &
                                test_mp2_gradient), &
                   new_unittest("the_bridge_refuses_what_x2c_does_not_carry", &
-                               test_bridge_refusals) &
+                               test_bridge_refusals), &
+                  new_unittest("kinetic_part_is_the_dirac_kinetic_energy", &
+                               test_kinetic_part) &
                   ]
    end subroutine collect_mqc_czt_x2c
+
+   subroutine test_kinetic_part(error)
+      !! The kinetic and potential parts of the X2C core Hamiltonian, on Zn 29+
+      !!
+      !! X2C-1e is exact for one electron, so the lowest state of a
+      !! hydrogen-like ion is the Dirac 1s in the basis given, and the two
+      !! parts are the expectation values of the Dirac kinetic energy (rest
+      !! energy removed) and of the nuclear attraction. Both are known in
+      !! closed form: with `g = sqrt(1 - (Z/c)^2)`,
+      !!
+      !!     E = c^2 (g - 1),   <V> = -Z^2 / g,   <T> = E - <V>
+      !!
+      !! which at Z = 30 are -455.52491, -922.37433 and 466.84942 hartree. The
+      !! tight references are the same split written out with PySCF's
+      !! integrals in this basis -- twenty-five s primitives, 2.0 * 2.5^k --
+      !! by `tools/aambs/x2c_kinetic_reference.py`; the closed forms are held
+      !! to what that basis can resolve of the Dirac cusp.
+      !!
+      !! The last check is why the split exists. The non-relativistic kinetic
+      !! operator on the same state gives 492.56 hartree, 26 above the kinetic
+      !! energy the state has, and it is what the kinetic bond orders would be
+      !! made of without it.
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+      type(molecular_basis_type) :: basis
+      type(error_t) :: err
+      real(dp), allocatable :: s(:, :), h(:, :), t(:, :), root(:, :), work(:, :)
+      real(dp), allocatable :: values(:), state(:)
+      real(dp) :: coordinates(3, 1), energy, kinetic, potential, plain
+      integer :: k, n, info
+      integer, parameter :: N_PRIMITIVES = 25
+      real(dp), parameter :: E_REF = -455.5240779919_dp
+      real(dp), parameter :: V_REF = -922.3742775377_dp
+      real(dp), parameter :: T_REF = 466.8501995534_dp
+      real(dp), parameter :: PLAIN_T_REF = 492.5624115065_dp
+      real(dp), parameter :: E_DIRAC = -455.5249062691_dp
+      real(dp), parameter :: V_DIRAC = -922.3743274362_dp
+      real(dp), parameter :: SAME_BASIS_TOL = 2.0e-6_dp
+      real(dp), parameter :: BASIS_LIMIT_TOL = 2.0e-3_dp
+
+      call basis%allocate_elements(1)
+      basis%angular_form = ANGULAR_FORM_SPHERICAL
+      basis%elements(1)%element = "Zn"
+      basis%elements(1)%angular_form = ANGULAR_FORM_SPHERICAL
+      call basis%elements(1)%allocate_shells(N_PRIMITIVES)
+      do k = 1, N_PRIMITIVES
+         basis%elements(1)%shells(k)%ang_mom = 0
+         call basis%elements(1)%shells(k)%allocate_arrays(1)
+         basis%elements(1)%shells(k)%exponents(1) = 2.0_dp*2.5_dp**(k - 1)
+         basis%elements(1)%shells(k)%coefficients(1) = 1.0_dp
+      end do
+      coordinates = 0.0_dp
+      call mol%build([30], coordinates, basis, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call apply_sfx2c1e(mol, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, allocated(mol%relativistic_kinetic), &
+                 "applying X2C should leave the kinetic part on the molecule")
+      if (allocated(error)) return
+
+      ! The lowest eigenvector of h in the metric S, through S^(-1/2).
+      n = mol%nao
+      call mol%overlap(s)
+      allocate (values(n))
+      root = s
+      call pic_syev(root, values, jobz="V", uplo="U", info=info)
+      call check(error, info, 0, "the overlap should diagonalise")
+      if (allocated(error)) return
+      do k = 1, n
+         root(:, k) = root(:, k)/sqrt(sqrt(values(k)))
+      end do
+      root = matmul(root, transpose(root))
+      call mol%core_hamiltonian(h)
+      work = matmul(root, matmul(h, root))
+      call pic_syev(work, values, jobz="V", uplo="U", info=info)
+      call check(error, info, 0, "the core Hamiltonian should diagonalise")
+      if (allocated(error)) return
+      state = matmul(root, work(:, 1))
+
+      energy = dot_product(state, matmul(h, state))
+      kinetic = dot_product(state, matmul(mol%relativistic_kinetic, state))
+      potential = energy - kinetic
+      call mol%kinetic(t)
+      plain = dot_product(state, matmul(t, state))
+
+      call check(error, energy, E_REF, thr=SAME_BASIS_TOL, &
+                 message="the 1s energy of Zn 29+ against PySCF in the same basis")
+      if (allocated(error)) return
+      call check(error, kinetic, T_REF, thr=SAME_BASIS_TOL, &
+                 message="the kinetic part against the same split in PySCF's integrals")
+      if (allocated(error)) return
+      call check(error, potential, V_REF, thr=SAME_BASIS_TOL, &
+                 message="the potential part against the same split in PySCF's integrals")
+      if (allocated(error)) return
+      call check(error, energy, E_DIRAC, thr=BASIS_LIMIT_TOL, &
+                 message="the 1s energy against the Dirac closed form")
+      if (allocated(error)) return
+      call check(error, potential, V_DIRAC, thr=BASIS_LIMIT_TOL, &
+                 message="<V> against the Dirac closed form, -Z^2/g")
+      if (allocated(error)) return
+      call check(error, plain, PLAIN_T_REF, thr=SAME_BASIS_TOL, &
+                 message="the non-relativistic kinetic operator on the same state")
+      if (allocated(error)) return
+      call check(error, plain - kinetic > 25.0_dp, &
+                 "the non-relativistic operator should overshoot the kinetic "// &
+                 "energy of a Z = 30 1s electron by tens of hartree")
+   end subroutine test_kinetic_part
 
    subroutine hydrogen_halide(z, symbol, r, basis, mol, err)
       integer, intent(in) :: z
@@ -415,6 +528,15 @@ contains
       settings%fukui_population = "hirshfeld"
       call run_czt_hf(settings, fragment, result)
       call expect_refusal("Fukui")
+      if (allocated(error)) return
+      deallocate (settings%fukui_population)
+
+      ! The bonding tables run under X2C; resolving the energy does not,
+      ! because the nuclear attraction is not split nucleus by nucleus there.
+      settings%bonding_analysis = "gms_quao"
+      settings%bonding_energy = .true.
+      call run_czt_hf(settings, fragment, result)
+      call expect_refusal("energy resolution")
 
    contains
 

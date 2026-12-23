@@ -13,7 +13,10 @@ module test_mqc_aambs
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
    use mqc_error, only: error_t
-   use mqc_aambs, only: aambs_element_counts, aambs_dimensions, aambs_dimensions_t
+   use mqc_aambs, only: aambs_element_counts, aambs_dimensions, aambs_dimensions_t, &
+                        aambs_file, aambs_set_name, aambs_set_hamiltonian, &
+                        aambs_correlating_set, AAMBS_DEFAULT_SET, &
+                        AAMBS_HAMILTONIAN_NONRELATIVISTIC
    implicit none
    private
 
@@ -28,7 +31,10 @@ contains
                   new_unittest("element_counts_match_gamess", test_element_counts), &
                   new_unittest("paper_one_table_one", test_paper_one_table_one), &
                   new_unittest("core_is_semicore_aware", test_semicore), &
-                  new_unittest("refusals", test_refusals) &
+                  new_unittest("refusals", test_refusals), &
+                  new_unittest("the_default_set_is_the_transcribed_table", &
+                               test_default_set), &
+                  new_unittest("an_unknown_set_is_refused_by_name", test_unknown_set) &
                   ]
    end subroutine collect_mqc_aambs_tests
 
@@ -193,6 +199,87 @@ contains
       call check(error, err%has_error(), "an occupied space larger than the minimal "// &
                  "basis should be refused rather than produce a negative dimension")
    end subroutine test_refusals
+
+   subroutine test_default_set(error)
+      !! Naming no set, or naming `aambs`, is the table transcribed from GAMESS
+      !!
+      !! The generated sets sit beside it as files of their own and are reached
+      !! only by name, so that a deck written before they existed analyses
+      !! against exactly what it did then.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      character(len=:), allocatable :: unnamed, named, hamiltonian, companion
+      integer :: core, valence, core_named, valence_named
+
+      call check(error, aambs_set_name(), AAMBS_DEFAULT_SET, &
+                 "no set named should mean the default")
+      if (allocated(error)) return
+      call check(error, aambs_set_name("  AAMBS-X2C "), "aambs-x2c", &
+                 "a set name is a file stem, trimmed and lower-cased")
+      if (allocated(error)) return
+
+      call aambs_file(unnamed, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call aambs_file(named, err, "aambs")
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, unnamed, named, "naming the default set should find the same file")
+      if (allocated(error)) return
+
+      call aambs_element_counts(26, core, valence, err)
+      call aambs_element_counts(26, core_named, valence_named, err, "aambs")
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, core == core_named .and. valence == valence_named, &
+                 "iron's counts should not depend on whether the default is named")
+      if (allocated(error)) return
+
+      ! The transcribed table is non-relativistic and carries no correlating
+      ! shells; both are read from the file, and both are absent from it.
+      call aambs_set_hamiltonian(hamiltonian, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, hamiltonian, AAMBS_HAMILTONIAN_NONRELATIVISTIC, &
+                 "the transcribed table is non-relativistic")
+      if (allocated(error)) return
+      call aambs_correlating_set(companion, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, len(companion), 0, &
+                 "the transcribed table names no correlating basis")
+   end subroutine test_default_set
+
+   subroutine test_unknown_set(error)
+      !! A set that is not there, and a name that could not be one
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      type(aambs_dimensions_t) :: dims
+      character(len=:), allocatable :: path
+      integer :: core, valence
+
+      call aambs_element_counts(6, core, valence, err, "no-such-set")
+      call check(error, err%has_error(), "a set with no file should be refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "no-such-set") > 0, &
+                 "the refusal should name the set asked for: "//err%get_message())
+      if (allocated(error)) return
+      call err%clear()
+
+      call aambs_dimensions([8, 1, 1], 10, dims, err, "no-such-set")
+      call check(error, err%has_error(), &
+                 "the dimensions of a molecule in a set with no file should be refused")
+      if (allocated(error)) return
+      call err%clear()
+
+      ! A set is a file stem under basis_sets/aambs/ and nothing else, so a
+      ! name with a path in it is refused before any file is looked for.
+      call aambs_file(path, err, "../sto-3g")
+      call check(error, err%has_error(), "a path is not a set name")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "cannot name") > 0, &
+                 "the refusal should say the name is the problem: "//err%get_message())
+   end subroutine test_unknown_set
 
 end module test_mqc_aambs
 

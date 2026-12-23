@@ -17,7 +17,12 @@ module mqc_czt_bonding
    use pic_io, only: to_char
    use pic_logger, only: logger => global_logger
    use mqc_error, only: error_t, ERROR_VALIDATION
-   use mqc_aambs, only: aambs_dimensions, aambs_dimensions_t, aambs_element_counts
+   use mqc_aambs, only: aambs_dimensions, aambs_dimensions_t, aambs_element_counts, &
+                        aambs_set_hamiltonian, aambs_set_name, &
+                        aambs_correlating_set, AAMBS_HAMILTONIAN_SFX2C1E
+   use mqc_czt_correlating, only: correlating_result_t, &
+                                  quasi_atomic_correlating_orbitals, &
+                                  print_correlating_report
    use mqc_czt_integrals, only: czt_molecule_t, mixed_basis_overlap
    use mqc_czt_quao, only: build_aambs_molecule, mo_aambs_overlap, &
                            valence_virtual_orbitals, vvo_result_t, &
@@ -189,7 +194,8 @@ contains
                                 no_sharing_ci, valence_wavefunction, &
                                 restrict_localization, atom_energy, &
                                 free_atom_energy, pair_energy, pair_classical, &
-                                formation_energy, max_sweeps, rows, cube, cube_stem)
+                                formation_energy, max_sweeps, rows, cube, cube_stem, &
+                                minimal_basis, correlating)
       !! The quasi-atomic bonding analysis, start to finish
       ! TODO(mqc): the dummy arguments are interrupted by local declarations --
       ! `aambs` through `labels` sit between `occupations` and `active_orbitals`
@@ -290,6 +296,15 @@ contains
          !! What every cube file name starts with, directory included. Required
          !! with `cube`; `cube%prefix` is not used here, so the caller decides
          !! where the files go.
+      character(len=*), intent(in), optional :: minimal_basis
+         !! Which free-atom minimal basis to project on, a file stem under
+         !! `basis_sets/aambs/`. Absent is the table transcribed from GAMESS.
+         !! It must have been made with the molecule's one-electron
+         !! Hamiltonian; a mismatch is refused.
+      type(correlating_result_t), intent(out), optional :: correlating
+         !! The quasi-atomic correlating orbitals and the electrons they hold.
+         !! Filled only when `occupations` is present and `minimal_basis` names
+         !! a correlating basis; `n_orbitals` is zero otherwise.
 
       real(dp), allocatable :: s_mbs(:, :), mixed(:, :), projection(:, :)
       real(dp), allocatable :: valence_internal(:, :), kinetic(:, :)
@@ -335,10 +350,12 @@ contains
       ! this cannot handle -- an element past xenon, an odd electron count --
       ! before any integral is built.
       call clk%start()
-      call aambs_dimensions(atomic_numbers, n_electrons, dims, error)
+      call check_minimal_basis_hamiltonian(mol, error, minimal_basis)
+      call aambs_dimensions(atomic_numbers, n_electrons, dims, error, minimal_basis)
       if (error%has_error()) return
 
-      call build_aambs_molecule(atomic_numbers, element_symbols, coordinates, aambs, error)
+      call build_aambs_molecule(atomic_numbers, element_symbols, coordinates, aambs, &
+                                error, minimal_basis)
       if (error%has_error()) return
       call aambs%overlap(s_mbs)
       call mixed_basis_overlap(mol, aambs, mixed, error)
@@ -347,7 +364,7 @@ contains
       call mo_aambs_overlap(orbitals, mixed, s_mbs, projection, error)
       call valence_virtual_orbitals(orbitals, projection, dims, vvo, error)
       call aambs_atom_ranges(atomic_numbers, aambs, core_off, core_n, val_off, &
-                             val_n, error)
+                             val_n, error, minimal_basis)
       if (error%has_error()) return
 
       ! The valence-internal space: occupied orbitals that are not core,
@@ -452,7 +469,13 @@ contains
       end if
       call clk%lap("orientation")
 
-      call mol%kinetic(kinetic)
+      ! Under sf-X2C-1e the kinetic energy of the picture the orbitals are in,
+      ! which is not `mol%kinetic`.
+      if (allocated(mol%relativistic_kinetic)) then
+         kinetic = mol%relativistic_kinetic
+      else
+         call mol%kinetic(kinetic)
+      end if
       call kinetic_bond_orders(quao, kinetic, kbo, error, interference)
       call label_quasi_atomic_orbitals(quao, mol, aambs, mixed, s_mbs, &
                                        atomic_numbers, coordinates, labels, error)
@@ -547,6 +570,18 @@ contains
          ! the core is not in this basis.
       end if
 
+      ! What a correlated density holds outside the quasi-atomic span, assigned
+      ! to atoms through the minimal basis's atomic correlating shells when it
+      ! carries them. A set without them leaves the remainder as the line
+      ! printed above, and a reference determinant has none to assign.
+      if (present(occupations)) then
+         call resolve_correlating_density(mol, atomic_numbers, element_symbols, &
+                                          coordinates, orbitals, occupations, &
+                                          dims%n_core, valence_internal, loud, error, &
+                                          minimal_basis, correlating)
+         if (error%has_error()) return
+      end if
+
       ! Whether to decompose is the caller's request, and printing is separate:
       ! a quiet caller still gets the decomposition, it only goes unprinted.
       want_energy = .false.
@@ -555,6 +590,19 @@ contains
          ! Asking for the no-sharing analysis is asking for the decomposition
          ! it is part of; refusing on a technicality would be unhelpful.
          if (no_sharing) want_energy = .true.
+      end if
+      if (want_energy .and. allocated(mol%relativistic_hcore)) then
+         ! The resolution needs the attraction to each nucleus on its own. In
+         ! the X2C picture that is R^T (V_A + X^T W_A X / 4c^2) R, with W_A the
+         ! `p . V_A p` of one nucleus, and neither that integral nor the
+         ! decoupling matrices are kept. The tables above need neither.
+         call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                        "energy_decomposition with model.relativistic 'sfx2c1e': "// &
+                        "the nuclear attraction is not resolved nucleus by nucleus "// &
+                        "in the X2C picture. The orbitals, populations, bond orders "// &
+                        "and kinetic bond orders above are; the energy resolution "// &
+                        "is not implemented with it.")
+         return
       end if
 
       ci_route = NO_SHARING_CI_TRANSFORM
@@ -1021,6 +1069,99 @@ contains
          end select
       end do
    end function file_safe
+
+   subroutine resolve_correlating_density(mol, atomic_numbers, element_symbols, &
+                                          coordinates, orbitals, occupations, n_core, &
+                                          valence_internal, loud, error, minimal_basis, &
+                                          correlating)
+      !! Assign the density outside the quasi-atomic span to atoms, if the set can
+      !!
+      !! Does nothing for a minimal basis that names no correlating basis. A
+      !! failure to build the orbitals -- a molecular basis with too few
+      !! functions outside the minimal span is the usual one -- is reported and
+      !! does not stop the analysis: the tables above stand without it.
+      type(czt_molecule_t), intent(in) :: mol
+      integer, intent(in) :: atomic_numbers(:)
+      character(len=*), intent(in) :: element_symbols(:)
+      real(dp), intent(in) :: coordinates(:, :)       !! (3, natm), Bohr
+      real(dp), intent(in) :: orbitals(:, :)          !! Natural, (n_ao, n_mo)
+      real(dp), intent(in) :: occupations(:)          !! (n_mo)
+      integer, intent(in) :: n_core
+      real(dp), intent(in) :: valence_internal(:, :)  !! (n_ao, n_valence)
+      logical, intent(in) :: loud
+      type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: minimal_basis
+      type(correlating_result_t), intent(out), optional :: correlating
+
+      type(czt_molecule_t) :: shells
+      type(correlating_result_t) :: found
+      type(error_t) :: build_error
+      character(len=:), allocatable :: companion
+      real(dp), allocatable :: s_ao(:, :), internal(:, :)
+
+      if (error%has_error()) return
+      call aambs_correlating_set(companion, error, minimal_basis)
+      if (error%has_error()) return
+      if (len(companion) == 0) return
+
+      call build_aambs_molecule(atomic_numbers, element_symbols, coordinates, shells, &
+                                build_error, companion)
+      if (.not. build_error%has_error()) then
+         allocate (internal(size(orbitals, 1), n_core + size(valence_internal, 2)))
+         internal(:, 1:n_core) = orbitals(:, 1:n_core)
+         internal(:, n_core + 1:) = valence_internal
+         call mol%overlap(s_ao)
+         call quasi_atomic_correlating_orbitals(mol, shells, s_ao, orbitals, &
+                                                occupations, internal, found, &
+                                                build_error)
+         call shells%destroy()
+      end if
+      if (build_error%has_error()) then
+         call logger%warning("  the density outside the quasi-atomic orbitals was not "// &
+                             "assigned to atoms: "//build_error%get_message())
+         return
+      end if
+      if (loud) call print_correlating_report(found, element_symbols, companion)
+      if (present(correlating)) correlating = found
+   end subroutine resolve_correlating_density
+
+   subroutine check_minimal_basis_hamiltonian(mol, error, minimal_basis)
+      !! Refuse a minimal basis made with another one-electron Hamiltonian
+      !!
+      !! The free-atom orbitals are projected on the molecule's as they stand.
+      !! A scalar-relativistic core orbital is contracted relative to its
+      !! non-relativistic counterpart, so a set from one Hamiltonian against a
+      !! molecule from the other measures that contraction as deformation of
+      !! the atom, in the core most of all.
+      type(czt_molecule_t), intent(in) :: mol
+      type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: minimal_basis
+
+      character(len=:), allocatable :: hamiltonian
+      logical :: set_is_x2c, molecule_is_x2c
+
+      if (error%has_error()) return
+      call aambs_set_hamiltonian(hamiltonian, error, minimal_basis)
+      if (error%has_error()) return
+      set_is_x2c = hamiltonian == AAMBS_HAMILTONIAN_SFX2C1E
+      molecule_is_x2c = allocated(mol%relativistic_hcore)
+      if (set_is_x2c .eqv. molecule_is_x2c) return
+
+      if (molecule_is_x2c) then
+         call error%set(ERROR_VALIDATION, "model.relativistic 'sfx2c1e' with the "// &
+                        "atomic minimal basis '"//aambs_set_name(minimal_basis)// &
+                        "', whose free atoms are non-relativistic. Set "// &
+                        "properties.bonding_analysis.minimal_basis to a set made "// &
+                        "with sf-X2C-1e, such as 'aambs-x2c'.")
+      else
+         call error%set(ERROR_VALIDATION, "the atomic minimal basis '"// &
+                        aambs_set_name(minimal_basis)//"' was made with sf-X2C-1e "// &
+                        "and this calculation is non-relativistic. Set "// &
+                        "model.relativistic to 'sfx2c1e', or name a "// &
+                        "non-relativistic set in "// &
+                        "properties.bonding_analysis.minimal_basis.")
+      end if
+   end subroutine check_minimal_basis_hamiltonian
 
    subroutine project_density(mol, natural, occupations, valence_internal, &
                               density, error)

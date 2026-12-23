@@ -487,6 +487,10 @@ contains
          driver_config%method_config%properties%bonding_no_sharing_ci = &
             mqc_config%bonding_no_sharing_ci
       end if
+      if (allocated(mqc_config%bonding_minimal_basis)) then
+         driver_config%method_config%properties%bonding_minimal_basis = &
+            mqc_config%bonding_minimal_basis
+      end if
 
       driver_config%method_config%pcm%enabled = mqc_config%pcm_enabled
       driver_config%method_config%pcm%method = mqc_config%pcm_method

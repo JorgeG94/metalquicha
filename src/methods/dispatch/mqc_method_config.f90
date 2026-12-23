@@ -410,6 +410,9 @@ module mqc_method_config
       logical :: bonding_no_sharing = .false.
       logical :: bonding_restrict_localization = .false.
       character(len=32) :: bonding_no_sharing_ci = "transform"
+      character(len=64) :: bonding_minimal_basis = "aambs"
+         !! The free-atom minimal basis the bonding analysis projects on, a
+         !! file stem under `basis_sets/aambs/`.
       real(dp) :: bonding_threshold = 1.0_dp
       integer :: bonding_max_sweeps = 2000
       type(cube_config_t) :: bonding_cube

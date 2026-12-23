@@ -18,10 +18,29 @@ module mqc_aambs
    public :: aambs_dimensions      !! The minimal-basis dimensions of a whole molecule
    public :: aambs_dimensions_t
    public :: aambs_shell_labels  !! Principal and angular numbers, per minimal-basis function
+   public :: aambs_set_name      !! The set a deck asked for, or the default
+   public :: aambs_set_hamiltonian  !! Which one-electron Hamiltonian a set was made with
+   public :: aambs_correlating_set  !! The companion set of atomic correlating shells
+   public :: AAMBS_DEFAULT_SET
+   public :: AAMBS_HAMILTONIAN_NONRELATIVISTIC, AAMBS_HAMILTONIAN_SFX2C1E
+
+   character(len=*), parameter :: AAMBS_DEFAULT_SET = "aambs"
+      !! The table transcribed from GAMESS, `basis_sets/aambs/aambs.json`.
+      !! Every other set is a file beside it, named `<set>.json`, written by
+      !! `tools/aambs/generate_aambs.py`.
+
+   character(len=*), parameter :: AAMBS_HAMILTONIAN_NONRELATIVISTIC = "none"
+   character(len=*), parameter :: AAMBS_HAMILTONIAN_SFX2C1E = "sfx2c1e"
+      !! The two values of a set's top-level `relativistic` field, spelled as
+      !! `model.relativistic` spells them. A file without the field is
+      !! non-relativistic.
 
    integer, parameter :: MAX_Z = 54
-      !! The non-relativistic table covers hydrogen to xenon. The relativistic
-      !! set beyond it is not shipped.
+      !! The transcribed non-relativistic table covers hydrogen to xenon. A
+      !! generated set covers whatever elements its file holds.
+
+   integer, parameter :: MAX_SET_NAME = 64
+      !! Longest set name accepted, which is a file stem.
 
    type :: aambs_dimensions_t
       !! Every orbital-space dimension the QUAO construction needs
@@ -35,7 +54,7 @@ module mqc_aambs
 
 contains
 
-   subroutine aambs_shell_labels(atomic_numbers, atom_of, principal, angular, error)
+   subroutine aambs_shell_labels(atomic_numbers, atom_of, principal, angular, error, set)
       !! Which atom, shell and angular momentum each minimal-basis function is
       !!
       !! In the order `build_aambs_molecule` lays them out -- atoms outermost,
@@ -50,6 +69,8 @@ contains
       integer, allocatable, intent(out) :: principal(:)   !! n
       integer, allocatable, intent(out) :: angular(:)     !! l
       type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: set
+         !! Which minimal basis; absent is the default set
 
       type(json_file) :: json
       character(len=:), allocatable :: path, key
@@ -60,7 +81,7 @@ contains
       ! used.
 
       if (error%has_error()) return
-      call aambs_file(path, error)
+      call aambs_file(path, error, set)
       if (error%has_error()) return
       call json%initialize()
       call json%load_file(filename=path)
@@ -147,27 +168,69 @@ contains
       end if
    end subroutine element_shells
 
-   subroutine aambs_file(filename, error)
-      !! Locate `aambs/aambs.json` on the basis search path
+   pure function aambs_set_name(set) result(name)
+      !! The set to read: the one asked for, lower-cased, or the default
+      character(len=*), intent(in), optional :: set
+      character(len=:), allocatable :: name
+
+      integer :: i, code
+
+      name = AAMBS_DEFAULT_SET
+      if (.not. present(set)) return
+      if (len_trim(set) == 0) return
+      name = trim(adjustl(set))
+      do i = 1, len(name)
+         code = iachar(name(i:i))
+         if (code >= iachar("A") .and. code <= iachar("Z")) then
+            name(i:i) = achar(code + iachar("a") - iachar("A"))
+         end if
+      end do
+   end function aambs_set_name
+
+   pure function is_set_name(name) result(valid)
+      !! Whether a set name can be a file stem: letters, digits, `-`, `_`, `.`
+      character(len=*), intent(in) :: name
+      logical :: valid
+
+      valid = len(name) >= 1 .and. len(name) <= MAX_SET_NAME
+      if (.not. valid) return
+      valid = verify(name, "abcdefghijklmnopqrstuvwxyz0123456789-_.") == 0
+      if (.not. valid) return
+      ! No leading dot and no "..", so the name cannot leave the directory.
+      valid = name(1:1) /= "." .and. index(name, "..") == 0
+   end function is_set_name
+
+   subroutine aambs_file(filename, error, set)
+      !! Locate `aambs/<set>.json` on the basis search path
       ! In a subdirectory rather than beside the other basis sets:
       ! `mqc_extract_basis_sets` deletes any `*.json` under `basis_sets/` that
-      ! `MQC_BASIS_SETS` does not name, and this file is tracked rather than
+      ! `MQC_BASIS_SETS` does not name, and these files are tracked rather than
       ! extracted. Written `*.json` under `basis_sets/` rather than the other
       ! way round because CMake's Ninja generator preprocesses every Fortran
       ! source to scan module dependencies, and `cpp` reads a literal
       ! slash-star as the start of a C comment that never closes.
       character(len=:), allocatable, intent(out) :: filename
       type(error_t), intent(out) :: error
+      character(len=*), intent(in), optional :: set
+         !! Which minimal basis; absent is the default set
 
       character(len=:), allocatable :: directories(:)
-      character(len=:), allocatable :: candidate, tried
+      character(len=:), allocatable :: candidate, tried, name
       logical :: exists
       integer :: idir
+
+      name = aambs_set_name(set)
+      if (.not. is_set_name(name)) then
+         call error%set(ERROR_VALIDATION, "'"//name//"' cannot name an atomic minimal "// &
+                        "basis: a set is a file basis_sets/aambs/<name>.json, and the "// &
+                        "name may hold letters, digits, '-', '_' and '.' only.")
+         return
+      end if
 
       directories = basis_search_path()
       tried = ""
       do idir = 1, size(directories)
-         candidate = trim(directories(idir))//"/aambs/aambs.json"
+         candidate = trim(directories(idir))//"/aambs/"//name//".json"
          inquire (file=candidate, exist=exists)
          if (exists) then
             filename = candidate
@@ -177,28 +240,132 @@ contains
          tried = tried//candidate
       end do
 
-      call error%set(ERROR_IO, "the accurate atomic minimal basis was not found. "// &
-                     "Tried "//tried//". It ships as basis_sets/aambs/aambs.json and "// &
-                     "is tracked rather than extracted, so a missing file means the "// &
-                     "checkout is incomplete rather than that a basis was not requested.")
+      if (name == AAMBS_DEFAULT_SET) then
+         call error%set(ERROR_IO, "the accurate atomic minimal basis was not found. "// &
+                        "Tried "//tried//". It ships as basis_sets/aambs/aambs.json and "// &
+                        "is tracked rather than extracted, so a missing file means the "// &
+                        "checkout is incomplete rather than that a basis was not requested.")
+      else
+         call error%set(ERROR_IO, "there is no atomic minimal basis '"//name//"'. Tried "// &
+                        tried//". The sets that ship are the files under "// &
+                        "basis_sets/aambs/; properties.bonding_analysis.minimal_basis "// &
+                        "names one by its file stem, and tools/aambs/generate_aambs.py "// &
+                        "writes new ones.")
+      end if
    end subroutine aambs_file
 
-   subroutine aambs_element_counts(atomic_number, n_core, n_valence, error)
+   subroutine open_set(json, path, error, set)
+      !! Load a set's file, or say which file could not be read
+      type(json_file), intent(inout) :: json
+      character(len=:), allocatable, intent(out) :: path
+      type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: set
+
+      type(error_t) :: file_error
+
+      if (error%has_error()) return
+      call aambs_file(path, file_error, set)
+      if (file_error%has_error()) then
+         error = file_error
+         return
+      end if
+      call json%initialize()
+      call json%load_file(filename=path)
+      if (json%failed()) then
+         call error%set(ERROR_IO, "could not read the atomic minimal basis at "//path)
+         call json%destroy()
+      end if
+   end subroutine open_set
+
+   subroutine aambs_set_hamiltonian(hamiltonian, error, set)
+      !! The one-electron Hamiltonian a set's free atoms were solved with
+      !!
+      !! `AAMBS_HAMILTONIAN_NONRELATIVISTIC` or `AAMBS_HAMILTONIAN_SFX2C1E`,
+      !! from the file's top-level `relativistic` field. Free-atom orbitals
+      !! from one Hamiltonian do not describe the core of a molecule solved
+      !! with the other, so the analysis compares this with the molecule's.
+      character(len=:), allocatable, intent(out) :: hamiltonian
+      type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: set
+
+      type(json_file) :: json
+      character(len=:), allocatable :: path, text
+      logical :: found
+
+      hamiltonian = AAMBS_HAMILTONIAN_NONRELATIVISTIC
+      if (error%has_error()) return
+      call open_set(json, path, error, set)
+      if (error%has_error()) return
+      call json%get("relativistic", text, found)
+      call json%destroy()
+      if (.not. found) return
+
+      select case (trim(adjustl(text)))
+      case (AAMBS_HAMILTONIAN_NONRELATIVISTIC)
+         hamiltonian = AAMBS_HAMILTONIAN_NONRELATIVISTIC
+      case (AAMBS_HAMILTONIAN_SFX2C1E)
+         hamiltonian = AAMBS_HAMILTONIAN_SFX2C1E
+      case default
+         call error%set(ERROR_VALIDATION, "the atomic minimal basis at "//path// &
+                        " says it was made with the Hamiltonian '"//trim(text)// &
+                        "'; '"//AAMBS_HAMILTONIAN_NONRELATIVISTIC//"' and '"// &
+                        AAMBS_HAMILTONIAN_SFX2C1E//"' are the ones understood.")
+      end select
+   end subroutine aambs_set_hamiltonian
+
+   subroutine aambs_correlating_set(companion, error, set)
+      !! The set holding a minimal basis's atomic correlating shells, if any
+      !!
+      !! A correlated minimal basis comes with a second file, in the same
+      !! directory and the same schema, whose shells are the atomic natural
+      !! orbitals that follow the minimal ones: the functions a molecule's
+      !! correlating orbitals are assigned to atoms with. The minimal file
+      !! names it in its top-level `correlating_basis`. Returned as a set name,
+      !! for `aambs_file`; zero length when the set has none, which every
+      !! uncorrelated set is.
+      character(len=:), allocatable, intent(out) :: companion
+      type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: set
+
+      type(json_file) :: json
+      character(len=:), allocatable :: path, text
+      logical :: found
+
+      companion = ""
+      if (error%has_error()) return
+      call open_set(json, path, error, set)
+      if (error%has_error()) return
+      call json%get("correlating_basis", text, found)
+      call json%destroy()
+      if (.not. found) return
+      companion = aambs_set_name(text)
+      if (.not. is_set_name(companion)) then
+         call error%set(ERROR_VALIDATION, "the atomic minimal basis at "//path// &
+                        " names '"//companion//"' as its correlating basis, which "// &
+                        "cannot be a file stem under basis_sets/aambs/.")
+         companion = ""
+      end if
+   end subroutine aambs_correlating_set
+
+   subroutine aambs_element_counts(atomic_number, n_core, n_valence, error, set)
       !! Chemical-core and valence orbital counts for one element
       integer, intent(in) :: atomic_number
       integer, intent(out) :: n_core
       integer, intent(out) :: n_valence
       type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: set
+         !! Which minimal basis; absent is the default set
 
       type(json_file) :: json
-      character(len=:), allocatable :: path, key
+      character(len=:), allocatable :: path, key, name
       logical :: found_core, found_valence
 
       n_core = 0
       n_valence = 0
       if (error%has_error()) return
 
-      if (atomic_number < 1 .or. atomic_number > MAX_Z) then
+      name = aambs_set_name(set)
+      if (name == AAMBS_DEFAULT_SET .and. (atomic_number < 1 .or. atomic_number > MAX_Z)) then
          call error%set(ERROR_VALIDATION, "the accurate atomic minimal basis covers "// &
                         "hydrogen to xenon (Z = 1 to "//to_char(MAX_Z)//"); Z = "// &
                         to_char(atomic_number)//" is outside it. GAMESS switches to a "// &
@@ -207,16 +374,8 @@ contains
          return
       end if
 
-      call aambs_file(path, error)
+      call open_set(json, path, error, set)
       if (error%has_error()) return
-
-      call json%initialize()
-      call json%load_file(filename=path)
-      if (json%failed()) then
-         call error%set(ERROR_IO, "could not read the atomic minimal basis at "//path)
-         call json%destroy()
-         return
-      end if
 
       key = "elements."//to_char(atomic_number)
       call json%get(key//".n_core_orbitals", n_core, found_core)
@@ -224,16 +383,25 @@ contains
       call json%destroy()
 
       if (.not. (found_core .and. found_valence)) then
-         call error%set(ERROR_IO, "the atomic minimal basis has no orbital counts for "// &
-                        "Z = "//to_char(atomic_number)//". These are not Basis Set "// &
-                        "Exchange fields; they are added by the extraction and the "// &
-                        "construction cannot proceed without them.")
+         if (name == AAMBS_DEFAULT_SET) then
+            call error%set(ERROR_IO, "the atomic minimal basis has no orbital counts for "// &
+                           "Z = "//to_char(atomic_number)//". These are not Basis Set "// &
+                           "Exchange fields; they are added by the extraction and the "// &
+                           "construction cannot proceed without them.")
+         else
+            call error%set(ERROR_VALIDATION, "the atomic minimal basis '"//name// &
+                           "' has no element Z = "//to_char(atomic_number)//", or holds "// &
+                           "it without n_core_orbitals and n_valence_orbitals. A "// &
+                           "generated set leaves out an element whose free atom did "// &
+                           "not converge rather than filling it in another way; "// &
+                           "see basis_sets/aambs/PROVENANCE.md for which.")
+         end if
          n_core = 0
          n_valence = 0
       end if
    end subroutine aambs_element_counts
 
-   subroutine aambs_dimensions(atomic_numbers, n_electrons, dims, error)
+   subroutine aambs_dimensions(atomic_numbers, n_electrons, dims, error, set)
       !! The orbital-space dimensions of a molecule in the minimal basis
       !!
       !! A molecule with more occupied orbitals than its minimal basis has room
@@ -243,6 +411,8 @@ contains
       integer, intent(in) :: n_electrons
       type(aambs_dimensions_t), intent(out) :: dims
       type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: set
+         !! Which minimal basis; absent is the default set
 
       integer :: iatom, core, valence
 
@@ -256,7 +426,7 @@ contains
       end if
 
       do iatom = 1, size(atomic_numbers)
-         call aambs_element_counts(atomic_numbers(iatom), core, valence, error)
+         call aambs_element_counts(atomic_numbers(iatom), core, valence, error, set)
          if (error%has_error()) return
          dims%n_core = dims%n_core + core
          dims%n_mbs = dims%n_mbs + core + valence

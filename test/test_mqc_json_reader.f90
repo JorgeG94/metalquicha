@@ -3576,6 +3576,39 @@ contains
                  "the CI route did not survive the parse")
       if (allocated(error)) return
 
+      ! Which free-atom minimal basis the analysis projects on is a file stem,
+      ! left unallocated when the deck does not say so that the default -- the
+      ! table transcribed from GAMESS -- stays in one place.
+      call check(error,.not. allocated(config%bonding_minimal_basis), &
+                 "an unmentioned minimal basis should be left for the default to fill")
+      if (allocated(error)) return
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "minimal_basis": "AAMBS-X2C"}}')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, allocated(config%bonding_minimal_basis), &
+                 "the deck named a minimal basis")
+      if (allocated(error)) return
+      call check(error, trim(config%bonding_minimal_basis), "aambs-x2c", &
+                 "the minimal basis should come back lower-cased")
+      if (allocated(error)) return
+
+      ! A name that could not be a file stem is refused by the schema, before
+      ! anything looks for the file.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "minimal_basis": "../sto-3g"}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a minimal basis that is a path should be refused")
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), "minimal_basis") > 0, &
+                 "the refusal should name the key: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+
       ! Constraining the localization is a separate opt-in, and off by default,
       ! because it changes the orbitals rather than only how they are reached.
       call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &

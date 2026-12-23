@@ -139,19 +139,23 @@ module mqc_czt_quao
 
 contains
 
-   subroutine build_aambs_molecule(atomic_numbers, element_symbols, coordinates, mol, error)
+   subroutine build_aambs_molecule(atomic_numbers, element_symbols, coordinates, mol, &
+                                   error, set)
       !! The accurate atomic minimal basis, on this molecule's nuclei
       integer, intent(in) :: atomic_numbers(:)
       character(len=*), intent(in) :: element_symbols(:)
       real(dp), intent(in) :: coordinates(:, :)   !! (3, natm), Bohr
       type(czt_molecule_t), intent(out) :: mol
       type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: set
+         !! Which minimal basis, a file stem under `basis_sets/aambs/`; absent
+         !! is the default set
 
       type(molecular_basis_type) :: basis
       character(len=:), allocatable :: path
 
       if (error%has_error()) return
-      call aambs_file(path, error)
+      call aambs_file(path, error, set)
       if (error%has_error()) return
       call build_molecular_basis_json(path, element_symbols, basis, error)
       if (error%has_error()) return
@@ -247,7 +251,7 @@ contains
    end subroutine mo_aambs_overlap
 
    subroutine aambs_atom_ranges(atomic_numbers, aambs, core_offset, core_count, &
-                                valence_offset, valence_count, error)
+                                valence_offset, valence_count, error, set)
       !! Where each atom's core and valence minimal-basis orbitals sit
       !!
       !! Each atom's functions are one contiguous run, and *within* that run the
@@ -260,6 +264,8 @@ contains
       integer, allocatable, intent(out) :: core_offset(:), core_count(:)
       integer, allocatable, intent(out) :: valence_offset(:), valence_count(:)
       type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: set
+         !! The minimal basis `aambs` was built from; absent is the default set
 
       integer, allocatable :: offsets(:), counts(:)
       integer :: natm, iatom, core, valence
@@ -272,7 +278,7 @@ contains
       allocate (core_offset(natm), core_count(natm))
       allocate (valence_offset(natm), valence_count(natm))
       do iatom = 1, natm
-         call aambs_element_counts(atomic_numbers(iatom), core, valence, error)
+         call aambs_element_counts(atomic_numbers(iatom), core, valence, error, set)
          if (error%has_error()) return
          if (core + valence /= counts(iatom)) then
             call error%set(ERROR_VALIDATION, "atom "//to_char(iatom)//" has "// &

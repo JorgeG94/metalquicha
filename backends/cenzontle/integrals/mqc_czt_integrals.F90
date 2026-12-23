@@ -318,6 +318,12 @@ module mqc_czt_integrals
          !! (nao, nao), hartree. The sf-X2C-1e core Hamiltonian, set by
          !! `mqc_czt_x2c:apply_sfx2c1e`; while allocated, `core_hamiltonian`
          !! returns it in place of T + V. `kinetic` stays non-relativistic.
+      real(dp), allocatable :: relativistic_kinetic(:, :)
+         !! (nao, nao), hartree. The kinetic part of `relativistic_hcore`: the
+         !! Dirac kinetic energy, rest energy removed, carried to the same
+         !! two-component picture, so that `relativistic_hcore` less this is
+         !! the nuclear attraction in that picture. Set with it, by
+         !! `apply_sfx2c1e`. It tends to `kinetic` as the speed of light grows.
    contains
       procedure :: build => molecule_build
       procedure :: overlap => molecule_overlap
@@ -3574,6 +3580,7 @@ contains
       if (allocated(this%bas_with_ecp)) deallocate (this%bas_with_ecp)
       if (allocated(this%core_electrons)) deallocate (this%core_electrons)
       if (allocated(this%relativistic_hcore)) deallocate (this%relativistic_hcore)
+      if (allocated(this%relativistic_kinetic)) deallocate (this%relativistic_kinetic)
       this%natm = 0
       this%nbas = 0
       this%necpbas = 0
