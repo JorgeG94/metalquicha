@@ -118,6 +118,8 @@ module mqc_czt_ieda_formation
          !! `E(Psi0)` as rebuilt from its density matrices
       real(dp) :: neutral_weight = 0.0_dp
          !! Squared norm of the projection before renormalising
+      real(dp) :: s_squared = 0.0_dp
+         !! `<S^2>` of `Psi`, from `dm2`
    end type valence_densities_t
 
    type :: quao_operators_t
@@ -900,6 +902,7 @@ contains
       formation%formation = formation%no_sharing + formation%sharing
       formation%energy = densities%energy
       formation%energy_no_sharing = densities%energy_zero
+      formation%s_squared = max(densities%s_squared, 0.0_dp)
       formation%neutral_weight = densities%neutral_weight
       formation%free_atom = provider%describe()
 

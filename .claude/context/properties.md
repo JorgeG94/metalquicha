@@ -586,7 +586,9 @@ and each of its parts is there because an atom was wrong without it:
   a rotation by a right angle.
 
 The energy goes straight into the energy of formation: CoH at 1.54 A read
--44.7 millihartree and is +39.3; CrO at 1.62 A read -48.2 and is -2.8.
+-44.7 millihartree and is +39.3; CrO at 1.62 A read -48.2 and is -2.8. (All of
+triplets, from before the analysis resolved the lowest singlet: CoH is +95.1
+now and CrO +42.7.)
 `tools/cpu_validation/free_atom_reference.py` makes the same search with
 PySCF's SCF, plus its stability analysis, and the two agree to 1e-10 on
 hydrogen to krypton in def2-SVP and cc-pVDZ, seventy-one atoms
@@ -627,15 +629,42 @@ gradients agreed with each other and both were wrong, because both took the
 same vector. `ground_state` in the reference script holds the vector to a
 residual instead; with it the CASSCF route agrees to 4e-8, from 2e-4.
 
-**The no-sharing CI is the lowest root with as many alpha as beta electrons,
-which is a singlet only where the singlet is lowest.** O2 given as
-multiplicity 1 converges a closed-shell reference and then has its triplet's
-`M_S = 0` component resolved, while the reference script picks the singlet.
-`no_sharing_analysis` prints `<S^2>` of the wave function it resolves, from
-the two-particle density it already has (`-N(N-4)/4 - (1/2) sum_pq
-dm2(p,q,q,p)`), and warns when it is not a singlet. It does not refuse or
-pick another root: checked by hand on O2 (2.0000) and water (0.0000), with
-no unit test, since the number is printed and not stored.
+**The no-sharing CI is the lowest singlet of the space, and one starting
+determinant does not find it.** Proved by diagonalising C2's whole CI matrix
+(HF/def2-SVP, 1.243 A, 4900 determinants): the lowest diagonal element belongs
+to an open-shell determinant, `H` connects it to 1216 others, and the lowest
+eigenvalue of that block is the -75.496700438 hartree the default route
+returned, a triplet, against -75.541410625 for the space. The Davidson never
+leaves the starting determinant's symmetry except through rounding, which is
+also why NiO changed with the thread count (-1581.283641, a higher
+singlet, or -1581.318114, a triplet; the lowest singlet of that space is
+-1581.293905). `davidson_lowest_singlet` differs from `davidson_lowest` in
+three ways and each was needed:
+
+- *spin*: the alpha/beta symmetrisation `davidson_lowest` already had for
+  SA-CASSCF, **which leaves the quintets in** -- CrO and FeO given as singlets
+  have one below -- so `add_spin_penalty` puts `S^2` on top. `S^2` is a sum of
+  `E_pq E_qp`, so it goes into the folded tensor and costs nothing;
+- *symmetry*: every starting vector carries a pseudo-random part of all
+  determinants, from a fixed generator;
+- *stopping*: seven roots above the wanted one are followed (three past a
+  million determinants) until each has settled above it. A root can
+  converge to 1e-10 while a lower one is still coming down. The settings
+  past a million determinants, forced on the small cases, gave the same
+  energies for C2, BN, O2 and Si2 and no converged answer for NiO, which is
+  then refused: sixteen vectors are few for a dense spectrum.
+
+It costs four to ten times the sigma products in a small space. **Neither
+`transform` against `resolve` nor the residual catches a wrong root by
+itself**, and a 200-iteration solve that had not converged was being used without a word:
+`check_valence_ci` refuses it now. When comparing with PySCF the *reference*
+has to be the same determinant first: NiO from `minao` alone settles on an
+unstable RHF solution 15 millihartree up, whose valence space has another
+spectrum, and C2 from Wolfsberg-Helmholz does the like here.
+A `casscf` or `casci` deck still starts its CI from one determinant and can
+stop on a higher root the same way (a `TODO(mqc)` in `solve_ci`); its wave
+function is inherited when it is a singlet, without asking whether it is the
+lowest one.
 
 **The pair arrays hold the whole pair energy in both `(A,B)` and `(B,A)`, so
 every term is deposited in full and the total is half the sum.** It is

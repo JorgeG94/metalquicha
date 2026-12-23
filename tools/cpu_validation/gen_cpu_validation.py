@@ -196,6 +196,9 @@ MOLECULES = {
     # The fluorine 2s lies below the potassium 3p, so the chemical core is not
     # the lowest occupied orbitals.
     "kf": _mol("KF", "K", diatomic("K", "F", 2.17)),
+    # Its full valence CI has its lowest root in another symmetry than its
+    # lowest diagonal determinant. For the formation resolution only.
+    "c2": _mol("C2", "C", diatomic("C", "C", 1.243)),
     # Three parallel HBr 3.8 A apart, for a many-body expansion over X2C.
     "hbr3": _mol("(HBr)3", "Br", [atom for k in range(3) for atom in
                                   [("Br", 3.8*k, 0.0, 0.0), ("H", 3.8*k, 0.0, 1.4145)]]),
@@ -233,7 +236,7 @@ ECP_MOLECULES = ["rbh", "agh", "snh4", "teh2", "hi", "i2", "sr", "csh",
                  "auh", "hgcl2", "pbh4", "iatom", "ch3i"]
 
 ALL = [m for m in MOLECULES
-       if m not in ("oh", "o2", "ch3", "w2dimer", "hcn", "h3op")
+       if m not in ("oh", "o2", "ch3", "w2dimer", "hcn", "h3op", "c2")
        and m not in ECP_MOLECULES]
 
 # --------------------------------------------------------------------------
@@ -5952,13 +5955,18 @@ def nevpt2_entries(written, dry_run):
 #: one on a full valence CASSCF deck, where it inherits the calculation's.
 #: KF is the case whose core is not its lowest orbitals: counted from the
 #: bottom, a fluorine 2s was taken for core and two rows of this table read
-#: +17.2 and -18.4 hartree.
-#: (molecule, basis, whether the orbitals are optimised)
+#: +17.2 and -18.4 hartree. C2 is the case whose CI, started from its lowest
+#: determinant, converged on a triplet 44.7 millihartree above the lowest
+#: singlet: run by both `no_sharing_ci` routes, which are pinned to one table.
+#: (molecule, basis, whether the orbitals are optimised, no_sharing_ci or
+#: None for the default)
 FORMATION_CASES = [
-    ("h2", "6-31g", False),
-    ("water", "6-31g", False),
-    ("water", "6-31g", True),
-    ("kf", "def2-svp", False),
+    ("h2", "6-31g", False, None),
+    ("water", "6-31g", False, None),
+    ("water", "6-31g", True, None),
+    ("kf", "def2-svp", False, None),
+    ("c2", "def2-svp", False, None),
+    ("c2", "def2-svp", False, "resolve"),
 ]
 
 #: The orbital gradient the CASSCF deck converges to. The rows are first order
@@ -5989,20 +5997,23 @@ def formation_entries(written, dry_run):
     steps = ("configurational_promotion", "orbital_modification",
              "antisymmetry_exclusion")
     entries = []
-    for name, basis, optimised in FORMATION_CASES:
+    for name, basis, optimised, route in FORMATION_CASES:
         mol = MOLECULES[name]
         atoms = [(s, (x, y, z)) for s, x, y, z in mol.atoms]
         ref = ieda_formation_reference.formation(atoms, basis, verbose=False,
                                                  unit="Angstrom", casscf=optimised)
         tag = normalize_basis_name(basis)
-        stem = f"cpu_{name}_{tag}_quao_formation" + ("_casscf" if optimised else "")
+        stem = f"cpu_{name}_{tag}_quao_formation" + ("_casscf" if optimised else "") \
+            + (f"_{route}" if route else "")
         deck = deck_for(f"{CPU_MQC}/quao", stem)
         written.add(str((VALIDATION / deck).relative_to(INPUTS)))
         if not dry_run:
+            analysis = {"type": "gms_quao", "adaptation_split": True}
+            if route:
+                analysis["no_sharing_ci"] = route
             d = deck_json(xyz_for(mol), basis,
                           method="casscf" if optimised else "hf",
-                          properties={"bonding_analysis":
-                                      {"type": "gms_quao", "adaptation_split": True}})
+                          properties={"bonding_analysis": analysis})
             if optimised:
                 d["keywords"]["mcscf"] = {
                     "full_valence": True,
@@ -6014,6 +6025,8 @@ def formation_entries(written, dry_run):
         pins = {
             "bonding_formation.energy": round(float(ref["e_psi"]), 10),
             "bonding_formation.energy_no_sharing": round(float(ref["e_zero"]), 10),
+            # Only a singlet is resolved, whatever lies below it.
+            "bonding_formation.s2": 0.0,
             "bonding_formation.neutral_weight": round(float(ref["recovered"]), 10),
             "bonding_formation.energy_of_formation.energy":
                 round(float(ref["total"][0]), 10),
@@ -6039,7 +6052,8 @@ def formation_entries(written, dry_run):
                 round(float(p[2].sum()), 10) for p in parts]
         entries.append({
             "name": f"Energy of formation resolved {mol.label} {basis}"
-                    f"{' full valence CASSCF' if optimised else ''} (CPU)",
+                    f"{' full valence CASSCF' if optimised else ''}"
+                    f"{f' by {route}' if route else ''} (CPU)",
             "input": deck,
             # What the deck's own method reports: the RHF energy, or the
             # CASSCF one, which is then also the wave function resolved.

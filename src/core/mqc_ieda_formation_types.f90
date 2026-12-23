@@ -77,6 +77,8 @@ module mqc_ieda_formation_types
       real(dp) :: energy_no_sharing = 0.0_dp
          !! `E(Psi0)`, its projection on the determinants that leave every
          !! atom neutral
+      real(dp) :: s_squared = 0.0_dp
+         !! `<S^2>` of `Psi`. Zero to rounding: only a singlet is resolved.
       real(dp) :: neutral_weight = 0.0_dp
          !! The squared norm of that projection before it was renormalised
       real(dp) :: rows(IEDA_N_COLUMNS, IEDA_N_ROWS) = 0.0_dp

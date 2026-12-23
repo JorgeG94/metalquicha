@@ -1779,7 +1779,8 @@ contains
       !! steps on each atom, the potential divided into nucleus-electron and
       !! electron-electron, and each step again by shell. Hartree. **Atom
       !! indices are 0-based.** `free_atom` names the free atom the molecule
-      !! was measured against; two different ones are not comparable.
+      !! was measured against; two different ones are not comparable. `s2` is
+      !! `<S^2>` of the wave function resolved, as it is of an MCSCF state.
       type(json_core), intent(inout) :: json
       type(json_value), pointer, intent(in) :: parent
       type(json_output_data_t), intent(in) :: data
@@ -1795,6 +1796,7 @@ contains
          call json%add(section, "free_atom", f%free_atom)
          call json%add(section, "energy", f%energy)
          call json%add(section, "energy_no_sharing", f%energy_no_sharing)
+         call json%add(section, "s2", f%s_squared)
          call json%add(section, "neutral_weight", f%neutral_weight)
          call json%add(section, "adapted_overlap", f%adapted_overlap)
          call json%add(section, "free_atom_overlap", f%free_overlap)

@@ -35,7 +35,7 @@ module mqc_czt_bonding
    use mqc_timing, only: timing_report_t
    use mqc_czt_atomic_guess, only: free_atom_energies
    use mqc_czt_casci, only: active_space_integrals, run_czt_casci, casci_result_t
-   use mqc_rdm, only: active_space_rdms, rdm_energy
+   use mqc_rdm, only: active_space_rdms, rdm_energy, spin_squared
    use mqc_determinants, only: link_table_t, build_link_table
    use mqc_ci_transform, only: string_rotation_matrix, transform_ci_vector, &
                                rotation_is_orthogonal, orthogonality_defect, &
@@ -110,9 +110,8 @@ module mqc_czt_bonding
       !! orbitals as given have no core to set apart.
 
    real(dp), parameter :: SINGLET_TOL = 0.05_dp
-      !! How far `<S^2>` of the wave function the no-sharing analysis resolves
-      !! may sit from zero before it is said not to be a singlet. A triplet's
-      !! is two.
+      !! How far `<S^2>` of a wave function may sit from zero before the
+      !! no-sharing analysis takes it not to be a singlet. A triplet's is two.
 
    real(dp), parameter :: OCCUPATION_FLOOR = 1.0e-14_dp
       !! Occupations below this contribute nothing and are skipped, which also
@@ -1860,6 +1859,13 @@ contains
       !! the same number, which is the only thing that would catch the
       !! transformation being wrong.
       !!
+      !! Either way `Psi` is the **lowest singlet** of the space, which is what
+      !! a closed-shell deck asks for: not the lowest root, which for O2 is the
+      !! triplet's component, and not the lowest root of the symmetry one
+      !! determinant has, which is where a Davidson started from one stops.
+      !! A wave function the calculation offers is taken as it converged it, if
+      !! it is a singlet.
+      !!
       !! The difference between the two energies is the charge-transfer
       !! stabilisation. `E(Psi-0)` must come out **above** `E(Psi)`, since a
       !! projection cannot lower a variational energy, and that is asserted.
@@ -1903,7 +1909,6 @@ contains
       character(len=160) :: line
       character(len=:), allocatable :: declined
       real(dp) :: core_energy, e_psi, e_zero, recovered, e_check, s_squared
-      logical :: have_spin
       integer :: n_active, n_valence_electrons, na, nb, iatom, core_orbitals_count
       integer :: valence_orbitals, n_kept, n_total, n_ao
       logical :: inherited
@@ -1944,25 +1949,20 @@ contains
       call ns%lap("active space integrals")
 
       inherited = .false.
-      have_spin = .false.
       if (ci_route == NO_SHARING_CI_RESOLVE) then
          call logger%info("     CI solved in the quasi-atomic basis")
          call run_czt_casci(mol, full_quao%orbitals, n_core, n_active, na, nb, &
-                            cas, error, verbose=.false.)
+                            cas, error, verbose=.false., lowest_singlet=.true.)
+         call check_valence_ci(cas, error)
          if (error%has_error()) return
          e_psi = cas%energy
          n_total = size(cas%ci_vector)
          ci = cas%ci_vector
+         call ns%lap("valence CI")
+         s_squared = spin_square(cas%dm2, na + nb)
          if (present(densities)) then
-            call build_link_table(n_active, na, alpha, error)
-            call build_link_table(n_active, nb, beta, error)
-            if (error%has_error()) return
-            call active_space_rdms(ci, alpha, beta, densities%dm1, densities%dm2, error)
-            if (error%has_error()) return
-            call alpha%destroy()
-            call beta%destroy()
-            s_squared = spin_square(densities%dm2, na + nb)
-            have_spin = .true.
+            densities%dm1 = cas%dm1
+            densities%dm2 = cas%dm2
          end if
       else
          ! Is there already a wave function over this space? A full valence
@@ -1973,6 +1973,28 @@ contains
          if (present(offered)) then
             call inherit_valence_ci(mol, offered, valence_quao, valence_internal, &
                                     n_core, n_active, na, nb, to_quao, declined)
+            if (allocated(to_quao)) then
+               if (allocated(offered%ci_flat)) then
+                  ! An occupation-restricted wave function, written out over the
+                  ! complete space first. It has to be: a restricted space is
+                  ! not closed under rotation of its active orbitals, so the
+                  ! rotated wave function has amplitude on determinants the
+                  ! restriction excluded and there is nowhere in the restricted
+                  ! space to put them.
+                  call scatter_restricted_ci(offered%ormas, offered%ci_flat, spread_ci, &
+                                             error)
+                  if (error%has_error()) return
+                  s_squared = spin_squared(n_active, na, nb, spread_ci, error)
+               else
+                  s_squared = spin_squared(n_active, na, nb, offered%ci, error)
+               end if
+               if (error%has_error()) return
+               if (abs(s_squared) > SINGLET_TOL) then
+                  declined = "it is not a singlet, <S^2> = "//to_char(s_squared)
+                  deallocate (to_quao)
+                  if (allocated(spread_ci)) deallocate (spread_ci)
+               end if
+            end if
             inherited = allocated(to_quao)
             if (.not. inherited) then
                ! A warning and not a note: what follows is a decomposition of a
@@ -1981,25 +2003,16 @@ contains
                ! rather than whatever active space the deck asked for. GAMESS
                ! refuses outright at this point; this one builds its own wave
                ! function, so the result is still meaningful.
-               call logger%warning("  the converged wave function is not over the "// &
-                                   "full valence space ("//declined//"), so the "// &
-                                   "no-sharing analysis solves its own and decomposes "// &
-                                   "that one instead")
+               call logger%warning("  the no-sharing analysis cannot take over the "// &
+                                   "converged wave function ("//declined//"), so it "// &
+                                   "solves for the lowest singlet of the full valence "// &
+                                   "space and decomposes that instead")
             end if
          end if
 
          if (inherited) then
             e_psi = offered%energy
             if (allocated(offered%ci_flat)) then
-               ! An occupation-restricted wave function, written out over the
-               ! complete space first. It has to be: a restricted space is not
-               ! closed under rotation of its active orbitals, so the rotated
-               ! wave function has amplitude on determinants the restriction
-               ! excluded and there is nowhere in the restricted space to put
-               ! them.
-               call scatter_restricted_ci(offered%ormas, offered%ci_flat, spread_ci, &
-                                          error)
-               if (error%has_error()) return
                n_total = size(spread_ci)
                write (line, "(a,i0,a,i0,a)") "     restricted wave function written "// &
                   "out over the complete space (", size(offered%ci_flat), " of ", &
@@ -2015,11 +2028,13 @@ contains
             if (n_core > 0) mo_basis(:, 1:n_core) = core_orbitals
             mo_basis(:, n_core + 1:) = valence_internal
             call run_czt_casci(mol, mo_basis, n_core, n_active, na, nb, &
-                               cas, error, verbose=.false.)
+                               cas, error, verbose=.false., lowest_singlet=.true.)
+            call check_valence_ci(cas, error)
             if (error%has_error()) return
             e_psi = cas%energy
             n_total = size(cas%ci_vector)
             to_quao = valence_quao%to_valence_internal
+            call ns%lap("valence CI")
          end if
 
          call string_rotation_matrix(to_quao, na, string_rotation, error)
@@ -2060,7 +2075,6 @@ contains
          if (error%has_error()) return
          e_check = rdm_energy(h_eff, eri_act, dm1, dm2) + core_energy
          s_squared = spin_square(dm2, na + nb)
-         have_spin = .true.
          call ns%lap("invariance check (density matrices)")
          call alpha%destroy()
          call beta%destroy()
@@ -2094,6 +2108,16 @@ contains
          end if
       end if
 
+      if (abs(s_squared) > SINGLET_TOL) then
+         ! The penalty on spin was not enough, or the space has no singlet
+         ! to find.
+         call error%set(ERROR_VALIDATION, "the full valence wave function the "// &
+                        "no-sharing analysis found is not a singlet (<S^2> = "// &
+                        to_char(s_squared)//"), and this analysis resolves the "// &
+                        "lowest singlet of a closed-shell deck and nothing else.")
+         return
+      end if
+
       ! What the route cost. The two solve the same matrix to an orthogonal
       ! similarity, so a difference here is the starting vector and the
       ! preconditioner and nothing else. An inherited wave function has no
@@ -2124,6 +2148,7 @@ contains
          densities%energy = e_psi
          densities%energy_zero = e_zero
          densities%neutral_weight = recovered
+         densities%s_squared = s_squared
       end if
       call ns%finish()
       call ns%report("no-sharing", .true.)
@@ -2138,21 +2163,12 @@ contains
       call logger%info(trim(line))
       write (line, "(4x,a24,f18.12,a)") "E(Psi-0)", e_zero, " hartree"
       call logger%info(trim(line))
-      if (have_spin) then
-         ! The CI is the lowest root with as many alpha as beta electrons,
-         ! which is a singlet only if the singlet is the lowest state: for O2
-         ! it is the triplet's component, whatever multiplicity the deck gave.
-         ! Never below zero; rounding leaves a singlet's a hair under it.
-         write (line, "(4x,a24,f10.4)") "<S^2> of Psi", max(s_squared, 0.0_dp)
-         call logger%info(trim(line))
-         if (abs(s_squared) > SINGLET_TOL) then
-            call logger%warning("  the full valence wave function the no-sharing "// &
-                                "analysis resolves is not a singlet (<S^2> = "// &
-                                to_char(s_squared)//"): the CI takes the lowest root "// &
-                                "with as many alpha as beta electrons, and for this "// &
-                                "molecule that is a component of a higher "// &
-                                "multiplicity. The tables describe that state.")
-         end if
+      ! Never below zero; rounding leaves a singlet's a hair under it.
+      write (line, "(4x,a24,f10.4)") "<S^2> of Psi", max(s_squared, 0.0_dp)
+      call logger%info(trim(line))
+      if (.not. inherited) then
+         call logger%info("     Psi is the lowest singlet of this space. States of "// &
+                          "higher spin are not looked for, and one may lie below it.")
       end if
       write (line, "(4x,a24,f16.6,a,f12.3,a)") "charge transfer", e_psi - e_zero, &
          " hartree", (e_psi - e_zero)*HARTREE_TO_KCALMOL, " kcal/mol"
@@ -2170,5 +2186,19 @@ contains
          return
       end if
    end subroutine no_sharing_analysis
+
+   subroutine check_valence_ci(cas, error)
+      !! Refuse a full valence CI that stopped before it converged
+      !!
+      !! The density matrices are first order in what is left of the residual,
+      !! and a root that has not converged is not known to be the lowest.
+      type(casci_result_t), intent(in) :: cas
+      type(error_t), intent(inout) :: error
+
+      if (error%has_error() .or. cas%converged) return
+      call error%set(ERROR_VALIDATION, "the full valence CI behind the no-sharing "// &
+                     "analysis did not converge in "//to_char(cas%iterations)// &
+                     " iterations, so there is no wave function to resolve.")
+   end subroutine check_valence_ci
 
 end module mqc_czt_bonding

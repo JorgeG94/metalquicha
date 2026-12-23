@@ -843,6 +843,9 @@ class Result:
             The full valence wave function the table resolves, its
             projection on the determinants that leave every atom neutral, and
             that projection's squared norm.
+        ``s2``
+            ``<S^2>`` of that full valence wave function: zero to rounding,
+            since only a singlet is resolved.
         ``free_atom``
             Which free atom the molecule was measured against, in words.
 

@@ -374,12 +374,23 @@ and what remains is renormalised::
 
 Three things are worth knowing about what this is.
 
-**The wave function is the lowest one with as many alpha as beta electrons,
-which is a singlet only where the singlet is lowest.** O\ :sub:`2` given as
-multiplicity 1 converges a closed-shell reference, and the full valence CI
-over it then finds the triplet's component with no net spin, which lies
-below any singlet: ``<S^2> of Psi`` reads 2.0000 and a warning says so. The
-tables describe the state that line names.
+**The wave function is the lowest singlet of the full valence space**, which
+is the state a multiplicity of 1 names, and it need not be the lowest state:
+O\ :sub:`2` given as multiplicity 1 has its triplet 31.8 millihartree lower in
+the same space (def2-SVP, 1.2075 A), and the tables are of the singlet. States
+of higher spin are excluded and not looked for, so nothing says whether one
+lies below; a line of the report repeats this. ``<S^2> of Psi`` is printed, and
+an answer that is not a singlet, or a CI that does not converge, is refused:
+the analysis is dropped with a warning and the energy stands. A wave function
+taken over from a ``casscf`` or ``casci`` run is that run's own and has to be a
+singlet too, but it is not solved for again, so whether it is the *lowest*
+singlet is that run's answer.
+
+The solver starts from several determinants with a part of every other one
+mixed in, and follows several roots until they have settled above the lowest.
+That is what it takes: started from the determinant of lowest energy alone it
+never leaves that determinant's symmetry, and for C\ :sub:`2` it converged on
+a triplet 44.7 millihartree above the lowest singlet.
 
 **It is a projection, not a separate optimisation.** A CI solved inside the
 neutral space would give a lower energy and a different state; that is a
@@ -422,7 +433,10 @@ difference is most of the cost::
     Solve a second CI, in the quasi-atomic basis directly. This was the original
     behaviour and is kept because it is an independent route to the same number.
 
-Under ``transform``, if the calculation has *already* converged a wave function
+Both find the same state, the lowest singlet, so the choice changes how the
+number is reached and not the number.
+
+Under ``transform``, if the calculation has *already* converged a singlet
 over this same full valence space -- which a ``casscf`` or ``casci`` deck may
 have -- it is transformed and no CI is solved here at all. That is not assumed:
 the offered wave function has to have the same inactive, active and electron
@@ -430,8 +444,10 @@ counts, and its active orbitals have to span the same space as the valence one,
 which is tested by whether ``<active|S|valence>`` comes out orthogonal. When it
 does not, the analysis says so with the size of the miss and solves its own::
 
-    the converged wave function is not over this space (its active orbitals span
-    a different space from the valence one, by .301253054160), so one is solved here
+    the no-sharing analysis cannot take over the converged wave function (its
+    active orbitals span a different space from the valence one, by .301253054160),
+    so it solves for the lowest singlet of the full valence space and decomposes
+    that instead
 
 The magnitude is the diagnosis. A deck naming its own ``n_active_orbitals``
 gives something of order 0.1 -- a genuinely different subspace of the same
@@ -461,9 +477,9 @@ reported, to every figure, instead of sitting some millihartree away from it.
 When the active space is *not* the valence shell, the analysis says so and
 carries on with its own::
 
-    the converged wave function is not over the full valence space (it has 4
-    active orbitals in 3 inactive, against 6 in 1), so the no-sharing analysis
-    solves its own and decomposes that one instead
+    the no-sharing analysis cannot take over the converged wave function (it has
+    4 active orbitals in 3 inactive, against 6 in 1), so it solves for the lowest
+    singlet of the full valence space and decomposes that instead
     decomposing E =   -76.027496661520 rather than the calculation's   -76.037524986844
 
 GAMESS refuses outright at that point. It can, because
@@ -565,8 +581,8 @@ configurational part."
 That is a statement about the Davidson rather than about the Hamiltonian. The
 orbital transformation is orthogonal, so the CI matrix in the two bases is the
 same matrix up to a similarity and has the same spectrum and the same gap. What
-degrades is the starting vector -- the solver begins from the lowest-diagonal
-determinant, which carries nearly the whole wave function in the molecular
+degrades is the starting space -- the solver begins from the determinants of
+lowest energy, which carry nearly the whole wave function in the molecular
 orbital basis and a fraction of it in the quasi-atomic one -- and the diagonal
 preconditioner, which assumes a diagonal dominance the quasi-atomic basis does
 not have.
@@ -728,7 +744,9 @@ ordinary guess 84 millihartree above its lowest solution, on a solution that
 is stable, and iron, nickel and vanadium behave the same in one basis or
 another. Measured against that cobalt atom, CoH at 1.54 A had an energy of
 formation of -44.7 millihartree; against the right one it is +39.3. CrO at
-1.62 A read -48.2 with chromium as a quintet and reads -2.8.
+1.62 A read -48.2 with chromium as a quintet and reads -2.8. (All four are of
+the triplets that lie lowest in the two valence spaces; the table now resolves
+the lowest singlet, which puts CoH at +95.1 and CrO at +42.7.)
 
 The search has been held to an independent one, made with PySCF, for
 **hydrogen to krypton**, in def2-SVP and cc-pVDZ: the two agree on all
@@ -830,8 +848,8 @@ The numbers are also written to the output file, under ``bonding_formation``:
 ``rows`` (name, energy, kinetic, potential), the ``no_sharing``, ``sharing``
 and ``energy_of_formation`` totals, and per atom the three steps with their
 kinetic, ``nuclear_attraction`` and ``electron_repulsion`` parts and
-``shells``. Hartree, atom indices from 0, and ``free_atom`` naming the free
-atom used.
+``shells``. Hartree, atom indices from 0, ``free_atom`` naming the free
+atom used, and ``s2`` the ``<S^2>`` of the wave function resolved.
 
 Refused by name, with an error before any SCF runs: a charged molecule (an
 energy of formation from neutral atoms is defined for a neutral one), a

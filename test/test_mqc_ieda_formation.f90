@@ -31,7 +31,7 @@ module test_mqc_ieda_formation
    use mqc_error, only: error_t
    use mqc_aambs, only: aambs_dimensions, aambs_dimensions_t
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, mixed_basis_overlap
-   use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
+   use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf, SCF_GUESS_CORE
    use mqc_czt_quao, only: build_aambs_molecule, mo_aambs_overlap, &
                            valence_virtual_orbitals, vvo_result_t, aambs_atom_ranges, &
                            quasi_atomic_orbitals, quao_result_t, &
@@ -39,7 +39,7 @@ module test_mqc_ieda_formation
    use mqc_czt_bonding, only: run_quao_analysis
    use mqc_czt_bridge, only: run_czt_hf, run_czt_mcscf
    use mqc_cuest_iface, only: cuest_scf_settings_t
-   use mqc_physical_fragment, only: physical_fragment_t
+   use mqc_physical_fragment, only: physical_fragment_t, to_bohr
    use mqc_result_types, only: calculation_result_t
    use mqc_czt_free_atom, only: free_atom_t, free_atom_provider_t, uhf_free_atom_t, &
                                 minimal_shells, ground_term_multiplicity, &
@@ -163,6 +163,30 @@ module test_mqc_ieda_formation
    real(dp), parameter :: K_FREE_DEF2SVP = -599.077434403648_dp
    real(dp), parameter :: F_FREE_DEF2SVP = -99.284051200613_dp
 
+   ! The reference script's C2 at 1.243 Angstrom in def2-SVP: (E, T, V) by row
+   real(dp), parameter :: C2_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                               0.414431207872_dp, -0.676159194472_dp, 1.090590402344_dp, &
+                                                               0.632453935152_dp, 1.343222560434_dp, -0.710768625282_dp, &
+                                                               0.750935245510_dp, 2.714821433847_dp, -1.963886188336_dp, &
+                                                              -0.180593741216_dp, 0.000000000000_dp, -0.180593741216_dp, &
+                                                               0.545277001506_dp, -0.030697168074_dp, 0.575974169580_dp, &
+                                                              -0.358510051202_dp, 0.000000000000_dp, -0.358510051202_dp, &
+                                -2.054944500060_dp, -3.510459907767_dp, 1.455515407707_dp], [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   real(dp), parameter :: C2_E_PSI = -75.541410625129_dp
+   real(dp), parameter :: C2_E_SCF = -75.309243553478_dp
+
+   ! The reference script's O2 at 1.2075 Angstrom, given as a singlet, in def2-SVP: (E, T, V) by row
+   real(dp), parameter :: O2_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                               0.342677884807_dp, -0.317913957266_dp, 0.660591842073_dp, &
+                                                               0.405605340407_dp, 0.893535100945_dp, -0.487929760538_dp, &
+                                                               0.754875092908_dp, 2.870387536779_dp, -2.115512443872_dp, &
+                                                              -0.242873705137_dp, 0.000000000000_dp, -0.242873705137_dp, &
+                                                               0.527687466339_dp, -0.084401858240_dp, 0.612089324578_dp, &
+                                                              -0.267951309348_dp, 0.000000000000_dp, -0.267951309348_dp, &
+                                -1.612819328096_dp, -3.328642472499_dp, 1.715823144403_dp], [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   real(dp), parameter :: O2_E_PSI = -149.533000405665_dp
+   real(dp), parameter :: O2_E_SCF = -149.405049327767_dp
+
    !! `free_atom_reference.py`: chromium, cobalt and beryllium in def2-SVP
    real(dp), parameter :: CR_REFERENCE = -1043.1970719703_dp
    real(dp), parameter :: CO_REFERENCE = -1381.2110333757_dp
@@ -252,6 +276,9 @@ contains
                                bridge_refuses_a_set_that_cannot_take_the_molecule), &
                   new_unittest("bridge_refuses_an_open_shell_reference", &
                                bridge_refuses_an_open_shell_reference), &
+                  new_unittest("lowest_singlet_is_resolved_in_c2", &
+                               lowest_singlet_is_resolved_in_c2), &
+                  new_unittest("oxygen_singlet_is_resolved", oxygen_singlet_is_resolved), &
                   new_unittest("mcscf_bridge_refuses_before_its_reference", &
                                mcscf_bridge_refuses_before_its_reference), &
                   new_unittest("destroy_releases_every_component", &
@@ -2073,6 +2100,78 @@ contains
                                  [character(len=48) :: "properties.bonding_analysis", &
                                   "model.unrestricted"], error)
    end subroutine bridge_refuses_an_open_shell_reference
+
+   subroutine lowest_singlet_is_resolved_in_c2(error)
+      !! C2, where one starting determinant leads the CI to an excited triplet
+      !!
+      !! The lowest diagonal element belongs to an open-shell determinant of
+      !! another symmetry than the ground state's. A CI started there stays in
+      !! that symmetry and converges, to a residual of 1e-10, on its lowest
+      !! root: a triplet 44.7 millihartree above the lowest singlet. Both
+      !! routes to the expansion have to reach that singlet, and the reference
+      !! is the whole CI matrix diagonalised.
+      type(error_type), allocatable, intent(out) :: error
+
+      call check_lowest_singlet([6, 6], ["C ", "C "], 1.243_dp, C2_E_SCF, C2_E_PSI, C2_ROWS, &
+                                "C2", error)
+   end subroutine lowest_singlet_is_resolved_in_c2
+
+   subroutine oxygen_singlet_is_resolved(error)
+      !! O2 given as a singlet has a triplet below it, and the singlet is resolved
+      type(error_type), allocatable, intent(out) :: error
+
+      call check_lowest_singlet([8, 8], ["O ", "O "], 1.2075_dp, O2_E_SCF, O2_E_PSI, O2_ROWS, &
+                                "O2", error)
+   end subroutine oxygen_singlet_is_resolved
+
+   subroutine check_lowest_singlet(atomic_numbers, symbols, distance, e_scf, e_psi, rows, &
+                                   label, error)
+      !! A diatomic in def2-SVP by both `no_sharing_ci` routes, against the reference
+      integer, intent(in) :: atomic_numbers(2)
+      character(len=2), intent(in) :: symbols(2)
+      real(dp), intent(in) :: distance   !! Angstrom
+      real(dp), intent(in) :: e_scf, e_psi, rows(IEDA_N_COLUMNS, IEDA_N_ROWS)
+      character(len=*), intent(in) :: label
+      type(error_type), allocatable, intent(out) :: error
+
+      character(len=9), parameter :: ROUTES(2) = ["transform", "resolve  "]
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(ieda_formation_t) :: formation
+      type(error_t) :: err
+      real(dp) :: coordinates(3, 2)
+      integer :: k
+
+      coordinates = 0.0_dp
+      coordinates(3, 2) = to_bohr(distance)
+      call build_czt_molecule(atomic_numbers, symbols, coordinates, "def2-svp", mol, err)
+      ! Not from the routine's default, Wolfsberg-Helmholz: C2 converges to
+      ! another determinant, whose valence space has other singlets.
+      call run_czt_rhf(mol, sum(atomic_numbers), 300, 1.0e-13_dp, 1.0e-10_dp, .false., &
+                       scf, err, guess=SCF_GUESS_CORE)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, scf%energy, e_scf, thr=1.0e-8_dp, &
+                 more=label//"'s reference is another determinant than the script's")
+      if (allocated(error)) return
+      do k = 1, size(ROUTES)
+         call run_quao_analysis(mol, atomic_numbers, symbols, coordinates, scf%orbitals, &
+                                sum(atomic_numbers), err, verbose=.false., &
+                                adaptation_split=.true., no_sharing_ci=ROUTES(k), &
+                                formation_table=formation)
+         call check(error,.not. err%has_error(), err%get_message())
+         if (allocated(error)) return
+         call check(error, formation%s_squared, 0.0_dp, thr=1.0e-8_dp, &
+                    more=label//" by "//trim(ROUTES(k))//" is not a singlet")
+         if (allocated(error)) return
+         call check(error, formation%energy, e_psi, thr=TOL_REFERENCE, &
+                    more=label//" by "//trim(ROUTES(k))//" is not its lowest singlet")
+         if (allocated(error)) return
+         call check_rows(error, formation, rows, label//" by "//trim(ROUTES(k)))
+         if (allocated(error)) return
+      end do
+      call mol%destroy()
+   end subroutine check_lowest_singlet
 
    subroutine mcscf_bridge_refuses_before_its_reference(error)
       !! The multiconfigurational route asks the same question at the same point

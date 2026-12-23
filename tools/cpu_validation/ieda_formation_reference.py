@@ -44,7 +44,7 @@ from pathlib import Path
 
 import numpy as np
 from pyscf import ao2mo, fci, gto, mcscf, scf
-from scipy.sparse.linalg import LinearOperator, cg
+from scipy.sparse.linalg import LinearOperator, cg, minres
 from pyscf.fci import cistring
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -66,6 +66,11 @@ def tetrahedral(r):
     """Four points at distance `r` from the origin, tetrahedrally."""
     s = r / np.sqrt(3.0)
     return [(s, s, s), (s, -s, -s), (-s, s, -s), (-s, -s, s)]
+
+
+def diatomic(first, second, distance):
+    """Two atoms on the z axis."""
+    return [(first, (0.0, 0.0, 0.0)), (second, (0.0, 0.0, distance))]
 
 
 #: Staggered ethane at the geometry of the paper's Table 3 (rCC 1.549, rCH
@@ -101,6 +106,19 @@ CASES = {
     # The fluorine 2s lies below the potassium 3p: a core counted from the
     # bottom of the orbital energies takes the wrong orbital.
     "kf_def2svp": ([("K", (0.0, 0.0, 0.0)), ("F", (0.0, 0.0, 4.1))], "def2-svp"),
+    # Molecules whose lowest singlet is not where a CI started from the lowest
+    # determinant ends. Angstrom.
+    "c2_def2svp": (diatomic("C", "C", 1.243), "def2-svp", "Angstrom"),
+    "c2_long_def2svp": (diatomic("C", "C", 1.5), "def2-svp", "Angstrom"),
+    "bn_def2svp": (diatomic("B", "N", 1.28), "def2-svp", "Angstrom"),
+    "o2_def2svp": (diatomic("O", "O", 1.2075), "def2-svp", "Angstrom"),
+    "sch_def2svp": (diatomic("Sc", "H", 1.78), "def2-svp", "Angstrom"),
+    "nio_def2svp": (diatomic("Ni", "O", 1.63), "def2-svp", "Angstrom"),
+    "zno_def2svp": (diatomic("Zn", "O", 1.72), "def2-svp", "Angstrom"),
+    "cro_def2svp": (diatomic("Cr", "O", 1.62), "def2-svp", "Angstrom"),
+    "feo_def2svp": (diatomic("Fe", "O", 1.62), "def2-svp", "Angstrom"),
+    "nih2_def2svp": ([("Ni", (0.0, 0.0, 0.0)), ("H", (0.0, 1.1, 0.9)),
+                      ("H", (0.0, -1.1, 0.9))], "def2-svp", "Angstrom"),
     # A full valence CAS(14,14), 11,778,624 determinants: minutes to tens of
     # minutes each, and not run unless named.
     "ethane_sto3g": (ETHANE, "sto-3g", "Angstrom"),
@@ -532,15 +550,55 @@ def free_atom(symbol, basis, tables, cartesian):
 
 
 #: Determinants up to which the CI matrix is built and diagonalised outright.
-DENSE_CI = 4000
+DENSE_CI = 5000
+
+#: Roots an iterated CI is solved for. The lowest singlet of the space is
+#: looked for among them: a solver asked for one root, or started from a few
+#: determinants of one symmetry, stops on the lowest root of that symmetry.
+CI_ROOTS = 8
+
+#: The same past a million determinants, where eight roots do not fit.
+CI_ROOTS_LARGE = 3
 
 #: Largest residual `|H c - E c|` a CI vector may leave. The density matrices
 #: are first order in it and every number here is built from them.
 CI_RESIDUAL = 1.0e-8
 
 
+def singlet_dense(h1, eri, norb, nelec, na):
+    """The lowest singlet from the whole CI matrix, or None where the lowest
+    even-spin states are degenerate and come out mixed.
+
+    Over the vectors symmetric under the exchange of the two spins' strings,
+    which hold every singlet and no triplet.
+    """
+    addr, hmat = fci.direct_spin1.pspace(h1, eri, norb, nelec, np=na * na)
+    if len(addr) != na * na:
+        raise SystemExit("the CI matrix came back incomplete")
+    place = np.empty(na * na, dtype=int)
+    place[addr] = np.arange(na * na)
+    ia, ib = np.triu_indices(na)
+    here, there = place[ia * na + ib], place[ib * na + ia]
+    scale = np.where(ia == ib, 0.5, np.sqrt(0.5))
+    half = (hmat[:, here] + hmat[:, there]) * scale
+    values, vectors = np.linalg.eigh((half[here] + half[there]) * scale[:, None])
+    for k, value in enumerate(values):
+        ci = np.zeros((na, na))
+        ci[ia, ib] += scale * vectors[:, k]
+        ci[ib, ia] += scale * vectors[:, k]
+        square = fci.spin_op.spin_square(ci, norb, nelec)[0]
+        if abs(square) < 1e-6:
+            return value, ci
+        if abs(square - 6.0) > 1e-6 and abs(square - 20.0) > 1e-6:
+            return None
+    return None
+
+
 def ground_state(h1, eri, norb, nelec, ecore):
-    """The singlet ground state of an active-space Hamiltonian, energy and vector.
+    """The lowest singlet of an active-space Hamiltonian, energy and vector.
+
+    The lowest singlet, whatever its spatial symmetry and whatever lies below
+    it with another spin.
 
     **The vector is held to a residual, not the energy to a change.** PySCF's
     Davidson stops on the energy, where the vector is still `sqrt(tol)` out --
@@ -549,47 +607,77 @@ def ground_state(h1, eri, norb, nelec, ecore):
     diagonalised outright; a large one is iterated and its residual measured.
     """
     na = cistring.num_strings(norb, nelec[0])
-    nb = cistring.num_strings(norb, nelec[1])
-    if na * nb <= DENSE_CI:
-        addr, hmat = fci.direct_spin1.pspace(h1, eri, norb, nelec, np=na * nb)
-        if len(addr) != na * nb:
-            raise SystemExit("the CI matrix came back incomplete")
-        values, vectors = np.linalg.eigh(hmat)
-        # The lowest singlet: a triplet of the same energy, as two separated
-        # atoms have, is stepped over.
-        for k in range(len(values)):
-            ci = np.zeros(na * nb)
-            ci[addr] = vectors[:, k]
-            ci = ci.reshape(na, nb)
-            if abs(fci.spin_op.spin_square(ci, norb, nelec)[0]) < 1e-6:
-                return values[k] + ecore, ci
-            if values[k] - values[0] > 1e-8:
-                break
-        # Degenerate with a triplet and mixed with it: the spin-adapted
-        # iteration below separates them.
-    solver = fci.direct_spin1.FCI()
-    solver.conv_tol = 1e-13
-    solver.max_cycle = 400
-    solver = fci.addons.fix_spin_(solver, ss=0.0)
-    energy, ci = solver.kernel(h1, eri, norb, nelec, ecore=ecore)
-
-    # What that leaves is a vector good to the square root of the energy
-    # tolerance. Finished by hand: steps along the preconditioned residual,
-    # which keep the vector a singlet because the Hamiltonian does.
+    if nelec[0] != nelec[1]:
+        raise SystemExit("a singlet has as many alpha as beta electrons")
+    if na * na <= DENSE_CI:
+        found = singlet_dense(h1, eri, norb, nelec, na)
+        if found is not None:
+            return found[0] + ecore, found[1]
+    # `direct_spin0` keeps the vectors symmetric, which leaves the even spins.
+    # The penalty lifts those above zero, and is slow to converge under, so it
+    # is used only where quintets fill every root.
+    large = na * na > 1000000
     plain = fci.direct_spin1.FCI()
     h2 = plain.absorb_h1e(h1, eri, norb, nelec, 0.5)
-    diagonal = plain.make_hdiag(h1, eri, norb, nelec).reshape(ci.shape)
-    for _ in range(200):
+    for shift in (None, 0.5):
+        if shift is None:
+            solver = fci.direct_spin0.FCI()
+        else:
+            solver = fci.addons.fix_spin_(fci.direct_spin1.FCI(), shift=shift, ss=0.0)
+        solver.conv_tol = 1e-13
+        solver.max_cycle = 1000
+        solver.max_space = 14 if large else 40
+        solver.pspace_size = 1000
+        solver.nroots = min(CI_ROOTS_LARGE if large else CI_ROOTS, na)
+        try:
+            _, vectors = solver.kernel(h1, eri, norb, nelec)
+        except ValueError:
+            # `direct_spin0` found one of its roots off the symmetric space.
+            continue
+        if solver.nroots == 1:
+            vectors = [vectors]
+        singlets = []
+        for vector in vectors:
+            vector = np.asarray(vector).reshape(na, na)
+            if abs(fci.spin_op.spin_square(vector, norb, nelec)[0]) < 1e-5:
+                value = np.vdot(vector, plain.contract_2e(h2, vector, norb, nelec))
+                singlets.append((value, vector))
+        if singlets:
+            break
+    else:
+        raise SystemExit("no singlet among the roots the CI was solved for")
+    ci = min(singlets, key=lambda found: found[0])[1]
+
+    # PySCF drops a correction it takes for linearly dependent, which leaves a
+    # residual near 1e-7 in the larger spaces whatever it is asked for. What
+    # is left is taken out by inverse iteration, `(H - E) d = r` off the
+    # vector itself, over symmetric vectors.
+    diagonal = plain.make_hdiag(h1, eri, norb, nelec)
+    for _ in range(10):
         sigma = plain.contract_2e(h2, ci, norb, nelec)
         value = np.vdot(ci, sigma)
         residual = sigma - value * ci
-        if np.linalg.norm(residual) < CI_RESIDUAL:
+        left = np.linalg.norm(residual)
+        if left < CI_RESIDUAL:
             return value + ecore, ci
-        gap = diagonal - value
-        gap[np.abs(gap) < 1e-2] = 1e-2
-        ci = ci - residual / gap
+
+        def project(x):
+            x = x.reshape(na, na)
+            x = 0.5 * (x + x.T)
+            return x - np.vdot(ci, x) * ci
+
+        def shifted(x):
+            x = project(x)
+            return project(plain.contract_2e(h2, x, norb, nelec) - value * x).ravel()
+
+        size = (na * na, na * na)
+        scale = 1.0 / np.maximum(np.abs(diagonal.ravel() - value), 0.1)
+        step, _ = minres(LinearOperator(size, matvec=shifted, dtype=float),
+                         project(residual).ravel(), rtol=1e-3, maxiter=2000,
+                         M=LinearOperator(size, matvec=lambda x: scale * x.ravel(), dtype=float))
+        ci = ci - project(step)
         ci /= np.linalg.norm(ci)
-    raise SystemExit(f"the CI vector kept a residual of {np.linalg.norm(residual):.1e}")
+    raise SystemExit(f"the CI vector kept a residual of {left:.1e}")
 
 
 def polar(m):
@@ -633,12 +721,20 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
     n_core, n_val = sum(core_counts), sum(val_counts)
     neutral = [int(mol.atom_charge(a)) - 2 * core_counts[a] for a in range(natm)]
 
-    mf = scf.RHF(mol)
-    mf.conv_tol = 1e-13
-    mf.conv_tol_grad = 1e-9
-    mf.max_cycle = 200
-    mf.kernel()
-    if not mf.converged:
+    # The lowest of what several guesses reach: NiO from `minao` alone settles
+    # on a saddle 15 millihartree above its ground determinant, whose valence
+    # space is another one.
+    mf = None
+    for guess in ("minao", "atom", "huckel"):
+        trial = scf.RHF(mol)
+        trial.conv_tol = 1e-13
+        trial.conv_tol_grad = 1e-9
+        trial.max_cycle = 200
+        trial.init_guess = guess
+        trial.kernel()
+        if trial.converged and (mf is None or trial.e_tot < mf.e_tot - 1e-9):
+            mf = trial
+    if mf is None:
         raise SystemExit("the molecular SCF did not converge")
     mo = mf.mo_coeff
     n_occ = mol.nelectron // 2

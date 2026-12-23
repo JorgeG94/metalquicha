@@ -24,6 +24,7 @@ FORMATION = {
     "free_atom": "unrestricted Hartree-Fock at the multiplicity of the ground term",
     "energy": -1.15,
     "energy_no_sharing": -0.95,
+    "s2": 0.0,
     "neutral_weight": 0.8,
     "energy_of_formation": {"energy": -0.15, "kinetic": 0.15, "potential": -0.3},
     "rows": [{"name": "interference", "energy": -0.2, "kinetic": -0.3, "potential": 0.1}],
