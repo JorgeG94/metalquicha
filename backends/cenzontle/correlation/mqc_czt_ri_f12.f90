@@ -58,7 +58,7 @@ module mqc_czt_ri_f12
       integer :: n_occ = 0
       integer :: n_frozen = 0                      !! Of those, left uncorrelated
       real(dp), allocatable :: coeff(:, :)         !! (nao, n_mo)
-      real(dp), allocatable :: orbital_energies(:) !! (n_mo), hartree
+      real(dp), allocatable :: orbital_energies(:)  !! (n_mo), hartree
    end type f12_reference_t
 
    type :: f12_result_t
