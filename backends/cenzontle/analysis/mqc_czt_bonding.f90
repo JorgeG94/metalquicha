@@ -44,6 +44,10 @@ module mqc_czt_bonding
                            print_interatomic_split, screened_nucleus_split, &
                            project_no_sharing, &
                            active_cumulant, quao_projection, transform_cumulant
+   use mqc_czt_ieda_formation, only: valence_densities_t, resolve_formation, &
+                                     print_formation_resolution
+   use mqc_czt_free_atom, only: free_atom_provider_t, uhf_free_atom_t
+   use mqc_ieda_formation_types, only: ieda_formation_t
    use mqc_czt_quao_report, only: quao_labels_t, label_quasi_atomic_orbitals, &
                                   print_quao_report, build_quao_rows, quao_type_name
    use mqc_cube_config, only: cube_config_t, CUBE_NONE, CUBE_OCCUPIED, CUBE_ALL, &
@@ -189,7 +193,8 @@ contains
                                 no_sharing_ci, valence_wavefunction, &
                                 restrict_localization, atom_energy, &
                                 free_atom_energy, pair_energy, pair_classical, &
-                                formation_energy, max_sweeps, rows, cube, cube_stem)
+                                formation_energy, max_sweeps, rows, cube, cube_stem, &
+                                adaptation_split, formation_table, free_atom_provider)
       !! The quasi-atomic bonding analysis, start to finish
       ! TODO(mqc): the dummy arguments are interrupted by local declarations --
       ! `aambs` through `labels` sit between `occupations` and `active_orbitals`
@@ -290,6 +295,19 @@ contains
          !! What every cube file name starts with, directory included. Required
          !! with `cube`; `cube%prefix` is not used here, so the caller decides
          !! where the files go.
+      logical, intent(in), optional :: adaptation_split
+         !! Resolve the energy of formation into the seven contributions of
+         !! Del Angel Cruz, Gordon and Ruedenberg's Table 1, with the three
+         !! intra-atomic adaptation steps on each atom. Implies the no-sharing
+         !! analysis, whose density matrices it is built from, and so the
+         !! energy decomposition. Off by default.
+      type(ieda_formation_t), intent(out), optional :: formation_table
+         !! That resolution. `available` is false when it was not asked for
+         !! or did not complete.
+      class(free_atom_provider_t), intent(in), optional :: free_atom_provider
+         !! The free atom the adaptation split measures every atom against.
+         !! Absent is `uhf_free_atom_t`: unrestricted Hartree-Fock at the Hund
+         !! multiplicity.
 
       real(dp), allocatable :: s_mbs(:, :), mixed(:, :), projection(:, :)
       real(dp), allocatable :: valence_internal(:, :), kinetic(:, :)
@@ -314,6 +332,10 @@ contains
       real(dp), allocatable :: free_energy(:), adaptation(:)
       real(dp), allocatable :: nuc_coulomb(:, :), two_coulomb(:, :), classical(:, :)
       real(dp), allocatable :: nuc_core(:), nuc_val(:)
+      type(valence_densities_t) :: valence_densities
+      type(ieda_formation_t) :: resolution
+      type(uhf_free_atom_t) :: default_free_atoms
+      logical :: want_split, want_no_sharing
       integer, allocatable :: core_off(:), core_n(:), val_off(:), val_n(:)
       integer, allocatable :: order(:)
       character(len=160) :: line
@@ -330,6 +352,19 @@ contains
       loud = .true.
       if (present(verbose)) loud = verbose
       natm = size(atomic_numbers)
+      ! Refused before anything is built: the split measures a molecule
+      ! against its neutral free atoms.
+      if (present(adaptation_split)) then
+         if (adaptation_split .and. sum(atomic_numbers) /= n_electrons) then
+            call error%set(ERROR_VALIDATION, "the adaptation split measures a "// &
+                           "molecule against its neutral free atoms, and this one "// &
+                           "carries a charge of "// &
+                           to_char(sum(atomic_numbers) - n_electrons)//". An energy "// &
+                           "of formation from neutral atoms is defined for a neutral "// &
+                           "molecule.")
+            return
+         end if
+      end if
 
       ! The dimensions first: they are pure counting and they refuse the cases
       ! this cannot handle -- an element past xenon, an odd electron count --
@@ -551,11 +586,19 @@ contains
       ! a quiet caller still gets the decomposition, it only goes unprinted.
       want_energy = .false.
       if (present(energy_decomposition)) want_energy = energy_decomposition
-      if (present(no_sharing)) then
-         ! Asking for the no-sharing analysis is asking for the decomposition
-         ! it is part of; refusing on a technicality would be unhelpful.
-         if (no_sharing) want_energy = .true.
-      end if
+      want_no_sharing = .false.
+      if (present(no_sharing)) want_no_sharing = no_sharing
+      ! Asking for the no-sharing analysis is asking for the decomposition
+      ! it is part of; refusing on a technicality would be unhelpful.
+      if (want_no_sharing) want_energy = .true.
+      ! The adaptation split is built from the no-sharing wave function's
+      ! density matrices, so asking for it runs that analysis. It does **not**
+      ! switch on the atom and atom-pair tables: those go through the dense
+      ! `n_ao^4` integral array and the split needs only the packed one, a
+      ! quarter of the size, which is the difference between ethane in the
+      ! paper's basis fitting in memory and not.
+      want_split = .false.
+      if (present(adaptation_split)) want_split = adaptation_split
 
       ci_route = NO_SHARING_CI_TRANSFORM
       if (present(no_sharing_ci)) then
@@ -568,7 +611,7 @@ contains
          return
       end if
 
-      if (want_energy) then
+      if (want_energy .or. want_split) then
          ! The decomposition needs the core, which the bonding analysis above
          ! does not: it carries most of the kinetic energy and most of the
          ! nuclear attraction, and without it the totals below would sum to a
@@ -585,7 +628,9 @@ contains
             full_quao = quao
          end if
          if (error%has_error()) return
+      end if
 
+      if (want_energy) then
          call quao_interference(full_quao, kinetic, full_interference, error)
          if (error%has_error()) return
          call kinetic_decomposition(full_quao, full_interference, natm, kin_intra, &
@@ -724,16 +769,22 @@ contains
          ! What the molecule would be if the atoms shared electrons without ever
          ! lending them. Last, because it is a separate calculation rather than
          ! a rearrangement of this one.
-         if (present(no_sharing)) then
-            if (no_sharing) then
-               call clk%lap("energy decomposition")
+         if (want_no_sharing) then
+            call clk%lap("energy decomposition")
+            if (want_split) then
+               call no_sharing_analysis(mol, full_quao, quao, dims%n_core, &
+                                        atomic_numbers, natm, &
+                                        orbitals(:, 1:dims%n_core), valence_internal, &
+                                        ci_route, error, valence_wavefunction, &
+                                        densities=valence_densities)
+            else
                call no_sharing_analysis(mol, full_quao, quao, dims%n_core, &
                                         atomic_numbers, natm, &
                                         orbitals(:, 1:dims%n_core), valence_internal, &
                                         ci_route, error, valence_wavefunction)
-               if (error%has_error()) return
-               call clk%lap("no-sharing wave function")
             end if
+            if (error%has_error()) return
+            call clk%lap("no-sharing wave function")
          end if
 
          ! Subtracting a constant from every atomic term cannot change what the
@@ -837,6 +888,36 @@ contains
          end if
          if (loud) call logger%info("")
          if (allocated(populations)) deallocate (populations)
+      end if
+
+      ! Section 5 of the paper: the energy of formation resolved into what
+      ! each atom pays to become its quasi-atom and what sharing returns.
+      if (want_split) then
+         if (.not. want_no_sharing) then
+            ! Not already run with the tables above.
+            call no_sharing_analysis(mol, full_quao, quao, dims%n_core, &
+                                     atomic_numbers, natm, &
+                                     orbitals(:, 1:dims%n_core), valence_internal, &
+                                     ci_route, error, valence_wavefunction, &
+                                     densities=valence_densities)
+            if (error%has_error()) return
+            call clk%lap("no-sharing wave function")
+         end if
+         ! The one place the free atom is chosen. `resolve_formation` takes any
+         ! provider and never learns which it was handed.
+         if (present(free_atom_provider)) then
+            call resolve_formation(mol, atomic_numbers, coordinates, full_quao, &
+                                   dims%n_core, valence_densities, &
+                                   free_atom_provider, resolution, error)
+         else
+            call resolve_formation(mol, atomic_numbers, coordinates, full_quao, &
+                                   dims%n_core, valence_densities, &
+                                   default_free_atoms, resolution, error)
+         end if
+         if (error%has_error()) return
+         if (loud) call print_formation_resolution(resolution, element_symbols)
+         if (present(formation_table)) formation_table = resolution
+         call clk%lap("formation resolution")
       end if
 
       call clk%finish()
@@ -1326,7 +1407,7 @@ contains
 
    subroutine no_sharing_analysis(mol, full_quao, valence_quao, n_core, &
                                   atomic_numbers, natm, core_orbitals, &
-                                  valence_internal, ci_route, error, offered)
+                                  valence_internal, ci_route, error, offered, densities)
       !! The no-sharing wave function, and what charge transfer is worth
       !!
       !! Three steps, of which only the first is expensive. A full valence CI is
@@ -1374,6 +1455,10 @@ contains
          !! A wave function the calculation already converged. Taken up only if
          !! it is over this same full valence space, and ignored on the resolve
          !! route, whose whole purpose is to arrive independently.
+      type(valence_densities_t), intent(out), optional :: densities
+         !! The density matrices of `Psi` and of `Psi-0` over the valence
+         !! quasi-atomic orbitals, with the two energies: what the resolution
+         !! of the energy of formation is built from.
 
       real(dp), allocatable :: h_eff(:, :), eri_act(:, :, :, :)
       real(dp), allocatable :: dm1(:, :), dm2(:, :, :, :), ci(:, :)
@@ -1434,6 +1519,15 @@ contains
          e_psi = cas%energy
          n_total = size(cas%ci_vector)
          ci = cas%ci_vector
+         if (present(densities)) then
+            call build_link_table(n_active, na, alpha, error)
+            call build_link_table(n_active, nb, beta, error)
+            if (error%has_error()) return
+            call active_space_rdms(ci, alpha, beta, densities%dm1, densities%dm2, error)
+            if (error%has_error()) return
+            call alpha%destroy()
+            call beta%destroy()
+         end if
       else
          ! Is there already a wave function over this space? A full valence
          ! CASSCF has converged the very thing this analysis is about to
@@ -1532,7 +1626,14 @@ contains
          call ns%lap("invariance check (density matrices)")
          call alpha%destroy()
          call beta%destroy()
-         deallocate (dm1, dm2)
+         if (present(densities)) then
+            ! The wave function's own density matrices over the quasi-atomic
+            ! orbitals, already paid for by the check above.
+            call move_alloc(dm1, densities%dm1)
+            call move_alloc(dm2, densities%dm2)
+         else
+            deallocate (dm1, dm2)
+         end if
          if (abs(e_check - e_psi) > 1.0e-9_dp) then
             ! Concatenated rather than written into `line`, which is 160
             ! characters and would overflow the record on the one path where
@@ -1579,6 +1680,13 @@ contains
       if (error%has_error()) return
       e_zero = rdm_energy(h_eff, eri_act, dm1, dm2) + core_energy
       call ns%lap("projected density matrices")
+      if (present(densities)) then
+         densities%dm1_zero = dm1
+         densities%dm2_zero = dm2
+         densities%energy = e_psi
+         densities%energy_zero = e_zero
+         densities%neutral_weight = recovered
+      end if
       call ns%finish()
       call ns%report("no-sharing", .true.)
 

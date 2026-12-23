@@ -9,6 +9,11 @@ module mqc_json_writer
    use mqc_physical_constants, only: HARTREE_TO_EV, HARTREE_TO_KCALMOL, HARTREE_TO_CM1
    use mqc_physical_constants, only: HARTREE_TO_CALMOL, R_CALMOLK, AU_TO_DEBYE, CAL_TO_J
    use mqc_program_limits, only: JSON_REAL_FORMAT
+   use mqc_ieda_formation_types, only: IEDA_N_ROWS, IEDA_N_STEPS, IEDA_N_SHELLS, &
+                                       IEDA_KINETIC, IEDA_NUCLEAR, IEDA_REPULSION, &
+                                       IEDA_ENERGY_COLUMN, IEDA_KINETIC_COLUMN, &
+                                       IEDA_POTENTIAL_COLUMN, ieda_row_name, &
+                                       ieda_step_name, ieda_shell_name
    use mqc_mbe_io, only: get_frag_level_name
    use mqc_fragment_table_writer, only: write_fragment_table
    use mqc_result_types, only: N_CORRELATION_PARTS, CORRELATION_PART_NAMES
@@ -268,6 +273,7 @@ contains
       call write_coupling_section(json, main_obj, data)
       call write_polarizability_section(json, main_obj, data)
       call write_ieda_section(json, main_obj, data)
+      call write_formation_section(json, main_obj, data)
       call write_charges_section(json, main_obj, data)
       call write_bond_orders_section(json, main_obj, data)
       call write_quao_bond_index_section(json, main_obj, data)
@@ -1759,6 +1765,103 @@ contains
       call json%add(total_e_obj, "electronic_plus_thermal_H", data%total_energy + data%thermo%thermal_correction_enthalpy)
       call json%add(total_e_obj, "electronic_plus_thermal_G", data%total_energy + data%thermo%thermal_correction_gibbs)
    end subroutine write_vibrational_section
+
+   subroutine write_formation_section(json, parent, data)
+      !! The energy of formation resolved, under `bonding_formation`
+      !!
+      !! Written when `properties.bonding_analysis.adaptation_split` ran. The
+      !! `rows` are the seven contributions of Del Angel Cruz, Gordon and
+      !! Ruedenberg, J. Am. Chem. Soc. 147, 42262 (2025), Table 1, in the
+      !! paper's order, each with its energy, kinetic and potential part; they
+      !! sum to `energy_of_formation`. `atoms` holds the three intra-atomic
+      !! steps on each atom, the potential divided into nucleus-electron and
+      !! electron-electron, and each step again by shell. Hartree. **Atom
+      !! indices are 0-based.** `free_atom` names the free atom the molecule
+      !! was measured against; two different ones are not comparable.
+      type(json_core), intent(inout) :: json
+      type(json_value), pointer, intent(in) :: parent
+      type(json_output_data_t), intent(in) :: data
+
+      type(json_value), pointer :: section, rows_arr, row_obj, atoms_arr, atom_obj
+      type(json_value), pointer :: step_obj, shells_obj, shell_obj
+      integer :: i, k, shell
+
+      if (.not. data%formation_resolution%available) return
+      associate (f => data%formation_resolution)
+         call json%create_object(section, "bonding_formation")
+         call json%add(parent, section)
+         call json%add(section, "free_atom", f%free_atom)
+         call json%add(section, "energy", f%energy)
+         call json%add(section, "energy_no_sharing", f%energy_no_sharing)
+         call json%add(section, "neutral_weight", f%neutral_weight)
+         call json%add(section, "adapted_overlap", f%adapted_overlap)
+         call json%add(section, "free_atom_overlap", f%free_overlap)
+         call add_columns(section, "energy_of_formation", f%formation)
+         call add_columns(section, "no_sharing", f%no_sharing)
+         call add_columns(section, "sharing", f%sharing)
+
+         call json%create_array(rows_arr, "rows")
+         call json%add(section, rows_arr)
+         do k = 1, IEDA_N_ROWS
+            call json%create_object(row_obj, "")
+            call json%add(rows_arr, row_obj)
+            call json%add(row_obj, "name", ieda_row_name(k))
+            call json%add(row_obj, "energy", f%rows(IEDA_ENERGY_COLUMN, k))
+            call json%add(row_obj, "kinetic", f%rows(IEDA_KINETIC_COLUMN, k))
+            call json%add(row_obj, "potential", f%rows(IEDA_POTENTIAL_COLUMN, k))
+         end do
+
+         if (.not. allocated(f%atom_steps)) return
+         call json%create_array(atoms_arr, "atoms")
+         call json%add(section, atoms_arr)
+         do i = 1, size(f%atom_steps, 4)
+            call json%create_object(atom_obj, "")
+            call json%add(atoms_arr, atom_obj)
+            call json%add(atom_obj, "index", i - 1)
+            call json%add(atom_obj, "free_atom", f%free_energy(i))
+            call json%add(atom_obj, "quasi_atom", f%quasi_atom_energy(i))
+            do k = 1, IEDA_N_STEPS
+               call json%create_object(step_obj, ieda_step_name(k))
+               call json%add(atom_obj, step_obj)
+               call json%add(step_obj, "energy", sum(f%atom_steps(:, :, k, i)))
+               call json%add(step_obj, "kinetic", sum(f%atom_steps(IEDA_KINETIC, :, k, i)))
+               call json%add(step_obj, "nuclear_attraction", &
+                             sum(f%atom_steps(IEDA_NUCLEAR, :, k, i)))
+               call json%add(step_obj, "electron_repulsion", &
+                             sum(f%atom_steps(IEDA_REPULSION, :, k, i)))
+               call json%create_object(shells_obj, "shells")
+               call json%add(step_obj, shells_obj)
+               do shell = 1, IEDA_N_SHELLS
+                  call json%create_object(shell_obj, ieda_shell_name(shell))
+                  call json%add(shells_obj, shell_obj)
+                  call json%add(shell_obj, "kinetic", f%atom_steps(IEDA_KINETIC, shell, k, i))
+                  call json%add(shell_obj, "nuclear_attraction", &
+                                f%atom_steps(IEDA_NUCLEAR, shell, k, i))
+                  call json%add(shell_obj, "electron_repulsion", &
+                                f%atom_steps(IEDA_REPULSION, shell, k, i))
+               end do
+            end do
+         end do
+      end associate
+
+   contains
+
+      subroutine add_columns(owner, name, values)
+         !! An object holding one row's energy, kinetic and potential part
+         type(json_value), pointer, intent(in) :: owner
+         character(len=*), intent(in) :: name
+         real(dp), intent(in) :: values(:)
+
+         type(json_value), pointer :: obj
+
+         call json%create_object(obj, name)
+         call json%add(owner, obj)
+         call json%add(obj, "energy", values(IEDA_ENERGY_COLUMN))
+         call json%add(obj, "kinetic", values(IEDA_KINETIC_COLUMN))
+         call json%add(obj, "potential", values(IEDA_POTENTIAL_COLUMN))
+      end subroutine add_columns
+
+   end subroutine write_formation_section
 
    subroutine write_ieda_section(json, parent, data)
       !! The energy resolved onto atoms and atom pairs, under `bonding_energy`

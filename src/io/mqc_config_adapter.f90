@@ -473,11 +473,12 @@ contains
       driver_config%method_config%properties%fukui_scf = mqc_config%fukui_scf
       driver_config%method_config%properties%bonding_no_sharing = &
          mqc_config%bonding_no_sharing
-      driver_config%method_config%properties%bonding_restrict_localization = &
-         mqc_config%bonding_restrict_localization
-      driver_config%method_config%properties%bonding_max_sweeps = &
-         mqc_config%bonding_max_sweeps
-      driver_config%method_config%properties%bonding_cube = mqc_config%bonding_cube
+      driver_config%method_config%properties%bonding_adaptation_split = &
+         mqc_config%bonding_adaptation_split
+      ! TODO(mqc): `no_sharing` alone implies the energy decomposition inside
+      ! `run_quao_analysis` and does not set `bonding_energy` here, so a deck
+      ! with `no_sharing` and `keywords.pcm` gets past the bridge's refusal
+      ! of the decomposition and is decomposed with gas-phase operators.
       if (allocated(mqc_config%bonding_no_sharing_ci)) then
          driver_config%method_config%properties%bonding_no_sharing_ci = &
             mqc_config%bonding_no_sharing_ci
@@ -584,6 +585,7 @@ contains
          if (.not. error%has_error()) call check_property_support(driver_config, error)
          if (.not. error%has_error()) call check_raman_support(driver_config, error)
          if (.not. error%has_error()) call check_bond_order_support(driver_config, error)
+         if (.not. error%has_error()) call check_adaptation_split_support(driver_config, error)
       end if
 
       ! Output control
@@ -1192,6 +1194,23 @@ contains
                      "'mbe'). Overlapping fragments and the embedded schemes compute "// &
                      "each term's and do not carry them into the whole system's.")
    end subroutine check_bond_order_support
+
+   subroutine check_adaptation_split_support(driver_config, error)
+      !! Refuse `properties.bonding_analysis.adaptation_split` in a fragmented run
+      !!
+      !! The resolution measures a molecule against its free atoms. A fragment
+      !! is not the molecule, a hydrogen cap has no free atom it stands for,
+      !! and nothing assembles the terms' tables into the whole system's.
+      type(driver_config_t), intent(in) :: driver_config
+      type(error_t), intent(inout) :: error
+
+      if (.not. driver_config%method_config%properties%bonding_adaptation_split) return
+      if (driver_config%nlevel <= 0) return
+      call error%set(ERROR_VALIDATION, "properties.bonding_analysis.adaptation_split "// &
+                     "resolves a whole molecule's energy of formation from its free "// &
+                     "atoms and is not assembled over fragments. Run it without "// &
+                     "keywords.fragmentation.")
+   end subroutine check_adaptation_split_support
 
    subroutine check_raman_support(driver_config, error)
       !! Refuse `properties.raman` where the fragmentation does not assemble it

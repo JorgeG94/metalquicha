@@ -131,6 +131,8 @@ module mqc_cuest_iface
          !! `properties.bond_orders`, unallocated when none were asked for.
       logical :: bonding_energy = .false.
       logical :: bonding_no_sharing = .false.
+      logical :: bonding_adaptation_split = .false.
+         !! `properties.bonding_analysis.adaptation_split`
       logical :: bonding_restrict_localization = .false.
       character(len=32) :: bonding_no_sharing_ci = "transform"
       real(dp) :: bonding_threshold = 1.0_dp
@@ -260,6 +262,7 @@ contains
       settings%bonding_threshold = properties%bonding_threshold
       settings%bonding_energy = properties%bonding_energy
       settings%bonding_no_sharing = properties%bonding_no_sharing
+      settings%bonding_adaptation_split = properties%bonding_adaptation_split
       settings%bonding_no_sharing_ci = properties%bonding_no_sharing_ci
       settings%bonding_restrict_localization = properties%bonding_restrict_localization
       settings%bonding_max_sweeps = properties%bonding_max_sweeps

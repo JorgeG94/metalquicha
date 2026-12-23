@@ -5223,6 +5223,90 @@ def nevpt2_entries(written, dry_run):
     return entries
 
 
+#: The energy of formation resolved (`properties.bonding_analysis
+#: .adaptation_split`), one case with a core and one without.
+FORMATION_CASES = [
+    ("h2", "6-31g"),
+    ("water", "6-31g"),
+]
+
+#: Hartree. Two SCFs, two full valence CIs and the free atoms, each converged
+#: independently; what the unit test of the same comparison holds to.
+FORMATION_TOLERANCE = 1.0e-6
+
+
+def formation_entries(written, dry_run):
+    """Write the formation-resolution decks and return their manifest entries.
+
+    The pins are `ieda_formation_reference.formation`'s, an implementation of
+    the whole resolution in numpy over PySCF integrals that shares nothing
+    with the Fortran but the paper: its own quasi-atomic orbitals, its own CI
+    and projection, its own free atoms. The energy pinned beside them is the
+    RHF one the deck's method reports; the full valence wave function the
+    resolution is of has its own, under `bonding_formation.energy`.
+    """
+    import ieda_formation_reference
+
+    steps = ("configurational_promotion", "orbital_modification",
+             "antisymmetry_exclusion")
+    entries = []
+    for name, basis in FORMATION_CASES:
+        mol = MOLECULES[name]
+        atoms = [(s, (x, y, z)) for s, x, y, z in mol.atoms]
+        ref = ieda_formation_reference.formation(atoms, basis, verbose=False,
+                                                 unit="Angstrom")
+        tag = normalize_basis_name(basis)
+        deck = deck_for(f"{CPU_MQC}/quao", f"cpu_{name}_{tag}_quao_formation")
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            d = deck_json(xyz_for(mol), basis,
+                          properties={"bonding_analysis":
+                                      {"type": "gms_quao", "adaptation_split": True}})
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        rows = list(ref["rows"].values())
+        pins = {
+            "bonding_formation.energy": round(float(ref["e_psi"]), 10),
+            "bonding_formation.energy_no_sharing": round(float(ref["e_zero"]), 10),
+            "bonding_formation.neutral_weight": round(float(ref["recovered"]), 10),
+            "bonding_formation.energy_of_formation.energy":
+                round(float(ref["total"][0]), 10),
+            "bonding_formation.energy_of_formation.kinetic":
+                round(float(ref["total"][1]), 10),
+            "bonding_formation.energy_of_formation.potential":
+                round(float(ref["total"][2]), 10),
+            "bonding_formation.rows[*].energy": [round(float(r[0]), 10) for r in rows],
+            "bonding_formation.rows[*].kinetic": [round(float(r[1]), 10) for r in rows],
+            "bonding_formation.rows[*].potential": [round(float(r[2]), 10) for r in rows],
+            "bonding_formation.atoms[*].free_atom":
+                [round(float(e), 10) for e in ref["free_energy"]],
+        }
+        for key, step in zip(steps, ("conf", "orb", "excl")):
+            parts = ref[step]                   # (atoms, part, shell)
+            pins[f"bonding_formation.atoms[*].{key}.energy"] = [
+                round(float(p.sum()), 10) for p in parts]
+            pins[f"bonding_formation.atoms[*].{key}.kinetic"] = [
+                round(float(p[0].sum()), 10) for p in parts]
+            pins[f"bonding_formation.atoms[*].{key}.nuclear_attraction"] = [
+                round(float(p[1].sum()), 10) for p in parts]
+            pins[f"bonding_formation.atoms[*].{key}.electron_repulsion"] = [
+                round(float(p[2].sum()), 10) for p in parts]
+        entries.append({
+            "name": f"Energy of formation resolved {mol.label} {basis} (CPU)",
+            "input": deck,
+            "expected_energy": round(float(ref["e_scf"]), 12),
+            "type": "unfragmented",
+            "output_tolerance": FORMATION_TOLERANCE,
+            "expected_output": pins,
+            "reference_note": (
+                "tools/cpu_validation/ieda_formation_reference.py: the "
+                "resolution rebuilt in numpy over PySCF integrals, unrestricted "
+                "Hartree-Fock free atoms. Hartree."),
+        })
+        print(f"{mol.label:6s} {basis:12s} formation E(Psi)={ref['e_psi']:.12f} "
+              f"E(formation)={ref['total'][0]:.12f}", flush=True)
+    return entries
+
+
 def rohf_entries(written, dry_run):
     """Write the restricted open-shell decks and return their manifest entries.
 
@@ -5477,6 +5561,10 @@ def main():
                     help="write only the SC-NEVPT2 decks and splice their "
                          "entries into the existing manifest, leaving every "
                          "other entry and deck untouched")
+    ap.add_argument("--only-formation", action="store_true",
+                    help="write only the formation-resolution decks and print "
+                         "their manifest entries, leaving every other entry "
+                         "and deck untouched")
     ap.add_argument("--only-rohf", action="store_true",
                     help="write only the restricted open-shell decks and "
                          "splice their entries into the existing manifest, "
@@ -5687,6 +5775,19 @@ def main():
                              if t["input"] not in new_inputs] + entries
         MANIFEST.write_text(json.dumps(manifest, indent=4) + "\n")
         print(f"\nspliced {len(entries)} entries into {MANIFEST}")
+        return 0
+
+    if args.only_formation:
+        for name in {c[0] for c in FORMATION_CASES}:
+            mol = MOLECULES[name]
+            if mol.xyz:
+                mol.atoms = read_xyz(INPUTS / mol.xyz)
+            else:
+                mol.xyz = f"sample_inputs/{name}.xyz"
+        # Printed rather than spliced, as the spin-orbit entries are:
+        # rewriting the manifest through `json.dumps` reflows every compact
+        # entry in it.
+        print(json.dumps(formation_entries(set(), args.dry_run), indent=4))
         return 0
 
     if args.only_rohf:
@@ -6931,6 +7032,7 @@ def main():
     tests.extend(ecp_gradient_entries(written, args.dry_run))
     tests.extend(x2c_entries(written, args.dry_run))
     tests.extend(soc_entries(written, args.dry_run))
+    tests.extend(formation_entries(written, args.dry_run))
 
     manifest = {"description": DESCRIPTION, "tolerance": TOLERANCE, "tests": tests}
     if args.dry_run:

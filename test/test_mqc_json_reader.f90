@@ -3400,6 +3400,25 @@ contains
                  "the deck asked to constrain the localization")
       if (allocated(error)) return
 
+      ! The adaptation split is its own opt-in: off unless asked for, and the
+      ! reader records what the deck said and nothing it implies -- that the
+      ! split needs the no-sharing analysis is the adapter's to act on.
+      call check(error, config%bonding_adaptation_split .eqv. .false., &
+                 "the adaptation split should be off unless asked for")
+      if (allocated(error)) return
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "adaptation_split": true}}')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%bonding_adaptation_split, &
+                 "the deck asked for the adaptation split")
+      if (allocated(error)) return
+      call check(error, config%bonding_no_sharing .eqv. .false., &
+                 "the reader should not switch on what the split implies")
+      if (allocated(error)) return
+
       ! A route nobody implements is refused with both spellings named, rather
       ! than falling back to the default and computing something the deck did
       ! not ask for.

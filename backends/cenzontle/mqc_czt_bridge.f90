@@ -1603,7 +1603,7 @@ contains
          ! A vertical IP would freeze the slow polarisation at the neutral's
          ! value, which needs an optical dielectric `pcm_config_t` does not
          ! carry.
-         if (settings%bonding_energy) then
+         if (settings%bonding_energy .or. settings%bonding_adaptation_split) then
             call result%error%set(ERROR_VALIDATION, "the bonding energy decomposition "// &
                                   "rebuilds its atom energies from gas-phase operators "// &
                                   "and would drop the dielectric term without saying "// &
@@ -4529,7 +4529,7 @@ contains
          reason = "the second-order SCF"
       else if (allocated(settings%fukui_population)) then
          reason = "Fukui functions, whose ions run their own SCF"
-      else if (settings%bonding_energy) then
+      else if (settings%bonding_energy .or. settings%bonding_adaptation_split) then
          reason = "the bonding energy decomposition"
       else
          reason = ""
@@ -5530,6 +5530,8 @@ contains
                                       cube=settings%bonding_cube, &
                                       cube_stem=cube_file_stem(settings%bonding_cube), &
                                       valence_wavefunction=converged, &
+                                      adaptation_split=settings%bonding_adaptation_split, &
+                                      formation_table=result%formation_resolution, &
                                       atom_energy=ieda_atom, &
                                       free_atom_energy=ieda_free, &
                                       pair_energy=ieda_pair, &
@@ -5554,6 +5556,8 @@ contains
                                       cube=settings%bonding_cube, &
                                       cube_stem=cube_file_stem(settings%bonding_cube), &
                                       valence_wavefunction=converged, &
+                                      adaptation_split=settings%bonding_adaptation_split, &
+                                      formation_table=result%formation_resolution, &
                                       atom_energy=ieda_atom, &
                                       free_atom_energy=ieda_free, &
                                       pair_energy=ieda_pair, &
@@ -5854,6 +5858,8 @@ contains
                              rows=result%quao_rows, &
                              cube=settings%bonding_cube, &
                              cube_stem=cube_file_stem(settings%bonding_cube), &
+                             adaptation_split=settings%bonding_adaptation_split, &
+                             formation_table=result%formation_resolution, &
                              atom_energy=ieda_atom, free_atom_energy=ieda_free, &
                              pair_energy=ieda_pair, pair_classical=ieda_classical, &
                              formation_energy=ieda_formation)
