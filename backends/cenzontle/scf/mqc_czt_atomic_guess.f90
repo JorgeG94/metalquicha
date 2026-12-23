@@ -365,6 +365,14 @@ contains
       !!
       !! The atomic SCF starts from GWH, never from an atomic guess, which is
       !! what keeps this from recursing into itself.
+      ! TODO(mqc): one starting guess is not enough to reach the ground state.
+      ! Carbon in STO-3G converges from Wolfsberg-Helmholz on the 2s2p^3
+      ! configuration, -36.905632 hartree against -37.198393 for the ground
+      ! state PySCF finds, so `free_atom_energies` -- and the energy of
+      ! formation table of `mqc_czt_bonding` built on it -- is 0.29 hartree
+      ! out per carbon in that basis, and the SAD guess is a promoted atom's.
+      ! 6-31G and cc-pVDZ land on the right state. `uhf_free_atom_t` in
+      ! `mqc_czt_free_atom` starts from several guesses and keeps the lowest.
       type(czt_molecule_t), intent(in) :: atom_mol
       integer, intent(in) :: atomic_number
       type(atomic_solution_t), intent(inout) :: solution

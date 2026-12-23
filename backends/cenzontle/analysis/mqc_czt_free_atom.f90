@@ -27,7 +27,9 @@ module mqc_czt_free_atom
    use mqc_aambs, only: aambs_element_counts, aambs_shell_labels
    use mqc_atomic_guess_common, only: hund_multiplicity
    use mqc_czt_integrals, only: czt_molecule_t, subshell_layout
-   use mqc_czt_rhf, only: rhf_result_t, run_czt_uhf, SCF_GUESS_GWH
+   use mqc_czt_rhf, only: rhf_result_t, run_czt_uhf, SCF_GUESS_GWH, SCF_GUESS_CORE, &
+                          SCF_GUESS_SAP, SCF_GUESS_MINAO
+   use mqc_czt_minao, only: build_minao_guess
    use mqc_czt_atomic_guess, only: spherical_average
    use mqc_czt_casci, only: fock_from_packed
    use mqc_czt_mp2, only: transform_block
@@ -60,6 +62,15 @@ module mqc_czt_free_atom
       !! Electrons per orbital. A minimal shell the free atom's density holds
       !! less than this in is one the density does not define.
    real(dp), parameter :: ORTHONORMAL_TOL = 1.0e-9_dp
+   integer, parameter :: START_GUESSES(4) = [SCF_GUESS_MINAO, SCF_GUESS_GWH, &
+                                             SCF_GUESS_CORE, SCF_GUESS_SAP]
+      !! Where the atomic SCF is started from, in turn; the lowest solution
+      !! reached is the free atom. One guess is not enough: from
+      !! Wolfsberg-Helmholz carbon in STO-3G converges, self-consistently and
+      !! aufbau, on the 2s2p^3 configuration 0.29 hartree above its ground
+      !! state.
+   real(dp), parameter :: SAME_STATE_TOL = 1.0e-9_dp
+      !! Hartree. Two solutions closer than this are one, and the first is kept.
 
    type :: free_atom_t
       !! One free atom, as the decomposition needs it
@@ -134,7 +145,8 @@ module mqc_czt_free_atom
    type, extends(free_atom_provider_t) :: uhf_free_atom_t
       !! Unrestricted Hartree-Fock at the Hund multiplicity
       !!
-      !! The energy and its parts are the determinant's own, the shells told
+      !! The lowest of the solutions reached from each of `START_GUESSES`. The
+      !! energy and its parts are the determinant's own, the shells told
       !! apart by spin orbital: the `n_core` lowest of each spin are core.
       !! The minimal orbitals are not the determinant's, which has none that
       !! would do -- two spatial orbitals per shell, one per spin, and no
@@ -167,10 +179,12 @@ contains
       type(free_atom_t), intent(out) :: atom
       type(error_t), intent(inout) :: error
 
-      type(rhf_result_t) :: scf
+      type(rhf_result_t) :: scf, trial
+      type(error_t) :: trial_error
       real(dp), allocatable :: kinetic(:, :), core_h(:, :), attraction(:, :)
-      real(dp), allocatable :: overlap(:, :), packed(:, :), total(:, :)
-      integer :: multiplicity
+      real(dp), allocatable :: overlap(:, :), packed(:, :), total(:, :), half(:, :)
+      integer :: multiplicity, k
+      logical :: found
 
       if (error%has_error()) return
       if (atomic_number < 1) then
@@ -187,21 +201,46 @@ contains
       end if
 
       multiplicity = hund_multiplicity(atomic_number)
-      ! mqc: scf-subset -- one atom, converged for its density rather than as
-      ! a starting guess, so the thresholds are this module's own.
-      call run_czt_uhf(atom_mol, atomic_number, multiplicity, ATOM_MAX_ITER, &
-                       ATOM_ENERGY_TOL, ATOM_DENSITY_TOL, .false., scf, error, &
-                       diis_vectors=8, in_core=(atom_mol%nao <= ATOM_INCORE_MAX), &
-                       guess=SCF_GUESS_GWH, grad_tol=ATOM_GRAD_TOL)
-      if (error%has_error()) then
-         call error%add_context("free atom Z="//to_char(atomic_number))
-         return
-      end if
-      if (.not. scf%converged) then
+      found = .false.
+      do k = 1, size(START_GUESSES)
+         ! A guess that cannot be built for this atom, or an SCF that does not
+         ! converge from it, is one starting point fewer and not a failure.
+         call trial_error%clear()
+         if (START_GUESSES(k) == SCF_GUESS_MINAO) then
+            call build_minao_guess(atom_mol, total, trial_error)
+            if (trial_error%has_error()) cycle
+            half = 0.5_dp*total
+            ! mqc: scf-subset -- one atom, converged for its density rather
+            ! than as a starting guess, so the thresholds are this module's own.
+            call run_czt_uhf(atom_mol, atomic_number, multiplicity, ATOM_MAX_ITER, &
+                             ATOM_ENERGY_TOL, ATOM_DENSITY_TOL, .false., trial, &
+                             trial_error, diis_vectors=8, &
+                             in_core=(atom_mol%nao <= ATOM_INCORE_MAX), &
+                             guess=SCF_GUESS_MINAO, guess_density_alpha=half, &
+                             guess_density_beta=half, grad_tol=ATOM_GRAD_TOL)
+         else
+            ! mqc: scf-subset -- as above.
+            call run_czt_uhf(atom_mol, atomic_number, multiplicity, ATOM_MAX_ITER, &
+                             ATOM_ENERGY_TOL, ATOM_DENSITY_TOL, .false., trial, &
+                             trial_error, diis_vectors=8, &
+                             in_core=(atom_mol%nao <= ATOM_INCORE_MAX), &
+                             guess=START_GUESSES(k), grad_tol=ATOM_GRAD_TOL)
+         end if
+         if (trial_error%has_error()) cycle
+         if (.not. trial%converged) cycle
+         if (found) then
+            if (trial%energy > scf%energy - SAME_STATE_TOL) cycle
+         end if
+         scf = trial
+         found = .true.
+      end do
+      if (.not. found) then
          call error%set(ERROR_VALIDATION, "the free atom Z="//to_char(atomic_number)// &
-                        " did not converge in "//to_char(ATOM_MAX_ITER)//" cycles.")
+                        " did not converge from any starting guess in "// &
+                        to_char(ATOM_MAX_ITER)//" cycles.")
          return
       end if
+      if (allocated(total)) deallocate (total)
 
       atom%atomic_number = atomic_number
       atom%energy = scf%energy

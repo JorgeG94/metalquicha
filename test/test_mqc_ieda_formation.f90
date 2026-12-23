@@ -81,6 +81,37 @@ module test_mqc_ieda_formation
                                                 0.0_dp, 1.43_dp, 1.11_dp, &
                                                 0.0_dp, -1.43_dp, 1.11_dp], [3, 3])
 
+   !! Methane, the hydrogens tetrahedral at 2.05 bohr
+   integer, parameter :: METHANE_Z(5) = [6, 1, 1, 1, 1]
+   character(len=2), parameter :: METHANE_SYM(5) = ["C ", "H ", "H ", "H ", "H "]
+   real(dp), parameter :: TET = 2.05_dp/sqrt(3.0_dp)
+   real(dp), parameter :: METHANE(3, 5) = reshape([ &
+                                                  0.0_dp, 0.0_dp, 0.0_dp, &
+                                                  TET, TET, TET, &
+                                                  TET, -TET, -TET, &
+                                                  -TET, TET, -TET, &
+                                                  -TET, -TET, TET], [3, 5])
+
+   !! `ieda_formation_reference.py methane_sto3g`
+   real(dp), parameter :: METHANE_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                               0.279197787009_dp, -0.340362912244_dp, 0.619560699254_dp, &
+                                                               0.411942480563_dp, -0.386348887520_dp, 0.798291368083_dp, &
+                                                               1.647969187262_dp, 4.070171065352_dp, -2.422201878090_dp, &
+                                                              -0.111697209744_dp, 0.000000000000_dp, -0.111697209744_dp, &
+                                                                1.377524044046_dp, 0.341785537402_dp, 1.035738506643_dp, &
+                                                              -0.870902678194_dp, 0.000000000000_dp, -0.870902678194_dp, &
+                                                             -3.474280349180_dp, -5.085825711517_dp, 1.611545362337_dp], &
+                                                                              [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   real(dp), parameter :: METHANE_E_PSI = -39.804966686352_dp
+   real(dp), parameter :: METHANE_E_ZERO = -36.837307703024_dp
+   real(dp), parameter :: C_FREE_STO3G = -37.198392546600_dp
+   !! (E, T, V_ne, V_ee) of carbon's promotion, orbital modification and exclusion
+   real(dp), parameter :: METHANE_C_STEPS(4, IEDA_N_STEPS) = reshape([ &
+                                           0.279197787009_dp, -0.340362912244_dp, 0.644687447619_dp, -0.025126748366_dp, &
+                                          -0.036761828103_dp, -0.660314301414_dp, 1.106784747334_dp, -0.483232274023_dp, &
+                                           0.804536685819_dp, 2.565089973450_dp, -3.241663384049_dp, 1.481110096419_dp], &
+                                                                     [4, IEDA_N_STEPS])
+
    !! `ieda_formation_reference.py h2_631g`: (E, T, V) of the seven rows
    real(dp), parameter :: H2_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
                                                                 0.000000000000_dp, 0.000000000000_dp, 0.000000000000_dp, &
@@ -161,6 +192,8 @@ contains
                                adapted_orbitals_need_precursors), &
                   new_unittest("free_atom_is_whole_shells", free_atom_is_whole_shells), &
                   new_unittest("free_atom_refuses_cartesian_d", free_atom_refuses_cartesian_d), &
+                  new_unittest("free_atom_is_the_ground_state", free_atom_is_the_ground_state), &
+                  new_unittest("methane_matches_the_reference", methane_matches_the_reference), &
                   new_unittest("hydrogen_matches_the_reference", hydrogen_matches_the_reference), &
                   new_unittest("water_matches_the_reference", water_matches_the_reference), &
                   new_unittest("water_identities_hold", water_identities_hold), &
@@ -899,6 +932,37 @@ contains
       call atom_mol%destroy()
    end subroutine free_atom_is_whole_shells
 
+   subroutine free_atom_is_the_ground_state(error)
+      !! Carbon in STO-3G: the lowest solution, not the first one found
+      !!
+      !! Started from Wolfsberg-Helmholz alone, the unrestricted SCF of this
+      !! atom converges on the 2s2p^3 configuration at -36.905632 hartree --
+      !! self-consistent, aufbau, and 0.29 hartree above the ground state. The
+      !! provider starts from several guesses and keeps the lowest, which is
+      !! the reference's -37.198393.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol, atom_mol
+      type(uhf_free_atom_t) :: provider
+      type(free_atom_t) :: atom
+      type(error_t) :: err
+
+      call build_czt_molecule(METHANE_Z, METHANE_SYM, METHANE, "sto-3g", mol, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call mol%atom_subset(1, atom_mol, err)
+      call provider%solve(atom_mol, 6, atom, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, atom%energy, C_FREE_STO3G, thr=TOL_REFERENCE, &
+                 more="the free carbon atom is not in its ground state")
+      if (allocated(error)) return
+      call check(error, sum(atom%parts), atom%energy, thr=TOL_IDENTITY, &
+                 more="the free atom's parts do not sum to its energy")
+      call mol%destroy()
+      call atom_mol%destroy()
+   end subroutine free_atom_is_the_ground_state
+
    subroutine free_atom_refuses_cartesian_d(error)
       !! Six Cartesian d functions hold an s, so the shell cannot be averaged
       type(error_type), allocatable, intent(out) :: error
@@ -1040,6 +1104,56 @@ contains
          end do
       end do
    end subroutine water_matches_the_reference
+
+   subroutine methane_matches_the_reference(error)
+      !! Methane in STO-3G against the independent implementation
+      !!
+      !! A carbon, whose promotion from s2p2 to four equivalent hybrids is the
+      !! textbook case of the first row, and four atoms of one element around
+      !! it. Also the case that caught the free atom converging on an excited
+      !! configuration: the promotion row came out at -54 millihartree for
+      !! ethane where the reference had +532.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ieda_formation_t) :: formation
+      type(error_t) :: err
+      real(dp) :: got(4)
+      integer :: k, a
+
+      call analyse(METHANE_Z, METHANE_SYM, METHANE, "sto-3g", formation, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, formation%available, "the resolution did not run")
+      if (allocated(error)) return
+
+      call check(error, formation%energy, METHANE_E_PSI, thr=TOL_REFERENCE, more="E(Psi)")
+      if (allocated(error)) return
+      call check(error, formation%energy_no_sharing, METHANE_E_ZERO, thr=TOL_REFERENCE, &
+                 more="E(Psi0)")
+      if (allocated(error)) return
+      call check(error, formation%free_energy(1), C_FREE_STO3G, thr=TOL_REFERENCE, &
+                 more="the free carbon atom")
+      if (allocated(error)) return
+      call check_rows(error, formation, METHANE_ROWS, "methane")
+      if (allocated(error)) return
+      do k = 1, IEDA_N_STEPS
+         got = step_columns(formation%atom_steps(:, :, k, 1))
+         call check(error, maxval(abs(got - METHANE_C_STEPS(:, k))), 0.0_dp, &
+                    thr=TOL_REFERENCE, more="a step on carbon")
+         if (allocated(error)) return
+         do a = 3, 5
+            call check(error, maxval(abs(formation%atom_steps(:, :, k, a) &
+                                         - formation%atom_steps(:, :, k, 2))), 0.0_dp, &
+                       thr=1.0e-7_dp, more="the four hydrogens differ")
+            if (allocated(error)) return
+         end do
+      end do
+      ! Promotion costs carbon energy and it pays in potential energy: the
+      ! kinetic part falls as 2s gives way to 2p.
+      call check(error, formation%rows(IEDA_ENERGY_COLUMN, IEDA_ROW_PROMOTION) > 0.0_dp .and. &
+                 formation%rows(IEDA_KINETIC_COLUMN, IEDA_ROW_PROMOTION) < 0.0_dp, &
+                 "promotion should raise the energy and lower the kinetic energy")
+   end subroutine methane_matches_the_reference
 
    pure function step_columns(parts) result(row)
       !! (E, T, V_ne, V_ee) of one step on one atom

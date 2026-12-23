@@ -384,6 +384,17 @@ blocks separately; where the QUAOs were built against the same free-atom
 orbitals that is exactly the rotation taking an atom's precursors to its
 MAAOs.
 
+**One starting guess does not find a free atom's ground state.** From
+Wolfsberg-Helmholz, unrestricted carbon in STO-3G converges -- aufbau and
+self-consistently -- on 2s2p^3 at -36.905632 hartree, 0.29 above the
+-37.198393 PySCF reaches; 6-31G and cc-pVDZ land right. It showed as ethane's
+promotion row at -54 millihartree where the reference had +532, with rows
+three to seven already agreeing to 1e-6. `uhf_free_atom_t` starts from
+`minao`, Wolfsberg-Helmholz, the core Hamiltonian and SAP and keeps the
+lowest. **`free_atom_energies` in `mqc_czt_atomic_guess` still starts from
+one**, so the older energy-of-formation table is 0.29 hartree out per carbon
+in STO-3G; recorded there as a TODO, not fixed here.
+
 **Which exchange is Coulombic is a convention, and the older tables use the
 other one.** The paper files a term by the atoms of its *density-matrix
 element*, so the exchange between one atom's valence and another's core is
@@ -395,6 +406,22 @@ interatomic core exchange. For `Psi0` the valence two-centre exchange
 `[AB|BA]` is all the interatomic exchange there is and goes with the Coulombic
 row, as the paper says; for `Psi` it is interference (eq 4.28). It is kept in
 its own array (`state_resolution_t%exchange`) so either reading can be taken.
+
+**The rows are first order in the orbitals, the energy is second, and on a
+CASSCF deck that shows.** The inactive-active rotation that trades the core's
+1s for 2s character has a curvature of 0.02 hartree on water and moves the
+kinetic energy by shell at order one, so a CASSCF converged to the default
+orbital gradient reports an energy good to 1e-12 and rows 5e-6 from where
+they settle (per-shell entries 9e-6). The validation deck sets
+`mcscf.orbital_convergence` to 1e-9, and anyone comparing the table between
+two programs has to do the same on both. **The same trap caught the
+reference, twice**: PySCF's CASSCF stalls at an orbital gradient near 1e-7,
+and the gradient it then reports is built from a CI vector its Davidson
+stopped on the *energy* for -- a residual of 7e-7 -- so it read 1e-11 at a
+point that finite differences of the energy put at 6e-7. Two analytic
+gradients agreed with each other and both were wrong, because both took the
+same vector. `ground_state` in the reference script holds the vector to a
+residual instead; with it the CASSCF route agrees to 4e-8, from 2e-4.
 
 **The pair arrays hold the whole pair energy in both `(A,B)` and `(B,A)`, so
 every term is deposited in full and the total is half the sum.** It is

@@ -684,6 +684,9 @@ spatial orbital per spin, so it has no minimal set of orbitals to hand over:
 the ones used are the leading natural orbitals of its *spherically averaged*
 spin-summed density, one radial function per shell, with shells of one
 angular momentum told apart by the Fock operator of that averaged density.
+The atomic SCF is started from several guesses and the lowest solution kept:
+from a single one, carbon in STO-3G settles on the 2s2p\ :sup:`3`
+configuration, 0.29 hartree above its ground state.
 The free atom's energy is the determinant's own. Promotion, which compares
 the two, therefore also contains what it costs the atom to give up its spin
 polarisation and its orientation -- visible as the small non-zero promotion
@@ -754,13 +757,22 @@ optimised and the geometry is the equilibrium one, so it is printed as a
 diagnostic and not enforced: a fixed-orbital CASCI at an arbitrary geometry
 measured against Hartree-Fock atoms has no reason to satisfy it.
 
+On a ``casscf`` deck with ``mcscf.full_valence`` the wave function resolved
+is the calculation's own, as it is for the no-sharing analysis. **Converge its
+orbitals harder than the energy needs.** Every row is first order in the
+orbitals where the energy is second order, and the rotation that trades the
+core's 1s for 2s character is soft in the energy and steep in the kinetic
+energy by shell: water in 6-31G at the default orbital convergence has an
+energy good to 1e-12 hartree and rows 5e-6 from where they settle.
+``"mcscf": {"full_valence": true, "orbital_convergence": 1e-9}`` removes that.
+
 No other program available here computes this resolution. The reference is
 ``tools/cpu_validation/ieda_formation_reference.py``, which rebuilds every
 number in numpy over PySCF integrals and shares nothing with the Fortran but
 the paper -- its own valence-virtual and quasi-atomic orbitals, its own CI and
 projection, its own free atoms, and no orientation step. H\ :sub:`2` and
 water in 6-31G agree with it to 5e-8 hartree in every row and every per-atom
-entry.
+entry, on a Hartree--Fock deck and, for water, on a full valence CASSCF one.
 
 The numbers are also written to the output file, under ``bonding_formation``:
 ``rows`` (name, energy, kinetic, potential), the ``no_sharing``, ``sharing``

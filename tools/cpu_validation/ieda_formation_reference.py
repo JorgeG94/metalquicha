@@ -553,16 +553,27 @@ def ground_state(h1, eri, norb, nelec, ecore):
         # iteration below separates them.
     solver = fci.direct_spin1.FCI()
     solver.conv_tol = 1e-13
-    solver.conv_tol_residual = 0.1 * CI_RESIDUAL
     solver.max_cycle = 400
     solver = fci.addons.fix_spin_(solver, ss=0.0)
     energy, ci = solver.kernel(h1, eri, norb, nelec, ecore=ecore)
+
+    # What that leaves is a vector good to the square root of the energy
+    # tolerance. Finished by hand: steps along the preconditioned residual,
+    # which keep the vector a singlet because the Hamiltonian does.
     plain = fci.direct_spin1.FCI()
-    sigma = plain.contract_2e(plain.absorb_h1e(h1, eri, norb, nelec, 0.5), ci, norb, nelec)
-    residual = np.linalg.norm(sigma - np.vdot(ci, sigma) * ci)
-    if residual > CI_RESIDUAL:
-        raise SystemExit(f"the CI vector has a residual of {residual:.1e}")
-    return energy, ci
+    h2 = plain.absorb_h1e(h1, eri, norb, nelec, 0.5)
+    diagonal = plain.make_hdiag(h1, eri, norb, nelec).reshape(ci.shape)
+    for _ in range(200):
+        sigma = plain.contract_2e(h2, ci, norb, nelec)
+        value = np.vdot(ci, sigma)
+        residual = sigma - value * ci
+        if np.linalg.norm(residual) < CI_RESIDUAL:
+            return value + ecore, ci
+        gap = diagonal - value
+        gap[np.abs(gap) < 1e-2] = 1e-2
+        ci = ci - residual / gap
+        ci /= np.linalg.norm(ci)
+    raise SystemExit(f"the CI vector kept a residual of {np.linalg.norm(residual):.1e}")
 
 
 def polar(m):
