@@ -342,6 +342,43 @@ printed nothing, wrote nothing and said nothing; and `result_send` never sent
 kinetic bond order is not expanded: its per-term interaction tables are what
 `InteractionEnergy` reports instead.
 
+**The free-atom minimal basis is chosen by name**,
+`properties.bonding_analysis.minimal_basis`, a file stem under
+`basis_sets/aambs/`; absent is `aambs`, the table transcribed from GAMESS, and
+that default must not move. `mqc_aambs` takes the set as a trailing optional
+argument everywhere and reads three things from a generated file beyond the
+shells: the top-level `relativistic` (`none` or `sfx2c1e`), the top-level
+`correlating_basis` (the stem of a companion file of atomic correlating
+shells), and each element's `free_atom` block. Three facts the code leans on:
+**the chemical core count is the same in every set** (`mqc_czt_ieda` and the
+no-sharing analysis read it from the default set whatever is in use, which is
+right only because a full-valence set adds valence shells and never moves the
+core); **a set and the molecule must share a Hamiltonian**
+(`check_minimal_basis_hamiltonian` refuses a mismatch either way, since a
+relativistic core projected on a non-relativistic one reads as deformation);
+and **correlating shells are never in `electron_shells`**, because every reader
+counts the minimal basis from that list. The generator is
+`tools/aambs/`, in Python on PySCF, by the owner's decision; the design and the
+decisions taken are in `mqc_docs/source/developer_aambs_generation.rst`.
+
+**A correlated density's remainder is assigned to atoms by
+`mqc_czt_correlating`** when the set names a correlating basis: the external
+space (the orbital space less core and valence-internal) is projected on all
+atoms' correlating shells by SVD, each atom claims its share, and the claims
+are orthogonalised symmetrically. It reports electrons in the quasi-atomic
+orbitals, in the correlating ones and in neither, which add up to the trace.
+Called from `run_quao_analysis` whenever `occupations` is present; a molecular
+basis with fewer external orbitals than the shells have functions is a
+warning, not an error. The numbers are printed and are **not in the JSON
+output**: `quao_rows_t` travels through both MPI sends and both receives, and
+the counts were not added to it. `properties.density: "relaxed"` now points the
+bonding analysis at the relaxed RI-MP2 density's natural orbitals as well as
+the charges and bond orders (`relaxed_bonding_analysis` in `run_czt_hf`); it
+has no two-particle density, so the energy tables are refused with it.
+`test_mqc_correlating` holds the construction to what is true for any shells,
+on STO-3G standing in for them: an exact-capture case is the only one with a
+known answer and no reference program.
+
 `properties.natural_orbitals` diagonalises the most complete one-particle
 density the method has (`mqc_czt_natural_orbitals`, density in the AO basis,
 overlap orthogonalised canonically): the spin-summed density of an

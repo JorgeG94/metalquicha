@@ -23,6 +23,8 @@ with no reference to a Lewis structure anyone drew.
   this, in kcal/mol, are counted rather than printed (default: 1.0).
 - ``orientation_max_sweeps``: Jacobi sweeps the orientation of the orbitals may
   take (default: 2000, at least 1). See `When the orientation is slow`_.
+- ``minimal_basis``: which free-atom minimal basis the molecule's orbitals are
+  projected on (default: ``"aambs"``). See `Choosing the free-atom basis`_.
 - ``cube``: write the quasi-atomic orbitals as Gaussian cube files. Absent
   means none. See `Viewing the orbitals`_.
 
@@ -733,6 +735,127 @@ free-atom orbitals rather than to be natural orbitals. The number is the honest
 measure of how much of the wave function the analysis is describing, and it is
 printed rather than hidden.
 
+Choosing the free-atom basis
+----------------------------
+
+Every space in this analysis is defined by how a molecule's orbitals overlap
+the minimal-basis orbitals of its free atoms, so those orbitals are part of the
+answer. ``minimal_basis`` names the set by the stem of a file under
+``basis_sets/aambs/``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 84
+
+   * - set
+     - what it is
+   * - ``aambs``
+     - The default. The non-relativistic accurate atomic minimal basis sets of
+       Schmidt, Hull and Windus, transcribed from GAMESS with permission, H-Xe.
+       Its valence shells are the ones occupied in the ground state: ``4s`` and
+       ``3d`` for a transition metal, ``4s`` alone for potassium.
+   * - ``aambs-nr``
+     - The same sets regenerated from the same primitives, with the two shells
+       the transcribed table has wrong (Zn ``4s`` and Xe ``5p``, which are not
+       orthogonal to the shells inside them) repaired. Agreement with ``aambs``
+       element by element is in ``basis_sets/aambs/PROVENANCE.md``.
+   * - ``aambs-x2c``
+     - Scalar-relativistic (sf-X2C-1e) and *full valence*: ``np`` is added for
+       the transition metals and ``np`` and ``(n-1)d`` for the s block,
+       following Schoendorff *et al.* (2017). For
+       ``model.relativistic: "sfx2c1e"`` only.
+   * - ``caambs``
+     - Correlated: the minimal shells are the leading natural orbitals of the
+       correlated free atom, and the set brings atomic correlating shells with
+       it. See `Beyond the valence space`_.
+
+The sets other than ``aambs`` are written by ``tools/aambs/generate_aambs.py``;
+:doc:`developer_aambs_generation` describes how, and what each was checked
+against. A set covers the elements its file holds: an element whose free atom
+did not converge is left out rather than filled in another way, and a molecule
+containing it is refused with the set and the element named.
+
+.. code-block:: json
+
+   "model": {"method": "hf", "basis": "cc-pvtz", "relativistic": "sfx2c1e"},
+   "properties": {
+     "bonding_analysis": {"type": "gms_quao", "minimal_basis": "aambs-x2c"}
+   }
+
+**The set and the molecule must share a Hamiltonian.** A scalar-relativistic
+core orbital is contracted relative to its non-relativistic counterpart, and
+projecting one on the other reports that contraction as a deformation of the
+atom. A non-relativistic set with ``model.relativistic: "sfx2c1e"``, or the
+reverse, is refused.
+
+Under sf-X2C-1e the kinetic bond orders are made of the kinetic energy of the
+picture the orbitals are in -- the part of the X2C core Hamiltonian that does
+not come from the nuclear potential -- and not of the non-relativistic
+operator, which for a 1s electron of zinc is 26 hartree too high. The orbitals,
+populations, bond orders and kinetic bond orders all run. The energy tables
+(``energy_decomposition``, ``no_sharing``) do not: they need the attraction to
+each nucleus separately in that picture, which is not built, and are refused.
+
+**Full valence changes the picture, by design.** With ``np`` in the minimal
+basis of a transition metal there are three more places for density to be
+assigned to the metal, so back-donation into them appears as bonds that a
+truncated valence space cannot show. That is the result of the 2017 paper, not
+an artefact; compare the two sets on the same wave function to see it.
+
+Beyond the valence space
+------------------------
+
+A wave function with dynamic correlation puts a little density in orbitals
+that have no counterpart in any free atom's minimal basis. The line
+
+::
+
+    outside the valence space   0.003729 of 14 electrons
+
+is that density, and with the default set it is all that is said about it.
+
+A correlated minimal basis carries, for every element, the natural-orbital
+shells that follow the minimal ones in the correlated free atom. With such a
+set the analysis builds *quasi-atomic correlating orbitals* from them -- the
+orbitals outside the valence space that are closest to each atom's correlating
+shells, orthogonalised between atoms -- and resolves the density onto them::
+
+    Quasi-atomic correlating orbitals (caambs-correlating)
+    ------------------------------------------------------------
+      atom      orbitals   electrons   weakest overlap
+      N    1         9     0.041210        0.9312
+      N    2         9     0.041210        0.9312
+    ------------------------------------------------------------
+      electrons in the density analysed        14.000000
+      in the quasi-atomic orbitals             13.915204
+      in the correlating orbitals               0.082420
+      in neither                                0.002376
+
+``weakest overlap`` is the smallest singular value an orbital was claimed
+with: how much of it lies in its atom's correlating shells. ``in neither`` is
+what remains unassigned, and is the measure of how complete the resolution is.
+
+The molecule's basis has to have room: at least as many orbitals outside the
+minimal-basis span as the correlating shells have functions. A double-zeta
+basis usually does not, and the analysis then says so and prints the tables
+above it unchanged.
+
+Which densities reach it:
+
+- a ``casscf``, ``casci`` or occupation-restricted wave function, as before;
+- the relaxed density of closed-shell ``ri-mp2``, when ``properties.density``
+  is ``"relaxed"``. The whole analysis then runs on that density's natural
+  orbitals rather than on the reference's. It is a one-particle density, so
+  the energy tables are refused with it.
+
+.. code-block:: json
+
+   "model": {"method": "ri-mp2", "basis": "cc-pvtz", "aux_basis": "cc-pvtz-rifit"},
+   "properties": {
+     "density": "relaxed",
+     "bonding_analysis": {"type": "gms_quao", "minimal_basis": "caambs"}
+   }
+
 Limits
 ------
 
@@ -743,9 +866,12 @@ Limits
   the correlation energy.
 - The two-electron transformation goes through the dense ``n_ao**4`` integral
   array, which is the practical ceiling on molecule size for the energy tables.
-- Hydrogen through xenon. Past that the free-atom minimal basis this projects
-  onto would need a relativistic treatment that does not exist here, and the
-  analysis refuses rather than using a basis that does not describe the atom.
+- Hydrogen through xenon, or fewer: a set covers the elements its file holds.
+  Nothing past xenon is shipped, and the analysis refuses rather than using a
+  basis that does not describe the atom.
+- Under ``model.relativistic: "sfx2c1e"`` the reference is Hartree-Fock or
+  Kohn-Sham, because the multiconfigurational methods do not run with it; the
+  energy tables are refused there.
 - The tables are printed, and of them only the atom-pair bond index and kinetic
   bond order (above) are written to the JSON output, except under ``driver: "InteractionEnergy"``. There the
   bonding between the reference fragment and the rest of each term is written

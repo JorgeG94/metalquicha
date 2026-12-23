@@ -51,6 +51,10 @@ module mqc_czt_correlating
       !! is not there. The correlating shells of one atom are orthonormal and
       !! those of neighbours overlap modestly, so nothing legitimate comes near.
 
+   real(dp), parameter :: PROJECTOR_SPLIT = 0.5_dp
+      !! A projector's eigenvalues are zero and one; anything above this is
+      !! the one.
+
    type :: correlating_result_t
       !! The quasi-atomic correlating orbitals of one molecule and what they hold
       integer :: n_orbitals = 0
@@ -213,7 +217,7 @@ contains
       end do
       call symmetric_eigen(projector, values, error, "the external projector")
       if (error%has_error()) return
-      n_external = count(values > 0.5_dp)
+      n_external = count(values > PROJECTOR_SPLIT)
       if (n_external /= n_mo - n_internal) then
          call error%set(ERROR_VALIDATION, "the quasi-atomic correlating orbitals: the "// &
                         to_char(n_internal)//" core and valence-internal orbitals "// &
@@ -316,11 +320,15 @@ contains
                          result%correlating_electrons
    end subroutine quasi_atomic_correlating_orbitals
 
-   subroutine print_correlating_report(result, element_symbols, set_name)
+   subroutine print_correlating_report(result, element_symbols, set_name, has_shells)
       !! Where the electrons of the correlated density are, atom by atom
       type(correlating_result_t), intent(in) :: result
       character(len=*), intent(in) :: element_symbols(:)
       character(len=*), intent(in) :: set_name   !! The correlating basis used
+      logical, intent(in), optional :: has_shells(:)
+         !! (n_atoms) whether the basis holds shells for each atom's element.
+         !! An atom it has none for is listed as such rather than left out,
+         !! since whatever that atom would have held is in the remainder.
 
       character(len=120) :: line
       integer :: iatom, n_on_atom
@@ -332,7 +340,16 @@ contains
       call logger%info("    atom      orbitals   electrons   weakest overlap")
       do iatom = 1, size(element_symbols)
          n_on_atom = count(result%atom_of == iatom)
-         if (n_on_atom == 0) cycle
+         if (n_on_atom == 0) then
+            if (present(has_shells)) then
+               if (.not. has_shells(iatom)) then
+                  write (line, "(4x,a2,i4,6x,a)") element_symbols(iatom), iatom, &
+                     "no correlating shells in this set"
+                  call logger%info(trim(line))
+               end if
+            end if
+            cycle
+         end if
          weakest = minval(result%overlap, mask=result%atom_of == iatom)
          write (line, "(4x,a2,i4,i10,f13.6,f14.4)") element_symbols(iatom), iatom, &
             n_on_atom, result%atom_population(iatom), weakest

@@ -21,6 +21,9 @@ module mqc_aambs
    public :: aambs_set_name      !! The set a deck asked for, or the default
    public :: aambs_set_hamiltonian  !! Which one-electron Hamiltonian a set was made with
    public :: aambs_correlating_set  !! The companion set of atomic correlating shells
+   public :: aambs_holds_element    !! Whether a set has shells for one Z
+   public :: aambs_free_atom        !! The free atom a set was generated from
+   public :: aambs_free_atom_t
    public :: AAMBS_DEFAULT_SET
    public :: AAMBS_HAMILTONIAN_NONRELATIVISTIC, AAMBS_HAMILTONIAN_SFX2C1E
 
@@ -41,6 +44,29 @@ module mqc_aambs
 
    integer, parameter :: MAX_SET_NAME = 64
       !! Longest set name accepted, which is a file stem.
+
+   type :: aambs_free_atom_t
+      !! The free atom a generated set's shells are the orbitals of
+      !!
+      !! The lowest term of the element in those orbitals: the reference an
+      !! energy of formation is balanced against when the molecule is
+      !! multiconfigurational, in place of an unrestricted Hartree-Fock atom.
+      !! The orbitals are the set's own shells and are not repeated here.
+      logical :: available = .false.
+         !! False for a set that records no free atoms, as the transcribed
+         !! table does not; nothing else is then set.
+      character(len=:), allocatable :: term
+         !! Russell-Saunders label of the state, `3P` for carbon
+      real(dp) :: energy = 0.0_dp
+         !! Total energy of that term in the set's orbitals, hartree. For an
+         !! element whose shells were optimised for an average over several
+         !! terms this is above the energy the term has in its own orbitals.
+      logical :: has_kinetic = .false.
+         !! Whether `kinetic` and `potential` were recorded. Not for a
+         !! scalar-relativistic set, where the generator does not split them.
+      real(dp) :: kinetic = 0.0_dp     !! `<T>`, hartree
+      real(dp) :: potential = 0.0_dp   !! `<V> = energy - kinetic`, hartree
+   end type aambs_free_atom_t
 
    type :: aambs_dimensions_t
       !! Every orbital-space dimension the QUAO construction needs
@@ -312,6 +338,63 @@ contains
                         AAMBS_HAMILTONIAN_SFX2C1E//"' are the ones understood.")
       end select
    end subroutine aambs_set_hamiltonian
+
+   subroutine aambs_holds_element(atomic_number, holds, error, set)
+      !! Whether a set's file has at least one shell for an element
+      !!
+      !! A correlating basis does not hold every element its minimal basis
+      !! does: an atom with one valence electron has no valence correlation,
+      !! and so no correlating shell of its own.
+      integer, intent(in) :: atomic_number
+      logical, intent(out) :: holds
+      type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: set
+
+      type(json_file) :: json
+      character(len=:), allocatable :: path
+      integer, allocatable :: momenta(:)
+
+      holds = .false.
+      if (error%has_error()) return
+      call open_set(json, path, error, set)
+      if (error%has_error()) return
+      call json%get("elements."//to_char(atomic_number)// &
+                    ".electron_shells(1).angular_momentum", momenta, holds)
+      call json%destroy()
+   end subroutine aambs_holds_element
+
+   subroutine aambs_free_atom(atomic_number, atom, error, set)
+      !! The free atom one element of a set was generated from
+      !!
+      !! From the element's `free_atom` block, which the generator writes and
+      !! the transcribed table does not have. `atom%available` says which.
+      integer, intent(in) :: atomic_number
+      type(aambs_free_atom_t), intent(out) :: atom
+      type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: set
+
+      type(json_file) :: json
+      character(len=:), allocatable :: path, key, text
+      logical :: found, found_kinetic, found_potential
+
+      if (error%has_error()) return
+      call open_set(json, path, error, set)
+      if (error%has_error()) return
+
+      key = "elements."//to_char(atomic_number)//".free_atom"
+      call json%get(key//".energy", atom%energy, found)
+      if (found) then
+         atom%available = .true.
+         call json%get(key//".term", text, found)
+         if (found) atom%term = text
+         call json%get(key//".kinetic", atom%kinetic, found_kinetic)
+         call json%get(key//".potential", atom%potential, found_potential)
+         atom%has_kinetic = found_kinetic .and. found_potential
+      end if
+      ! A key that is not there leaves json-fortran in a failed state, which
+      ! is the expected outcome here and not an error of the file.
+      call json%destroy()
+   end subroutine aambs_free_atom
 
    subroutine aambs_correlating_set(companion, error, set)
       !! The set holding a minimal basis's atomic correlating shells, if any

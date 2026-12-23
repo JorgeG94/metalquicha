@@ -15,10 +15,10 @@ module mqc_czt_quao
    use pic_lapack_interfaces, only: pic_syev
    use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
-   use mqc_cgto, only: molecular_basis_type
-   use mqc_json_basis_reader, only: build_molecular_basis_json
+   use mqc_cgto, only: molecular_basis_type, ANGULAR_FORM_SPHERICAL
+   use mqc_json_basis_reader, only: build_molecular_basis_json, read_json_basis_element
    use mqc_aambs, only: aambs_file, aambs_dimensions, aambs_dimensions_t, &
-                        aambs_element_counts
+                        aambs_element_counts, aambs_holds_element
    use mqc_czt_integrals, only: czt_molecule_t, mixed_basis_overlap, &
                                 atom_ao_blocks
    use mqc_physical_constants, only: HARTREE_TO_KCALMOL
@@ -26,6 +26,7 @@ module mqc_czt_quao
    private
 
    public :: build_aambs_molecule    !! The free-atom minimal basis on this geometry
+   public :: build_correlating_molecule  !! A set's atomic correlating shells on this geometry
    public :: mo_aambs_overlap        !! < MO | orthogonalized AAMBS >
    public :: valence_virtual_orbitals
    public :: vvo_result_t
@@ -162,6 +163,65 @@ contains
       call mol%build(atomic_numbers, coordinates, basis, error)
       call basis%destroy()
    end subroutine build_aambs_molecule
+
+   subroutine build_correlating_molecule(atomic_numbers, element_symbols, coordinates, &
+                                         mol, has_shells, error, set)
+      !! A correlating basis on this molecule's nuclei, element by element
+      !!
+      !! Unlike the minimal basis, a correlating basis need not hold every
+      !! element: an atom with one valence electron has no correlating shell
+      !! of its own. Such an atom is kept as a centre with no functions, so
+      !! the atom indices of `mol` are the molecule's.
+      integer, intent(in) :: atomic_numbers(:)
+      character(len=*), intent(in) :: element_symbols(:)
+      real(dp), intent(in) :: coordinates(:, :)   !! (3, natm), Bohr
+      type(czt_molecule_t), intent(out) :: mol
+      logical, allocatable, intent(out) :: has_shells(:)
+         !! (natm) whether the set holds shells for each atom's element
+      type(error_t), intent(inout) :: error
+      character(len=*), intent(in) :: set   !! The correlating basis, a file stem
+
+      type(molecular_basis_type) :: basis
+      type(error_t) :: file_error, read_error
+      character(len=:), allocatable :: path
+      integer :: iatom, natm
+
+      if (error%has_error()) return
+      natm = size(atomic_numbers)
+      allocate (has_shells(natm))
+      has_shells = .false.
+      call aambs_file(path, file_error, set)
+      if (file_error%has_error()) then
+         error = file_error
+         return
+      end if
+
+      call basis%allocate_elements(natm)
+      basis%angular_form = ANGULAR_FORM_SPHERICAL
+      do iatom = 1, natm
+         call aambs_holds_element(atomic_numbers(iatom), has_shells(iatom), error, set)
+         if (error%has_error()) return
+         if (has_shells(iatom)) then
+            call read_json_basis_element(path, element_symbols(iatom), &
+                                         basis%elements(iatom), read_error)
+            if (read_error%has_error()) then
+               error = read_error
+               return
+            end if
+         else
+            basis%elements(iatom)%element = trim(adjustl(element_symbols(iatom)))
+            call basis%elements(iatom)%allocate_shells(0)
+         end if
+         basis%elements(iatom)%angular_form = ANGULAR_FORM_SPHERICAL
+      end do
+      if (.not. any(has_shells)) then
+         call error%set(ERROR_VALIDATION, "the correlating basis '"//set//"' holds "// &
+                        "none of this molecule's elements.")
+         return
+      end if
+      call mol%build(atomic_numbers, coordinates, basis, error)
+      call basis%destroy()
+   end subroutine build_correlating_molecule
 
    subroutine inverse_sqrt(matrix, result, error, floor)
       !! `A^(-1/2)` for a symmetric positive definite matrix

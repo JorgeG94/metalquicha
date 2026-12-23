@@ -24,7 +24,8 @@ module mqc_czt_bonding
                                   quasi_atomic_correlating_orbitals, &
                                   print_correlating_report
    use mqc_czt_integrals, only: czt_molecule_t, mixed_basis_overlap
-   use mqc_czt_quao, only: build_aambs_molecule, mo_aambs_overlap, &
+   use mqc_czt_quao, only: build_aambs_molecule, build_correlating_molecule, &
+                           mo_aambs_overlap, &
                            valence_virtual_orbitals, vvo_result_t, &
                            aambs_atom_ranges, quasi_atomic_orbitals, &
                            quao_result_t, orient_quasi_atomic_orbitals, &
@@ -1098,14 +1099,15 @@ contains
       type(error_t) :: build_error
       character(len=:), allocatable :: companion
       real(dp), allocatable :: s_ao(:, :), internal(:, :)
+      logical, allocatable :: has_shells(:)
 
       if (error%has_error()) return
       call aambs_correlating_set(companion, error, minimal_basis)
       if (error%has_error()) return
       if (len(companion) == 0) return
 
-      call build_aambs_molecule(atomic_numbers, element_symbols, coordinates, shells, &
-                                build_error, companion)
+      call build_correlating_molecule(atomic_numbers, element_symbols, coordinates, &
+                                      shells, has_shells, build_error, companion)
       if (.not. build_error%has_error()) then
          allocate (internal(size(orbitals, 1), n_core + size(valence_internal, 2)))
          internal(:, 1:n_core) = orbitals(:, 1:n_core)
@@ -1121,7 +1123,8 @@ contains
                              "assigned to atoms: "//build_error%get_message())
          return
       end if
-      if (loud) call print_correlating_report(found, element_symbols, companion)
+      if (loud) call print_correlating_report(found, element_symbols, companion, &
+                                              has_shells)
       if (present(correlating)) correlating = found
    end subroutine resolve_correlating_density
 
