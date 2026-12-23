@@ -47,6 +47,10 @@ module frg_bonding
    integer(default_int), parameter :: CLASS_COST(N_BOND_CLASSES) = &
                                       [1000, 1500, 2000, 1500, 1000, 3000, 500]
 
+   real(dp), parameter :: ANGLE_SCALE = 1.15_dp
+      !! Two atoms with a common neighbour are bonded only within this multiple of their summed radii
+   real(dp), parameter :: LINEAR_COSINE = -0.866_dp
+      !! Cosine of 150 degrees: a two-coordinate atom opened wider than that is taken as linear
    real(dp), parameter :: MIN_SEPARATION = 0.1_dp
       !! Two atoms closer than this, in Angstrom, are a mistake in the geometry
    integer(default_int), parameter :: SMALL_RING = 8
@@ -160,6 +164,7 @@ contains
          if (.not. (is_metal(zi) .and. is_metal(zj))) limit = bond_scale*limit
          keep(k) = distance(k) < limit .and. .not. (is_ionic_metal(zi) .or. is_ionic_metal(zj))
       end do
+      call drop_long_bonds_across_an_angle(structure, pair_i, pair_j, distance, keep)
 
       graph%n_bonds = int(count(keep), default_int)
       allocate (graph%bond(2, graph%n_bonds), graph%length(graph%n_bonds), graph%degree(n))
@@ -187,6 +192,62 @@ contains
       if (local%has_error()) err = local
    end subroutine build_bond_graph
 
+   subroutine drop_long_bonds_across_an_angle(structure, pair_i, pair_j, distance, keep)
+      !! Unmark a stretched bond between two atoms that share a bonded neighbour.
+      !!
+      !! Two atoms bonded to a third can come within the bonding distance of
+      !! each other without being bonded: the bridgeheads of
+      !! bicyclo[1.1.1]pentane, the phosphorus atoms of a pyrophosphate. A
+      !! real three-membered ring has bonds near the sum of the radii, so only
+      !! a pair beyond `ANGLE_SCALE` times that sum is dropped.
+      type(structure_t), intent(in) :: structure
+      integer(default_int), intent(in) :: pair_i(:), pair_j(:)
+      real(dp), intent(in) :: distance(:)
+      logical, intent(inout) :: keep(:)
+
+      integer(default_int), allocatable :: start(:), neighbour(:), fill(:)
+      logical, allocatable :: drop(:)
+      integer(default_int) :: n, k, p, q, i, j
+
+      n = structure%n_atoms
+      allocate (start(n + 1), drop(size(keep)))
+      start = 0
+      do k = 1, int(size(keep), default_int)
+         if (.not. keep(k)) cycle
+         start(pair_i(k) + 1) = start(pair_i(k) + 1) + 1
+         start(pair_j(k) + 1) = start(pair_j(k) + 1) + 1
+      end do
+      start(1) = 1
+      do i = 1, n
+         start(i + 1) = start(i) + start(i + 1)
+      end do
+      allocate (neighbour(start(n + 1) - 1))
+      fill = start(1:n)
+      do k = 1, int(size(keep), default_int)
+         if (.not. keep(k)) cycle
+         neighbour(fill(pair_i(k))) = pair_j(k)
+         fill(pair_i(k)) = fill(pair_i(k)) + 1
+         neighbour(fill(pair_j(k))) = pair_i(k)
+         fill(pair_j(k)) = fill(pair_j(k)) + 1
+      end do
+
+      ! Decided for every pair against the same bonds, then applied at once,
+      ! so the outcome does not depend on the order of the pairs.
+      drop = .false.
+      do k = 1, int(size(keep), default_int)
+         if (.not. keep(k)) cycle
+         i = pair_i(k)
+         j = pair_j(k)
+         if (distance(k) <= ANGLE_SCALE*(covalent_radius(structure%z(i)) + covalent_radius(structure%z(j)))) cycle
+         do p = start(i), start(i + 1) - 1
+            do q = start(j), start(j + 1) - 1
+               if (neighbour(p) == neighbour(q)) drop(k) = .true.
+            end do
+         end do
+      end do
+      keep = keep .and. .not. drop
+   end subroutine drop_long_bonds_across_an_angle
+
    subroutine assign_chemistry(structure, graph, allow_polar_cuts, chem)
       !! Find a Lewis structure, the formal charges it implies, and the cuttable bonds.
       type(structure_t), intent(in) :: structure
@@ -201,7 +262,7 @@ contains
       n = graph%n_atoms
       allocate (deficiency(n), capacity(n))
       do i = 1, n
-         call pi_capacity(structure%z(i), graph%degree(i), deficiency(i), capacity(i))
+         call pi_capacity(structure%z(i), graph%degree(i), is_linear(i), deficiency(i), capacity(i))
       end do
       call match_pi_bonds(graph, structure%z, deficiency, capacity, chem%n_pi)
 
@@ -248,13 +309,29 @@ contains
 
    contains
 
+      pure function is_linear(atom) result(linear)
+         !! Whether `atom` has exactly two neighbours and they lie on a line through it.
+         integer(default_int), intent(in) :: atom
+         logical :: linear
+         integer(default_int) :: first
+         real(dp) :: u(3), v(3)
+
+         linear = graph%degree(atom) == 2
+         if (.not. linear) return
+         first = graph%adjacency%row_ptr(atom)
+         u = structure%xyz(:, graph%adjacency%col_idx(first)) - structure%xyz(:, atom)
+         v = structure%xyz(:, graph%adjacency%col_idx(first + 1)) - structure%xyz(:, atom)
+         linear = dot_product(u, v) < LINEAR_COSINE*norm2(u)*norm2(v)
+      end function is_linear
+
       pure function short_carbon(atom) result(unknown)
          !! Whether `atom` is a carbon left short of a pi partner whose charge the count cannot tell.
          !!
          !! A terminal carbon short of one is read as carrying a lone pair,
          !! which is right for cyanide, an isocyanide and carbon monoxide. So
          !! is a three-coordinate carbon beside a four-coordinate nitrogen or
-         !! phosphorus: an ylide. Any other is a cation, an anion or a radical.
+         !! phosphorus, or a sulfur with three or four neighbours: an ylide. Any other is a
+         !! cation, an anion or a radical.
          integer(default_int), intent(in) :: atom
          logical :: unknown
          integer(default_int) :: p, other
@@ -264,6 +341,7 @@ contains
          do p = graph%adjacency%row_ptr(atom), graph%adjacency%row_ptr(atom + 1) - 1
             other = graph%adjacency%col_idx(p)
             if (any(structure%z(other) == [7, 15]) .and. graph%degree(other) == 4) unknown = .false.
+            if (structure%z(other) == 16 .and. graph%degree(other) >= 3) unknown = .false.
          end do
       end function short_carbon
 
@@ -293,14 +371,19 @@ contains
 
    end subroutine assign_chemistry
 
-   pure subroutine pi_capacity(z, nb, deficiency, capacity)
+   pure subroutine pi_capacity(z, nb, linear, deficiency, capacity)
       !! How many pi bonds an atom needs to reach its normal valence, and how many it can hold.
       !!
       !! The capacity exceeds the deficiency by one for an atom with a lone pair
-      !! to give: an amide nitrogen, the oxygen of a nitro group.
+      !! to give: an amide nitrogen, the nitrogen of a nitro group. A
+      !! two-coordinate nitrogen gives its pair only when it is linear, as in
+      !! an azide or an isocyanide; bent, as in pyridine, an azolate or
+      !! nitrite, it keeps it.
       integer(default_int), intent(in) :: z
       integer(default_int), intent(in) :: nb
          !! Number of bonded neighbours
+      logical, intent(in) :: linear
+         !! Whether the atom has two neighbours on a line through it
       integer(default_int), intent(out) :: deficiency, capacity
       integer(default_int) :: normal
       logical :: donor
@@ -327,6 +410,7 @@ contains
       end select
       deficiency = max(0, normal - nb)
       capacity = deficiency
+      if (z == 7 .and. nb == 2 .and. .not. linear) donor = .false.
       if (donor .and. nb <= normal) capacity = capacity + 1
    end subroutine pi_capacity
 
@@ -346,13 +430,16 @@ contains
       integer(default_int), allocatable, intent(out) :: n_pi(:)
 
       integer(default_int), allocatable :: order(:), limit(:)
-      logical, allocatable :: visited(:)
-      logical :: carbon_only
+      logical, allocatable :: visited(:), oxide_n(:)
+      logical :: carbon_only, ends_anywhere
       integer(default_int) :: i, phase, pass
 
       allocate (n_pi(graph%n_atoms), order(graph%n_bonds), visited(graph%n_atoms))
       n_pi = 0
       order = 0
+      ends_anywhere = .true.
+      allocate (oxide_n(graph%n_atoms))
+      oxide_n = .false.
       ! Deficient atoms pair with each other first. Only an atom still short
       ! after that draws on a neighbour's lone pair, which is what keeps an
       ! aromatic ring from being written as a set of iminium ions.
@@ -362,27 +449,59 @@ contains
          else
             limit = capacity
          end if
-         ! Carbons pair with carbons first. A search never takes a pi bond
-         ! away from an atom that has one, so whatever must stay short is then
-         ! an oxygen or a nitrogen, which can carry the charge, and not a
-         ! carbon: phenoxide keeps its ring and leaves the oxygen.
-         ! Once lone pairs are on offer the restriction to carbon-carbon bonds
-         ! goes, but carbons are still served first: in pyridine N-oxide the
-         ! ring carbon takes the nitrogen's pair and the oxygen keeps the charge.
-         do pass = 1, 2
+         ! Three passes. Carbons pair with carbons; then carbons with anything;
+         ! then the other atoms. A search never takes a pi bond away from an
+         ! atom that has one, so whatever must stay short is an oxygen or a
+         ! nitrogen, which can carry the charge, and not a carbon: phenoxide
+         ! keeps its ring, and in pyridine N-oxide the ring carbon takes the
+         ! nitrogen's pair while the oxygen stays negative.
+         do pass = 1, 3
             carbon_only = pass == 1 .and. phase == 1
+            if (pass == 1 .and. phase == 2) cycle
             do i = 1, graph%n_atoms
-               if (pass == 1 .and. z_of(i) /= 6) cycle
+               if ((pass < 3) .neqv. (z_of(i) == 6)) cycle
                do while (n_pi(i) < deficiency(i))
                   visited = .false.
                   if (.not. augment(i)) exit
                   n_pi(i) = n_pi(i) + 1
+                  ! A carbon accepts one lone pair and no more: a carbene
+                  ! between two nitrogens is not a dication.
+                  if (phase == 2 .and. z_of(i) == 6) exit
                end do
             end do
          end do
       end do
 
+      ! Two N-oxide nitrogens joined through a conjugated carbon skeleton, as
+      ! in pyrazine or bipyridine dioxide: the carbons can all pair among
+      ! themselves, which would leave two negative oxygens and nothing
+      ! positive. Each such nitrogen gives its pair along a path to the other.
+      do i = 1, graph%n_atoms
+         oxide_n(i) = z_of(i) == 7 .and. graph%degree(i) == 3 .and. n_pi(i) == 0 .and. has_short_oxygen(i)
+      end do
+      limit = capacity
+      carbon_only = .false.
+      ends_anywhere = .false.
+      do i = 1, graph%n_atoms
+         if (.not. oxide_n(i) .or. n_pi(i) > 0) cycle
+         visited = .false.
+         if (augment(i)) n_pi(i) = n_pi(i) + 1
+      end do
+
    contains
+
+      pure function has_short_oxygen(atom) result(has)
+         !! Whether `atom` carries a terminal oxygen still short of a pi bond.
+         integer(default_int), intent(in) :: atom
+         logical :: has
+         integer(default_int) :: r, other
+
+         has = .false.
+         do r = graph%adjacency%row_ptr(atom), graph%adjacency%row_ptr(atom + 1) - 1
+            other = graph%adjacency%col_idx(r)
+            if (z_of(other) == 8 .and. graph%degree(other) == 1 .and. n_pi(other) < deficiency(other)) has = .true.
+         end do
+      end function has_short_oxygen
 
       recursive function augment(atom) result(found)
          !! Give `atom` one more pi bond, rearranging the others if need be.
@@ -401,7 +520,7 @@ contains
             other = graph%adjacency%col_idx(p)
             b = nint(graph%adjacency%values(p), default_int)
             if (visited(other) .or. .not. may_hold_pi(atom, other, b)) cycle
-            if (n_pi(other) < limit(other)) then
+            if (n_pi(other) < limit(other) .and. (ends_anywhere .or. oxide_n(other))) then
                order(b) = order(b) + 1
                n_pi(other) = n_pi(other) + 1
                found = .true.
@@ -436,7 +555,38 @@ contains
          ok = limit(a) > 0 .and. limit(c) > 0 .and. order(b) < MAX_PI_PER_BOND &
               .and. (deficiency(a) > 0 .or. deficiency(c) > 0)
          if (carbon_only) ok = ok .and. z_of(a) == 6 .and. z_of(c) == 6
+         ! A lone pair goes to a carbon freely. Between two other atoms it goes
+         ! only where a known group is written that way; otherwise the atom
+         ! left short keeps a negative charge, as the oxygen of nitrite, of a
+         ! peroxide or of a hydroxamate does.
+         if (ok .and. z_of(a) /= 6 .and. z_of(c) /= 6 .and. .not. (deficiency(a) > 0 .and. deficiency(c) > 0)) then
+            if (deficiency(a) > 0) then
+               ok = gives_to_heteroatom(c, a)
+            else
+               ok = gives_to_heteroatom(a, c)
+            end if
+         end if
       end function may_hold_pi
+
+      pure function gives_to_heteroatom(donor, taker) result(gives)
+         !! Whether the saturated atom `donor` may share its lone pair with the heteroatom `taker`.
+         !!
+         !! Yes for the centre of a nitro group, of ozone or of sulfur dioxide:
+         !! an atom with two or more terminal oxygens or sulfurs. Yes for a
+         !! three-coordinate nitrogen towards an atom that is not terminal, as
+         !! in an azoxy group. No towards a terminal atom otherwise: an N-oxide
+         !! oxygen stays negative.
+         integer(default_int), intent(in) :: donor, taker
+         logical :: gives
+         integer(default_int) :: r, other, n_terminal
+
+         n_terminal = 0
+         do r = graph%adjacency%row_ptr(donor), graph%adjacency%row_ptr(donor + 1) - 1
+            other = graph%adjacency%col_idx(r)
+            if (any(z_of(other) == [8, 16]) .and. graph%degree(other) == 1) n_terminal = n_terminal + 1
+         end do
+         gives = n_terminal >= 2 .or. (z_of(donor) == 7 .and. graph%degree(donor) == 3 .and. graph%degree(taker) >= 2)
+      end function gives_to_heteroatom
 
    end subroutine match_pi_bonds
 

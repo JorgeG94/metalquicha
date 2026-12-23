@@ -1,7 +1,7 @@
 !! The molecular structure the fragmenter works on, and its reader.
 module frg_structure
    !! Atoms and coordinates as read from an xyz file.
-   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, ieee_quiet_nan
    use pic_types, only: dp, default_int
    use pic_error, only: error_t, ERROR_IO, ERROR_PARSE
    use pic_strings, only: to_string
@@ -43,7 +43,11 @@ contains
          return
       end if
 
-      read (unit, *, iostat=ios) n
+      ! The count is on the first line itself: a list-directed read would skip
+      ! blank lines to find it, and metalquicha does not.
+      n = 0
+      read (unit, "(a)", iostat=ios) line
+      if (ios == 0) read (line, *, iostat=ios) n
       if (ios /= 0 .or. n < 1) then
          call err%set(ERROR_PARSE, path//": the first line is not an atom count")
          close (unit)
@@ -59,6 +63,9 @@ contains
             call err%set(ERROR_PARSE, path//": expected "//to_string(n)//" atoms, found "//to_string(i - 1))
             exit
          end if
+         ! A slash ends a list-directed read early and leaves what follows
+         ! untouched, so the coordinates start as not-a-number.
+         structure%xyz(:, i) = ieee_value(1.0_dp, ieee_quiet_nan)
          read (line, *, iostat=ios) label, structure%xyz(:, i)
          if (ios /= 0) then
             call err%set(ERROR_PARSE, path//": cannot read atom "//to_string(i)//": '"//trim(line)//"'")

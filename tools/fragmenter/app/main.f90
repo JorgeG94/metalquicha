@@ -9,6 +9,7 @@ program mqc_fragmenter
    use frg_structure, only: structure_t, read_xyz
    use frg_bonding, only: bond_graph_t, chemistry_t, build_bond_graph, assign_chemistry
    use frg_fragmenter, only: options_t, fragmentation_t, fragment_structure
+   use frg_paths, only: normalised, same_file, path_from_deck
    use frg_output, only: deck_settings_t, write_deck, log_summary, log_formal_charges
    implicit none
 
@@ -78,13 +79,14 @@ program mqc_fragmenter
                    "--level, --contact-cutoff and --bond-scale must be positive")
       call fail()
    end if
-   if (plain(xyz_path) == plain(deck_path)) then
+   if (same_file(xyz_path, deck_path)) then
       call err%set(ERROR_PARSE, "the deck would overwrite the geometry '"//xyz_path//"'")
       call fail()
    end if
-   settings%xyz_path = path_from_deck(plain(xyz_path), plain(deck_path), err)
+   settings%xyz_path = path_from_deck(normalised(xyz_path), normalised(deck_path), err)
    if (err%has_error()) call fail()
    options%allow_open_shell = cli%is_set("allow-open-shell")
+   options%charge_stated = cli%occurrences("charge") > 0
    if (cli%is_set("verbose")) call global_logger%configure(verbose_level)
 
    call read_xyz(xyz_path, structure, err)
@@ -125,11 +127,15 @@ contains
          ios_atom = 1
          ios_value = 1
          if (colon > 1) then
-            read (spec(first:first + colon - 2), *, iostat=ios_atom) atoms(k)
-            read (spec(first + colon:first + comma - 2), *, iostat=ios_value) values(k)
+            ! Whole numbers and nothing else: a list-directed read alone takes
+            ! "/" as an end of input and leaves the value unset.
+            if (is_integer(spec(first:first + colon - 2)) .and. is_integer(spec(first + colon:first + comma - 2))) then
+               read (spec(first:first + colon - 2), *, iostat=ios_atom) atoms(k)
+               read (spec(first + colon:first + comma - 2), *, iostat=ios_value) values(k)
+            end if
          end if
          if (ios_atom /= 0 .or. ios_value /= 0) then
-            call error%set(ERROR_PARSE, option//" wants atom:value pairs, got '"//spec//"'")
+            call error%set(ERROR_PARSE, option//" wants atom:value pairs of whole numbers, got '"//spec//"'")
             return
          end if
          atoms(k) = atoms(k) + 1
@@ -137,45 +143,18 @@ contains
       end do
    end subroutine parse_pairs
 
-   pure function plain(path) result(cleaned)
-      !! `path` without any leading `./`.
-      character(len=*), intent(in) :: path
-      character(len=:), allocatable :: cleaned
+   pure function is_integer(text) result(whole)
+      !! Whether `text` is an optional sign followed by digits only.
+      character(len=*), intent(in) :: text
+      logical :: whole
+      integer(default_int) :: first
 
-      cleaned = path
-      do while (len(cleaned) > 2)
-         if (cleaned(1:2) /= "./") exit
-         cleaned = cleaned(3:)
-      end do
-   end function plain
-
-   function path_from_deck(xyz, deck, error) result(path)
-      !! How the deck must name the geometry, which it resolves relative to itself.
-      character(len=*), intent(in) :: xyz, deck
-      type(error_t), intent(inout) :: error
-      character(len=:), allocatable :: path
-      integer(default_int) :: xyz_slash, deck_slash, k
-
-      path = xyz
-      if (xyz(1:1) == "/") return
-      xyz_slash = int(index(xyz, "/", back=.true.), default_int)
-      deck_slash = int(index(deck, "/", back=.true.), default_int)
-      ! Beside each other: the file name alone.
-      if (xyz(1:xyz_slash) == deck(1:deck_slash)) then
-         path = xyz(xyz_slash + 1:)
-         return
+      first = 1
+      if (len(text) > 1) then
+         if (text(1:1) == "-" .or. text(1:1) == "+") first = 2
       end if
-      ! Otherwise climb out of the deck's directory, which only works when
-      ! that directory is a plain path below the working directory.
-      if (deck(1:1) == "/" .or. index("/"//deck(1:deck_slash), "/../") > 0) then
-         call error%set(ERROR_PARSE, "the deck is written outside the working directory; "// &
-                        "give the geometry as an absolute path so the deck can name it")
-         return
-      end if
-      do k = 1, deck_slash
-         if (deck(k:k) == "/") path = "../"//path
-      end do
-   end function path_from_deck
+      whole = len(text) >= first .and. verify(text(first:), "0123456789") == 0
+   end function is_integer
 
    subroutine fail()
       !! Report the error and stop with a failing status.

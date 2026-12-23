@@ -26,6 +26,8 @@ module frg_fragmenter
          !! Merge whole molecules into groups of at most this many atoms; zero merges none
       integer(default_int) :: total_charge = 0
          !! Charge of the whole system
+      logical :: charge_stated = .true.
+         !! Whether `total_charge` was given and not merely defaulted; a charge taken by difference needs it
       real(dp) :: contact_cutoff = 4.0_dp
          !! Distance in Angstrom under which two molecules count as neighbours
       logical :: allow_open_shell = .false.
@@ -58,6 +60,8 @@ module frg_fragmenter
          !! Number of bonds cut in each class
       integer(int64) :: cut_cost = 0
          !! Summed cost of the cut bonds, in thousandths
+      integer(default_int) :: group_atoms_used = 0
+         !! The bound on a group of whole molecules, or zero when none were grouped
       integer(default_int) :: max_atoms_used = 0
          !! The size bound in force, which a wanted fragment count determines
       integer(default_int) :: n_molecules_cut = 0
@@ -73,8 +77,13 @@ module frg_fragmenter
       integer(default_int) :: n_assumed_singlet = 0
          !! Fragments written as singlets that may not be: one holding a transition metal, or O2
       integer(default_int) :: charge_by_difference = 0
+      integer(default_int) :: charge_of_the_rest = 0
+         !! Summed charge of every other fragment when one was set from the total
          !! Fragment whose charge was set from the total, or zero
    end type fragmentation_t
+
+   integer(default_int), parameter :: SEARCH_WINDOW = 16
+      !! Size bounds tried on each side of the bisection's answer when a fragment count is asked for
 
 contains
 
@@ -92,7 +101,7 @@ contains
       integer(default_int), allocatable :: unit_of(:), unit_weight(:), unit_molecule(:)
       integer(default_int), allocatable :: contact_i(:), contact_j(:)
       real(dp), allocatable :: contact_r(:), unit_centre(:, :)
-      integer(default_int) :: n_units, b, i, lo, hi, mid, n_mid
+      integer(default_int) :: n_units, b, i, lo, hi, mid, n_mid, floor_bound, best_bound, best_count
 
       ! Atoms joined by fixed bonds form the units no cut can separate.
       call units%init(graph%n_atoms)
@@ -114,8 +123,9 @@ contains
       call build_unit_graph(graph, chem, unit_of, n_units, unit_graph, err)
       if (err%has_error()) return
 
-      if (options%n_fragments > 0 .and. options%max_atoms > 0) then
-         call err%set(ERROR_VALIDATION, "give a fragment count or a maximum fragment size, not both")
+      if (options%n_fragments > 0 .and. (options%max_atoms > 0 .or. options%group_atoms > 0)) then
+         call err%set(ERROR_VALIDATION, "a fragment count sets the size bound and the grouping itself; "// &
+                      "give it without a maximum fragment size or a group size")
          return
       end if
 
@@ -126,9 +136,16 @@ contains
       end if
 
       if (options%n_fragments > 0) then
-         ! The smallest bound that gives no more fragments than asked for.
-         lo = 1
-         hi = graph%n_atoms
+         ! A bound below the largest uncuttable unit only makes that unit
+         ! oversized. Bisection finds roughly where the count falls to the
+         ! one asked for; the count is not monotone in the bound, and at some
+         ! bounds an atom is left with two cut bonds, so the bounds around
+         ! that point are then tried one by one and the best kept: no atom
+         ! with two cuts, the most fragments not above the count, and of
+         ! those the smallest bound.
+         floor_bound = maxval(unit_weight)
+         lo = floor_bound
+         hi = max(floor_bound, graph%n_atoms)
          do while (lo < hi)
             mid = (lo + hi)/2
             call assemble(mid, mid, n_mid)
@@ -138,11 +155,27 @@ contains
                lo = mid + 1
             end if
          end do
-         frag%max_atoms_used = lo
+         best_bound = 0
+         best_count = 0
+         do mid = max(floor_bound, lo - SEARCH_WINDOW), min(graph%n_atoms, lo + SEARCH_WINDOW)
+            call assemble(mid, mid, n_mid)
+            if (frag%n_shared_caps > 0 .or. n_mid > options%n_fragments) cycle
+            if (n_mid > best_count) then
+               best_count = n_mid
+               best_bound = mid
+            end if
+         end do
+         ! Nothing in the window qualifies: molecules that touch nothing keep
+         ! the count above what was asked. The whole system as the bound is
+         ! then the most that can be done.
+         if (best_bound == 0) best_bound = max(floor_bound, graph%n_atoms)
+         frag%max_atoms_used = best_bound
+         frag%group_atoms_used = best_bound
          frag%n_wanted = options%n_fragments
-         call assemble(lo, lo, n_mid)
+         call assemble(best_bound, best_bound, n_mid)
       else
          frag%max_atoms_used = options%max_atoms
+         frag%group_atoms_used = options%group_atoms
          call assemble(options%max_atoms, options%group_atoms, n_mid)
       end if
 
@@ -598,7 +631,8 @@ contains
       type(error_t), intent(inout) :: err
 
       integer(default_int), allocatable :: electrons(:), cuts(:)
-      logical, allocatable :: unknown(:), stated(:)
+      logical, allocatable :: unknown(:), stated(:), is_group(:), charge_given(:)
+      integer(default_int), allocatable :: first_molecule(:)
       integer(default_int) :: i, b, f, k, n_cut, n_unknown, known_sum, bond_kind
 
       allocate (frag%n_atoms(frag%n_fragments), frag%charge(frag%n_fragments))
@@ -633,12 +667,28 @@ contains
       end do
       frag%cut_bonds = cuts(1:n_cut)
 
+      ! A fragment of several whole molecules is a group, and answers to the
+      ! group bound; any other answers to the size bound. Where a
+      ! fragment count was asked for, the bound was the search's own and nobody's limit.
       frag%n_oversized = 0
-      if (frag%max_atoms_used > 0) then
-         frag%n_oversized = int(count(frag%n_atoms > frag%max_atoms_used), default_int)
+      if (frag%max_atoms_used > 0 .and. frag%n_wanted == 0) then
+         allocate (first_molecule(frag%n_fragments), is_group(frag%n_fragments))
+         first_molecule = 0
+         is_group = .false.
+         do i = 1, graph%n_atoms
+            f = frag%fragment(i)
+            if (first_molecule(f) == 0) first_molecule(f) = graph%molecule(i)
+            if (graph%molecule(i) /= first_molecule(f)) is_group(f) = .true.
+         end do
+         do f = 1, frag%n_fragments
+            if (frag%n_atoms(f) > merge(max(frag%group_atoms_used, frag%max_atoms_used), frag%max_atoms_used, &
+                                        is_group(f))) frag%n_oversized = frag%n_oversized + 1
+         end do
       end if
 
       ! A charge the user states settles its fragment, whatever the count said.
+      allocate (charge_given(frag%n_fragments))
+      charge_given = .false.
       if (allocated(options%charge_atoms)) then
          do k = 1, int(size(options%charge_atoms), default_int)
             if (options%charge_atoms(k) < 1 .or. options%charge_atoms(k) > graph%n_atoms) then
@@ -647,7 +697,14 @@ contains
                return
             end if
             f = frag%fragment(options%charge_atoms(k))
+            if (charge_given(f) .and. frag%charge(f) /= options%charge_values(k)) then
+               call err%set(ERROR_VALIDATION, "fragment "//to_string(f - 1)//" is given two charges, "// &
+                            to_string(frag%charge(f))//" and "//to_string(options%charge_values(k))// &
+                            "; a stated charge is that of the whole fragment holding the atom named")
+               return
+            end if
             frag%charge(f) = options%charge_values(k)
+            charge_given(f) = .true.
             unknown(f) = .false.
          end do
       end if
@@ -665,12 +722,22 @@ contains
       end if
       if (n_unknown == 1) then
          f = findloc(unknown, .true., dim=1)
+         ! Taken by difference, this fragment absorbs any error in the others
+         ! and in the total. A total that was never stated is not a basis for it.
+         if (.not. options%charge_stated) then
+            call err%set(ERROR_VALIDATION, "the charge of fragment "//to_string(f - 1)//" (first atom "// &
+                         to_string(findloc(frag%fragment, f, dim=1) - 1)//") cannot be told from the geometry; "// &
+                         "state the system charge with --charge, the others add up to "//to_string(known_sum)// &
+                         ", or state this one with --fragment-charge")
+            return
+         end if
          frag%charge(f) = options%total_charge - known_sum
          frag%charge_by_difference = f
+         frag%charge_of_the_rest = known_sum
       else if (known_sum /= options%total_charge) then
          call err%set(ERROR_VALIDATION, "the formal charges found add up to "//to_string(known_sum)// &
-                      " but the system charge given is "//to_string(options%total_charge)// &
-                      "; pass --charge if "//to_string(known_sum)//" is right")
+                      " but the system charge is "//to_string(options%total_charge)// &
+                      "; one of the two is wrong. Run with -v to see which atoms were given a charge")
          return
       end if
 
@@ -692,6 +759,7 @@ contains
             end if
             f = frag%fragment(options%multiplicity_atoms(k))
             if (options%multiplicity_values(k) < 1 .or. &
+                options%multiplicity_values(k) - 1 > electrons(f) - frag%charge(f) .or. &
                 mod(electrons(f) - frag%charge(f) + options%multiplicity_values(k), 2) == 0) then
                call err%set(ERROR_VALIDATION, "multiplicity "//to_string(options%multiplicity_values(k))// &
                             " is impossible for fragment "//to_string(f - 1)//" with "// &
