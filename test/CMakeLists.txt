@@ -1088,9 +1088,13 @@ if(MQC_ENABLE_CZT
                        PROPERTIES FIXTURES_SETUP mttk_restart)
   set_tests_properties(${project_name}/mqc_dynamics_mttk_continue
                        PROPERTIES FIXTURES_REQUIRED mttk_restart)
-  # A barostat that takes the cell below twice the cutoff
+  # A barostat that takes the cell below twice the cutoff, and at constant
+  # volume two waters that come to reach each other on both sides
   mqc_add_mpi_run(mqc_dynamics_squeezed 1 w4_md_squeezed
-                  "narrower than twice the dimer cutoff.*Total processing time")
+                  "more than half the width of the cell.*Total processing time")
+  mqc_add_mpi_run(
+    mqc_dynamics_two_copies 1 w4_md_two_copies
+    "within the dimer cutoff of each other in two.*Total processing time")
   # Refused on every rank, and before the workers wait for a geometry.
   mqc_add_mpi_run(mqc_dynamics_barostat_vacuum 2 w4_md_barostat_vacuum
                   "barostat needs a periodic system")

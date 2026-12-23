@@ -14,7 +14,8 @@ module test_mqc_periodic_cell
    use mqc_mbe, only: compute_mbe
    use mqc_method_types, only: METHOD_TYPE_HF, METHOD_TYPE_GFN2, METHOD_TYPE_EFP2
    use mqc_periodic_cell, only: periodic_cell_t
-   use mqc_periodic_images, only: freeze_images, check_periodic_terms, check_whole_monomers
+   use mqc_periodic_images, only: freeze_images, check_periodic_terms, check_whole_monomers, &
+                                  check_single_copies
    use mqc_physical_fragment, only: system_geometry_t, physical_fragment_t, &
                                     build_fragment_from_indices, calculate_monomer_distance, &
                                     to_bohr, to_angstrom
@@ -471,6 +472,31 @@ contains
       sys_geom%element_numbers = 10
       call check_periodic_terms(polymers(:, 1:2), 0_int64, sys_geom, to_angstrom(5.49_dp), refusal)
       call check(error,.not. refusal%has_error(), "one copy within the cutoff is fine")
+      if (allocated(error)) return
+
+      ! Exactly half the width, whichever way the two conversions round
+      do i = 1, 40
+         call sys_geom%cell%set_from_numbers(spread(8.0_dp + 0.1_dp*i, 1, 3), to_bohr(1.0_dp), refusal)
+         sys_geom%coordinates = 0.0_dp
+         sys_geom%coordinates(1, 2) = 5.0_dp
+         sys_geom%coordinates(2, 3) = 5.0_dp
+         call check_single_copies(sys_geom, 4.0_dp + 0.05_dp*i, refusal)
+         call check(error,.not. refusal%has_error(), "a cutoff of half the width is allowed")
+         if (allocated(error)) return
+      end do
+
+      ! Two rods along a cell of 12, whose ends reach each other both ways round
+      ! with a cutoff well under half of it
+      call sys_geom%destroy()
+      sys_geom%n_monomers = 2
+      sys_geom%atoms_per_monomer = 2
+      sys_geom%total_atoms = 4
+      allocate (sys_geom%element_numbers(4), source=10)
+      allocate (sys_geom%coordinates(3, 4), source=0.0_dp)
+      sys_geom%coordinates(1, :) = [0.0_dp, 3.0_dp, 6.0_dp, 9.0_dp]
+      call sys_geom%cell%set_from_numbers([12.0_dp, 30.0_dp, 30.0_dp], 1.0_dp, refusal)
+      call check_single_copies(sys_geom, to_angstrom(3.5_dp), refusal)
+      call check(error, refusal%has_error(), "two copies within the cutoff must be refused")
    end subroutine test_terms
 
    subroutine test_support(error)

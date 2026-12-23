@@ -248,7 +248,9 @@ Two routes compute a periodic system, for ``Energy``, ``Gradient`` and
 
 A many-body expansion, with any method that has a gradient
     Each pair is computed at its nearest images, as an ordinary cluster. A dimer
-    cutoff is required, and cannot be more than half the width of the box. This is
+    cutoff is required, and cannot be more than half the width of the box. No molecule
+    may reach two copies of another either, so in practice the box has to be about twice
+    the cutoff plus the size of a molecule. This is
     a *truncated* expansion and not a lattice sum: interactions past the cutoff are
     absent, along with everything the expansion leaves out. For polar molecules, and
     above all for ions, check the result against a longer cutoff in a larger box.
@@ -262,8 +264,9 @@ A many-body expansion, with any method that has a gradient
 Everything else is refused by name: other expansions, cut bonds, counterpoise,
 implicit solvents, Hessians and optimizations.
 
-Leave a barostat room above twice the cutoff. If the cell shrinks past that, the log
-warns, and a run with ``refresh_terms`` stops when it next chooses the fragments.
+Leave room beyond that: molecules move, and a barostat shrinks the box. If one comes to
+reach two copies of another on the way, the log warns, and a run with ``refresh_terms``
+stops when it next chooses the fragments.
 
 A gradient of a periodic system comes with ``strain_derivative`` in the output, the
 derivative of the energy with respect to a strain of the box, in Hartree. The

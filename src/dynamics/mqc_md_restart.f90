@@ -18,7 +18,7 @@ module mqc_md_restart
    public :: write_md_restart, read_md_restart
    public :: md_reference_t
 
-   character(len=*), parameter :: MAGIC = "metalquicha molecular dynamics restart, version 2"
+   character(len=*), parameter :: MAGIC = "metalquicha molecular dynamics restart, version 3"
    character(len=*), parameter :: REAL_FORMAT = "(a,1x,es25.16e3)"
    integer, parameter :: MOST_REALS = 10000
       !! No list in the file is longer; a count past it is a damaged file.
@@ -30,8 +30,8 @@ module mqc_md_restart
       real(dp), allocatable :: coordinates(:, :)
          !! (3, n_atoms) where the expansion's terms were chosen, Bohr
       type(periodic_cell_t) :: cell                !! and the cell there
-      real(dp) :: target_temperature = 0.0_dp
-         !! The thermostat's during the last step, Kelvin. Zero without one.
+      real(dp) :: target_temperature = -1.0_dp
+         !! The thermostat's during the last step, Kelvin. Negative without one.
    end type md_reference_t
 
    interface

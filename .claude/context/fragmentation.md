@@ -195,6 +195,8 @@ owes them `stop_workers`, and a refusal has to be broadcast before they enter it
   convention, not a stress.
 - Freezing the images with the term list is what makes the energy a smooth function
   of the coordinates *and* of the cell. `refresh_terms` chooses both again.
+- A cutoff under half the width does not stop a monomer reaching two copies of another:
+  it has a size. `check_single_copies` tests the atoms, at the start and as a run goes.
 - `check_periodic_terms` needs all three of: cutoff at most half the smallest width,
   one copy of a pair within the cutoff, and images that close round a trimer
   (`n12 + n23 = n13`). The last fails first in a small cell at level 3.

@@ -14,10 +14,14 @@ module mqc_periodic_images
    public :: freeze_images
    public :: check_periodic_terms
    public :: check_whole_monomers
+   public :: check_single_copies
 
    real(dp), parameter :: BOND_REACH = 2.5_dp
       !! Angstrom. Atoms of one monomer closer than this through the boundary
       !! are taken for a molecule the boundary splits.
+   real(dp), parameter :: WIDTH_TOLERANCE = 1.0e-8_dp
+      !! Bohr, so that rounding does not decide about a cutoff of exactly half
+      !! the width
 
 contains
 
@@ -63,19 +67,8 @@ contains
 
       if (.not. sys_geom%cell%active) return
 
-      if (to_bohr(pair_cutoff) > 0.5_dp*sys_geom%cell%smallest_width()) then
-         call error%set(ERROR_VALIDATION, "the dimer cutoff is more than half the width of "// &
-                        "the cell, so a fragment would interact with two copies of another. "// &
-                        "Use a larger cell or a shorter cutoff.")
-         return
-      end if
-
-      do a = 1, sys_geom%n_monomers
-         do b = a, sys_geom%n_monomers
-            call check_pair(sys_geom, a, b, to_bohr(pair_cutoff), error)
-            if (error%has_error()) return
-         end do
-      end do
+      call check_single_copies(sys_geom, pair_cutoff, error)
+      if (error%has_error()) return
 
       if (size(polymers, 2) < 3) return
       allocate (images(3, sys_geom%n_monomers, sys_geom%n_monomers), source=0)
@@ -102,6 +95,32 @@ contains
          end do
       end do
    end subroutine check_periodic_terms
+
+   subroutine check_single_copies(sys_geom, pair_cutoff, error)
+      !! Refuse a cell in which a monomer reaches two copies of another
+      !!
+      !! A cutoff of at most half the width is not enough for that: a monomer has
+      !! a size, and its ends can reach different copies.
+      type(system_geometry_t), intent(in) :: sys_geom
+      real(dp), intent(in) :: pair_cutoff   !! Angstrom
+      type(error_t), intent(inout) :: error
+
+      integer :: a, b
+
+      if (.not. sys_geom%cell%active) return
+      if (to_bohr(pair_cutoff) > 0.5_dp*sys_geom%cell%smallest_width() + WIDTH_TOLERANCE) then
+         call error%set(ERROR_VALIDATION, "the dimer cutoff is more than half the width of "// &
+                        "the cell, so a fragment would interact with two copies of another. "// &
+                        "Use a larger cell or a shorter cutoff.")
+         return
+      end if
+      do a = 1, sys_geom%n_monomers
+         do b = a, sys_geom%n_monomers
+            call check_pair(sys_geom, a, b, to_bohr(pair_cutoff), error)
+            if (error%has_error()) return
+         end do
+      end do
+   end subroutine check_single_copies
 
    subroutine check_whole_monomers(sys_geom, error)
       !! Refuse a molecule split by the boundary, where no cutoff finds it

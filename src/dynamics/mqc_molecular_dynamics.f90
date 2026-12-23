@@ -34,6 +34,7 @@ module mqc_molecular_dynamics
    use mqc_md_output, only: md_summary_t, open_md_trajectory, write_md_frame, &
                             write_md_json, md_output_path, AU_TIME_TO_FS
    use mqc_md_restart, only: write_md_restart, read_md_restart, md_reference_t
+   use mqc_periodic_images, only: check_single_copies
    use mqc_physical_constants, only: AMU_TO_AU, HARTREE_TO_KCALMOL, BAR_TO_AU, &
                                      ANGSTROM_TO_BOHR, BOHR_TO_ANGSTROM
    use mqc_physical_fragment, only: system_geometry_t
@@ -407,10 +408,10 @@ contains
       type(md_state_t) :: before
       type(timer_type) :: clock
       real(dp) :: qc_time
-      logical :: last, warned, warned_of_width
+      logical :: last, warned, warned_of_copy
 
       warned = .false.
-      warned_of_width = .false.
+      warned_of_copy = .false.
       qc_time = 0.0_dp
       associate (md => engine%config%aimd, elements => engine%sys_geom%element_numbers)
          do while (state%step < md%nsteps)
@@ -431,7 +432,13 @@ contains
             if (md%refresh_terms > 0) then
                if (modulo(state%step, md%refresh_terms) == 0) then
                   call refresh_terms(engine, state, run, error)
-                  if (error%has_error()) then
+                  if (error%has_error() .and. last) then
+                     ! The trajectory is whole, and only its continuation is not.
+                     call logger%warning("  The fragments could not be chosen again after the "// &
+                                         "last step, and are the")
+                     call logger%warning("  earlier ones in the restart file: "//error%get_message())
+                     call error%clear()
+                  else if (error%has_error()) then
                      state = before
                      call save_last_step(restart_path, state, elements, run%reference)
                      return
@@ -450,7 +457,7 @@ contains
                call report_step(state, qc_time)
                qc_time = 0.0_dp
                if (.not. warned) call warn_of_new_pairs(engine, warned)
-               if (.not. warned_of_width) call warn_of_narrow_cell(engine, warned_of_width)
+               if (.not. warned_of_copy) call warn_of_second_copy(engine, warned_of_copy)
             end if
             ! After the frame, so the file never names a step the trajectory
             ! has not reached.
@@ -489,13 +496,14 @@ contains
       type(trajectory_t), intent(inout) :: run
       type(error_t), intent(inout) :: error
 
-      real(dp) :: before
+      real(dp) :: before, wall
 
       call engine%freeze_terms(.true., error, quiet=.true.)
       if (error%has_error()) return
       before = state%potential
-      call evaluate(engine, state, run%confinement_energy, error)
+      call evaluate(engine, state, wall, error)
       if (error%has_error()) return
+      run%confinement_energy = wall
       state%surface_work = state%surface_work + state%potential - before
       run%reference%coordinates = state%coordinates
       run%reference%cell = state%cell
@@ -615,22 +623,25 @@ contains
       warned = .true.
    end subroutine warn_of_new_pairs
 
-   subroutine warn_of_narrow_cell(engine, warned)
-      !! Say so, once, when a barostat has shrunk the cell below twice the cutoff
+   subroutine warn_of_second_copy(engine, warned)
+      !! Say so, once, when a fragment has come to reach two copies of another
+      !!
+      !! What was refused at the start can still happen on the way: the fragments
+      !! move, and a barostat shrinks the cell.
       type(step_engine_t), intent(in) :: engine
       logical, intent(inout) :: warned
 
+      type(error_t) :: misfit
+
       if (.not. engine%sys_geom%cell%active .or. engine%config%nlevel < 2) return
       if (.not. allocated(engine%config%fragment_cutoffs)) return
-      if (engine%sys_geom%cell%smallest_width()*BOHR_TO_ANGSTROM >= &
-          2.0_dp*engine%config%fragment_cutoffs(2)) return
-      call logger%warning("  The cell is now narrower than twice the dimer cutoff. A fragment "// &
-                          "can be")
-      call logger%warning("  within the cutoff of two copies of another, and only one is in "// &
-                          "the energy.")
-      call logger%warning("  Start from a larger cell or use a shorter cutoff.")
+      call check_single_copies(engine%sys_geom, engine%config%fragment_cutoffs(2), misfit)
+      if (.not. misfit%has_error()) return
+      call logger%warning("  The cell has become too small for the dimer cutoff, and part of "// &
+                          "the interaction is")
+      call logger%warning("  not in the energy: "//misfit%get_message())
       warned = .true.
-   end subroutine warn_of_narrow_cell
+   end subroutine warn_of_second_copy
 
    subroutine warn_of_moved_ramp(md, propagator, step, earlier)
       !! Say so when this deck's ramp does not pass where the last run left it
@@ -640,12 +651,12 @@ contains
       type(md_propagator_t), intent(in) :: propagator
       integer, intent(in) :: step          !! The restart file's
       real(dp), intent(in) :: earlier
-         !! The target the step before it had, Kelvin. Zero without a thermostat.
+         !! The target the step before it had, Kelvin. Negative without a thermostat.
 
       character(len=LINE_LEN) :: line
       real(dp) :: here
 
-      if (md%thermostat == MD_THERMOSTAT_NONE .or. earlier <= 0.0_dp) return
+      if (md%thermostat == MD_THERMOSTAT_NONE .or. earlier < 0.0_dp) return
       if (md%final_temperature == md%thermostat_temperature) return
       here = target_temperature(propagator, step - 1)
       if (abs(here - earlier) <= RAMP_TOLERANCE) return
