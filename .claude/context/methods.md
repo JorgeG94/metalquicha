@@ -356,7 +356,20 @@ leaves the SCF at the deck's tolerance, which is then the larger error: 2e-7
 hartree/bohr on water at the default 1e-8, and 4e-5 hartree/bohr^2 (0.35 cm^-1)
 in the Hessian differenced from it.
 Conventional coupled cluster on that backend is
-refused by name. **The terco bridge is not built in CI or in a default
+refused by name. **A Hessian request asks terco for its analytic one**
+(`trc_set_hessian_method`, whose default is finite differences, then
+`trc_run_hessian` after the gradient): Hartree-Fock and Kohn-Sham. There is
+no check function for it, so what terco does not cover comes back
+`TRC_ERR_UNSUPPORTED` after the SCF and is **declined, not failed**:
+`has_hessian` stays false, terco's message goes to the log, and the dispatch
+differences gradients as it did before, which is what an RI-CCSD Hessian
+still is. terco continues an SCF that stopped above a commutator of 1e-7
+before its Hessian, replacing the state the energy was read from, so the
+driver converges to 1e-8 for a Hessian up front. A functional's grid is held
+fixed in it. The driver names entry points up to terco's C ABI 1.47 and CMake
+refuses an older checkout by number (`MQC_TERCO_ABI_MINOR`): Hessian 1.42,
+triplets and couplings 1.44, open-shell and spin-flip roots 1.45, field
+derivatives 1.46, shieldings 1.47. **The terco bridge is not built in CI or in a default
 build**: compile it with `-DMQC_ENABLE_TERCO=ON -DTERCO_ROOT=<checkout>`; with
 `-DTERCO_LIBRARY` pointed at any file the library target compiles without a
 terco build, which checks the interface and nothing else.

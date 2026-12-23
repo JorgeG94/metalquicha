@@ -67,8 +67,9 @@ while the run is going.
      - refused; the solver is on the CPU backend
    * - terco (GPU) backend
      - partly
-     - closed-shell singlets, LDA, GGA and global hybrids; the rest is
-       refused. See `On the GPU, through terco`_
+     - singlets, triplets, unrestricted roots and spin-flip TDA, over LDA,
+       GGA and global hybrids; the rest is refused. See `On the GPU, through
+       terco`_
 
 Every "no" above is a refusal by name, not an approximation, **except the one
 marked silently ignored**. The reason for refusing is the same in every case
@@ -282,15 +283,23 @@ On the GPU, through terco
 =========================
 
 ``"backend": "terco"`` runs the same block on the device (:doc:`installation`
-says how to build it in): the TDA and RPA **singlets** of a closed shell, over
-Hartree-Fock or an LDA, GGA or global-hybrid functional, with exact integrals
-or over a **density-fitted reference** (``keywords.scf.density_fitting``),
-which the CPU backend does not have. Under a fit the response is that of the
-fitted energy; the exchange-correlation kernel is on the grid as before.
+says how to build it in), over Hartree-Fock or an LDA, GGA or global-hybrid
+functional:
 
-``n_states``, ``method``, ``tolerance`` and ``max_iter`` mean what they do on
-the CPU, and the output has the same keys. What terco does not compute is left
-out of it, not written as zero:
+- the TDA and RPA **singlets, triplets or both** of a closed shell, with
+  exact integrals or over a **density-fitted reference**
+  (``keywords.scf.density_fitting``), which the CPU backend does not have.
+  Under a fit the response is that of the fitted energy; the
+  exchange-correlation kernel is on the grid as before;
+- the TDA and RPA roots of an **unrestricted reference**, labelled
+  ``unrestricted`` as on the CPU, with exact integrals;
+- **spin-flip TDA** (``"method": "sf-tda"``) out of a high-spin reference,
+  each root with its :math:`\langle S^2\rangle` and no transition moment.
+
+``n_states``, ``method``, ``spin``, ``tolerance`` and ``max_iter`` mean what
+they do on the CPU, ``spin: "both"`` included: ``n_states`` roots of each
+manifold in one list ordered by energy. The output has the same keys. What
+terco does not compute is left out of it, not written as zero:
 
 - the velocity gauge (``oscillator_strength_velocity``,
   ``transition_velocity``);
@@ -306,18 +315,22 @@ terco is told to go on iterating any candidate root its guesses may have
 missed, for up to 24 cycles, and the run warns if some are still open at the
 end.
 
-Refused by name, before the SCF: ``spin`` ``"triplet"`` and ``"both"``, an
-open-shell or unrestricted reference, ``sf-tda``, ``spin_orbit``, a
-range-separated, meta-GGA, VV10 or double-hybrid functional, a continuum, a
-capped fragment, a correlated method, and a basis with f functions, whose
-transition dipoles terco does not have. A reference that lost functions to
-linear dependence is refused after the SCF, the only place that is known.
+Refused by name, before the SCF: ``spin_orbit``, a ``spin`` named over an
+unrestricted reference or beside ``sf-tda``, ``sf-tda`` out of anything below
+a triplet, a range-separated, meta-GGA, VV10 or double-hybrid functional, a
+continuum, a capped fragment, a correlated method, and a basis with f
+functions, whose transition dipoles terco does not have. A reference that
+lost functions to linear dependence is refused after the SCF, the only place
+that is known.
 
 Against the CPU backend, on water, ethane and formaldehyde in 6-31G* to
 def2-SVP with every threshold tight, over Hartree-Fock, SVWN, PBE, B3LYP and
 PBE0: excitation energies within 2e-9 hartree and oscillator strengths within
-2e-8. The fitted roots of water are PySCF's to 5e-9 hartree. These were
-measured on a host build of terco, not on a device.
+2e-8. The fitted roots of water are PySCF's to 5e-9 hartree. The triplets,
+the unrestricted TDA roots of its cation and the spin-flip roots of its
+triplet are the CPU backend's within 3e-10 hartree, and the cation's
+unrestricted RPA roots are PySCF's within 5e-9. These were measured on a host
+build of terco, not on a device.
 
 Spin-flip states
 ================

@@ -101,10 +101,10 @@ Which integral backend runs, as a root-level key beside ``driver``:
   coupled cluster is refused too, since those have no GPU implementation here.
 - ``libcint``, or ``cpu``: force the CPU path even on a build that has cuEST,
   which is how the two are compared against each other.
-- ``terco``: run the whole SCF inside terco, on the device. Energies and
-  gradients, restricted to what terco's kernels cover -- see
-  :doc:`installation`. Never selected by ``auto``: it has to be asked for by
-  name.
+- ``terco``: run the whole SCF inside terco, on the device. Energies,
+  gradients, Hessians and the properties terco has, restricted to what its
+  kernels cover -- see :doc:`installation`. Never selected by ``auto``: it has
+  to be asked for by name.
 
 An unrecognised name is refused rather than treated as ``auto``, so a typo
 cannot quietly select a different implementation.
@@ -1915,8 +1915,9 @@ a density-fitted reference, continuum solvation, a hydrogen-capped fragment, a
 meta-GGA functional, a VV10 term, or the cuEST backend -- is refused by name,
 rather than answered from an operator missing a term.
 
-``"backend": "terco"`` runs closed-shell singlets, and those over a
-density-fitted reference as well, and refuses the rest by name.
+``"backend": "terco"`` runs singlets, triplets, unrestricted roots and
+spin-flip TDA, the closed-shell ones over a density-fitted reference as well,
+and refuses the rest by name.
 
 One case is **not** refused and should be: an MCSCF deck carries this block
 through to a driver that never

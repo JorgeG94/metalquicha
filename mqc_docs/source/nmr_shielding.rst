@@ -414,4 +414,7 @@ Limits
   forgiving than the shieldings themselves.
 - **Shieldings only.** No chemical shifts against a named reference, no
   spin-spin couplings, no magnetisability.
-- **CPU backend.** The GPU and terco backends warn and skip it.
+- **CPU and terco backends.** ``"backend": "terco"`` runs the same tensors
+  on the device, for closed-shell Hartree-Fock and LDA, GGA and global-hybrid
+  Kohn-Sham with exact integrals and shells up to d, and refuses the rest by
+  name before the SCF. cuEST warns and skips it.

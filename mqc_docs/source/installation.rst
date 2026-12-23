@@ -173,9 +173,28 @@ What terco runs:
   and magnifies it, so tighten the SCF for frequencies: water at
   RI-CCSD(T)/6-31G moves by 0.35 cm\ :sup:`-1` between the default and
   ``1e-12``.
-- Excited states (``keywords.excited_states``): the TDA and RPA singlets of a
-  closed shell, over Hartree-Fock, LDA, GGA and global hybrids, with exact
-  integrals or a fitted reference. See :doc:`excited_states`.
+- Analytic Hessians (``driver: Hessian``) for Hartree-Fock and Kohn-Sham, on
+  one rank. What terco's Hessian does not cover it declines, with its reason
+  in the log, and the Hessian is differenced from gradients as before. A
+  functional's grid is held fixed in it, so the frequencies differ from the
+  differenced ones by what the grid leaves unconverged. The SCF is converged
+  to a commutator norm of 1e-8 or tighter for one.
+- Infrared intensities beside that Hessian, and Raman activities
+  (``properties.raman``), from terco's analytic dipole and polarizability
+  derivatives: closed-shell Hartree-Fock, LDA, GGA and global hybrids, exact
+  integrals. Where terco has no dipole derivatives the intensities are left
+  out and the log says why. Its dipole derivatives move a functional's grid
+  with the nuclei, where the CPU backend's hold it fixed, so Kohn-Sham
+  intensities from the two differ by what the grid leaves unconverged: 1.4e-3
+  km/mol for water at B3LYP on a level-3 grid, 1.5e-5 on a level-7 one.
+- Nuclear magnetic shieldings (``properties.nmr``) and Fermi-contact
+  spin-spin couplings (``properties.spin_spin_coupling``), for the same
+  references. The couplings are the contact term alone, as on the CPU
+  backend. See :doc:`nmr_shielding` and :doc:`spin_spin_coupling`.
+- Excited states (``keywords.excited_states``): the TDA and RPA singlets and
+  triplets of a closed shell, the roots of an unrestricted reference and
+  spin-flip TDA, over Hartree-Fock, LDA, GGA and global hybrids; the
+  closed-shell ones over a fitted reference too. See :doc:`excited_states`.
 - The static polarizability (``properties.polarizability``), over Hartree-Fock
   and closed-shell LDA, GGA and global hybrids, in Cartesian d shells. See
   :doc:`polarizability`.
@@ -194,16 +213,23 @@ return a plausible number to a different question:
 
 - **No exact MP2, conventional coupled cluster, stability analysis, second-
   order SCF or accelerator other than DIIS.**
-- **No triplet, unrestricted, spin-flip or spin-orbit-coupled excited states**,
-  and none over a range-separated, meta-GGA, VV10 or double-hybrid functional or
-  in a continuum. No polarizability in spherical d shells, over a fitted
-  reference or with those functionals.
+- **No spin-orbit-coupled excited states**, and none over a range-separated,
+  meta-GGA, VV10 or double-hybrid functional or in a continuum. No
+  polarizability in spherical d shells, over a fitted reference or with those
+  functionals.
+- **No shieldings, couplings, infrared intensities or Raman activities for an
+  open shell, a fitted reference, a continuum** or a range-separated,
+  meta-GGA, VV10 or double-hybrid functional. Raman activities come with
+  terco's analytic Hessian or not at all: beside
+  ``keywords.hessian.method`` ``"semi-numerical"`` or ``"numerical"``, a
+  dispersion correction, or a Hessian terco declines, they are refused.
 - **No gradient through RI-MP2, a double hybrid or the continuum.** Nor through
   RI-CCSD or RI-CCSD(T) over a density-fitted or unrestricted reference, or
   with every occupied orbital frozen.
 - **No effective core potentials.**
-- **An ABI check.** A libterco whose ABI is not the one mqc was compiled
-  against is refused before any other call.
+- **An ABI check.** This build needs a terco of C ABI 1.47 or later, which
+  CMake checks when it configures, and a libterco whose ABI is not the one
+  mqc was compiled against is refused before any other call.
 
 A fragmented run puts one fragment on each worker rank, and each worker binds
 itself to GPU ``node_rank mod n_gpus`` before its first fragment. Rank 0
