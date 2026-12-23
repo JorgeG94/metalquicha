@@ -470,6 +470,10 @@ HAND_MAINTAINED = {
     # correlation energy. Hand-maintained for the same reason as the case above.
     "cpu/mqc/quao/cpu_ethane_6-311++g(3df,3pd)_ormas.json",
     "cpu/mqc/efp/water_dimer_efp_turned.json",
+    # The same under driver Gradient. Its reference is made by
+    # tools/efp_validation/gradient_by_differences.py.
+    "cpu/mqc/efp/water_dimer_efp_turned_gradient.json",
+    "cpu/mqc/efp/water_dimer_efp_mixed_gradient.json",
     # Fukui indices. PySCF has no Fukui, so this script has no reference to
     # generate: what the manifest checks for these is the ordinary RHF energy,
     # and the indices themselves are pinned in test/test_mqc_fukui.f90. The run
@@ -4060,6 +4064,42 @@ PRESERVED_TESTS = [
         "input": "inputs/cpu/mqc/efp/water_dimer_efp_turned.json",
         "expected_energy": 0.0030795778,
         "type": "unfragmented",
+    },
+    {
+        "name": "EFP2 water dimer 6-31G* gradient, arbitrarily oriented (CPU)",
+        "input": "inputs/cpu/mqc/efp/water_dimer_efp_turned_gradient.json",
+        "expected_energy": 0.0030795778,
+        "expected_gradient": [
+            [3.0384107e-05, 1.4677197e-05, 6.6297584e-05],
+            [-6.9903139e-05, -3.3767066e-05, -0.000152527414],
+            [-6.9485666e-05, -3.3565403e-05, -0.000151616495],
+            [-3.0384107e-05, -1.4677197e-05, -6.6297584e-05],
+            [6.9903139e-05, 3.3767066e-05, 0.000152527414],
+            [6.9485666e-05, 3.3565403e-05, 0.000151616496],
+        ],
+        "gradient_tolerance": 1.0e-10,
+        "check_translation": True,
+        "translation_tolerance": 1.0e-10,
+        "type": "unfragmented",
+        "reference_note": "The gradient is differences of this program's own EFP2 energy, which is what GAMESS validated, made by tools/efp_validation/gradient_by_differences.py: it moves the deck's atoms and reruns the executable with driver Energy, and shares no code with driver Gradient. So it pins the displacement, the turn and the spreading over atoms, but not the reference point, which cancels out of a per-atom array (test_mqc_czt_efp_run holds that), and is not an external check of the physics; GAMESS's own fragment forces and torques have not been compared. The per-atom array is a rigid fragment's six numbers spread over its atoms, not a derivative per atom.",
+    },
+    {
+        "name": "EFP2 gradient of two waters with different basis sets (CPU)",
+        "input": "inputs/cpu/mqc/efp/water_dimer_efp_mixed_gradient.json",
+        "expected_energy": -0.0024195228,
+        "expected_gradient": [
+            [0.002040914334, 0.001095863, -0.002035100928],
+            [-0.002972655407, 0.00141123251, -0.000989408258],
+            [0.001037056823, -0.000657550266, 0.000470626318],
+            [0.002217026887, -0.001970631819, -0.000443594325],
+            [-0.002275920676, 0.00073095019, 0.002221126211],
+            [-4.6421961e-05, -0.000609863616, 0.000776350982],
+        ],
+        "gradient_tolerance": 1.0e-10,
+        "check_translation": True,
+        "translation_tolerance": 1.0e-10,
+        "type": "unfragmented",
+        "reference_note": "Made like the reference of the turned dimer's gradient, by tools/efp_validation/gradient_by_differences.py at a step of 5e-4: differences of this program's own energy, sharing no code with driver Gradient. The two potentials differ in basis, so nothing here is symmetric between the fragments, and one has f functions. The energy is this program's; GAMESS validated both potentials in a dimer of their own.",
     },
     # The f-function case. The monomer is w1 rotated out of every coordinate
     # plane on purpose: planar water puts an exact zero in every f function with

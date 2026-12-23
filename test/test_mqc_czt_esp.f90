@@ -19,7 +19,8 @@ module test_mqc_czt_esp
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
-   use mqc_czt_esp, only: esp_matrices, drinv_matrices, ddrinv_matrices
+   use mqc_czt_esp, only: esp_matrices, drinv_matrices, ddrinv_matrices, &
+                          multipole_bra_slopes
    use mqc_error, only: error_t
    implicit none
    private
@@ -35,7 +36,8 @@ contains
 
       testsuite = [ &
                   new_unittest("esp_drinv_is_the_centre_gradient", test_drinv), &
-                  new_unittest("esp_ddrinv_is_the_second_derivative", test_ddrinv) &
+                  new_unittest("esp_ddrinv_is_the_second_derivative", test_ddrinv), &
+                  new_unittest("esp_multipole_bra_slopes", test_bra_slopes) &
                   ]
    end subroutine collect_mqc_czt_esp_tests
 
@@ -194,6 +196,117 @@ contains
       call mol%destroy()
       deallocate (second)
    end subroutine test_ddrinv
+
+   subroutine test_bra_slopes(error)
+      !! Moving the oxygen's functions, against a difference of the matrices
+      !!
+      !! One rank at a time, with weights and moments of no symmetry, so an
+      !! exchanged component or a derivative on the wrong side shows in its own
+      !! message. The weights leave out the oxygen's own functions as partners:
+      !! those move with it, and the difference would then hold both sides.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(error_t) :: err
+      real(dp), parameter :: H = 1.0e-3_dp
+      real(dp), parameter :: FACTOR(-2:2) = [1.0_dp, -8.0_dp, 0.0_dp, 8.0_dp, -1.0_dp]/12.0_dp
+      real(dp) :: c(3, 3), moved(3, 3), centre(3, 2), q(2), d(3, 2), quad(3, 3, 2)
+      real(dp) :: numerical(3)
+      real(dp), allocatable :: weight(:, :), slopes(:, :)
+      real(dp), allocatable :: v0(:, :, :), v1(:, :, :, :), v2(:, :, :, :, :)
+      integer :: z(3), rank, x, p, mu, nu, k, a, form, n_oxygen
+      logical :: cartesian
+      character(len=2) :: symbols(3)
+
+      z = [8, 1, 1]
+      symbols = ["O ", "H ", "H "]
+      c = reshape([0.1_dp, -0.2_dp, 0.3_dp, &
+                   0.0_dp, 0.4_dp, 0.9584_dp*ANG, &
+                   0.9268_dp*ANG, 0.3_dp, -0.2400_dp*ANG], [3, 3])
+      ! One centre in the open and one on a nucleus, where a potential has them.
+      centre(:, 1) = [1.3_dp, -0.9_dp, 0.8_dp]
+      centre(:, 2) = c(:, 2)
+
+      do form = 1, 2
+         cartesian = form == 1
+         ! cc-pVDZ: three s, two p and one d
+         n_oxygen = merge(15, 14, cartesian)
+         do rank = 0, 2
+            q = 0.0_dp
+            d = 0.0_dp
+            quad = 0.0_dp
+            select case (rank)
+            case (0)
+               q = [0.7_dp, -0.4_dp]
+            case (1)
+               d = reshape([0.3_dp, -0.8_dp, 0.5_dp, 0.2_dp, 0.6_dp, -0.7_dp], [3, 2])
+            case default
+               quad(:, :, 1) = reshape([0.5_dp, 0.3_dp, -0.6_dp, 0.3_dp, -0.9_dp, 0.2_dp, &
+                                        -0.6_dp, 0.2_dp, 0.4_dp], [3, 3])
+               quad(:, :, 2) = reshape([-0.2_dp, 0.7_dp, 0.1_dp, 0.7_dp, 0.6_dp, -0.5_dp, &
+                                        0.1_dp, -0.5_dp, -0.4_dp], [3, 3])
+            end select
+
+            call molecule_at(c)
+            if (allocated(weight)) deallocate (weight)
+            allocate (weight(n_oxygen, mol%nao))
+            weight = 0.0_dp
+            do nu = n_oxygen + 1, mol%nao
+               do mu = 1, n_oxygen
+                  weight(mu, nu) = sin(1.0_dp*mu + 2.3_dp*nu)
+               end do
+            end do
+            call multipole_bra_slopes(mol, centre, q, d, quad, 1, n_oxygen, weight, slopes, err)
+            call check(error,.not. err%has_error(), "the slopes failed: "//err%get_full_trace())
+            if (allocated(error)) return
+
+            numerical = 0.0_dp
+            do x = 1, 3
+               do p = -2, 2
+                  if (p == 0) cycle
+                  moved = c
+                  moved(x, 1) = moved(x, 1) + p*H
+                  call molecule_at(moved)
+                  call esp_matrices(mol, centre, v0, err)
+                  call drinv_matrices(mol, centre, v1, err)
+                  call ddrinv_matrices(mol, centre, v2, err)
+                  do k = 1, 2
+                     do nu = 1, mol%nao
+                        do mu = 1, n_oxygen
+                           numerical(x) = numerical(x) + FACTOR(p)/H*weight(mu, nu) &
+                                          *(q(k)*v0(mu, nu, k) + dot_product(d(:, k), v1(mu, nu, :, k)) &
+                                            + sum([(dot_product(quad(:, a, k), v2(mu, nu, :, a, k)), a=1, 3)]))
+                        end do
+                     end do
+                  end do
+               end do
+            end do
+            call check(error,.not. err%has_error(), "a displaced matrix failed: "//err%get_full_trace())
+            if (allocated(error)) return
+            call check(error, maxval(abs(numerical)) > 0.1_dp, "these weights say nothing")
+            if (allocated(error)) return
+            call check(error, maxval(abs(numerical + sum(slopes, dim=2))), 0.0_dp, &
+                       thr=1.0e-8_dp*maxval(abs(numerical)), &
+                       message="the slopes of the potential are wrong at rank "//achar(iachar("0") + rank))
+            if (allocated(error)) return
+         end do
+      end do
+
+      deallocate (slopes)
+      call multipole_bra_slopes(mol, centre, q, d, quad, 1, n_oxygen - 1, weight, slopes, err)
+      call check(error, err%has_error(), "a range ending inside a shell was accepted")
+
+   contains
+
+      subroutine molecule_at(coords)
+         !! Replace `mol` by the same water with its nuclei here
+         real(dp), intent(in) :: coords(3, 3)
+
+         call mol%destroy()
+         call build_czt_molecule(z, symbols, coords, "cc-pvdz", mol, err, force_cartesian=cartesian)
+      end subroutine molecule_at
+
+   end subroutine test_bra_slopes
 
 end module test_mqc_czt_esp
 

@@ -24,7 +24,10 @@ module mqc_czt_esp
                               libcint_1e_grids_cart, libcint_1e_grids_sph, &
                               libcint_1e_drinv_cart, libcint_1e_drinv_sph, &
                               libcint_1e_ipiprinv_cart, libcint_1e_ipiprinv_sph, &
-                              libcint_1e_iprinvip_cart, libcint_1e_iprinvip_sph
+                              libcint_1e_iprinvip_cart, libcint_1e_iprinvip_sph, &
+                              libcint_1e_iprinv_cart, libcint_1e_iprinv_sph, &
+                              libcint_1e_ipipiprinv_cart, libcint_1e_ipipiprinv_sph, &
+                              libcint_1e_ipiprinvip_cart, libcint_1e_ipiprinvip_sph
    implicit none
    private
 
@@ -32,6 +35,7 @@ module mqc_czt_esp
    public :: esp_contract
    public :: drinv_matrices
    public :: ddrinv_matrices
+   public :: multipole_bra_slopes
 
 contains
 
@@ -355,6 +359,144 @@ contains
 
       deallocate (buf_pp, buf_pip, env_local)
    end subroutine ddrinv_matrices
+
+   subroutine multipole_bra_slopes(mol, centres, charge, dipole, quad, first, last, &
+                                   weight, slopes, error)
+      !! `<d_x mu| V |nu>` for a potential of point multipoles, contracted
+      !!
+      !!     V = sum_C ( q + d_a grad_a + Q_ab grad_a grad_b ) 1/|r - C|
+      !!
+      !! with the gradients with respect to `C`, as `drinv_matrices` and
+      !! `ddrinv_matrices` have them. `slopes(x, k)` is the sum over `nu` of
+      !! `weight(k, nu) <d_x mu| V |nu>` with `mu = first + k - 1`. The
+      !! derivative is in the electron's coordinate, so moving the function's
+      !! centre is minus this.
+      !!
+      !! A gradient with respect to `C` is one derivative on either side of the
+      !! operator, so the quadrupole needs three on the pair:
+      !!
+      !!     d_x d_a d_b on mu;  d_x d_a on mu and d_b on nu, twice for a
+      !!     symmetric `Q`;  d_x on mu and d_a d_b on nu
+      !!
+      !! the last being the second kind with the shells exchanged. Contracted as
+      !! it is made: the third derivatives of a pair of fragments are 27 matrices
+      !! a centre.
+      type(czt_molecule_t), intent(in) :: mol
+      real(dp), intent(in) :: centres(:, :)       !! (3, n_centres), Bohr
+      real(dp), intent(in) :: charge(:)           !! (n_centres)
+      real(dp), intent(in) :: dipole(:, :)        !! (3, n_centres)
+      real(dp), intent(in) :: quad(:, :, :)       !! (3, 3, n_centres), symmetric
+      integer, intent(in) :: first, last
+         !! The functions differentiated, whole shells of them
+      real(dp), intent(in) :: weight(:, :)        !! (last - first + 1, nao)
+      real(dp), allocatable, intent(out) :: slopes(:, :)   !! (3, last - first + 1)
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: one(:), pp(:), pip(:), ppp(:), ppip(:), swapped(:)
+      real(dp), allocatable :: env(:)
+      integer, allocatable :: atm(:), bas(:)
+      real(dp) :: value(3)
+      integer :: ish, jsh, di, dj, io, jo, i, j, c, x, a, b, n, at, turned, mx
+
+      if (size(centres, 1) /= 3) then
+         call error%set(ERROR_VALIDATION, "multipole slopes: centres must be (3, n)")
+         return
+      end if
+
+      mx = 1
+      do ish = 1, mol%nbas
+         di = shell_dim(mol%cartesian, ish - 1, mol%bas)
+         io = mol%shell_offset(ish)
+         mx = max(mx, di)
+         if (io + 1 <= last .and. io + di >= first .and. &
+             (io + 1 < first .or. io + di > last)) then
+            call error%set(ERROR_VALIDATION, "multipole slopes: the functions asked for "// &
+                           "end inside a shell")
+            return
+         end if
+      end do
+      allocate (one(3*mx*mx), pp(9*mx*mx), pip(9*mx*mx))
+      allocate (ppp(27*mx*mx), ppip(27*mx*mx), swapped(27*mx*mx))
+      allocate (slopes(3, last - first + 1))
+      slopes = 0.0_dp
+      env = mol%env
+      atm = reshape(mol%atm, [size(mol%atm)])
+      bas = reshape(mol%bas, [size(mol%bas)])
+
+      do ish = 1, mol%nbas
+         io = mol%shell_offset(ish)
+         if (io + 1 < first .or. io + 1 > last) cycle
+         di = shell_dim(mol%cartesian, ish - 1, mol%bas)
+         do jsh = 1, mol%nbas
+            jo = mol%shell_offset(jsh)
+            dj = shell_dim(mol%cartesian, jsh - 1, mol%bas)
+            n = di*dj
+            if (all(weight(io + 2 - first:io + 1 - first + di, jo + 1:jo + dj) == 0.0_dp)) cycle
+            do c = 1, size(centres, 2)
+               env(LIBCINT_PTR_RINV_ORIG + 1:LIBCINT_PTR_RINV_ORIG + 3) = centres(:, c)
+               call blocks()
+               do j = 1, dj
+                  do i = 1, di
+                     at = i + (j - 1)*di
+                     turned = j + (i - 1)*dj
+                     do x = 1, 3
+                        ! libcint's last derivative runs fastest, and on these
+                        ! integrals it is the one on the ket.
+                        value(x) = charge(c)*one(at + (x - 1)*n)
+                        do a = 1, 3
+                           value(x) = value(x) + dipole(a, c) &
+                                      *(pp(at + (3*(x - 1) + a - 1)*n) &
+                                        + pip(at + (3*(x - 1) + a - 1)*n))
+                           do b = 1, 3
+                              value(x) = value(x) + quad(a, b, c) &
+                                         *(ppp(at + (9*(x - 1) + 3*(a - 1) + b - 1)*n) &
+                                           + 2.0_dp*ppip(at + (9*(x - 1) + 3*(a - 1) + b - 1)*n) &
+                                           + swapped(turned + (9*(a - 1) + 3*(b - 1) + x - 1)*n))
+                           end do
+                        end do
+                     end do
+                     slopes(:, io + i + 1 - first) = slopes(:, io + i + 1 - first) &
+                                                     + weight(io + i + 1 - first, jo + j)*value
+                  end do
+               end do
+            end do
+         end do
+      end do
+
+   contains
+
+      subroutine blocks()
+         !! The six integrals of one shell pair about one centre. A block libcint
+         !! screens away is one it has zeroed.
+         integer, parameter :: N_INTEGRALS = 6
+         integer :: ij(2), ji(2), ret(N_INTEGRALS)
+
+         ij = [ish - 1, jsh - 1]
+         ji = [jsh - 1, ish - 1]
+         if (mol%cartesian) then
+            ret(1) = libcint_1e_iprinv_cart(one, ij, atm, mol%natm, bas, mol%nbas, env)
+            ret(2) = libcint_1e_ipiprinv_cart(pp, ij, atm, mol%natm, bas, mol%nbas, env)
+            ret(3) = libcint_1e_iprinvip_cart(pip, ij, atm, mol%natm, bas, mol%nbas, env)
+            ret(4) = libcint_1e_ipipiprinv_cart(ppp, ij, atm, mol%natm, bas, mol%nbas, env)
+            ret(5) = libcint_1e_ipiprinvip_cart(ppip, ij, atm, mol%natm, bas, mol%nbas, env)
+            ret(6) = libcint_1e_ipiprinvip_cart(swapped, ji, atm, mol%natm, bas, mol%nbas, env)
+         else
+            ret(1) = libcint_1e_iprinv_sph(one, ij, atm, mol%natm, bas, mol%nbas, env)
+            ret(2) = libcint_1e_ipiprinv_sph(pp, ij, atm, mol%natm, bas, mol%nbas, env)
+            ret(3) = libcint_1e_iprinvip_sph(pip, ij, atm, mol%natm, bas, mol%nbas, env)
+            ret(4) = libcint_1e_ipipiprinv_sph(ppp, ij, atm, mol%natm, bas, mol%nbas, env)
+            ret(5) = libcint_1e_ipiprinvip_sph(ppip, ij, atm, mol%natm, bas, mol%nbas, env)
+            ret(6) = libcint_1e_ipiprinvip_sph(swapped, ji, atm, mol%natm, bas, mol%nbas, env)
+         end if
+         if (ret(1) == 0) one = 0.0_dp
+         if (ret(2) == 0) pp = 0.0_dp
+         if (ret(3) == 0) pip = 0.0_dp
+         if (ret(4) == 0) ppp = 0.0_dp
+         if (ret(5) == 0) ppip = 0.0_dp
+         if (ret(6) == 0) swapped = 0.0_dp
+      end subroutine blocks
+
+   end subroutine multipole_bra_slopes
 
    subroutine esp_matrices(mol, grids, matrices, error)
       !! `1/|r - R_g|` over every shell pair, for each point

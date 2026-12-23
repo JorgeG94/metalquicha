@@ -86,6 +86,7 @@ addtest(mqc_tensor_contract)
 addtest(mqc_xyz_reader)
 addtest(mqc_xyz_reader_detailed)
 addtest(mqc_config_roundtrip)
+addtest(mqc_rigid_gradient)
 addtest(mqc_json_config)
 addtest(mqc_json_reader)
 addtest(mqc_terco_backend)
@@ -385,6 +386,17 @@ if(MQC_ENABLE_CZT)
   # none counted twice, dispersion totalled damped rather than undamped.
   addtest(mqc_czt_efp_energy)
   target_link_libraries(test_mqc_czt_efp_energy PRIVATE ${MQC_INTEGRALS_LIBS})
+
+  # What each rigid fragment feels. The differences are held to the invariances
+  # of the energy and a finite screw motion made independently of them, and each
+  # analytic term to the differences.
+  addtest(mqc_czt_efp_gradient)
+  target_link_libraries(test_mqc_czt_efp_gradient PRIVATE ${MQC_INTEGRALS_LIBS})
+
+  # The same as a caller gets it: a deck's atoms in, the gradient about each
+  # centre of mass out, through the backend's entry point and through a live C
+  # session. A program of its own because the session starts and ends MPI.
+  addtest(mqc_czt_efp_run)
 
   # The five pieces EFMO is assembled from, each on its own: the SCF MAKEFP
   # hands back, a potential converted to a fragment in memory, the pair
