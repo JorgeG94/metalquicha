@@ -3,6 +3,7 @@
 
     python3 tools/aambs/generate_caambs.py --allow-uncorrelated --work caambs.work.json
     python3 tools/aambs/generate_caambs.py --install caambs.work.json --set caambs
+    python3 tools/aambs/generate_caambs.py --install caambs.work.json --set caambs-scf --install-minimal table
     python3 tools/aambs/generate_caambs.py --check caambs.work.json
 
 The first command runs the atoms and keeps everything it learns about each in

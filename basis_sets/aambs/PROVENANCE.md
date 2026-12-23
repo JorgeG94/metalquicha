@@ -9,8 +9,8 @@ names one by its file stem.
 | `aambs.json` | non-relativistic, H–Xe; **the default** | transcribed from GAMESS, with permission |
 | `aambs-nr.json` | the same sets regenerated, H–Xe, with the table's defects repaired | generated, `tools/aambs/generate_aambs.py` |
 | `aambs-x2c.json` | scalar-relativistic (sf-X2C-1e), **full valence**, H–Xe | generated, same tool |
-| `caambs.json`, `caambs-correlating.json` | `aambs.json`'s shells for H–Ar, plus atomic correlating shells from the correlated free atom | generated, `tools/aambs/generate_caambs.py` |
-| `caambs-natural.json`, `caambs-natural-correlating.json` | the same with the valence shells replaced by the correlated atom's dominant natural shells | generated, same tool |
+| `caambs.json`, `caambs-correlating.json` | correlated, H–Ar: `aambs.json`'s core, the correlated free atom's dominant natural shells as valence shells, plus its atomic correlating shells | generated, `tools/aambs/generate_caambs.py` |
+| `caambs-scf.json`, `caambs-scf-correlating.json` | the same correlating shells beside `aambs.json`'s valence shells unchanged | generated, same tool |
 
 The first section below is about `aambs.json` and is unchanged by the others
 existing: nothing generated is ever written over it. Each generated set has a
@@ -383,7 +383,7 @@ python3 tools/aambs/check_aambs.py basis_sets/aambs/aambs-x2c.json \
         --provenance basis_sets/aambs/aambs-x2c.provenance.json
 ```
 
-## `caambs` and `caambs-natural` — correlated, H–Ar
+## `caambs` and `caambs-scf` — correlated, H–Ar
 
 ### What they are
 
@@ -402,8 +402,8 @@ For a free neutral atom in its ground Russell–Saunders term:
    for each angular momentum.
 
 The **core** shells are the tabulated ones, verbatim: they are frozen. The
-**valence** shells are the tabulated ones in `caambs` and the dominant natural
-shells in `caambs-natural`. The **correlating** shells, in the companion file,
+**valence** shells are the dominant natural shells in `caambs` and the
+tabulated ones in `caambs-scf`. The **correlating** shells, in the companion file,
 are the next natural shell for every angular momentum up to one above the
 valence — `2s 2p` for He, `3s 2p` for Be, `3s 3p 3d` for B–Ne, `4s 3p` for Mg,
 `4s 4p 3d` for Al–Ar — made orthogonal to the minimal shells of their own set.
@@ -428,14 +428,15 @@ typically 1e-5 to 1e-4:
 Which terms are averaged moves the 2p shell of carbon and nitrogen 3 to 30
 times more than correlation does. In N2, H2O, CO and F2 the per-atom singular
 values of the valence space change in the fourth decimal and in both
-directions. So `caambs` keeps the tabulated valence shells: one minimal basis
-for a Hartree–Fock and a correlated analysis of the same molecule, so that a
-difference between the two is the wave function's and not the ruler's. Its
-bonding tables are `aambs`'s to every digit printed. `caambs-natural` is the
-set with correlation in the minimal shells themselves, for anyone who wants to
-measure what that changes; on N2 and H2O at RI-MP2/cc-pVTZ it changes bond
-orders in the fourth decimal and kinetic bond orders by about one kcal/mol in
-seventy-five.
+directions. `caambs` is the set with correlation in the minimal shells
+themselves, its valence and correlating shells the natural orbitals of one
+atomic density; on N2 and H2O at RI-MP2/cc-pVTZ it changes bond orders in the
+fourth decimal and kinetic bond orders by about one kcal/mol in seventy-five
+against `aambs`. `caambs-scf` keeps the tabulated valence shells: one minimal
+basis for a Hartree–Fock and a correlated analysis of the same molecule, so
+that a difference between the two is the wave function's and not the ruler's.
+Its bonding tables are `aambs`'s to every digit printed. The owner chose which
+of the two carries the unsuffixed name.
 
 What the correlated sets add is the correlating shell. After the minimal
 shells the natural occupations of the free atom fall by a factor of 7 to 25
@@ -472,8 +473,8 @@ shells.
 
 In the program: `test_mqc_aambs` (counts, coverage, companion, carbon's free
 atom at −37.7838845033 hartree), `test_mqc_correlating` (the shells on water),
-and the bonding tables of N2 and H2O at RI-MP2/cc-pVTZ with `aambs`, `caambs`
-and `caambs-natural` side by side.
+and the bonding tables of N2 and H2O at RI-MP2/cc-pVTZ with `aambs`,
+`caambs-scf` and `caambs` side by side.
 
 ### What was not, and what to know
 
@@ -517,7 +518,7 @@ python3 tools/aambs/study_atoms.py 2 4 5 6 7 8 9 10 12 13 14 15 16 17 18   # hou
 python3 tools/aambs/generate_caambs.py --elements 1-18 --allow-uncorrelated \
         --from-study results --work tools/aambs/data/caambs.work.json
 python3 tools/aambs/generate_caambs.py --install tools/aambs/data/caambs.work.json \
-        --set caambs --install-minimal table
+        --set caambs
 python3 tools/aambs/generate_caambs.py --install tools/aambs/data/caambs.work.json \
-        --set caambs-natural
+        --set caambs-scf --install-minimal table
 ```

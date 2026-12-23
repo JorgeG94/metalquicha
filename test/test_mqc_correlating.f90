@@ -333,7 +333,7 @@ contains
    subroutine test_shipped_shells(error)
       !! The shipped correlating basis on water: nine orbitals, all on oxygen
       !!
-      !! `caambs-correlating` holds a 3s, a 3p and a 3d shell for oxygen and
+      !! `caambs-scf-correlating` holds a 3s, a 3p and a 3d shell for oxygen and
       !! nothing for hydrogen, whose free atom has no valence correlation. The
       !! hydrogens stay in the molecule as centres with no functions, so the
       !! atom numbering is the molecule's, and every correlating orbital
@@ -355,7 +355,7 @@ contains
       call check(error,.not. err%has_error(), err%get_message())
       if (allocated(error)) return
       call build_correlating_molecule(WATER_Z, WATER_SYM, WATER, shells, has_shells, &
-                                      err, "caambs-correlating")
+                                      err, "caambs-scf-correlating")
       call check(error,.not. err%has_error(), err%get_message())
       if (allocated(error)) return
       call check(error, has_shells(1) .and. .not. has_shells(2) .and. .not. has_shells(3), &

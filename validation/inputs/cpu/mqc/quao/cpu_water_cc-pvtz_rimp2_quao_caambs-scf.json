@@ -34,7 +34,7 @@
     "properties": {
         "bonding_analysis": {
             "type": "gms_quao",
-            "minimal_basis": "caambs"
+            "minimal_basis": "caambs-scf"
         },
         "density": "relaxed"
     }

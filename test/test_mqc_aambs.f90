@@ -286,7 +286,7 @@ contains
    end subroutine test_unknown_set
 
    subroutine test_correlated_sets(error)
-      !! `caambs` and `caambs-natural`: the same minimal counts, and a companion
+      !! `caambs-scf` and `caambs`: the same minimal counts, and a companion
       !!
       !! A correlated set changes what its valence shells are, or leaves them
       !! alone, but never how many there are: the core and valence counts of
@@ -298,8 +298,8 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(error_t) :: err
       character(len=:), allocatable :: companion, hamiltonian
-      character(len=14), parameter :: SETS(2) = [character(len=14) :: "caambs", &
-                                                                                                         "caambs-natural"]
+      character(len=14), parameter :: SETS(2) = [character(len=14) :: "caambs-scf", &
+                                                                                                                 "caambs"]
       integer :: iset, z, core, valence, core_ref, valence_ref
       logical :: holds
 
@@ -352,7 +352,7 @@ contains
    subroutine test_free_atom(error)
       !! The free atom a generated set was made from travels with the set
       !!
-      !! Carbon in `caambs` is the 3P ground term at frozen-core UCCSD in the
+      !! Carbon in `caambs-scf` is the 3P ground term at frozen-core UCCSD in the
       !! augmented primitives, -37.7838845033 hartree: the term-averaged SCF
       !! energy of the tabulated shells, -37.6883034560, plus a correlation
       !! energy of -0.0955810473. The number is the generator's
@@ -362,10 +362,10 @@ contains
       type(error_t) :: err
       type(aambs_free_atom_t) :: atom
 
-      call aambs_free_atom(6, atom, err, "caambs")
+      call aambs_free_atom(6, atom, err, "caambs-scf")
       call check(error,.not. err%has_error(), err%get_message())
       if (allocated(error)) return
-      call check(error, atom%available, "caambs should record carbon's free atom")
+      call check(error, atom%available, "caambs-scf should record carbon's free atom")
       if (allocated(error)) return
       call check(error, atom%term, "3P", "carbon's ground term")
       if (allocated(error)) return

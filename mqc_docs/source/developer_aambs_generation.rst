@@ -37,8 +37,8 @@ set                 Hamiltonian       valence shells                    atomic w
 ``aambs``           non-relativistic  ground-state occupied only        term-averaged SCF / MCSCF
 ``aambs-nr``        non-relativistic  ground-state occupied only        the same, regenerated
 ``aambs-x2c``       sf-X2C-1e         full valence (``ns np (n-1)d``)   the same, two steps
-``caambs``          non-relativistic  those of ``aambs``, H-Ar          ``aambs`` plus correlating shells
-``caambs-natural``  non-relativistic  dominant natural shells, H-Ar     frozen-core UCCSD, natural orbitals
+``caambs``          non-relativistic  dominant natural shells, H-Ar     frozen-core UCCSD, natural orbitals
+``caambs-scf``      non-relativistic  those of ``aambs``, H-Ar          ``aambs`` plus correlating shells
 ==================  ================  ================================  ===================================
 
 ``aambs`` is the transcribed table and stays what it is: the default, with its
@@ -298,10 +298,10 @@ What the measurements said, and what was shipped because of them
 * **Step 4 buys almost nothing.** The dominant natural shells differ from the
   SCF shells by :math:`4\times10^{-6}` to :math:`2.4\times10^{-3}` in one
   minus squared overlap, less than the choice of terms moves them, and change
-  nothing measurable in a molecule. So two sets are shipped: ``caambs`` keeps
-  the ``aambs`` valence shells (step 4 skipped, the correlating shells made
-  orthogonal to them), which gives one minimal basis for a Hartree-Fock and a
-  correlated analysis of the same molecule; ``caambs-natural`` takes step 4.
+  nothing measurable in a molecule. So two sets are shipped: ``caambs`` takes
+  step 4; ``caambs-scf`` keeps the ``aambs`` valence shells (step 4 skipped,
+  the correlating shells made orthogonal to them), which gives one minimal
+  basis for a Hartree-Fock and a correlated analysis of the same molecule.
 * **Step 5 is the part worth having.** After the minimal shells the natural
   occupations fall by a factor of 7 to 25 before the next tier, so "one more
   shell per ``l``" is a definition and not a threshold, and minimal plus that
@@ -649,18 +649,21 @@ new file.
 
 7. **The definition of the correlated set, and the densities it rests on.**
    *Chosen, on the evidence of a prototype study:* frozen-core UCCSD on the
-   ground term, rotationally averaged, natural shells; ``caambs`` keeps the
-   ``aambs`` valence shells and adds the first tier of correlating shells,
-   ``caambs-natural`` also replaces the valence shells.
+   ground term, rotationally averaged, natural shells; ``caambs`` takes the
+   dominant natural shells as its valence shells and adds the first tier of
+   correlating shells, ``caambs-scf`` adds the same tier to the ``aambs``
+   valence shells unchanged.
 
-   The owner asked for correlation built into the minimal orbitals. That
-   object exists and is ``caambs-natural``; the study found it differs from
-   ``aambs`` by :math:`10^{-5}` to :math:`10^{-3}` and changes nothing
-   systematic in a molecule, while the correlating shell changes a great deal.
-   ``caambs`` is therefore the recommended set and the one named without a
-   suffix: the minimal basis does not change with the level of theory, so a
-   difference between two analyses is the wave function's. *The owner may
-   prefer the names the other way round*; it is two file renames.
+   The owner asked for correlation built into the minimal orbitals, and that
+   object is ``caambs``. The study found it differs from ``aambs`` by
+   :math:`10^{-5}` to :math:`10^{-3}` and changes nothing systematic in a
+   molecule, while the correlating shell changes a great deal. *Which of the
+   two carries the unsuffixed name was decided by the owner*: the natural
+   shells, since they and the correlating shells are then the natural
+   orbitals of one atomic density. ``caambs-scf`` is kept for the case the
+   study argued for -- a minimal basis that does not change with the level
+   of theory, so that a difference between two analyses is the wave
+   function's.
 
    Alternatives considered: optimising the minimal shells variationally for a
    correlated energy (an auxiliary problem with no unique answer once the

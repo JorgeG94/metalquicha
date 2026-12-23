@@ -1068,13 +1068,17 @@ answer. ``minimal_basis`` names the set by the stem of a file under
        block, following Schoendorff *et al.* (2017). For
        ``model.relativistic: "sfx2c1e"`` only.
    * - ``caambs``
-     - ``aambs`` for H-Ar, with atomic correlating shells from the correlated
-       free atom beside it. Its bonding tables are ``aambs``'s; what it adds
-       is `Beyond the valence space`_.
-   * - ``caambs-natural``
-     - The same, with the valence shells replaced by the leading natural
-       orbitals of the correlated free atom -- correlation in the minimal
-       basis itself. It moves bond orders in the fourth decimal.
+     - The correlated set, H-Ar: the core of ``aambs``, the valence shells
+       replaced by the leading natural orbitals of the correlated free atom
+       -- correlation in the minimal basis itself -- and atomic correlating
+       shells from the same atom beside it. Against ``aambs`` it moves bond
+       orders in the fourth decimal; what it adds is
+       `Beyond the valence space`_.
+   * - ``caambs-scf``
+     - The same correlating shells beside the valence shells of ``aambs``
+       unchanged, so its bonding tables are ``aambs``'s to every digit: one
+       minimal basis for a Hartree-Fock and a correlated analysis of the
+       same molecule.
 
 The sets other than ``aambs`` are written by ``tools/aambs/generate_aambs.py``;
 :doc:`developer_aambs_generation` describes how, and what each was checked
@@ -1147,17 +1151,17 @@ shells, orthogonalised between atoms -- and resolves the density onto them::
     Quasi-atomic correlating orbitals (caambs-correlating)
     ------------------------------------------------------------
       atom      orbitals   electrons   weakest overlap
-      N    1         9     0.038288        0.4717
-      N    2         9     0.038288        0.4717
+      N    1         9     0.038215        0.4720
+      N    2         9     0.038215        0.4720
     ------------------------------------------------------------
       electrons in the density analysed        14.000000
-      in the quasi-atomic orbitals             13.914937
-      in the correlating orbitals               0.076577
-      in neither                                0.008487
+      in the quasi-atomic orbitals             13.915070
+      in the correlating orbitals               0.076430
+      in neither                                0.008501
 
 That is N\ :sub:`2` at RI-MP2/cc-pVTZ: of the 0.085 electrons the relaxed
 density has outside the quasi-atomic orbitals, nine correlating orbitals on
-each nitrogen -- a ``3s``, a ``3p`` and a ``3d`` shell -- hold 0.077.
+each nitrogen -- a ``3s``, a ``3p`` and a ``3d`` shell -- hold 0.076.
 
 ``weakest overlap`` is the smallest singular value an orbital was claimed
 with: how much of it lies in its atom's correlating shells. ``in neither`` is

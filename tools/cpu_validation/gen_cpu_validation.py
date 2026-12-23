@@ -5307,8 +5307,8 @@ def x2c_mp2_entries(written, dry_run):
 #: quasi-atomic span to atoms.
 MINIMAL_BASIS_CASES = [
     ("water", "6-31g", "hf", "", 0, False, "aambs-nr"),
-    ("water", "6-31g", "hf", "", 0, False, "caambs-natural"),
-    ("water", "cc-pvtz", "ri-mp2", "cc-pvtz-rifit", 1, False, "caambs"),
+    ("water", "6-31g", "hf", "", 0, False, "caambs"),
+    ("water", "cc-pvtz", "ri-mp2", "cc-pvtz-rifit", 1, False, "caambs-scf"),
     ("hbr", "cc-pvdz", "hf", "", 0, True, "aambs-x2c"),
     ("cucl", "cc-pvtz", "hf", "", 0, True, "aambs-x2c"),
 ]
@@ -5341,7 +5341,7 @@ MINIMAL_BASIS_PINS = {
         "index": [[0.0, 0.99408975], [0.99408975, 0.0]],
         "kinetic": [[0.0, -38.57065], [-38.57065, 0.0]],
     },
-    "cpu_water_6-31g_hf_quao_caambs-natural": {
+    "cpu_water_6-31g_hf_quao_caambs": {
         "index": [[0.0, 0.87064275, 0.87064275],
                   [0.87064275, 0.0, 4.24e-06],
                   [0.87064275, 4.24e-06, 0.0]],
@@ -5349,7 +5349,7 @@ MINIMAL_BASIS_PINS = {
                     [-49.25378, 0.0, 0.034],
                     [-49.25378, 0.034, 0.0]],
     },
-    "cpu_water_cc-pvtz_rimp2_quao_caambs": {
+    "cpu_water_cc-pvtz_rimp2_quao_caambs-scf": {
         "index": [[0.0, 0.81651483, 0.81651483],
                   [0.81651483, 0.0, 0.00018083],
                   [0.81651483, 0.00018083, 0.0]],

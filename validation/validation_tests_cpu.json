@@ -10122,8 +10122,8 @@
             "requires": "libxc"
         },
         {
-            "name": "RHF bonding analysis on caambs-natural H2O 6-31g (CPU)",
-            "input": "inputs/cpu/mqc/quao/cpu_water_6-31g_hf_quao_caambs-natural.json",
+            "name": "RHF bonding analysis on caambs H2O 6-31g (CPU)",
+            "input": "inputs/cpu/mqc/quao/cpu_water_6-31g_hf_quao_caambs.json",
             "expected_energy": -75.984779843967,
             "type": "unfragmented",
             "reference_note": "the energy is PySCF's and the analysis must not move it. The bonding tables in expected_output are this program's own, a guard against drift and absence: no other program builds quasi-atomic orbitals from this minimal basis. What the set was checked against is in basis_sets/aambs/PROVENANCE.md.",
@@ -10171,8 +10171,8 @@
             }
         },
         {
-            "name": "RI-MP2 (relaxed density) bonding analysis on caambs H2O cc-pvtz (CPU)",
-            "input": "inputs/cpu/mqc/quao/cpu_water_cc-pvtz_rimp2_quao_caambs.json",
+            "name": "RI-MP2 (relaxed density) bonding analysis on caambs-scf H2O cc-pvtz (CPU)",
+            "input": "inputs/cpu/mqc/quao/cpu_water_cc-pvtz_rimp2_quao_caambs-scf.json",
             "expected_energy": -76.318284952867,
             "type": "unfragmented",
             "reference_note": "the energy is PySCF's and the analysis must not move it. The bonding tables in expected_output are this program's own, a guard against drift and absence: no other program builds quasi-atomic orbitals from this minimal basis. What the set was checked against is in basis_sets/aambs/PROVENANCE.md.",

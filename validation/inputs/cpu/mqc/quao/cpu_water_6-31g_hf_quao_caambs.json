@@ -29,7 +29,7 @@
     "properties": {
         "bonding_analysis": {
             "type": "gms_quao",
-            "minimal_basis": "caambs-natural"
+            "minimal_basis": "caambs"
         }
     }
 }

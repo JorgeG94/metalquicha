@@ -85,7 +85,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(error_t) :: err
       character(len=14), parameter :: SETS(4) = [character(len=14) :: "aambs-nr", &
-                                                                                  "aambs-x2c", "caambs", "caambs-natural"]
+                                                                                      "aambs-x2c", "caambs-scf", "caambs"]
       integer :: iset, z, last
       real(dp) :: defect
 
@@ -137,17 +137,17 @@ contains
    subroutine test_correlating_orthogonal(error)
       !! A correlating shell has nothing of its atom's minimal shells in it
       !!
-      !! For every element the two companions hold. In `caambs` the minimal
+      !! For every element the two companions hold. In `caambs-scf` the minimal
       !! shells are the tabulated ones and the correlating shells were
-      !! projected off them; in `caambs-natural` both are natural shells of
+      !! projected off them; in `caambs` both are natural shells of
       !! one density. Either way the overlap between the two files is zero.
       type(error_type), allocatable, intent(out) :: error
       type(czt_molecule_t) :: minimal, correlating
       type(error_t) :: err
       real(dp), allocatable :: mixed(:, :)
       real(dp) :: origin(3, 1)
-      character(len=14), parameter :: SETS(2) = [character(len=14) :: "caambs", &
-                                                                                                         "caambs-natural"]
+      character(len=14), parameter :: SETS(2) = [character(len=14) :: "caambs-scf", &
+                                                                                                                 "caambs"]
       character(len=2) :: symbol(1)
       integer :: iset, z, n_held
       logical :: holds
