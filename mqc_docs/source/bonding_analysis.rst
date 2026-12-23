@@ -751,9 +751,16 @@ the lowest singlet, which puts CoH at +95.1 and CrO at +42.7.)
 The search has been held to an independent one, made with PySCF, for
 **hydrogen to krypton**, in def2-SVP and cc-pVDZ: the two agree on all
 seventy-one atoms to 1e-10 hartree. **An element past krypton is refused by
-name** rather than measured against an atom nobody has checked. At the
+name** rather than measured against an atom nobody has checked. A basis is
+not: any all-electron one is accepted, and in another than those two the
+search is the same and its answer has not been compared with anything.
+
+The search is slow for an open d shell, up to two minutes for vanadium in
+cc-pVDZ on two threads, so a line says when each atom's begins. A search that
+stops at its limit of eight rounds while still going down is a warning. At the
 ``verbose`` log level each atom reports how many guesses converged, how far
 apart they were, and how much the rearranged starts lowered the best.
+
 The free atom's energy is the determinant's own. Promotion, which compares
 the two, therefore also contains what it costs the atom to give up its spin
 polarisation and its orientation -- visible as the small non-zero promotion

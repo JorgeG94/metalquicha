@@ -147,6 +147,9 @@ module mqc_czt_free_atom
          !! orbitals rearranged
       real(dp) :: lowered_by = 0.0_dp
          !! Hartree. How far below the best guess the rearranged starts went
+      logical :: cut_short = .false.
+         !! The search was still going lower when it reached its last round,
+         !! so nothing says the solution kept is the lowest
    end type atom_search_t
 
    type, abstract :: free_atom_provider_t
@@ -258,6 +261,15 @@ contains
       end if
 
       multiplicity = ground_term_multiplicity(atomic_number)
+      ! Before it starts, and at the default level: a first-row transition
+      ! metal takes minutes in a larger basis, and the search is silent until
+      ! it is done.
+      call logger%info("  free atom Z="//to_char(atomic_number)//", multiplicity "// &
+                       to_char(multiplicity)//": searching for its lowest solution "// &
+                       "(verified in def2-SVP and cc-pVDZ only)")
+      if (atomic_number >= 21 .and. atomic_number <= 30) then
+         call logger%info("  an open d shell has many to try; this can take minutes")
+      end if
       call lowest_unrestricted_atom(atom_mol, atomic_number, multiplicity, scf, search, &
                                     error)
       if (error%has_error()) return
@@ -267,6 +279,13 @@ contains
                           to_char(search%guess_spread)//" hartree apart; "// &
                           to_char(search%n_rearranged)//" rearranged starts lowered "// &
                           "the best by "//to_char(search%lowered_by)//" hartree")
+      if (search%cut_short) then
+         call logger%warning("  the search for the free atom Z="//to_char(atomic_number)// &
+                             " stopped after "//to_char(MAX_SEARCH_ROUNDS)//" rounds "// &
+                             "with the last one still lowering the energy, so there "// &
+                             "may be a lower solution. Its energy enters the energy "// &
+                             "of formation as it is.")
+      end if
       if (search%n_converged == 1 .and. search%n_rearranged == 0) then
          ! One number and nothing to hold it against.
          call logger%warning("  the free atom Z="//to_char(atomic_number)//" converged "// &
@@ -460,6 +479,7 @@ contains
          deallocate (starts)
          if (.not. improved) exit
          scf = round_best
+         search%cut_short = round == MAX_SEARCH_ROUNDS
       end do
       search%lowered_by = first_best - scf%energy
    end subroutine lowest_unrestricted_atom
