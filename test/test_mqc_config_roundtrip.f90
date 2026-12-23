@@ -18,11 +18,13 @@ module test_mqc_config_roundtrip
    use mqc_json_config_reader, only: read_json_config_file
    use mqc_config_adapter, only: driver_config_t, config_to_driver, &
                                  check_counterpoise_support, check_interaction_energy_support, &
+                                 check_efp_support, &
                                  check_property_support, check_raman_support, &
                                  check_bond_order_support, &
                                  check_adaptation_split_support
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, &
-                             CALC_TYPE_OPTIMIZE, CALC_TYPE_INTERACTION_ENERGY
+                             CALC_TYPE_OPTIMIZE, CALC_TYPE_INTERACTION_ENERGY, &
+                             CALC_TYPE_CONFORMERS, calc_type_to_string
    use mqc_method_types, only: METHOD_TYPE_HF, METHOD_TYPE_GFN2, METHOD_TYPE_EFP2
    use mqc_method_base, only: qc_method_t
    use mqc_method_factory, only: create_method
@@ -31,7 +33,7 @@ module test_mqc_config_roundtrip
    use mqc_method_mcscf, only: mcscf_method_t
    use mqc_error, only: error_t
    use mqc_cuest_bridge, only: cuest_backend_available
-   use pic_types, only: dp
+   use pic_types, only: dp, int32
    implicit none
    private
    public :: collect_mqc_config_roundtrip_tests
@@ -53,6 +55,7 @@ contains
                                test_counterpoise_cuest_refused), &
                   new_unittest("interaction_energy_is_refused_where_it_is_not_defined", &
                                test_interaction_energy_support), &
+                  new_unittest("efp_refuses_drivers_it_cannot_answer", test_efp_support), &
                   new_unittest("response_properties_over_fragments", &
                                test_property_support), &
                   new_unittest("raman_over_fragments", test_raman_support), &
@@ -596,6 +599,53 @@ contains
       call check(error, err%has_error() .and. index(err%get_message(), "Hessian") > 0, &
                  "shieldings on a fragmented Hessian run were not refused by name")
    end subroutine test_property_support
+
+   subroutine test_efp_support(error)
+      !! Which drivers an EFP2 run accepts
+      !!
+      !! It used to accept all of them: a Gradient or Hessian deck finished
+      !! successfully having written the energy and nothing else. The message
+      !! has to name both EFP and the driver, since that is all the caller has
+      !! to go on.
+      type(error_type), allocatable, intent(out) :: error
+      type(driver_config_t) :: driver
+      type(error_t) :: err
+      ! The last is no driver there is: one added later has to be let in on
+      ! purpose, not by being forgotten here.
+      integer(int32), parameter :: REFUSED(5) = [CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE, &
+                                                 CALC_TYPE_CONFORMERS, &
+                                                 CALC_TYPE_INTERACTION_ENERGY, 999_int32]
+      integer :: k
+
+      driver%method_config%method_type = METHOD_TYPE_EFP2
+      driver%calc_type = CALC_TYPE_ENERGY
+      call check_efp_support(driver, err)
+      call check(error,.not. err%has_error(), "an EFP energy must be allowed")
+      if (allocated(error)) return
+      driver%calc_type = CALC_TYPE_GRADIENT
+      call check_efp_support(driver, err)
+      call check(error,.not. err%has_error(), "an EFP gradient must be allowed")
+      if (allocated(error)) return
+
+      do k = 1, size(REFUSED)
+         call err%clear()
+         driver%calc_type = REFUSED(k)
+         call check_efp_support(driver, err)
+         call check(error, err%has_error(), "EFP accepted a driver it cannot answer")
+         if (allocated(error)) return
+         call check(error, index(err%get_message(), "EFP") > 0 .and. &
+                    index(err%get_message(), trim(calc_type_to_string(REFUSED(k)))) > 0, &
+                    "the refusal does not name EFP and the driver: "//err%get_message())
+         if (allocated(error)) return
+      end do
+
+      ! No other method's business.
+      call err%clear()
+      driver%method_config%method_type = METHOD_TYPE_HF
+      driver%calc_type = CALC_TYPE_HESSIAN
+      call check_efp_support(driver, err)
+      call check(error,.not. err%has_error(), "the EFP check refused a Hartree-Fock Hessian")
+   end subroutine test_efp_support
 
    subroutine test_interaction_energy_support(error)
       !! What `check_interaction_energy_support` allows, and what it refuses

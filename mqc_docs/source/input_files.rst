@@ -231,18 +231,21 @@ Ab initio, on the CPU through libfint:
   ``model.functional`` is ignored with the same warning
 - ``RI-`` or ``DF-`` on any correlated method asks for the density-fitted route:
   ``RI-MP2``, ``RI-CCSD``, ``RI-CCSD(T)``
+- ``DLPNO-MP2`` -- RI-MP2 in local pair natural orbitals, for large closed-shell
+  molecules; see :doc:`dlpno_mp2`
 - ``CASSCF`` (also ``MCSCF``) and ``CASCI`` -- one method with the orbitals free
   or frozen; both need ``keywords.mcscf`` to say what the active space is
 
 **Basis sets.** ``basis`` is required by every ab initio method and ignored by the
 semi-empirical ones, which carry their own parameters.
 
-``aux_basis`` is the **only** place an auxiliary basis is named, and it serves both
-a density-fitted reference and a density-fitted correlation treatment. A basis set
-belongs beside the orbital basis it fits; having two places to name one meant a
-deck could set both and silently prefer one.
+``aux_basis`` is where an auxiliary basis is named, and it serves both a
+density-fitted reference and a density-fitted correlation treatment.
+``keywords.correlation.aux_basis`` gives the correlation a set of its own, for a
+run whose reference wants a ``-jkfit`` set and whose correlation wants an
+``-rifit`` one. It is for energies only over a fitted reference.
 
-One set therefore covers both fits when a run does both. That is fine in the
+Without that key one set covers both fits when a run does both. That is fine in the
 direction it usually runs -- a RIFIT set fitting J and K is ordinary practice,
 worth about 1.7 mHartree on a total energy against exact J and K and largely
 cancelling in anything relative. The reverse is worth a warning and gets one: a
@@ -1015,6 +1018,9 @@ Specifies the calculation type:
   step. ``Optimization`` and ``Opt`` are accepted for the same thing. Needs a build
   with the optimizer, and a method that has gradients. See
   :doc:`geometry_optimization`.
+- ``Dynamics``: Propagate the nuclei in time at constant energy or temperature,
+  one gradient per step. ``MolecularDynamics``, ``MD`` and ``AIMD`` are accepted
+  for the same thing. See :doc:`molecular_dynamics`.
 
 ..
    Hidden until the feature is announced:
@@ -1463,7 +1469,9 @@ combination someone will ask for, and one shared flag could not express it.
      "freeze_core": true,
      "n_frozen_core": -1,
      "density_fitting": false,
-     "scs": false
+     "scs": false,
+     "aux_basis": "cc-pvdz-rifit",
+     "local": {"accuracy": "normal"}
    }
 
 - ``freeze_core``: Leave core orbitals uncorrelated (default: true)
@@ -1472,6 +1480,11 @@ combination someone will ask for, and one shared flag could not express it.
   the method name carries an ``RI-``/``DF-`` prefix -- an explicit keyword wins)
 - ``scs``, ``scs_ss``, ``scs_os``: Spin-component scaling and its factors
   (defaults 1/3 and 1.2, applied only when ``scs`` is on or the method name asks)
+- ``aux_basis``: A fitting set for the correlation alone (default:
+  ``model.aux_basis``). Refused where nothing correlated is fitted, and over a
+  fitted reference for anything but an energy
+- ``local``: The thresholds of ``dlpno-mp2``, and for a double hybrid the request
+  for it. Every key is in :doc:`dlpno_mp2`
 
 Coupled Cluster Options
 ^^^^^^^^^^^^^^^^^^^^^^^

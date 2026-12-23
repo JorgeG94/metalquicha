@@ -128,7 +128,7 @@ module mqc_czt_fmo
    use mqc_czt_charges, only: mulliken_charges, chelpg_charges
    use mqc_czt_rhf, only: rhf_result_t, SCF_GUESS_PROJ
    use mqc_scf_types, only: scf_numerics_t
-   use mqc_cuest_iface, only: cuest_scf_settings_t
+   use mqc_cuest_iface, only: cuest_scf_settings_t, correlation_fitting_set
    use mqc_czt_fragment_solver, only: fragment_request_t, fragment_outcome_t, &
                                       solve_fragment_method, fragment_xc_context
    use mqc_czt_xc, only: xc_context_t
@@ -2171,7 +2171,7 @@ contains
       need_aux = opts%method%run_mp2 .and. opts%method%corr_density_fitting
       if (need_aux) then
          call build_czt_molecule(group%z(1:group%n_real), group%sym(1:group%n_real), &
-                                 group%xyz(:, 1:group%n_real), trim(opts%method%aux_basis_set), &
+                                 group%xyz(:, 1:group%n_real), correlation_fitting_set(opts%method), &
                                  aux_mol, error)
          if (error%has_error()) return
       end if
@@ -4023,7 +4023,7 @@ contains
       ! and the guard in `build_fragments`), so those are every atom the SCF saw.
       need_aux = opts%method%run_mp2 .and. opts%method%corr_density_fitting
       if (need_aux) then
-         call build_czt_molecule(f%z, f%sym, f%xyz, trim(opts%method%aux_basis_set), &
+         call build_czt_molecule(f%z, f%sym, f%xyz, correlation_fitting_set(opts%method), &
                                  aux_mol, error)
          if (error%has_error()) return
       end if

@@ -677,13 +677,37 @@ class System:
 # ---------------------------------------------------------------------------
 
 
+def _fragment_gradients():
+    """The last run's rigid-fragment gradient, or None if it had none."""
+    empty = _ffi.doubles([])
+    n = _ffi.run_fragment_gradient(0, empty, empty, empty)
+    if n <= 0:
+        return None
+    buffers = [_ffi.doubles([0.0] * (3 * n)) for _ in range(3)]
+    _ffi.run_fragment_gradient(n, *buffers)
+    names = ("translational_gradient", "rotational_gradient", "reference_point")
+    return [
+        {name: list(buffer[3 * k : 3 * k + 3]) for name, buffer in zip(names, buffers)}
+        for k in range(n)
+    ]
+
+
 class Result:
     """What came back, and where the rest of it was written."""
 
-    def __init__(self, energy, label, wrote):
+    def __init__(self, energy, label, wrote, fragment_gradients=None):
         self.energy = energy
         self.label = label
         self.wrote = wrote
+        #: What each rigid fragment feels, after a ``method="efp2",
+        #: driver="gradient"`` run, else None. One dict per monomer:
+        #: ``translational_gradient`` (dE/dX, Hartree/Bohr),
+        #: ``rotational_gradient`` (dE/dw, Hartree/radian, axes fixed in
+        #: space) and the ``reference_point`` it is turned about, the
+        #: monomer's centre of mass in Bohr. **Gradients, not forces**: the
+        #: force and the torque are minus these. Handed over in memory, so it
+        #: is here whether or not the run wrote its output.
+        self.fragment_gradients = fragment_gradients
 
     @property
     def fingerprint(self):
@@ -737,6 +761,17 @@ class Result:
             return None
         terms = document.get("sapt")
         return dict(terms) if isinstance(terms, dict) else None
+
+    @property
+    def efp(self):
+        """The EFP2 interaction energy term by term, or None.
+
+        ``electrostatics``, ``polarization``, ``exchange_repulsion``,
+        ``dispersion``, ``charge_transfer`` and their ``total``, in Hartree.
+        After a gradient run ``fragments`` holds what `fragment_gradients`
+        does. Read from the run's output, so None without one.
+        """
+        return self._section("efp")
 
     @property
     def bonding(self):
@@ -1525,7 +1560,10 @@ class MBE:
                 1 if write_to_file else 0, ctypes.byref(energy),
             )
             _check(status, _ffi.run_last_error)
-            return Result(energy.value, str(label), bool(write_to_file))
+            return Result(
+                energy.value, str(label), bool(write_to_file),
+                fragment_gradients=_fragment_gradients(),
+            )
         finally:
             if handle:
                 _ffi.fraglist_free(handle)
