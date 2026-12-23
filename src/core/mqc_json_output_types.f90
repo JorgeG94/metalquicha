@@ -4,6 +4,7 @@ module mqc_json_output_types
    use pic_types, only: int64, dp
    use mqc_thermochemistry, only: thermochemistry_result_t
    use mqc_quao_rows, only: quao_rows_t
+   use mqc_rigid_gradient, only: rigid_gradient_t
    use mqc_result_types, only: N_CORRELATION_PARTS, energy_t, correlation_parts
    implicit none
    private
@@ -357,6 +358,12 @@ module mqc_json_output_types
          !! give; the decomposition is what the method was run for.
       logical :: has_sapt = .false.
 
+      real(dp), allocatable :: efp_terms(:)
+         !! An EFP2 interaction energy decomposed, ordered by `EFP_TERM_NAMES`.
+      type(rigid_gradient_t) :: efp_gradient
+         !! What each rigid fragment feels; its arrays are unallocated off a
+         !! Gradient driver.
+
       real(dp), allocatable :: efmo_terms(:)
          !! An EFMO energy broken into its sums, ordered by `EFMO_TERM_NAMES`.
          !! The total goes to `total_energy` like any other method's; these are
@@ -575,6 +582,8 @@ contains
       if (allocated(this%pie_coefficients)) deallocate (this%pie_coefficients)
       if (allocated(this%pie_energies)) deallocate (this%pie_energies)
       if (allocated(this%sapt_terms)) deallocate (this%sapt_terms)
+      if (allocated(this%efp_terms)) deallocate (this%efp_terms)
+      call this%efp_gradient%destroy()
       if (allocated(this%efmo_terms)) deallocate (this%efmo_terms)
       if (allocated(this%efmo_pair_fragments)) deallocate (this%efmo_pair_fragments)
       if (allocated(this%efmo_pair_distance)) deallocate (this%efmo_pair_distance)

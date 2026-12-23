@@ -344,6 +344,40 @@ The methods:
   equal to 1e-11. Validate on molecules without degenerate orbitals. Refused by name: CASPT2, PC- and QD-NEVPT2, `n_states > 1`,
   ORMAS, a gradient.
 
+## Effective fragment potentials
+
+An `efp2` run is rigid fragments only, on rank zero, and takes neither the
+fragmented nor the unfragmented path, so `check_efp_support` is what refuses a
+driver it cannot answer.
+
+- **The gradient is analytic.** Electrostatics and polarization are in
+  `mqc_czt_efp_multipole_gradient`. The other three share the integrals of
+  `mqc_czt_efp_orbital_pair`: each is differentiated with respect to the overlap
+  and kinetic matrices first, and only then the geometry, by moving one fragment
+  of the pair. Charge transfer moves the *donor*, so that the acceptor's
+  multipoles stay put; its potential needs `libcint_1e_ipipiprinv_*` and
+  `libcint_1e_ipiprinvip_*`, exported for this in JorgeG94/libfint#29
+  and first released in libfint v0.11.0.
+- `efp_numerical_gradient` differences the whole energy, term by term, and is
+  what each analytic term is tested against. Everything is `dE/dx`; force and
+  torque are minus it.
+- **The per-atom `gradient` is a spreading** of a fragment's six numbers, not a
+  derivative per atom. Its reference point is the centre of mass; inside the
+  backend it is the image of the potential's origin.
+- The stored polarizabilities are not symmetric, so `-1/2 mu.F` is not
+  variational in the induced dipoles, and the gradient needs a second solve with
+  the transposed ones. With `mu` alone it is wrong in the second figure.
+- Hold an analytic term to 1e-10, and test it on a close cluster: the dimer in
+  the decks has gradients of only 1e-4.
+- **Exchange repulsion is not smooth**: `S^2 sqrt(-ln|S|)` has no third
+  derivative where an orbital overlap crosses zero, and the dispersion damping
+  has the same trouble more faintly. Differences converge slowly near a crossing
+  and stop at first order on one. At a step of 1e-3 a tight trimer's torque is
+  off by 2e-10; in a cluster of eight waters one pair sits on a crossing and is
+  off by several 1e-9 at a step of 5e-4. Neither is a bug: the analytic gradient
+  has no such limit, and on that pair the differences do reach it, to 1e-12, but
+  only from a step of 1e-4 down. Compare at more than one step.
+
 ### The `.efp` format past ninety-nine orbitals
 
 Water cannot show any of this: every field below is wide enough until it is not.

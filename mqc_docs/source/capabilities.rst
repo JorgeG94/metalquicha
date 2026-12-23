@@ -251,7 +251,8 @@ is GAMESS. The work is threaded with OpenMP throughout.
      from one closed-shell SCF and writes it as a ``.efp`` file GAMESS can read.
      The potential has multipoles, polarizabilities, dispersion, exchange-repulsion
      and charge transfer. An EFP run evaluates the EFP2 interaction energy of a
-     system made entirely of such fragments. A mixed quantum/EFP system is not
+     system made entirely of such fragments, and its gradient with respect to
+     shifting and turning each one. A mixed quantum/EFP system is not
      supported. EFMO uses both on the fly; see the makefp page and the efmo page.
 
 Basis sets come from the Basis Set Exchange data shipped in ``basis_sets/``, and
@@ -626,6 +627,17 @@ Geometry Optimization
 - **Conical intersections**: the lowest point where two SA-CASSCF states meet,
   by gradient projection or a penalty function
 - See :doc:`geometry_optimization`
+
+Molecular Dynamics
+------------------
+
+- **Integrator**: this program's own velocity Verlet, in every build
+- **Ensembles**: NVE, and NVT with a Langevin or a stochastic velocity-rescaling
+  (Bussi) thermostat
+- **Methods**: any with a gradient, fragmented or not
+- **Output**: an extended-xyz trajectory written as the run goes, a restart file
+  and a machine-readable summary
+- See :doc:`molecular_dynamics`
 
 Hessian Calculations
 --------------------
@@ -1085,12 +1097,13 @@ does not apply.
    Hidden until the feature is announced:
 
    11. **EFP**: an EFP run covers systems made entirely of effective fragments. A
-       mixed quantum/EFP system is refused, and there is no EFP gradient
+       mixed quantum/EFP system is refused. The gradient is analytic;
+       Hessians and optimizations are refused
 
 11. **Periodic boundaries**: not implemented
-12. **AIMD**: the ``keywords.aimd`` keys are accepted and reach the driver
-    configuration, but there is no propagator behind them. This is the one
-    item here that is **silently ignored** rather than refused
+12. **Dynamics beyond NVE and NVT**: no barostat, no constraints on bonds to
+    hydrogen, no biasing potential, and no isotopes -- every atom has its
+    standard atomic mass
 13. **Polarizabilities**: the static one is a deck property for closed-shell
     Hartree-Fock and Kohn-Sham (:doc:`polarizability`). The dynamic one, at
     imaginary frequencies, is computed internally and no deck can ask for it;
@@ -1130,8 +1143,8 @@ Planned Features
 
 4. **Advanced dynamics**:
 
-   - AIMD implementation
-   - Thermostats/barostats
+   - Barostats, with periodic boundaries
+   - Bond constraints
    - Trajectory analysis
 
 5. **Property calculations**:

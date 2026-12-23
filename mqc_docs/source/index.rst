@@ -37,6 +37,7 @@ The API docs for the code itself can be found here: https://jorgeg94.github.io/m
    excited_states
    sa_casscf
    geometry_optimization
+   molecular_dynamics
    conformer_sampling
    fmo
    counterpoise

@@ -30,9 +30,9 @@ module mqc_session
    use mqc_config_types, only: mqc_config_t
    use mqc_json_config_reader, only: read_json_config_text
    use mqc_config_adapter, only: driver_config_t, config_to_driver, get_logger_level, &
-                                 check_counterpoise_support, check_local_correlation_support, &
-                                 functional_ignored_warning
-   use mqc_calc_types, only: CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS
+                                 check_counterpoise_support, check_efp_support, &
+                                 check_local_correlation_support, functional_ignored_warning
+   use mqc_calc_types, only: CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS, CALC_TYPE_DYNAMICS
    use mqc_method_factory, only: method_backend_built
    use mqc_method_types, only: method_type_to_string
    use mqc_driver, only: run_calculation
@@ -270,6 +270,16 @@ contains
          return
       end if
 
+      if (driver%calc_type == CALC_TYPE_DYNAMICS) then
+         call error%set(ERROR_VALIDATION, "driver 'dynamics' is not available "// &
+                        "through a session or the C API. The integrator drives "// &
+                        "run_calculation rather than being driven by it, so it "// &
+                        "works from an input deck for a single molecule only. "// &
+                        "Ask for 'gradient' here and move the atoms yourself, or "// &
+                        "run the deck through the mqc executable.")
+         return
+      end if
+
       if (driver%calc_type == CALC_TYPE_OPTIMIZE) then
          call error%set(ERROR_VALIDATION, "driver 'optimize' is not available "// &
                         "through a session or the C API. The optimizer drives "// &
@@ -279,6 +289,9 @@ contains
                         "through the mqc executable.")
          return
       end if
+
+      call check_efp_support(driver, error)
+      if (error%has_error()) return
 
       ! A counterpoise setting the expansion cannot honour. A caller's own term
       ! list is not one: the driver builds its ghosted rows.

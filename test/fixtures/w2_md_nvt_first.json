@@ -1,0 +1,51 @@
+{
+    "schema": {
+        "name": "w2-md-nvt-first",
+        "version": "1.0"
+    },
+    "molecules": [
+        {
+            "xyz": "../../validation/inputs/sample_inputs/w2_dimer.xyz",
+            "fragments": [
+                [
+                    0,
+                    1,
+                    2
+                ],
+                [
+                    3,
+                    4,
+                    5
+                ]
+            ],
+            "fragment_charges": [
+                0,
+                0
+            ],
+            "fragment_multiplicities": [
+                1,
+                1
+            ],
+            "molecular_charge": 0,
+            "molecular_multiplicity": 1
+        }
+    ],
+    "model": {
+        "method": "hf",
+        "basis": "sto-3g"
+    },
+    "keywords": {
+        "fragmentation": {
+            "method": "MBE",
+            "level": 2
+        },
+        "aimd": {
+            "timestep": 0.5,
+            "steps": 5,
+            "temperature": 300.0,
+            "thermostat": "bussi",
+            "relaxation_time": 20.0
+        }
+    },
+    "driver": "Dynamics"
+}
