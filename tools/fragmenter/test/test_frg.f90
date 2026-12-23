@@ -44,7 +44,7 @@ contains
                   new_unittest("butane_is_cut_in_the_middle", test_butane), &
                   new_unittest("wrong_total_charge_is_refused", test_charge_refused), &
                   new_unittest("fragment_count_groups_molecules", test_fragment_count), &
-                  new_unittest("group_bound_that_fits_two_pairs_them", test_group_pairs), &
+                  new_unittest("grouping_keeps_the_better_of_two_fills", test_group_pairs), &
                   new_unittest("lone_unit_fragment_can_merge", test_repair_lone_unit), &
                   new_unittest("repair_moves_one_neighbour", test_repair_branch), &
                   new_unittest("phenoxide_keeps_its_ring", test_phenoxide), &
@@ -482,17 +482,42 @@ contains
       type(fragmentation_t) :: frag
       type(error_t) :: err
 
-      ! Groups are filled short of their bound to leave room for stragglers.
-      ! With a bound of six atoms and three-atom waters there is no room to
-      ! leave: filling to five would group nothing at all.
+      ! Molecules are grouped two ways, filled to the bound and filled short
+      ! of it, and the way that leaves fewer of them alone is kept, then the
+      ! one with fewer groups. Waters in a row, 2.8 A apart, show both.
+
+      ! A bound of six atoms fits two waters. Filled short, at five, nothing
+      ! would be grouped at all; filled whole gives four pairs.
       call water_chain(8_default_int, structure)
       options%group_atoms = 6
       call run(structure, options, graph, chem, frag, err)
       call check(error,.not. err%has_error(), "the pipeline reported an error")
       if (allocated(error)) return
-      call check(error, int(frag%n_fragments), 4, "eight waters in groups of six atoms should give four")
+      call check(error, frag%n_fragments == 4 .and. all(frag%n_atoms == 6), &
+                 "eight waters in groups of six atoms should give four pairs")
       if (allocated(error)) return
-      call check(error, all(frag%n_atoms == 6), "each group should be two waters")
+
+      ! A bound of twelve fits four. Nine waters filled whole are 4 + 4 + 1,
+      ! one water alone; filled short they are 3 + 3 + 3, and that is kept.
+      call water_chain(9_default_int, structure)
+      options%group_atoms = 12
+      call run(structure, options, graph, chem, frag, err)
+      call check(error,.not. err%has_error(), "the pipeline reported an error")
+      if (allocated(error)) return
+      call check(error, all(frag%n_atoms > 3), "a water was left as a fragment by itself")
+      if (allocated(error)) return
+      call check(error, int(frag%n_fragments), 3, "nine waters should make three groups")
+      if (allocated(error)) return
+
+      ! Eight waters at the same bound leave none alone either way, 4 + 4 or
+      ! 3 + 3 + 2, so the fewer groups win: filling short must not cost a
+      ! group where it saves nothing.
+      call water_chain(8_default_int, structure)
+      call run(structure, options, graph, chem, frag, err)
+      call check(error,.not. err%has_error(), "the pipeline reported an error")
+      if (allocated(error)) return
+      call check(error, frag%n_fragments == 2 .and. all(frag%n_atoms == 12), &
+                 "eight waters in groups of twelve atoms should give two groups of four")
    end subroutine test_group_pairs
 
    subroutine test_fragment_count(error)
