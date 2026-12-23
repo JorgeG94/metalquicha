@@ -12,6 +12,8 @@ target_sources(
           mqc_czt_cube.f90
           mqc_czt_bonding.f90
           mqc_czt_ieda.f90
+          mqc_czt_free_atom.f90
+          mqc_czt_ieda_formation.f90
           mqc_czt_fukui.f90
           mqc_czt_hirshfeld.f90
           mqc_czt_mbis.f90)

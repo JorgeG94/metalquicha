@@ -69,9 +69,12 @@ deck that writes its result pins it. Those pins are this program's own
 numbers, there to catch drift and absence; the comparison with another
 program is in the unit test each `reference_note` names. The runner checks
 every entry's keys before it runs anything, so a misspelt key is an error
-and not a check that never happens. **The quasi-atomic bonding analysis
-writes nothing to the output file**, so its seven decks still pin the energy
-alone.
+and not a check that never happens. **The quasi-atomic bonding tables are
+printed and not written to the output file**, so those seven decks still pin
+the energy alone. The resolution of the energy of formation is written
+(`bonding_formation`), and its three decks pin every row and every per-atom
+step against `tools/cpu_validation/ieda_formation_reference.py` -- PySCF's
+numbers, not this program's.
 
 **A build without tblite skips most of the default manifest, and skips are not
 failures.** `-t h3o` on such a build runs zero tests and prints a green summary.

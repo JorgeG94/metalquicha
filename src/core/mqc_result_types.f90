@@ -5,6 +5,7 @@ module mqc_result_types
    use pic_mpi_lib, only: comm_t, isend, irecv, send, recv, wait, request_t, MPI_Status
    use mqc_error, only: error_t
    use mqc_quao_rows, only: quao_rows_t
+   use mqc_ieda_formation_types, only: ieda_formation_t
    use mqc_calculation_defaults, only: STATE_SPIN_UNKNOWN, STATE_SPIN_SINGLET, &
                                        STATE_SPIN_TRIPLET, STATE_SPIN_UNRESTRICTED, &
                                        STATE_SPIN_SPIN_FLIP
@@ -229,6 +230,12 @@ module mqc_result_types
       real(dp) :: ieda_formation = 0.0_dp
          !! The energy of formation: the molecule against its free atoms.
       logical :: has_ieda = .false.
+      type(ieda_formation_t) :: formation_resolution
+         !! The energy of formation resolved into the contributions of Del
+         !! Angel Cruz, Gordon and Ruedenberg's Table 1, when
+         !! `properties.bonding_analysis.adaptation_split` asked for it. Its
+         !! own `available` says whether it ran. Not sent between ranks: the
+         !! resolution is refused in a fragmented run.
       type(quao_rows_t) :: quao_rows
          !! The quasi-atomic bonds and delocalization tables, and atom-pair
          !! sums, in this calculation's own atom numbering, caps included
@@ -651,6 +658,16 @@ contains
       if (allocated(this%ieda_free_atom)) deallocate (this%ieda_free_atom)
       if (allocated(this%ieda_pair)) deallocate (this%ieda_pair)
       if (allocated(this%ieda_classical)) deallocate (this%ieda_classical)
+      if (allocated(this%formation_resolution%free_energy)) then
+         deallocate (this%formation_resolution%free_energy)
+      end if
+      if (allocated(this%formation_resolution%atom_steps)) then
+         deallocate (this%formation_resolution%atom_steps)
+      end if
+      if (allocated(this%formation_resolution%quasi_atom_energy)) then
+         deallocate (this%formation_resolution%quasi_atom_energy)
+      end if
+      this%formation_resolution%available = .false.
       ! `result_recv` destroys precisely so a container can be reused, so an
       ! array left behind here comes back on the next fragment at the previous
       ! fragment's size.

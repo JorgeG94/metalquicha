@@ -19,7 +19,8 @@ module test_mqc_config_roundtrip
    use mqc_config_adapter, only: driver_config_t, config_to_driver, &
                                  check_counterpoise_support, check_interaction_energy_support, &
                                  check_property_support, check_raman_support, &
-                                 check_bond_order_support
+                                 check_bond_order_support, &
+                                 check_adaptation_split_support
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, &
                              CALC_TYPE_OPTIMIZE, CALC_TYPE_INTERACTION_ENERGY
    use mqc_method_types, only: METHOD_TYPE_HF, METHOD_TYPE_GFN2, METHOD_TYPE_EFP2
@@ -56,6 +57,8 @@ contains
                                test_property_support), &
                   new_unittest("raman_over_fragments", test_raman_support), &
                   new_unittest("bond_orders_over_fragments", test_bond_order_support), &
+                  new_unittest("adaptation_split_over_fragments", &
+                               test_adaptation_split_support), &
                   new_unittest("hf_settings_reach_the_method", test_hf_roundtrip), &
                   new_unittest("dft_settings_reach_the_method", test_dft_roundtrip), &
                   new_unittest("mcscf_active_space_reaches_the_method", test_mcscf_roundtrip), &
@@ -492,6 +495,42 @@ contains
       call check_bond_order_support(driver, err)
       call check(error,.not. err%has_error(), "no bonding request must pass")
    end subroutine test_bond_order_support
+
+   subroutine test_adaptation_split_support(error)
+      !! The resolution of the energy of formation is a whole-molecule quantity
+      !!
+      !! It measures a molecule against its free atoms. A fragment is not the
+      !! molecule and a hydrogen cap stands for no free atom, so any
+      !! fragmentation is refused -- a many-body expansion over disjoint
+      !! fragments included, which assembles the bond index and not this.
+      type(error_type), allocatable, intent(out) :: error
+      type(driver_config_t) :: driver
+      type(error_t) :: err
+
+      driver%method_config%properties%bonding_analysis = "gms_quao"
+      driver%method_config%properties%bonding_adaptation_split = .true.
+
+      driver%nlevel = 0
+      call check_adaptation_split_support(driver, err)
+      call check(error,.not. err%has_error(), "an unfragmented run must pass: "// &
+                 err%get_message())
+      if (allocated(error)) return
+
+      driver%nlevel = 2
+      driver%expansion_kind = "mbe"
+      driver%allow_overlapping_fragments = .false.
+      call check_adaptation_split_support(driver, err)
+      call check(error, err%has_error() .and. &
+                 index(err%get_message(), "adaptation_split") > 0, &
+                 "the adaptation split over fragments was not refused by name")
+      if (allocated(error)) return
+      call err%clear()
+
+      ! Without the request the same fragmentation is none of its business.
+      driver%method_config%properties%bonding_adaptation_split = .false.
+      call check_adaptation_split_support(driver, err)
+      call check(error,.not. err%has_error(), "no split requested must pass")
+   end subroutine test_adaptation_split_support
 
    subroutine test_property_support(error)
       !! Which fragmentations may carry `properties.nmr` and

@@ -423,6 +423,7 @@ contains
       call allow(keys, "no_sharing")
       call allow(keys, "no_sharing_ci")
       call allow(keys, "minimal_basis")
+      call allow(keys, "adaptation_split")
       call allow(keys, "restrict_localization")
       call allow(keys, "orientation_max_sweeps")
       call allow(keys, "cube")

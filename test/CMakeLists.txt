@@ -245,6 +245,10 @@ if(MQC_ENABLE_CZT)
   # Regrouping the kinetic energy onto atoms and atom pairs.
   addtest(mqc_ieda)
   target_link_libraries(test_mqc_ieda PRIVATE ${MQC_INTEGRALS_LIBS})
+  # The energy of formation resolved: molecule-adapted orbitals, the free atom,
+  # and the seven-row table against an independent PySCF reference.
+  addtest(mqc_ieda_formation)
+  target_link_libraries(test_mqc_ieda_formation PRIVATE ${MQC_INTEGRALS_LIBS})
   # CASCI on real molecules: the seam between the CI machinery and a basis set.
   addtest(mqc_casci)
   target_link_libraries(test_mqc_casci PRIVATE ${MQC_INTEGRALS_LIBS})

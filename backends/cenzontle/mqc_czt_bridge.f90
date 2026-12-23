@@ -1470,11 +1470,13 @@ contains
                                 == BONDING_GMS_QUAO)
       if (trim(settings%properties_density) == "relaxed" &
           .and. bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO &
-          .and. (settings%bonding_energy .or. settings%bonding_no_sharing)) then
+          .and. (settings%bonding_energy .or. settings%bonding_no_sharing &
+                 .or. settings%bonding_adaptation_split)) then
          ! The resolution contracts a two-particle density with the integrals,
          ! and a relaxed MP2 density is a one-particle one.
          call result%error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
-                               "energy_decomposition (or no_sharing) with "// &
+                               "energy_decomposition (or no_sharing, or "// &
+                               "adaptation_split) with "// &
                                "properties.density 'relaxed': the energy resolution "// &
                                "needs a two-particle density, and the relaxed MP2 "// &
                                "density is a one-particle one. The orbitals, "// &
@@ -1621,7 +1623,7 @@ contains
          ! A vertical IP would freeze the slow polarisation at the neutral's
          ! value, which needs an optical dielectric `pcm_config_t` does not
          ! carry.
-         if (settings%bonding_energy) then
+         if (settings%bonding_energy .or. settings%bonding_adaptation_split) then
             call result%error%set(ERROR_VALIDATION, "the bonding energy decomposition "// &
                                   "rebuilds its atom energies from gas-phase operators "// &
                                   "and would drop the dielectric term without saying "// &
@@ -1724,15 +1726,17 @@ contains
                ! TDA and RPA, restricted and unrestricted, hold PySCF references
                ! over X2C; spin-flip TDA has none yet.
                what = "spin-flip TDA (not validated with the X2C Hamiltonian)"
-            else if (settings%bonding_energy .or. settings%bonding_no_sharing) then
+            else if (settings%bonding_energy .or. settings%bonding_no_sharing &
+                     .or. settings%bonding_adaptation_split) then
                ! The orbitals, populations and bond orders are overlaps and
                ! run as they are, against a minimal basis made with the same
                ! Hamiltonian; the kinetic bond orders take the X2C kinetic
                ! energy from the molecule. The energy resolution is different:
                ! it needs each nucleus's attraction in the X2C picture.
                what = "the energy resolution of the bonding analysis "// &
-                      "(properties.bonding_analysis.energy_decomposition and "// &
-                      "no_sharing: the nuclear attraction is not resolved nucleus "// &
+                      "(properties.bonding_analysis.energy_decomposition, "// &
+                      "no_sharing and adaptation_split: the nuclear attraction "// &
+                      "is not resolved nucleus "// &
                       "by nucleus in the X2C picture)"
             else if (allocated(settings%charges_scheme)) then
                if (trim(settings%charges_scheme) == "hirshfeld") then
@@ -4586,7 +4590,7 @@ contains
          reason = "the second-order SCF"
       else if (allocated(settings%fukui_population)) then
          reason = "Fukui functions, whose ions run their own SCF"
-      else if (settings%bonding_energy) then
+      else if (settings%bonding_energy .or. settings%bonding_adaptation_split) then
          reason = "the bonding energy decomposition"
       else
          reason = ""
@@ -5602,6 +5606,8 @@ contains
                                       cube=settings%bonding_cube, &
                                       cube_stem=cube_file_stem(settings%bonding_cube), &
                                       valence_wavefunction=converged, &
+                                      adaptation_split=settings%bonding_adaptation_split, &
+                                      formation_table=result%formation_resolution, &
                                       atom_energy=ieda_atom, &
                                       free_atom_energy=ieda_free, &
                                       pair_energy=ieda_pair, &
@@ -5627,6 +5633,8 @@ contains
                                       cube=settings%bonding_cube, &
                                       cube_stem=cube_file_stem(settings%bonding_cube), &
                                       valence_wavefunction=converged, &
+                                      adaptation_split=settings%bonding_adaptation_split, &
+                                      formation_table=result%formation_resolution, &
                                       atom_energy=ieda_atom, &
                                       free_atom_energy=ieda_free, &
                                       pair_energy=ieda_pair, &
@@ -5982,6 +5990,8 @@ contains
                              rows=result%quao_rows, &
                              cube=settings%bonding_cube, &
                              cube_stem=cube_file_stem(settings%bonding_cube), &
+                             adaptation_split=settings%bonding_adaptation_split, &
+                             formation_table=result%formation_resolution, &
                              atom_energy=ieda_atom, free_atom_energy=ieda_free, &
                              pair_energy=ieda_pair, pair_classical=ieda_classical, &
                              formation_energy=ieda_formation)

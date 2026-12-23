@@ -1,0 +1,1396 @@
+!! The resolution of the energy of formation, and the orbitals it is built on
+module test_mqc_ieda_formation
+   !! Section 5 of Del Angel Cruz, Gordon and Ruedenberg, J. Am. Chem. Soc. 147,
+   !! 42262 (2025): the molecule-adapted atomic orbitals, the three
+   !! intra-atomic steps from a free atom to a quasi-atom, and the seven-row
+   !! table they and the sharing terms make.
+   !!
+   !! No other program here computes these, so there are three kinds of test
+   !! and each covers what the others cannot.
+   !!
+   !! **Identities.** The rows sum to the energy of formation, the first four
+   !! to `E(Psi0)` less the free atoms, each atom's three steps to its
+   !! quasi-atom less its free atom, kinetic and potential to the energy, the
+   !! shells to the step. `resolve_formation` refuses to return when the ones
+   !! it can see fail, so these mostly restate its guards from outside -- which
+   !! is still worth doing, because a guard that was deleted fails nothing.
+   !!
+   !! **A reference.** `tools/cpu_validation/ieda_formation_reference.py`
+   !! rebuilds every number from PySCF integrals: its own valence-virtual and
+   !! quasi-atomic orbitals, its own CI and projection, the resolution by masks
+   !! rather than loops, and the free atoms. It does not orient the orbitals
+   !! and this code does, which is the test that nothing here depends on the
+   !! orientation. The numbers pinned below are that script's, hartree.
+   !!
+   !! **Limits and hand cases.** Two hydrogen atoms forty bohr apart have
+   !! nothing to resolve. A rotation is recovered exactly from an overlap that
+   !! is that rotation times a positive definite matrix. One atom's energy is
+   !! added up by hand from numbers small enough to follow.
+   use testdrive, only: new_unittest, unittest_type, error_type, check
+   use pic_types, only: dp
+   use mqc_error, only: error_t
+   use mqc_aambs, only: aambs_dimensions, aambs_dimensions_t
+   use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, mixed_basis_overlap
+   use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
+   use mqc_czt_quao, only: build_aambs_molecule, mo_aambs_overlap, &
+                           valence_virtual_orbitals, vvo_result_t, aambs_atom_ranges, &
+                           quasi_atomic_orbitals, quao_result_t, &
+                           orient_quasi_atomic_orbitals
+   use mqc_czt_bonding, only: run_quao_analysis
+   use mqc_czt_free_atom, only: free_atom_t, free_atom_provider_t, uhf_free_atom_t
+   use mqc_czt_ieda_formation, only: adapted_atomic_orbitals, free_atom_hybrids, &
+                                     intra_atomic_parts, resolve_state, state_energy, &
+                                     state_resolution_t
+   use mqc_ieda_formation_types, only: ieda_formation_t, IEDA_N_ROWS, IEDA_N_STEPS, &
+                                       IEDA_N_PARTS, IEDA_N_SHELLS, IEDA_N_COLUMNS, &
+                                       IEDA_ROW_PROMOTION, IEDA_ROW_ORBITAL, &
+                                       IEDA_ROW_EXCLUSION, IEDA_ROW_COULOMB, &
+                                       IEDA_ROW_SHARING_COULOMB, &
+                                       IEDA_ROW_INTERFERENCE, IEDA_KINETIC, &
+                                       IEDA_NUCLEAR, IEDA_REPULSION, IEDA_VALENCE, &
+                                       IEDA_CORE_VALENCE, IEDA_CORE, &
+                                       IEDA_ENERGY_COLUMN, IEDA_KINETIC_COLUMN, &
+                                       IEDA_POTENTIAL_COLUMN
+   implicit none
+   private
+
+   public :: collect_mqc_ieda_formation_tests
+
+   real(dp), parameter :: TOL_IDENTITY = 1.0e-9_dp
+      !! Hartree. What a regrouping may lose to rounding.
+   real(dp), parameter :: TOL_REFERENCE = 1.0e-6_dp
+      !! Hartree. Against the independent reference: two SCFs, two CIs and
+      !! the free atoms, each converged on its own.
+   real(dp), parameter :: TOL_EXACT = 1.0e-12_dp
+
+   integer, parameter :: H2_Z(2) = [1, 1]
+   character(len=2), parameter :: H2_SYM(2) = ["H ", "H "]
+   real(dp), parameter :: H2(3, 2) = reshape([ &
+                                             0.0_dp, 0.0_dp, 0.0_dp, &
+                                             0.0_dp, 0.0_dp, 1.4_dp], [3, 2])
+   real(dp), parameter :: H2_FAR(3, 2) = reshape([ &
+                                                 0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 40.0_dp], [3, 2])
+
+   integer, parameter :: WATER_Z(3) = [8, 1, 1]
+   character(len=2), parameter :: WATER_SYM(3) = ["O ", "H ", "H "]
+   real(dp), parameter :: WATER(3, 3) = reshape([ &
+                                                0.0_dp, 0.0_dp, 0.0_dp, &
+                                                0.0_dp, 1.43_dp, 1.11_dp, &
+                                                0.0_dp, -1.43_dp, 1.11_dp], [3, 3])
+
+   !! Methane, the hydrogens tetrahedral at 2.05 bohr
+   integer, parameter :: METHANE_Z(5) = [6, 1, 1, 1, 1]
+   character(len=2), parameter :: METHANE_SYM(5) = ["C ", "H ", "H ", "H ", "H "]
+   real(dp), parameter :: TET = 2.05_dp/sqrt(3.0_dp)
+   real(dp), parameter :: METHANE(3, 5) = reshape([ &
+                                                  0.0_dp, 0.0_dp, 0.0_dp, &
+                                                  TET, TET, TET, &
+                                                  TET, -TET, -TET, &
+                                                  -TET, TET, -TET, &
+                                                  -TET, -TET, TET], [3, 5])
+
+   !! `ieda_formation_reference.py methane_sto3g`
+   real(dp), parameter :: METHANE_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                               0.279197787009_dp, -0.340362912244_dp, 0.619560699254_dp, &
+                                                               0.411942480563_dp, -0.386348887520_dp, 0.798291368083_dp, &
+                                                               1.647969187262_dp, 4.070171065352_dp, -2.422201878090_dp, &
+                                                              -0.111697209744_dp, 0.000000000000_dp, -0.111697209744_dp, &
+                                                                1.377524044046_dp, 0.341785537402_dp, 1.035738506643_dp, &
+                                                              -0.870902678194_dp, 0.000000000000_dp, -0.870902678194_dp, &
+                                                             -3.474280349180_dp, -5.085825711517_dp, 1.611545362337_dp], &
+                                                                              [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   real(dp), parameter :: METHANE_E_PSI = -39.804966686352_dp
+   real(dp), parameter :: METHANE_E_ZERO = -36.837307703024_dp
+   real(dp), parameter :: C_FREE_STO3G = -37.198392546600_dp
+   !! (E, T, V_ne, V_ee) of carbon's promotion, orbital modification and exclusion
+   real(dp), parameter :: METHANE_C_STEPS(4, IEDA_N_STEPS) = reshape([ &
+                                           0.279197787009_dp, -0.340362912244_dp, 0.644687447619_dp, -0.025126748366_dp, &
+                                          -0.036761828103_dp, -0.660314301414_dp, 1.106784747334_dp, -0.483232274023_dp, &
+                                           0.804536685819_dp, 2.565089973450_dp, -3.241663384049_dp, 1.481110096419_dp], &
+                                                                     [4, IEDA_N_STEPS])
+
+   !! `ieda_formation_reference.py h2_631g`: (E, T, V) of the seven rows
+   real(dp), parameter :: H2_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                                0.000000000000_dp, 0.000000000000_dp, 0.000000000000_dp, &
+                                                               0.029781860440_dp, 0.263862436396_dp, -0.234080575956_dp, &
+                                                               0.265788241581_dp, 0.475600032870_dp, -0.209811791290_dp, &
+                                                                0.073687731956_dp, 0.000000000000_dp, 0.073687731956_dp, &
+                                                                0.293648809407_dp, 0.000000000000_dp, 0.293648809407_dp, &
+                                                              -0.185219051538_dp, 0.000000000000_dp, -0.185219051538_dp, &
+                                                            -0.626282158376_dp, -0.617548068042_dp, -0.008734090334_dp], &
+                                                                         [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   real(dp), parameter :: H2_E_PSI = -1.145060384932_dp
+   real(dp), parameter :: H2_E_ZERO = -0.627207984424_dp
+   real(dp), parameter :: H2_WEIGHT = 0.6157840123_dp
+   real(dp), parameter :: H_FREE_631G = -0.498232909201_dp
+
+   !! `ieda_formation_reference.py water_631g`
+   real(dp), parameter :: WATER_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                               0.338612087056_dp, -0.257220122520_dp, 0.595832209577_dp, &
+                                                               0.316006349064_dp, -0.410364038018_dp, 0.726370387082_dp, &
+                                                               0.735952494915_dp, 2.345010002707_dp, -1.609057507792_dp, &
+                                                                0.002638153266_dp, 0.000000000000_dp, 0.002638153266_dp, &
+                                                               0.545527140087_dp, 1.636158563144_dp, -1.090631423057_dp, &
+                                                              -0.494412666431_dp, 0.000000000000_dp, -0.494412666431_dp, &
+                                                             -1.694162655848_dp, -3.041317862141_dp, 1.347155206293_dp], &
+                                                                            [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   real(dp), parameter :: WATER_E_PSI = -76.026614811808_dp
+   real(dp), parameter :: WATER_E_ZERO = -74.383566629617_dp
+   real(dp), parameter :: O_FREE_631G = -74.780309895517_dp
+   !! (E, T, V_ne, V_ee) of oxygen's promotion, orbital modification and
+   !! exclusion, then of a hydrogen's
+   real(dp), parameter :: WATER_O_STEPS(4, IEDA_N_STEPS) = reshape([ &
+                                            0.338612087056_dp, -0.257220122520_dp, 0.558163308436_dp, 0.037668901141_dp, &
+                                           0.046319737817_dp, -0.939766465715_dp, 1.765509751474_dp, -0.779423547942_dp, &
+                                           0.260026402385_dp, 1.799152837334_dp, -2.470694539126_dp, 0.931568104177_dp], &
+                                                                   [4, IEDA_N_STEPS])
+   real(dp), parameter :: WATER_H_STEPS(4, IEDA_N_STEPS) = reshape([ &
+                                             0.000000000000_dp, 0.000000000000_dp, 0.000000000000_dp, 0.000000000000_dp, &
+                                            0.134843305624_dp, 0.264701213848_dp, -0.129857908225_dp, 0.000000000000_dp, &
+                                           0.237963046264_dp, 0.272928582685_dp, -0.034965536421_dp, 0.000000000000_dp], &
+                                                                   [4, IEDA_N_STEPS])
+   !! Oxygen's three steps by shell: the energy in (valence, core-valence, core)
+   real(dp), parameter :: WATER_O_SHELLS(IEDA_N_SHELLS, IEDA_N_STEPS) = reshape([ &
+                                                               0.202951241916_dp, 0.135891596264_dp, -0.000230751124_dp, &
+                                                                0.007623090384_dp, 0.038087667389_dp, 0.000608980044_dp, &
+                                                              0.374957711979_dp, -0.114931309594_dp, 0.000000000000_dp], &
+                                                                                [IEDA_N_SHELLS, IEDA_N_STEPS])
+
+   type, extends(free_atom_provider_t) :: shifted_free_atom_t
+      !! The unrestricted free atom with its valence kinetic energy moved
+      !!
+      !! A second provider, to show the resolution takes whichever it is
+      !! handed: every number that depends on the free atom's energy moves by
+      !! the shift and nothing else moves at all.
+      real(dp) :: shift = 0.0_dp
+      type(uhf_free_atom_t) :: inner
+   contains
+      procedure :: solve => shifted_solve
+      procedure :: describe => shifted_describe
+   end type shifted_free_atom_t
+
+contains
+
+   subroutine collect_mqc_ieda_formation_tests(testsuite)
+      type(unittest_type), allocatable, intent(out) :: testsuite(:)
+
+      testsuite = [ &
+                  new_unittest("one_atom_energy_by_hand", one_atom_energy_by_hand), &
+                  new_unittest("resolution_adds_back_up", resolution_adds_back_up), &
+                  new_unittest("resolution_files_terms_by_atom", resolution_files_terms_by_atom), &
+                  new_unittest("hybrids_recover_a_rotation", hybrids_recover_a_rotation), &
+                  new_unittest("hybrids_keep_core_and_valence_apart", &
+                               hybrids_keep_core_and_valence_apart), &
+                  new_unittest("hybrids_refuse_no_counterpart", hybrids_refuse_no_counterpart), &
+                  new_unittest("adapted_orbitals_are_atomic", adapted_orbitals_are_atomic), &
+                  new_unittest("adapted_orbitals_follow_a_rotation", &
+                               adapted_orbitals_follow_a_rotation), &
+                  new_unittest("adapted_orbitals_need_precursors", &
+                               adapted_orbitals_need_precursors), &
+                  new_unittest("free_atom_is_whole_shells", free_atom_is_whole_shells), &
+                  new_unittest("free_atom_refuses_cartesian_d", free_atom_refuses_cartesian_d), &
+                  new_unittest("free_atom_is_the_ground_state", free_atom_is_the_ground_state), &
+                  new_unittest("methane_matches_the_reference", methane_matches_the_reference), &
+                  new_unittest("hydrogen_matches_the_reference", hydrogen_matches_the_reference), &
+                  new_unittest("water_matches_the_reference", water_matches_the_reference), &
+                  new_unittest("water_identities_hold", water_identities_hold), &
+                  new_unittest("far_atoms_leave_nothing", far_atoms_leave_nothing), &
+                  new_unittest("provider_is_swappable", provider_is_swappable), &
+                  new_unittest("refuses_a_charged_molecule", refuses_a_charged_molecule) &
+                  ]
+   end subroutine collect_mqc_ieda_formation_tests
+
+   ! -------------------------------------------------------------------------
+   ! fixtures
+   ! -------------------------------------------------------------------------
+
+   subroutine shifted_solve(this, atom_mol, atomic_number, atom, error)
+      class(shifted_free_atom_t), intent(in) :: this
+      type(czt_molecule_t), intent(in) :: atom_mol
+      integer, intent(in) :: atomic_number
+      type(free_atom_t), intent(out) :: atom
+      type(error_t), intent(inout) :: error
+
+      call this%inner%solve(atom_mol, atomic_number, atom, error)
+      if (error%has_error()) return
+      atom%energy = atom%energy + this%shift
+      atom%parts(IEDA_KINETIC, IEDA_VALENCE) = atom%parts(IEDA_KINETIC, IEDA_VALENCE) &
+                                               + this%shift
+   end subroutine shifted_solve
+
+   function shifted_describe(this) result(text)
+      class(shifted_free_atom_t), intent(in) :: this
+      character(len=:), allocatable :: text
+
+      text = "a test's free atom, the unrestricted one shifted"
+      if (this%shift < 0.0_dp) text = text//" down"
+   end function shifted_describe
+
+   subroutine analyse(atomic_numbers, symbols, coordinates, basis, formation, err, &
+                      provider)
+      !! Hartree-Fock, then the analysis with the adaptation split, quietly
+      integer, intent(in) :: atomic_numbers(:)
+      character(len=*), intent(in) :: symbols(:)
+      real(dp), intent(in) :: coordinates(:, :)
+      character(len=*), intent(in) :: basis
+      type(ieda_formation_t), intent(out) :: formation
+      type(error_t), intent(inout) :: err
+      class(free_atom_provider_t), intent(in), optional :: provider
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      integer :: n_electrons
+
+      n_electrons = sum(atomic_numbers)
+      call build_czt_molecule(atomic_numbers, symbols, coordinates, basis, mol, err)
+      if (err%has_error()) return
+      call run_czt_rhf(mol, n_electrons, 300, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
+      if (err%has_error()) return
+      if (.not. scf%converged) then
+         call mol%destroy()
+         return
+      end if
+      if (present(provider)) then
+         call run_quao_analysis(mol, atomic_numbers, symbols, coordinates, scf%orbitals, &
+                                n_electrons, err, verbose=.false., &
+                                adaptation_split=.true., formation_table=formation, &
+                                free_atom_provider=provider)
+      else
+         call run_quao_analysis(mol, atomic_numbers, symbols, coordinates, scf%orbitals, &
+                                n_electrons, err, verbose=.false., &
+                                adaptation_split=.true., formation_table=formation)
+      end if
+      call mol%destroy()
+   end subroutine analyse
+
+   subroutine water_orbitals(quao, overlap, err)
+      !! Water's valence quasi-atomic orbitals in 6-31G, not oriented
+      type(quao_result_t), intent(out) :: quao
+      real(dp), allocatable, intent(out) :: overlap(:, :)
+      type(error_t), intent(inout) :: err
+
+      type(czt_molecule_t) :: mol, aambs
+      type(rhf_result_t) :: scf
+      type(vvo_result_t) :: vvo
+      type(aambs_dimensions_t) :: dims
+      real(dp), allocatable :: mixed(:, :), s_mbs(:, :), projection(:, :)
+      real(dp), allocatable :: valence_internal(:, :)
+      integer, allocatable :: core_off(:), core_n(:), val_off(:), val_n(:)
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "6-31g", mol, err)
+      if (err%has_error()) return
+      call run_czt_rhf(mol, 10, 300, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
+      if (err%has_error()) return
+      call build_aambs_molecule(WATER_Z, WATER_SYM, WATER, aambs, err)
+      if (err%has_error()) return
+      call mol%overlap(overlap)
+      call aambs%overlap(s_mbs)
+      call mixed_basis_overlap(mol, aambs, mixed, err)
+      call aambs_dimensions(WATER_Z, 10, dims, err)
+      call mo_aambs_overlap(scf%orbitals, mixed, s_mbs, projection, err)
+      call valence_virtual_orbitals(scf%orbitals, projection, dims, vvo, err)
+      call aambs_atom_ranges(WATER_Z, aambs, core_off, core_n, val_off, val_n, err)
+      if (err%has_error()) return
+
+      allocate (valence_internal(size(scf%orbitals, 1), dims%n_valocc + vvo%n_vvo))
+      valence_internal(:, 1:dims%n_valocc) = &
+         scf%orbitals(:, dims%n_core + 1:dims%n_occupied)
+      valence_internal(:, dims%n_valocc + 1:) = vvo%orbitals
+      call quasi_atomic_orbitals(WATER_Z, valence_internal, dims%n_valocc, mixed, &
+                                 val_off, val_n, quao, err)
+      call mol%destroy()
+      call aambs%destroy()
+   end subroutine water_orbitals
+
+   pure function metric(left, overlap, right) result(product)
+      !! `left^T S right`
+      real(dp), intent(in) :: left(:, :), overlap(:, :), right(:, :)
+      real(dp) :: product(size(left, 2), size(right, 2))
+
+      product = matmul(transpose(left), matmul(overlap, right))
+   end function metric
+
+   ! -------------------------------------------------------------------------
+   ! the one-atom expression and the resolution, on numbers small enough to follow
+   ! -------------------------------------------------------------------------
+
+   subroutine one_atom_energy_by_hand(error)
+      !! Eqs 4.15 to 4.21 term by term: one core orbital, two valence
+      !!
+      !! Every integral is a different round number, so a term read from the
+      !! wrong element or weighted by the wrong factor lands on a different
+      !! total. With `Z = 4` and one core orbital the core screens half the
+      !! nucleus, which is where the valence attraction divides.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp) :: kinetic(3, 3), attraction(3, 3), repulsion(3, 3, 3, 3)
+      real(dp) :: dm1(2, 2), dm2(2, 2, 2, 2), parts(IEDA_N_PARTS, IEDA_N_SHELLS)
+      real(dp) :: expected
+      integer :: p, q, r, s
+
+      kinetic = 0.0_dp
+      attraction = 0.0_dp
+      repulsion = 0.0_dp
+      kinetic(1, 1) = 10.0_dp
+      kinetic(2, 2) = 2.0_dp
+      kinetic(3, 3) = 3.0_dp
+      kinetic(2, 3) = 0.5_dp
+      kinetic(3, 2) = 0.5_dp
+      attraction(1, 1) = -20.0_dp
+      attraction(2, 2) = -4.0_dp
+      attraction(3, 3) = -6.0_dp
+      ! [cc|cc], the two Coulomb integrals of the core with the valence, and
+      ! the two exchange ones; everything else stays zero.
+      repulsion(1, 1, 1, 1) = 5.0_dp
+      repulsion(2, 2, 1, 1) = 1.0_dp
+      repulsion(1, 1, 2, 2) = 1.0_dp
+      repulsion(3, 3, 1, 1) = 2.0_dp
+      repulsion(1, 1, 3, 3) = 2.0_dp
+      repulsion(2, 1, 1, 2) = 0.25_dp
+      repulsion(1, 2, 2, 1) = 0.25_dp
+      repulsion(3, 1, 1, 3) = 0.125_dp
+      repulsion(1, 3, 3, 1) = 0.125_dp
+      repulsion(2, 2, 3, 3) = 0.75_dp
+      repulsion(3, 3, 2, 2) = 0.75_dp
+
+      dm1 = reshape([1.0_dp, 0.5_dp, 0.5_dp, 2.0_dp], [2, 2])
+      dm2 = 0.0_dp
+      dm2(1, 1, 2, 2) = 1.5_dp
+      dm2(2, 2, 1, 1) = 1.5_dp
+
+      parts = intra_atomic_parts(kinetic, attraction, repulsion, 1, 4.0_dp, dm1, dm2)
+
+      call check(error, parts(IEDA_KINETIC, IEDA_CORE), 20.0_dp, thr=TOL_EXACT, &
+                 more="core kinetic energy is twice the core orbital's")
+      if (allocated(error)) return
+      ! 1*2 + 2*3 + 2*(0.5*0.5)
+      call check(error, parts(IEDA_KINETIC, IEDA_VALENCE), 8.5_dp, thr=TOL_EXACT, &
+                 more="valence kinetic energy is the density against the integrals")
+      if (allocated(error)) return
+      call check(error, parts(IEDA_KINETIC, IEDA_CORE_VALENCE), 0.0_dp, thr=TOL_EXACT, &
+                 more="there is no core-valence kinetic energy")
+      if (allocated(error)) return
+      call check(error, parts(IEDA_NUCLEAR, IEDA_CORE), -40.0_dp, thr=TOL_EXACT)
+      if (allocated(error)) return
+      ! The valence attraction is 1*(-4) + 2*(-6) = -16, halved between the
+      ! charge the core screens and the charge it leaves.
+      call check(error, parts(IEDA_NUCLEAR, IEDA_CORE_VALENCE), -8.0_dp, thr=TOL_EXACT, &
+                 more="the screened share of the valence attraction")
+      if (allocated(error)) return
+      call check(error, parts(IEDA_NUCLEAR, IEDA_VALENCE), -8.0_dp, thr=TOL_EXACT, &
+                 more="the unscreened share of the valence attraction")
+      if (allocated(error)) return
+      ! 2[cc|cc] - [cc|cc]
+      call check(error, parts(IEDA_REPULSION, IEDA_CORE), 5.0_dp, thr=TOL_EXACT)
+      if (allocated(error)) return
+      ! 1*(2*1 - 0.25) + 2*(2*2 - 0.125)
+      call check(error, parts(IEDA_REPULSION, IEDA_CORE_VALENCE), 9.5_dp, thr=TOL_EXACT, &
+                 more="the core's Coulomb and exchange field on the valence density")
+      if (allocated(error)) return
+      ! (1/2) * (1.5*0.75 + 1.5*0.75)
+      call check(error, parts(IEDA_REPULSION, IEDA_VALENCE), 1.125_dp, thr=TOL_EXACT)
+      if (allocated(error)) return
+
+      ! And the whole against the same thing written without shells.
+      expected = 2.0_dp*(kinetic(1, 1) + attraction(1, 1)) + repulsion(1, 1, 1, 1)
+      do q = 1, 2
+         do p = 1, 2
+            expected = expected + dm1(p, q)*(kinetic(p + 1, q + 1) + attraction(p + 1, q + 1) &
+                                             + 2.0_dp*repulsion(p + 1, q + 1, 1, 1) &
+                                             - repulsion(p + 1, 1, 1, q + 1))
+            do s = 1, 2
+               do r = 1, 2
+                  expected = expected + 0.5_dp*dm2(p, q, r, s) &
+                             *repulsion(p + 1, q + 1, r + 1, s + 1)
+               end do
+            end do
+         end do
+      end do
+      call check(error, sum(parts), expected, thr=TOL_EXACT, &
+                 more="the parts do not add up to the atom's energy")
+   end subroutine one_atom_energy_by_hand
+
+   subroutine arbitrary_state(n, n_core, n_atoms, kinetic, attraction, repulsion, &
+                              dm1, dm2)
+      !! Integrals and density matrices that are nothing in particular
+      !!
+      !! The resolution is linear in each, so it has to add back up for any
+      !! arrays at all, physical or not; these are filled from a fixed
+      !! recurrence so every element is different and the test is repeatable.
+      integer, intent(in) :: n, n_core, n_atoms
+      real(dp), allocatable, intent(out) :: kinetic(:, :), attraction(:, :, :)
+      real(dp), allocatable, intent(out) :: repulsion(:, :, :, :), dm1(:, :)
+      real(dp), allocatable, intent(out) :: dm2(:, :, :, :)
+
+      integer :: p, q, r, s, k, nv
+      real(dp) :: x
+
+      nv = n - n_core
+      allocate (kinetic(n, n), attraction(n, n, n_atoms), repulsion(n, n, n, n))
+      allocate (dm1(nv, nv), dm2(nv, nv, nv, nv))
+      x = 0.3_dp
+      do q = 1, n
+         do p = 1, n
+            x = modulo(x*7.13_dp + 0.37_dp, 1.0_dp)
+            kinetic(p, q) = x
+            do k = 1, n_atoms
+               x = modulo(x*7.13_dp + 0.37_dp, 1.0_dp)
+               attraction(p, q, k) = -x
+            end do
+            do s = 1, n
+               do r = 1, n
+                  x = modulo(x*7.13_dp + 0.37_dp, 1.0_dp)
+                  repulsion(p, q, r, s) = x
+               end do
+            end do
+         end do
+      end do
+      do q = 1, nv
+         do p = 1, nv
+            x = modulo(x*7.13_dp + 0.37_dp, 1.0_dp)
+            dm1(p, q) = x - 0.5_dp
+            do s = 1, nv
+               do r = 1, nv
+                  x = modulo(x*7.13_dp + 0.37_dp, 1.0_dp)
+                  dm2(p, q, r, s) = x - 0.5_dp
+               end do
+            end do
+         end do
+      end do
+   end subroutine arbitrary_state
+
+   subroutine resolution_adds_back_up(error)
+      !! Intra-atomic, Coulombic, exchange and interference sum to the energy
+      !!
+      !! Three atoms, two core orbitals on two of them and five valence
+      !! orbitals spread over all three, so every branch of the resolution is
+      !! reached: a core on its own atom and against another's nucleus, a
+      !! valence element inside an atom and across two, and two-particle terms
+      !! over one, two, three and -- with five orbitals on three atoms --
+      !! repeated atoms in every pattern.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: N = 7, N_CORE = 2, N_ATOMS = 3
+      integer, parameter :: ATOM_OF(N) = [1, 2, 1, 1, 2, 3, 3]
+      real(dp), parameter :: CHARGES(N_ATOMS) = [6.0_dp, 8.0_dp, 1.0_dp]
+      real(dp), allocatable :: kinetic(:, :), attraction(:, :, :), repulsion(:, :, :, :)
+      real(dp), allocatable :: dm1(:, :), dm2(:, :, :, :)
+      real(dp) :: nuclear(N_ATOMS, N_ATOMS), expected
+      type(state_resolution_t) :: resolved
+      type(error_t) :: err
+      integer :: p, q, r, s, c, d, k
+
+      call arbitrary_state(N, N_CORE, N_ATOMS, kinetic, attraction, repulsion, dm1, dm2)
+      nuclear = reshape([0.0_dp, 4.0_dp, 0.5_dp, 4.0_dp, 0.0_dp, 0.25_dp, &
+                         0.5_dp, 0.25_dp, 0.0_dp], [N_ATOMS, N_ATOMS])
+      call resolve_state(kinetic, attraction, repulsion, ATOM_OF, N_CORE, CHARGES, &
+                         nuclear, dm1, dm2, resolved, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+
+      ! The energy of a doubly occupied core and a valence carrying dm1 and
+      ! dm2, written with no reference to atoms.
+      expected = 0.5_dp*sum(nuclear)
+      do c = 1, N_CORE
+         expected = expected + 2.0_dp*kinetic(c, c)
+         do k = 1, N_ATOMS
+            expected = expected + 2.0_dp*attraction(c, c, k)
+         end do
+         do d = 1, N_CORE
+            expected = expected + 2.0_dp*repulsion(c, c, d, d) - repulsion(c, d, d, c)
+         end do
+      end do
+      do q = 1, N - N_CORE
+         do p = 1, N - N_CORE
+            expected = expected + dm1(p, q)*kinetic(N_CORE + p, N_CORE + q)
+            do k = 1, N_ATOMS
+               expected = expected + dm1(p, q)*attraction(N_CORE + p, N_CORE + q, k)
+            end do
+            do c = 1, N_CORE
+               expected = expected + dm1(p, q)* &
+                          (2.0_dp*repulsion(N_CORE + p, N_CORE + q, c, c) &
+                           - repulsion(N_CORE + p, c, c, N_CORE + q))
+            end do
+            do s = 1, N - N_CORE
+               do r = 1, N - N_CORE
+                  expected = expected + 0.5_dp*dm2(p, q, r, s)* &
+                             repulsion(N_CORE + p, N_CORE + q, N_CORE + r, N_CORE + s)
+               end do
+            end do
+         end do
+      end do
+      call check(error, state_energy(resolved), expected, thr=1.0e-10_dp, &
+                 more="the resolved pieces do not add up to the energy")
+      if (allocated(error)) return
+
+      ! Whole pair energy in both elements, nothing on a diagonal.
+      call check(error, maxval(abs(resolved%coulomb - reshape(resolved%coulomb, &
+                                                              shape(resolved%coulomb), order=[1, 3, 2]))), &
+                 0.0_dp, thr=TOL_EXACT, more="the Coulombic pair array is not symmetric")
+      if (allocated(error)) return
+      call check(error, maxval(abs(resolved%interference - reshape(resolved%interference, &
+                                                                   shape(resolved%interference), order=[1, 3, 2]))), &
+                 0.0_dp, thr=TOL_EXACT, more="the interference pair array is not symmetric")
+      if (allocated(error)) return
+      do k = 1, N_ATOMS
+         call check(error, maxval(abs(resolved%coulomb(:, k, k))) + &
+                    maxval(abs(resolved%interference(:, k, k))) + &
+                    abs(resolved%exchange(k, k)), 0.0_dp, thr=TOL_EXACT, &
+                    more="an atom was charged an interaction with itself")
+         if (allocated(error)) return
+      end do
+      call check(error, maxval(abs(resolved%coulomb(IEDA_KINETIC, :, :))), 0.0_dp, &
+                 thr=TOL_EXACT, more="a Coulombic interaction has no kinetic part")
+   end subroutine resolution_adds_back_up
+
+   subroutine resolution_files_terms_by_atom(error)
+      !! Each kind of term lands where the paper puts it
+      !!
+      !! Two atoms, a core orbital on the second, one valence orbital on each.
+      !! One element of one array is switched on at a time, so the bin it
+      !! reaches is read straight off.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: N = 3, N_CORE = 1, N_ATOMS = 2
+      integer, parameter :: ATOM_OF(N) = [2, 1, 2]
+      real(dp), parameter :: CHARGES(N_ATOMS) = [1.0_dp, 4.0_dp]
+      real(dp) :: kinetic(N, N), attraction(N, N, N_ATOMS), repulsion(N, N, N, N)
+      real(dp) :: dm1(2, 2), dm2(2, 2, 2, 2), nuclear(N_ATOMS, N_ATOMS)
+      type(state_resolution_t) :: resolved
+      type(error_t) :: err
+
+      nuclear = 0.0_dp
+      dm1 = 1.0_dp
+      dm2 = 1.0_dp
+
+      ! A valence orbital on atom 1 against the core orbital on atom 2, by
+      ! exchange: [v c | c v]. The density element is on atom 1 and the core
+      ! orbital on atom 2, so it is Coulombic (eq 4.24), not interference.
+      kinetic = 0.0_dp
+      attraction = 0.0_dp
+      repulsion = 0.0_dp
+      repulsion(2, 1, 1, 2) = 1.0_dp
+      call resolve_state(kinetic, attraction, repulsion, ATOM_OF, N_CORE, CHARGES, &
+                         nuclear, dm1, dm2, resolved, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, resolved%coulomb(IEDA_REPULSION, 1, 2), -1.0_dp, thr=TOL_EXACT, &
+                 more="exchange with another atom's core is Coulombic")
+      if (allocated(error)) return
+      call check(error, maxval(abs(resolved%interference)), 0.0_dp, thr=TOL_EXACT, &
+                 more="exchange with another atom's core is not interference")
+      if (allocated(error)) return
+
+      ! The same integral with the valence orbital on the core's own atom is
+      ! that atom's core-valence repulsion.
+      repulsion = 0.0_dp
+      repulsion(3, 1, 1, 3) = 1.0_dp
+      call resolve_state(kinetic, attraction, repulsion, ATOM_OF, N_CORE, CHARGES, &
+                         nuclear, dm1, dm2, resolved, err)
+      call check(error, resolved%intra(IEDA_REPULSION, IEDA_CORE_VALENCE, 2), -1.0_dp, &
+                 thr=TOL_EXACT, more="exchange with the atom's own core is core-valence")
+      if (allocated(error)) return
+
+      ! [v1 v2 | v2 v1]: two interatomic distributions on the same pair. Kept
+      ! as exchange, half the density element times the integral.
+      repulsion = 0.0_dp
+      repulsion(2, 3, 3, 2) = 1.0_dp
+      call resolve_state(kinetic, attraction, repulsion, ATOM_OF, N_CORE, CHARGES, &
+                         nuclear, dm1, dm2, resolved, err)
+      call check(error, resolved%exchange(1, 2), 0.5_dp, thr=TOL_EXACT, &
+                 more="a two-centre exchange term belongs in `exchange`")
+      if (allocated(error)) return
+      call check(error, maxval(abs(resolved%coulomb)) + maxval(abs(resolved%interference)), &
+                 0.0_dp, thr=TOL_EXACT, more="and nowhere else")
+      if (allocated(error)) return
+
+      ! [v1 v1 | v2 v2]: two atomic clouds, Coulombic.
+      repulsion = 0.0_dp
+      repulsion(2, 2, 3, 3) = 1.0_dp
+      call resolve_state(kinetic, attraction, repulsion, ATOM_OF, N_CORE, CHARGES, &
+                         nuclear, dm1, dm2, resolved, err)
+      call check(error, resolved%coulomb(IEDA_REPULSION, 1, 2), 0.5_dp, thr=TOL_EXACT, &
+                 more="two atomic charge clouds repel Coulombically")
+      if (allocated(error)) return
+
+      ! [v1 v2 | v2 v2]: one distribution shared, interference.
+      repulsion = 0.0_dp
+      repulsion(2, 3, 3, 3) = 1.0_dp
+      call resolve_state(kinetic, attraction, repulsion, ATOM_OF, N_CORE, CHARGES, &
+                         nuclear, dm1, dm2, resolved, err)
+      call check(error, resolved%interference(IEDA_REPULSION, 1, 2), 0.5_dp, thr=TOL_EXACT, &
+                 more="a shared distribution is interference")
+      if (allocated(error)) return
+
+      ! One electron: the kinetic element between the two atoms is
+      ! interference, an atom's density in the other's field is Coulombic, and
+      ! in its own it divides by the core charge -- half of beryllium's four.
+      repulsion = 0.0_dp
+      kinetic(2, 3) = 1.0_dp
+      attraction(2, 2, 2) = -1.0_dp
+      attraction(3, 3, 2) = -2.0_dp
+      call resolve_state(kinetic, attraction, repulsion, ATOM_OF, N_CORE, CHARGES, &
+                         nuclear, dm1, dm2, resolved, err)
+      call check(error, resolved%interference(IEDA_KINETIC, 1, 2), 1.0_dp, thr=TOL_EXACT, &
+                 more="kinetic energy between two atoms is interference")
+      if (allocated(error)) return
+      call check(error, resolved%coulomb(IEDA_NUCLEAR, 1, 2), -1.0_dp, thr=TOL_EXACT, &
+                 more="one atom's density in another's nuclear field is Coulombic")
+      if (allocated(error)) return
+      call check(error, resolved%intra(IEDA_NUCLEAR, IEDA_CORE_VALENCE, 2), -1.0_dp, &
+                 thr=TOL_EXACT, more="the screened half of the valence attraction")
+      if (allocated(error)) return
+      call check(error, resolved%intra(IEDA_NUCLEAR, IEDA_VALENCE, 2), -1.0_dp, &
+                 thr=TOL_EXACT, more="the unscreened half of the valence attraction")
+   end subroutine resolution_files_terms_by_atom
+
+   ! -------------------------------------------------------------------------
+   ! the correspondence between free-atom and molecule-adapted orbitals
+   ! -------------------------------------------------------------------------
+
+   subroutine hybrids_recover_a_rotation(error)
+      !! An overlap that is a positive definite matrix times a rotation gives the rotation
+      !!
+      !! Which is the case the definition is for: the free atom's orbitals
+      !! overlap their own counterparts by a little less than one, symmetric
+      !! positive definite and nearly the identity, and the molecule's
+      !! orbitals are those counterparts rotated into hybrids.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: C = 0.6_dp, S = 0.8_dp
+      real(dp) :: shrink(3, 3), hybridisation(3, 3), cross(3, 3), smallest
+      real(dp), allocatable :: rotation(:, :)
+      type(error_t) :: err
+
+      shrink = reshape([0.95_dp, 0.02_dp, 0.01_dp, &
+                        0.02_dp, 0.90_dp, 0.03_dp, &
+                        0.01_dp, 0.03_dp, 0.97_dp], [3, 3])
+      ! A rotation by the 3-4-5 angle in the first plane, then in the second.
+      hybridisation = matmul(reshape([C, S, 0.0_dp, -S, C, 0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp], &
+                                     [3, 3]), &
+                             reshape([1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, C, S, 0.0_dp, -S, C], &
+                                     [3, 3]))
+      cross = matmul(shrink, hybridisation)
+
+      call free_atom_hybrids(cross, 0, rotation, smallest, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(rotation - hybridisation)), 0.0_dp, thr=1.0e-12_dp, &
+                 more="the hybridisation was not recovered")
+      if (allocated(error)) return
+      call check(error, smallest > 0.85_dp .and. smallest < 0.95_dp, &
+                 "the smallest singular value should be the weakest overlap")
+   end subroutine hybrids_recover_a_rotation
+
+   subroutine hybrids_keep_core_and_valence_apart(error)
+      !! A core orbital stays a core orbital whatever it overlaps
+      !!
+      !! The overlap between the free atom's core and the molecule's valence
+      !! is small and not zero. Taking one orthogonal factor of the whole
+      !! matrix would let it mix the two; the blocks are taken separately.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp) :: cross(3, 3), smallest
+      real(dp), allocatable :: rotation(:, :)
+      type(error_t) :: err
+
+      cross = reshape([-0.99_dp, 0.10_dp, 0.05_dp, &
+                       0.08_dp, 0.60_dp, 0.75_dp, &
+                       0.04_dp, -0.76_dp, 0.58_dp], [3, 3])
+      call free_atom_hybrids(cross, 1, rotation, smallest, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, rotation(1, 1), -1.0_dp, thr=TOL_EXACT, &
+                 more="a one-orbital core block is a sign")
+      if (allocated(error)) return
+      call check(error, maxval(abs(rotation(1, 2:3))) + maxval(abs(rotation(2:3, 1))), &
+                 0.0_dp, thr=TOL_EXACT, more="core and valence were mixed")
+      if (allocated(error)) return
+      call check(error, maxval(abs(matmul(transpose(rotation), rotation) &
+                                   - reshape([1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, &
+                                              0.0_dp, 0.0_dp, 1.0_dp], [3, 3]))), &
+                 0.0_dp, thr=1.0e-12_dp, more="the rotation is not orthogonal")
+   end subroutine hybrids_keep_core_and_valence_apart
+
+   subroutine hybrids_refuse_no_counterpart(error)
+      !! An orbital with nothing to correspond to is an error, not a guess
+      !!
+      !! A singular overlap still has orthogonal factors -- infinitely many --
+      !! and any one of them would produce a table.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp) :: cross(2, 2), smallest
+      real(dp), allocatable :: rotation(:, :)
+      type(error_t) :: err
+
+      cross = reshape([0.9_dp, 0.0_dp, 0.0_dp, 1.0e-3_dp], [2, 2])
+      call free_atom_hybrids(cross, 0, rotation, smallest, err)
+      call check(error, err%has_error(), &
+                 "an orbital with no counterpart should have been refused")
+      if (allocated(error)) return
+
+      call err%clear()
+      call free_atom_hybrids(reshape([1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp], &
+                                     [2, 3]), 0, rotation, smallest, err)
+      call check(error, err%has_error(), &
+                 "sets of different sizes have no one-to-one correspondence")
+   end subroutine hybrids_refuse_no_counterpart
+
+   subroutine adapted_orbitals_are_atomic(error)
+      !! Orthonormal within an atom, inside the atom's own span, and not orthogonal between atoms
+      !!
+      !! The three properties Section 3.2 gives them. The last is the point:
+      !! what distinguishes them from the quasi-atomic orbitals is exactly the
+      !! interatomic orthogonality they do not have, and the energy that costs
+      !! is the exclusion row.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(quao_result_t) :: quao
+      type(error_t) :: err
+      real(dp), allocatable :: overlap(:, :), adapted(:, :), gram(:, :), inside(:, :)
+      real(dp), allocatable :: span(:, :), residual(:, :)
+      integer, allocatable :: mine(:)
+      real(dp) :: smallest, between
+      integer :: a, i, j, n
+
+      call water_orbitals(quao, overlap, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call adapted_atomic_orbitals(quao, overlap, 3, adapted, smallest, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+
+      n = quao%n_quao
+      gram = metric(adapted, overlap, adapted)
+      between = 0.0_dp
+      do j = 1, n
+         do i = 1, n
+            if (quao%atom_of(i) == quao%atom_of(j)) then
+               call check(error, gram(i, j), merge(1.0_dp, 0.0_dp, i == j), thr=1.0e-10_dp, &
+                          more="not orthonormal within an atom")
+               if (allocated(error)) return
+            else
+               between = max(between, abs(gram(i, j)))
+            end if
+         end do
+      end do
+      call check(error, between > 0.1_dp, &
+                 "adapted orbitals on bonded atoms should overlap substantially")
+      if (allocated(error)) return
+
+      ! Inside the span of the atom's precursors: projecting changes nothing.
+      do a = 1, 3
+         mine = pack([(i, i=1, n)], quao%atom_of(1:n) == a)
+         span = quao%precursors(:, mine)
+         inside = metric(span, overlap, adapted(:, mine))
+         residual = adapted(:, mine) - matmul(span, inside)
+         call check(error, maxval(abs(residual)), 0.0_dp, thr=1.0e-10_dp, &
+                    more="an adapted orbital left its atom's span")
+         if (allocated(error)) return
+      end do
+
+      ! And close to the quasi-atomic orbital it came from, but not it.
+      call check(error, smallest > 0.8_dp .and. smallest < 1.0_dp - 1.0e-4_dp, &
+                 "the adapted orbitals should be near the quasi-atomic ones and distinct")
+   end subroutine adapted_orbitals_are_atomic
+
+   subroutine adapted_orbitals_follow_a_rotation(error)
+      !! Rotating an atom's quasi-atomic orbitals rotates its adapted ones the same way
+      !!
+      !! Which is what makes every atomic energy built on them independent of
+      !! the orientation. The orientation is the rotation used, since it is the
+      !! one that actually happens.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(quao_result_t) :: quao, oriented
+      type(error_t) :: err
+      real(dp), allocatable :: overlap(:, :), adapted(:, :), adapted_oriented(:, :)
+      real(dp), allocatable :: rotation(:, :)
+      real(dp) :: smallest
+      integer :: i, j
+
+      call water_orbitals(quao, overlap, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      oriented = quao
+      call orient_quasi_atomic_orbitals(oriented, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+
+      rotation = metric(quao%orbitals, overlap, oriented%orbitals)
+      do j = 1, quao%n_quao
+         do i = 1, quao%n_quao
+            if (quao%atom_of(i) == quao%atom_of(j)) cycle
+            call check(error, rotation(i, j), 0.0_dp, thr=1.0e-10_dp, &
+                       more="the orientation mixed two atoms")
+            if (allocated(error)) return
+         end do
+      end do
+      call check(error, maxval(abs(rotation)) < 1.0_dp - 1.0e-6_dp .or. &
+                 minval(rotation) < -0.5_dp, &
+                 "the orientation left the orbitals where they were, so this tests nothing")
+      if (allocated(error)) return
+
+      call adapted_atomic_orbitals(quao, overlap, 3, adapted, smallest, err)
+      call adapted_atomic_orbitals(oriented, overlap, 3, adapted_oriented, smallest, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(adapted_oriented - matmul(adapted, rotation))), &
+                 0.0_dp, thr=1.0e-10_dp, &
+                 more="the adapted orbitals did not follow the rotation")
+   end subroutine adapted_orbitals_follow_a_rotation
+
+   subroutine adapted_orbitals_need_precursors(error)
+      !! A set of orbitals assembled by hand carries none, and is refused
+      type(error_type), allocatable, intent(out) :: error
+
+      type(quao_result_t) :: quao
+      type(error_t) :: err
+      real(dp), allocatable :: adapted(:, :)
+      real(dp) :: overlap(2, 2), smallest
+
+      quao%n_quao = 2
+      quao%orbitals = reshape([1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp], [2, 2])
+      quao%atom_of = [1, 2]
+      overlap = quao%orbitals
+      call adapted_atomic_orbitals(quao, overlap, 2, adapted, smallest, err)
+      call check(error, err%has_error(), &
+                 "orbitals without precursors should have been refused")
+   end subroutine adapted_orbitals_need_precursors
+
+   ! -------------------------------------------------------------------------
+   ! the free atom
+   ! -------------------------------------------------------------------------
+
+   subroutine free_atom_is_whole_shells(error)
+      !! Oxygen in 6-31G: the parts sum to the energy and the orbitals are shells
+      !!
+      !! The energy is the reference script's unrestricted oxygen, which says
+      !! the two programs converged the same state. The orbitals are 1s, 2s
+      !! and a 2p whose three components carry one radial function -- the
+      !! determinant's own 2p do not, two of them being singly occupied and
+      !! one doubly.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol, atom_mol
+      type(uhf_free_atom_t) :: provider
+      type(free_atom_t) :: atom
+      type(error_t) :: err
+      real(dp), allocatable :: overlap(:, :), gram(:, :)
+      integer :: i, j, k
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "6-31g", mol, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call mol%atom_subset(1, atom_mol, err)
+      call provider%solve(atom_mol, 8, atom, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+
+      call check(error, atom%energy, O_FREE_631G, thr=TOL_REFERENCE, &
+                 more="the free oxygen atom is not the reference's")
+      if (allocated(error)) return
+      call check(error, sum(atom%parts), atom%energy, thr=TOL_IDENTITY, &
+                 more="the free atom's parts do not sum to its energy")
+      if (allocated(error)) return
+      call check(error, atom%n_core == 1 .and. atom%n_valence == 4, &
+                 "oxygen has one core and four valence minimal orbitals")
+      if (allocated(error)) return
+      call check(error, all(atom%angular == [0, 0, 1, 1, 1]), &
+                 "the orbitals should be 1s, 2s and the three 2p")
+      if (allocated(error)) return
+      call check(error,.not. allocated(atom%dm1), &
+                 "an unrestricted determinant has no density matrix over one orbital set")
+      if (allocated(error)) return
+
+      call atom_mol%overlap(overlap)
+      gram = metric(atom%orbitals, overlap, atom%orbitals)
+      do j = 1, 5
+         do i = 1, 5
+            call check(error, gram(i, j), merge(1.0_dp, 0.0_dp, i == j), thr=1.0e-9_dp, &
+                       more="the free atom's orbitals are not orthonormal")
+            if (allocated(error)) return
+         end do
+      end do
+      ! One radial function for the shell: every component has the same
+      ! kinetic energy and the same attraction, and so does 2p with itself
+      ! under any rotation.
+      do k = 4, 5
+         call check(error, atom%kinetic(k, k), atom%kinetic(3, 3), thr=1.0e-10_dp, &
+                    more="the 2p components do not share a radial function")
+         if (allocated(error)) return
+         call check(error, atom%attraction(k, k), atom%attraction(3, 3), thr=1.0e-10_dp)
+         if (allocated(error)) return
+      end do
+      ! The core is the tighter s: more kinetic energy, more attraction.
+      call check(error, atom%kinetic(1, 1) > 5.0_dp*atom%kinetic(2, 2), &
+                 "the first orbital should be 1s")
+      call mol%destroy()
+      call atom_mol%destroy()
+   end subroutine free_atom_is_whole_shells
+
+   subroutine free_atom_is_the_ground_state(error)
+      !! Carbon in STO-3G: the lowest solution, not the first one found
+      !!
+      !! Started from Wolfsberg-Helmholz alone, the unrestricted SCF of this
+      !! atom converges on the 2s2p^3 configuration at -36.905632 hartree --
+      !! self-consistent, aufbau, and 0.29 hartree above the ground state. The
+      !! provider starts from several guesses and keeps the lowest, which is
+      !! the reference's -37.198393.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol, atom_mol
+      type(uhf_free_atom_t) :: provider
+      type(free_atom_t) :: atom
+      type(error_t) :: err
+
+      call build_czt_molecule(METHANE_Z, METHANE_SYM, METHANE, "sto-3g", mol, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call mol%atom_subset(1, atom_mol, err)
+      call provider%solve(atom_mol, 6, atom, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, atom%energy, C_FREE_STO3G, thr=TOL_REFERENCE, &
+                 more="the free carbon atom is not in its ground state")
+      if (allocated(error)) return
+      call check(error, sum(atom%parts), atom%energy, thr=TOL_IDENTITY, &
+                 more="the free atom's parts do not sum to its energy")
+      call mol%destroy()
+      call atom_mol%destroy()
+   end subroutine free_atom_is_the_ground_state
+
+   subroutine free_atom_refuses_cartesian_d(error)
+      !! Six Cartesian d functions hold an s, so the shell cannot be averaged
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol, atom_mol
+      type(uhf_free_atom_t) :: provider
+      type(free_atom_t) :: atom
+      type(error_t) :: err
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "6-31g*", mol, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, mol%cartesian, "6-31G* is expected to be Cartesian here")
+      if (allocated(error)) return
+      call mol%atom_subset(1, atom_mol, err)
+      call provider%solve(atom_mol, 8, atom, err)
+      call check(error, err%has_error(), &
+                 "a Cartesian d shell should have been refused by name")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "Cartesian") > 0, &
+                 "the refusal should say what it is refusing")
+      call mol%destroy()
+      call atom_mol%destroy()
+   end subroutine free_atom_refuses_cartesian_d
+
+   ! -------------------------------------------------------------------------
+   ! the table
+   ! -------------------------------------------------------------------------
+
+   subroutine check_rows(error, formation, reference, where)
+      type(error_type), allocatable, intent(out) :: error
+      type(ieda_formation_t), intent(in) :: formation
+      real(dp), intent(in) :: reference(IEDA_N_COLUMNS, IEDA_N_ROWS)
+      character(len=*), intent(in) :: where
+
+      character(len=*), parameter :: COLUMN(IEDA_N_COLUMNS) = ["E", "T", "V"]
+      character(len=2) :: row_text
+      integer :: row, col
+
+      do row = 1, IEDA_N_ROWS
+         do col = 1, IEDA_N_COLUMNS
+            write (row_text, "(i0)") row
+            call check(error, formation%rows(col, row), reference(col, row), &
+                       thr=TOL_REFERENCE, &
+                       more=where//": "//COLUMN(col)//" of row "//trim(row_text))
+            if (allocated(error)) return
+         end do
+      end do
+   end subroutine check_rows
+
+   subroutine hydrogen_matches_the_reference(error)
+      !! H2 in 6-31G against the independent implementation
+      !!
+      !! The smallest case with every row but the promotion in it. One
+      !! electron on an atom has nothing to promote, and that row is zero to
+      !! rounding rather than to a tolerance.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ieda_formation_t) :: formation
+      type(error_t) :: err
+
+      call analyse(H2_Z, H2_SYM, H2, "6-31g", formation, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, formation%available, "the resolution did not run")
+      if (allocated(error)) return
+
+      call check(error, formation%energy, H2_E_PSI, thr=TOL_REFERENCE, more="E(Psi)")
+      if (allocated(error)) return
+      call check(error, formation%energy_no_sharing, H2_E_ZERO, thr=TOL_REFERENCE, &
+                 more="E(Psi0)")
+      if (allocated(error)) return
+      call check(error, formation%neutral_weight, H2_WEIGHT, thr=TOL_REFERENCE, &
+                 more="the weight of the neutral determinants")
+      if (allocated(error)) return
+      call check(error, formation%free_energy(1), H_FREE_631G, thr=TOL_REFERENCE, &
+                 more="the free hydrogen atom")
+      if (allocated(error)) return
+      call check_rows(error, formation, H2_ROWS, "H2")
+      if (allocated(error)) return
+      call check(error, maxval(abs(formation%rows(:, IEDA_ROW_PROMOTION))), 0.0_dp, &
+                 thr=TOL_IDENTITY, more="one electron has no configuration to promote")
+      if (allocated(error)) return
+      ! What the paper is about, in its smallest instance: bonding is the
+      ! kinetic interference, and the potential interference is nearly nil.
+      call check(error, formation%rows(IEDA_KINETIC_COLUMN, IEDA_ROW_INTERFERENCE) < -0.5_dp, &
+                 "the kinetic interference should be strongly bonding")
+   end subroutine hydrogen_matches_the_reference
+
+   subroutine water_matches_the_reference(error)
+      !! Water in 6-31G against the independent implementation
+      !!
+      !! A core, lone pairs, a polar bond and two atoms of one element: the
+      !! rows, the three steps on oxygen and on a hydrogen with the potential
+      !! divided, and oxygen's steps by shell.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ieda_formation_t) :: formation
+      type(error_t) :: err
+      real(dp) :: got(4)
+      integer :: k, shell
+
+      call analyse(WATER_Z, WATER_SYM, WATER, "6-31g", formation, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, formation%available, "the resolution did not run")
+      if (allocated(error)) return
+
+      call check(error, formation%energy, WATER_E_PSI, thr=TOL_REFERENCE, more="E(Psi)")
+      if (allocated(error)) return
+      call check(error, formation%energy_no_sharing, WATER_E_ZERO, thr=TOL_REFERENCE, &
+                 more="E(Psi0)")
+      if (allocated(error)) return
+      call check(error, formation%free_energy(1), O_FREE_631G, thr=TOL_REFERENCE, &
+                 more="the free oxygen atom")
+      if (allocated(error)) return
+      call check_rows(error, formation, WATER_ROWS, "water")
+      if (allocated(error)) return
+
+      do k = 1, IEDA_N_STEPS
+         got = step_columns(formation%atom_steps(:, :, k, 1))
+         call check(error, maxval(abs(got - WATER_O_STEPS(:, k))), 0.0_dp, &
+                    thr=TOL_REFERENCE, more="a step on oxygen")
+         if (allocated(error)) return
+         got = step_columns(formation%atom_steps(:, :, k, 2))
+         call check(error, maxval(abs(got - WATER_H_STEPS(:, k))), 0.0_dp, &
+                    thr=TOL_REFERENCE, more="a step on a hydrogen")
+         if (allocated(error)) return
+         ! The two hydrogens are images of each other.
+         call check(error, maxval(abs(formation%atom_steps(:, :, k, 2) &
+                                      - formation%atom_steps(:, :, k, 3))), 0.0_dp, &
+                    thr=1.0e-7_dp, more="the two hydrogens differ")
+         if (allocated(error)) return
+         do shell = 1, IEDA_N_SHELLS
+            call check(error, sum(formation%atom_steps(:, shell, k, 1)), &
+                       WATER_O_SHELLS(shell, k), thr=TOL_REFERENCE, &
+                       more="a shell of a step on oxygen")
+            if (allocated(error)) return
+         end do
+      end do
+   end subroutine water_matches_the_reference
+
+   subroutine methane_matches_the_reference(error)
+      !! Methane in STO-3G against the independent implementation
+      !!
+      !! A carbon, whose promotion from s2p2 to four equivalent hybrids is the
+      !! textbook case of the first row, and four atoms of one element around
+      !! it. Also the case that caught the free atom converging on an excited
+      !! configuration: the promotion row came out at -54 millihartree for
+      !! ethane where the reference had +532.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ieda_formation_t) :: formation
+      type(error_t) :: err
+      real(dp) :: got(4)
+      integer :: k, a
+
+      call analyse(METHANE_Z, METHANE_SYM, METHANE, "sto-3g", formation, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, formation%available, "the resolution did not run")
+      if (allocated(error)) return
+
+      call check(error, formation%energy, METHANE_E_PSI, thr=TOL_REFERENCE, more="E(Psi)")
+      if (allocated(error)) return
+      call check(error, formation%energy_no_sharing, METHANE_E_ZERO, thr=TOL_REFERENCE, &
+                 more="E(Psi0)")
+      if (allocated(error)) return
+      call check(error, formation%free_energy(1), C_FREE_STO3G, thr=TOL_REFERENCE, &
+                 more="the free carbon atom")
+      if (allocated(error)) return
+      call check_rows(error, formation, METHANE_ROWS, "methane")
+      if (allocated(error)) return
+      do k = 1, IEDA_N_STEPS
+         got = step_columns(formation%atom_steps(:, :, k, 1))
+         call check(error, maxval(abs(got - METHANE_C_STEPS(:, k))), 0.0_dp, &
+                    thr=TOL_REFERENCE, more="a step on carbon")
+         if (allocated(error)) return
+         do a = 3, 5
+            call check(error, maxval(abs(formation%atom_steps(:, :, k, a) &
+                                         - formation%atom_steps(:, :, k, 2))), 0.0_dp, &
+                       thr=1.0e-7_dp, more="the four hydrogens differ")
+            if (allocated(error)) return
+         end do
+      end do
+      ! Promotion costs carbon energy and it pays in potential energy: the
+      ! kinetic part falls as 2s gives way to 2p.
+      call check(error, formation%rows(IEDA_ENERGY_COLUMN, IEDA_ROW_PROMOTION) > 0.0_dp .and. &
+                 formation%rows(IEDA_KINETIC_COLUMN, IEDA_ROW_PROMOTION) < 0.0_dp, &
+                 "promotion should raise the energy and lower the kinetic energy")
+   end subroutine methane_matches_the_reference
+
+   pure function step_columns(parts) result(row)
+      !! (E, T, V_ne, V_ee) of one step on one atom
+      real(dp), intent(in) :: parts(IEDA_N_PARTS, IEDA_N_SHELLS)
+      real(dp) :: row(4)
+
+      row(2) = sum(parts(IEDA_KINETIC, :))
+      row(3) = sum(parts(IEDA_NUCLEAR, :))
+      row(4) = sum(parts(IEDA_REPULSION, :))
+      row(1) = sum(row(2:4))
+   end function step_columns
+
+   subroutine water_identities_hold(error)
+      !! Everything that has to add up, adds up
+      !!
+      !! In STO-3G, a different basis from the reference test, so the two do
+      !! not stand or fall together.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ieda_formation_t) :: formation
+      type(error_t) :: err
+      real(dp) :: total(IEDA_N_COLUMNS), step_sum(IEDA_N_COLUMNS)
+      integer :: a, k, row
+
+      call analyse(WATER_Z, WATER_SYM, WATER, "sto-3g", formation, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+
+      ! The seven rows are the energy of formation.
+      total = sum(formation%rows, dim=2)
+      call check(error, total(IEDA_ENERGY_COLUMN), &
+                 formation%energy - sum(formation%free_energy), thr=TOL_IDENTITY, &
+                 more="the rows do not sum to the energy of formation")
+      if (allocated(error)) return
+      call check(error, maxval(abs(total - formation%formation)), 0.0_dp, thr=TOL_EXACT, &
+                 more="the stored total is not the sum of the rows")
+      if (allocated(error)) return
+
+      ! Eqs 6.1 and 6.2.
+      call check(error, formation%no_sharing(IEDA_ENERGY_COLUMN), &
+                 formation%energy_no_sharing - sum(formation%free_energy), &
+                 thr=TOL_IDENTITY, more="rows one to four are not E(Psi0) less the atoms")
+      if (allocated(error)) return
+      call check(error, formation%sharing(IEDA_ENERGY_COLUMN), &
+                 formation%energy - formation%energy_no_sharing, thr=TOL_IDENTITY, &
+                 more="rows five to seven are not E(Psi) less E(Psi0)")
+      if (allocated(error)) return
+
+      ! Kinetic and potential make the energy, row by row; the Coulombic rows
+      ! have no kinetic part at all.
+      do row = 1, IEDA_N_ROWS
+         call check(error, formation%rows(IEDA_KINETIC_COLUMN, row) &
+                    + formation%rows(IEDA_POTENTIAL_COLUMN, row), &
+                    formation%rows(IEDA_ENERGY_COLUMN, row), thr=TOL_EXACT, &
+                    more="T + V is not E in a row")
+         if (allocated(error)) return
+      end do
+      call check(error, abs(formation%rows(IEDA_KINETIC_COLUMN, IEDA_ROW_COULOMB)) &
+                 + abs(formation%rows(IEDA_KINETIC_COLUMN, IEDA_ROW_SHARING_COULOMB)), &
+                 0.0_dp, thr=TOL_EXACT, more="a Coulombic row has a kinetic part")
+      if (allocated(error)) return
+
+      ! Each atom's three steps take its free atom to its quasi-atom, and the
+      ! quasi-atom's energy here comes from the molecule's resolution while
+      ! the steps come from the one-atom expression.
+      do a = 1, 3
+         call check(error, sum(formation%atom_steps(:, :, :, a)), &
+                    formation%quasi_atom_energy(a) - formation%free_energy(a), &
+                    thr=TOL_IDENTITY, &
+                    more="an atom's steps do not reach its quasi-atom")
+         if (allocated(error)) return
+      end do
+
+      ! The atoms' steps are the first three rows; valence, core-valence and
+      ! core are the step.
+      do k = 1, IEDA_N_STEPS
+         step_sum(IEDA_KINETIC_COLUMN) = sum(formation%atom_steps(IEDA_KINETIC, :, k, :))
+         step_sum(IEDA_POTENTIAL_COLUMN) = &
+            sum(formation%atom_steps(IEDA_NUCLEAR:IEDA_REPULSION, :, k, :))
+         step_sum(IEDA_ENERGY_COLUMN) = sum(formation%atom_steps(:, :, k, :))
+         call check(error, maxval(abs(step_sum - formation%rows(:, k))), 0.0_dp, &
+                    thr=TOL_EXACT, more="a row is not the sum of its atoms' steps")
+         if (allocated(error)) return
+      end do
+      call check(error, sum(formation%atom_steps(:, IEDA_VALENCE, :, :)) &
+                 + sum(formation%atom_steps(:, IEDA_CORE_VALENCE, :, :)) &
+                 + sum(formation%atom_steps(:, IEDA_CORE, :, :)), &
+                 sum(formation%rows(IEDA_ENERGY_COLUMN, 1:IEDA_N_STEPS)), thr=TOL_EXACT, &
+                 more="the shells do not sum to the steps")
+      if (allocated(error)) return
+
+      ! Hydrogen has no core: nothing in its core or core-valence shells, no
+      ! electron repulsion with one electron, and nothing to promote.
+      call check(error, maxval(abs(formation%atom_steps(:, IEDA_CORE_VALENCE:IEDA_CORE, :, 2))), &
+                 0.0_dp, thr=TOL_EXACT, more="hydrogen was given a core")
+      if (allocated(error)) return
+      call check(error, maxval(abs(formation%atom_steps(IEDA_REPULSION, :, :, 2))), 0.0_dp, &
+                 thr=TOL_IDENTITY, more="one electron repels itself")
+      if (allocated(error)) return
+      call check(error, maxval(abs(formation%atom_steps(:, :, IEDA_ROW_PROMOTION, 2))), &
+                 0.0_dp, thr=TOL_IDENTITY, more="hydrogen was promoted")
+      if (allocated(error)) return
+
+      ! The exclusion leaves a core that overlaps no other core where it was.
+      call check(error, maxval(abs(formation%atom_steps(:, IEDA_CORE, IEDA_ROW_EXCLUSION, 1))), &
+                 0.0_dp, thr=TOL_IDENTITY, more="exclusion moved the only core orbital")
+      if (allocated(error)) return
+
+      ! The physics the signs carry: the atoms pay, sharing returns more.
+      call check(error, formation%no_sharing(IEDA_ENERGY_COLUMN) > 0.0_dp .and. &
+                 formation%sharing(IEDA_ENERGY_COLUMN) < 0.0_dp .and. &
+                 formation%formation(IEDA_ENERGY_COLUMN) < 0.0_dp, &
+                 "no sharing should be antibonding, sharing bonding and the molecule bound")
+      if (allocated(error)) return
+      call check(error, formation%rows(IEDA_ENERGY_COLUMN, IEDA_ROW_EXCLUSION) > 0.0_dp .and. &
+                 formation%rows(IEDA_KINETIC_COLUMN, IEDA_ROW_EXCLUSION) > 0.0_dp, &
+                 "exclusion should raise the energy through the kinetic energy")
+      if (allocated(error)) return
+      call check(error, formation%rows(IEDA_KINETIC_COLUMN, IEDA_ROW_INTERFERENCE) < 0.0_dp .and. &
+                 formation%rows(IEDA_POTENTIAL_COLUMN, IEDA_ROW_INTERFERENCE) > 0.0_dp, &
+                 "interference should lower the kinetic and raise the potential energy")
+   end subroutine water_identities_hold
+
+   subroutine far_atoms_leave_nothing(error)
+      !! Two hydrogen atoms forty bohr apart: every row is zero
+      !!
+      !! In a minimal basis, where the molecule's orbitals have no freedom to
+      !! be anything but the atoms'. The full valence wave function is then
+      !! two neutral atoms exactly, `Psi0` is `Psi`, and there is nothing to
+      !! promote, deform, exclude, attract or share.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ieda_formation_t) :: formation
+      type(error_t) :: err
+
+      call analyse(H2_Z, H2_SYM, H2_FAR, "sto-3g", formation, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(formation%rows)), 0.0_dp, thr=1.0e-8_dp, &
+                 more="separated atoms left something in the table")
+      if (allocated(error)) return
+      call check(error, formation%neutral_weight, 1.0_dp, thr=1.0e-8_dp, &
+                 more="separated atoms should be neutral")
+      if (allocated(error)) return
+      call check(error, formation%adapted_overlap, 1.0_dp, thr=1.0e-8_dp, &
+                 more="with nothing to be orthogonal to, the adapted orbital is the QUAO")
+      if (allocated(error)) return
+      call check(error, formation%free_overlap, 1.0_dp, thr=1.0e-8_dp, &
+                 more="and both are the free atom's")
+   end subroutine far_atoms_leave_nothing
+
+   subroutine provider_is_swappable(error)
+      !! A different free atom moves what depends on it and nothing else
+      !!
+      !! The second provider is the first with a tenth of a hartree added to
+      !! the valence kinetic energy of every free atom. The promotion row is
+      !! measured from the free atom, so it falls by that much per atom in E
+      !! and T; no other row has the free atom's energy in it, and the report
+      !! names the provider it was given.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: SHIFT = 0.1_dp
+      type(ieda_formation_t) :: plain, shifted
+      type(shifted_free_atom_t) :: provider
+      type(error_t) :: err
+      real(dp) :: moved(IEDA_N_COLUMNS, IEDA_N_ROWS)
+
+      call analyse(H2_Z, H2_SYM, H2, "6-31g", plain, err)
+      provider%shift = SHIFT
+      call analyse(H2_Z, H2_SYM, H2, "6-31g", shifted, err, provider=provider)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+
+      moved = shifted%rows - plain%rows
+      call check(error, moved(IEDA_ENERGY_COLUMN, IEDA_ROW_PROMOTION), -2.0_dp*SHIFT, &
+                 thr=TOL_IDENTITY, more="the promotion row did not follow the free atom")
+      if (allocated(error)) return
+      call check(error, moved(IEDA_KINETIC_COLUMN, IEDA_ROW_PROMOTION), -2.0_dp*SHIFT, &
+                 thr=TOL_IDENTITY, more="nor its kinetic part")
+      if (allocated(error)) return
+      call check(error, maxval(abs(moved(:, IEDA_ROW_ORBITAL:IEDA_ROW_INTERFERENCE))), 0.0_dp, &
+                 thr=TOL_IDENTITY, more="a row that does not involve the free atom moved")
+      if (allocated(error)) return
+      call check(error, shifted%free_energy(1) - plain%free_energy(1), SHIFT, &
+                 thr=TOL_IDENTITY)
+      if (allocated(error)) return
+      call check(error, index(shifted%free_atom, "a test's free atom") > 0 .and. &
+                 index(plain%free_atom, "unrestricted Hartree-Fock") > 0, &
+                 "each resolution should name the free atom it used")
+   end subroutine provider_is_swappable
+
+   subroutine refuses_a_charged_molecule(error)
+      !! An energy of formation from neutral atoms is defined for a neutral molecule
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(ieda_formation_t) :: formation
+      type(error_t) :: err
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "sto-3g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+
+      call run_quao_analysis(mol, WATER_Z, WATER_SYM, WATER, scf%orbitals, 8, err, &
+                             verbose=.false., adaptation_split=.true., &
+                             formation_table=formation)
+      call check(error, err%has_error(), "a charged molecule should have been refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "neutral") > 0, &
+                 "the refusal should say what it is refusing")
+      if (allocated(error)) return
+      call check(error,.not. formation%available, &
+                 "a refused resolution must not be marked available")
+      call mol%destroy()
+   end subroutine refuses_a_charged_molecule
+
+end module test_mqc_ieda_formation
+
+program tester
+   use, intrinsic :: iso_fortran_env, only: error_unit
+   use testdrive, only: run_testsuite, new_testsuite, testsuite_type
+   use test_mqc_ieda_formation, only: collect_mqc_ieda_formation_tests
+   implicit none
+   integer :: stat, is
+   type(testsuite_type), allocatable :: testsuites(:)
+   character(len=*), parameter :: fmt = '("#", *(1x, a))'
+
+   stat = 0
+   testsuites = [new_testsuite("mqc_ieda_formation", collect_mqc_ieda_formation_tests)]
+
+   do is = 1, size(testsuites)
+      write (error_unit, fmt) "Testing:", testsuites(is)%name
+      call run_testsuite(testsuites(is)%collect, error_unit, stat)
+   end do
+
+   if (stat > 0) then
+      write (error_unit, "(i0, 1x, a)") stat, "test(s) failed!"
+      error stop
+   end if
+end program tester

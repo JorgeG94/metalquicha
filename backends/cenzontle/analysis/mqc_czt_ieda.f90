@@ -313,6 +313,14 @@ contains
       combined%orbitals(:, 1:nc) = core%orbitals
       combined%orbitals(:, nc + 1:n) = valence%orbitals
 
+      ! The per-atom precursors travel with the orbitals they belong to. A
+      ! set assembled by hand may carry none, and then neither does this one.
+      if (allocated(core%precursors) .and. allocated(valence%precursors)) then
+         allocate (combined%precursors(size(core%orbitals, 1), n))
+         combined%precursors(:, 1:nc) = core%precursors
+         combined%precursors(:, nc + 1:n) = valence%precursors
+      end if
+
       allocate (combined%atom_of(n))
       combined%atom_of(1:nc) = core%atom_of
       combined%atom_of(nc + 1:n) = valence%atom_of

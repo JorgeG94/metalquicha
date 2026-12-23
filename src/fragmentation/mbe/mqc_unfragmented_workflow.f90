@@ -485,6 +485,9 @@ contains
                json_data%ieda_formation = result%ieda_formation
                json_data%has_ieda = .true.
             end if
+            if (result%formation_resolution%available) then
+               json_data%formation_resolution = result%formation_resolution
+            end if
 
             ! Partial charges, when `properties.charges` asked. Fragment-local
             ! and caps included, exactly as the backend produced them -- for an

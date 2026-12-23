@@ -110,6 +110,14 @@ module mqc_czt_quao
          !! (n_quao, n_quao). Diagonal elements are orbital populations;
          !! interatomic off-diagonal elements are bond orders. Paper I eq (5.2).
       integer :: n_quao = 0
+      real(dp), allocatable :: precursors(:, :)
+         !! (n_ao, n_quao). Column `i` is the precursor of orbital `i`: the
+         !! singular vector that matched its atom's free-atom minimal basis,
+         !! before anything was made orthogonal between atoms. Orthonormal
+         !! within an atom and not between atoms. Each atom's columns span the
+         !! space its molecule-adapted orbitals are taken from; only that span
+         !! is meaningful, since the orientation rotates `orbitals` within an
+         !! atom and leaves these where they were.
       integer :: sweeps = 0            !! Jacobi sweeps the refinement took
       real(dp), allocatable :: to_valence_internal(:, :)
          !! (n_val, n_quao). Column `i` expands quasi-atomic orbital `i` in the
@@ -964,8 +972,9 @@ contains
                                    character_of=result%character_of)
       if (error%has_error()) return
 
-      allocate (result%orbitals(n_ao, n_val))
+      allocate (result%orbitals(n_ao, n_val), result%precursors(n_ao, n_val))
       call pic_gemm(valence_internal, orthogonal, result%orbitals)
+      call pic_gemm(valence_internal, claims, result%precursors)
       result%to_valence_internal = orthogonal
       result%n_quao = n_val
 

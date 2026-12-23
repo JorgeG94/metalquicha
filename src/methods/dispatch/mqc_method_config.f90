@@ -408,6 +408,8 @@ module mqc_method_config
          !! same reason `charges_scheme` is allocatable.
       logical :: bonding_energy = .false.
       logical :: bonding_no_sharing = .false.
+      logical :: bonding_adaptation_split = .false.
+         !! `properties.bonding_analysis.adaptation_split`
       logical :: bonding_restrict_localization = .false.
       character(len=32) :: bonding_no_sharing_ci = "transform"
       character(len=64) :: bonding_minimal_basis = "aambs"

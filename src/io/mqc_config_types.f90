@@ -177,6 +177,12 @@ module mqc_config_types
          !! From `properties.bonding_analysis.no_sharing`. Asks for the
          !! no-sharing wave function, which needs a full valence CI over the
          !! quasi-atomic orbitals, so it is off by default.
+      logical :: bonding_adaptation_split = .false.
+         !! From `properties.bonding_analysis.adaptation_split`. Resolve the
+         !! energy of formation into the seven contributions of Del Angel
+         !! Cruz, Gordon and Ruedenberg, J. Am. Chem. Soc. 147, 42262 (2025),
+         !! Table 1, with the three intra-atomic adaptation steps on each atom.
+         !! Implies `no_sharing`. Off by default.
       logical :: bonding_restrict_localization = .false.
          !! From `properties.bonding_analysis.restrict_localization`. Confine
          !! the quasi-atomic localization to the wave function's
