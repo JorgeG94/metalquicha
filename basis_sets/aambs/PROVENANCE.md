@@ -117,8 +117,11 @@ touching Zn or Xe should be treated as suspect until this is resolved upstream.*
 extracts cleanly (886 shells, all norms within 8e-7), but the lanthanide shell
 order is not `(n, l)`: for Z = 57–70 the core count of 27 only lands on a shell
 boundary if 5s and 5p precede 4f, mirroring the 4s-before-3d rule. That branch of
-`ETSHELL` has not been read carefully enough to commit the file. It is deferred
-regardless — it needs a relativistic Hamiltonian, and this code has none.
+`ETSHELL` has not been read carefully enough to commit the file. When this was
+written the code had no relativistic Hamiltonian to use such a set with. It has
+one now, sf-X2C-1e (`model.relativistic: "sfx2c1e"`), and the scalar-relativistic
+set that ships is `aambs-x2c`, generated with it and described below; the
+transcribed `aambsrel` table is still not here, for the shell-order reason above.
 
 **Ga–Kr carry three wrong s exponents each.** The s lists of Z = 31–36 open
 with their three *most diffuse* exponents, repeated, where the three tightest

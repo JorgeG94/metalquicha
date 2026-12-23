@@ -3587,8 +3587,8 @@ contains
                   end if
                   if (relaxed_analysis) then
                      result%analysis_density = "ri-mp2 relaxed"
-                     call logger%info("  charges and bond orders below are of the "// &
-                                      "relaxed MP2 density")
+                     call logger%info("  charges, bond orders and the bonding "// &
+                                      "analysis below are of the relaxed MP2 density")
                      if (allocated(settings%charges_scheme)) then
                         call run_czt_atomic_charges(settings, mol, fragment%charge, &
                                                     relaxed, result)
@@ -5261,6 +5261,21 @@ contains
                                "function: Mayer's definition needs an AO density this "// &
                                "path does not form. Ask for them on the reference "// &
                                "method instead, or drop properties.bond_orders.")
+         result%has_error = .true.
+         return
+      end if
+
+      ! `properties.density: "relaxed"` names a correlated method's relaxed
+      ! density, which closed-shell RI-MP2 alone builds. Accepted here it was
+      ! read by nothing: the analyses ran on the wave function's own density
+      ! under a deck that had asked for another.
+      if (trim(settings%properties_density) == "relaxed") then
+         call result%error%set(ERROR_VALIDATION, "properties.density 'relaxed' with a "// &
+                               "multiconfigurational method: the relaxed density is "// &
+                               "built for closed-shell 'ri-mp2' only. A CASSCF or CASCI "// &
+                               "wave function is analysed through its own one-particle "// &
+                               "density, which needs no keyword; remove "// &
+                               "properties.density.")
          result%has_error = .true.
          return
       end if

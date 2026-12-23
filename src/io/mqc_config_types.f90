@@ -151,9 +151,9 @@ module mqc_config_types
          !! `properties.polarizability` was given: the static dipole
          !! polarizability tensor, from the coupled-perturbed response.
       character(len=16) :: properties_density = "scf"
-         !! `properties.density`: which one-particle density the charges and
-         !! bond orders partition, "scf" or "relaxed". See
-         !! `properties_config_t`.
+         !! `properties.density`: which one-particle density the charges, the
+         !! bond orders and the bonding analysis are of, "scf" or "relaxed".
+         !! See `properties_config_t`.
       logical :: intrinsic_orbitals = .false.
          !! `properties.intrinsic_orbitals` is present: intrinsic atomic
          !! orbital charges and intrinsic bond orbitals.

@@ -1950,6 +1950,16 @@ contains
                                  [character(len=48) :: "aambs-x2c", "sf-X2C-1e", &
                                   "properties.bonding_analysis.minimal_basis"], error, &
                                  mcscf=.true.)
+      if (allocated(error)) return
+
+      ! A relaxed density is closed-shell RI-MP2's. Asked for here it was
+      ! accepted and read by nothing, where every other method without one
+      ! is told so.
+      settings%bonding_minimal_basis = ""
+      settings%properties_density = "relaxed"
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "properties.density 'relaxed'", &
+                                  "multiconfigurational", "ri-mp2"], error, mcscf=.true.)
    end subroutine mcscf_bridge_refuses_before_its_reference
 
    subroutine destroy_releases_every_component(error)

@@ -724,7 +724,9 @@ four.
   decomposition analysis of Del Angel Cruz, Gordon and Ruedenberg: summed over
   that same basis, it reports what each atom contributes on its own and what
   exists only because the atoms are bonded.
-  ``properties.bonding_analysis``.
+  ``properties.bonding_analysis``. Under closed-shell RI-MP2,
+  ``properties.density: "relaxed"`` points it, with the charges and bond
+  orders, at the relaxed density's natural orbitals.
 - **Fukui functions**, the derivative of the density with respect to the electron
   count at fixed nuclei. Three values rather than one, because that derivative
   has a kink at every integer: adding an electron and removing one are different

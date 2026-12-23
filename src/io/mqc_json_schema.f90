@@ -1701,6 +1701,7 @@ contains
 
       type(json_value), pointer :: properties, analysis, entry
       character(len=:), allocatable :: name
+      integer :: kind
       logical :: found
 
       if (error%has_error()) return
@@ -1731,6 +1732,15 @@ contains
 
       call core%get(analysis, "minimal_basis", entry, found)
       if (found .and. associated(entry)) then
+         ! A number or a null would be read as the names "5" and "null".
+         call core%info(entry, var_type=kind)
+         if (kind /= json_string) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis.minimal_basis "// &
+                           "is a string: the stem of a file under basis_sets/aambs/, "// &
+                           "such as 'aambs' (the default), 'aambs-nr', 'aambs-x2c' or "// &
+                           "'caambs'.")
+            return
+         end if
          call core%get(analysis, "minimal_basis", name)
          name = lowered(trim(adjustl(name)))
          if (len(name) == 0 .or. len(name) > MAX_MINIMAL_BASIS_NAME .or. &

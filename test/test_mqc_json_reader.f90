@@ -3816,6 +3816,32 @@ contains
       if (allocated(error)) return
       call parse_error%clear()
 
+      ! And so is a value that is not a string. A number and a null used to be
+      ! read as the names "5" and "null", which then looked like sets that had
+      ! gone missing from basis_sets/aambs/.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "minimal_basis": 5}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a minimal basis that is a number should be refused")
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), "minimal_basis is a string") > 0, &
+                 "the refusal should say it takes a string: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "minimal_basis": null}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a minimal basis that is null should be refused")
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), "minimal_basis is a string") > 0, &
+                 "the refusal should say it takes a string: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+
       ! Constraining the localization is a separate opt-in, and off by default,
       ! because it changes the orbitals rather than only how they are reached.
       call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
