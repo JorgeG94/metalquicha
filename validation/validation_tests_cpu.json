@@ -10339,7 +10339,7 @@
             "input": "inputs/cpu/mqc/quao/cpu_water_cc-pvtz_rimp2_quao_caambs-scf.json",
             "expected_energy": -76.318284952867,
             "type": "unfragmented",
-            "reference_note": "the energy is PySCF's and the analysis must not move it. The bonding tables in expected_output are this program's own, a guard against drift and absence: no other program builds quasi-atomic orbitals from this minimal basis. What the set was checked against is in basis_sets/aambs/PROVENANCE.md.",
+            "reference_note": "the energy is PySCF's and the analysis must not move it. The bonding tables in expected_output are this program's own, a guard against drift and absence: no other program builds quasi-atomic orbitals from this minimal basis. What the set was checked against is in basis_sets/aambs/PROVENANCE.md. The electrons in the quasi-atomic correlating orbitals (bonding_correlating) are this program's own as well, held for the same reason; test_mqc_correlating holds the construction to what is true of any shells.",
             "expected_output": {
                 "quao_bond_index.matrix": {
                     "value": [
@@ -10380,6 +10380,49 @@
                         ]
                     ],
                     "tolerance": 0.001
+                },
+                "bonding_correlating.correlating_basis": "caambs-scf-correlating",
+                "bonding_correlating.electrons": {
+                    "value": 10.0,
+                    "tolerance": 1e-06
+                },
+                "bonding_correlating.quasi_atomic_electrons": {
+                    "value": 9.91958272,
+                    "tolerance": 1e-06
+                },
+                "bonding_correlating.correlating_electrons": {
+                    "value": 0.06787163,
+                    "tolerance": 1e-06
+                },
+                "bonding_correlating.remainder": {
+                    "value": 0.01254565,
+                    "tolerance": 1e-06
+                },
+                "bonding_correlating.atoms[*].has_shells": [
+                    true,
+                    false,
+                    false
+                ],
+                "bonding_correlating.atoms[*].orbitals": [
+                    9,
+                    0,
+                    0
+                ],
+                "bonding_correlating.atoms[*].electrons": {
+                    "value": [
+                        0.06787163,
+                        0.0,
+                        0.0
+                    ],
+                    "tolerance": 1e-06
+                },
+                "bonding_correlating.atoms[*].weakest_overlap": {
+                    "value": [
+                        0.54177133,
+                        0.0,
+                        0.0
+                    ],
+                    "tolerance": 1e-06
                 }
             }
         },
@@ -10813,6 +10856,98 @@
                 ]
             },
             "reference_note": "tools/cpu_validation/ieda_formation_reference.py: the resolution rebuilt in numpy over PySCF integrals, unrestricted Hartree-Fock free atoms. Hartree."
+        },
+        {
+            "name": "RI-MP2 (relaxed density) bonding analysis on caambs H2O cc-pvtz (CPU)",
+            "input": "inputs/cpu/mqc/quao/cpu_water_cc-pvtz_rimp2_quao_caambs.json",
+            "expected_energy": -76.318284952867,
+            "type": "unfragmented",
+            "reference_note": "the energy is PySCF's and the analysis must not move it. The bonding tables in expected_output are this program's own, a guard against drift and absence: no other program builds quasi-atomic orbitals from this minimal basis. What the set was checked against is in basis_sets/aambs/PROVENANCE.md. The electrons in the quasi-atomic correlating orbitals (bonding_correlating) are this program's own as well, held for the same reason; test_mqc_correlating holds the construction to what is true of any shells.",
+            "expected_output": {
+                "quao_bond_index.matrix": {
+                    "value": [
+                        [
+                            0.0,
+                            0.81572119,
+                            0.81572119
+                        ],
+                        [
+                            0.81572119,
+                            0.0,
+                            0.00018086
+                        ],
+                        [
+                            0.81572119,
+                            0.00018086,
+                            0.0
+                        ]
+                    ],
+                    "tolerance": 1e-06
+                },
+                "quao_bond_index.kinetic_bond_order_kcal_mol": {
+                    "value": [
+                        [
+                            0.0,
+                            -47.61567,
+                            -47.61567
+                        ],
+                        [
+                            -47.61567,
+                            0.0,
+                            -0.20635
+                        ],
+                        [
+                            -47.61567,
+                            -0.20635,
+                            0.0
+                        ]
+                    ],
+                    "tolerance": 0.001
+                },
+                "bonding_correlating.correlating_basis": "caambs-correlating",
+                "bonding_correlating.electrons": {
+                    "value": 10.0,
+                    "tolerance": 1e-06
+                },
+                "bonding_correlating.quasi_atomic_electrons": {
+                    "value": 9.91964254,
+                    "tolerance": 1e-06
+                },
+                "bonding_correlating.correlating_electrons": {
+                    "value": 0.06784318,
+                    "tolerance": 1e-06
+                },
+                "bonding_correlating.remainder": {
+                    "value": 0.01251428,
+                    "tolerance": 1e-06
+                },
+                "bonding_correlating.atoms[*].has_shells": [
+                    true,
+                    false,
+                    false
+                ],
+                "bonding_correlating.atoms[*].orbitals": [
+                    9,
+                    0,
+                    0
+                ],
+                "bonding_correlating.atoms[*].electrons": {
+                    "value": [
+                        0.06784318,
+                        0.0,
+                        0.0
+                    ],
+                    "tolerance": 1e-06
+                },
+                "bonding_correlating.atoms[*].weakest_overlap": {
+                    "value": [
+                        0.54038947,
+                        0.0,
+                        0.0
+                    ],
+                    "tolerance": 1e-06
+                }
+            }
         }
     ]
 }

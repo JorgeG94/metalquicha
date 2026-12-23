@@ -1175,6 +1175,22 @@ each nitrogen -- a ``3s``, a ``3p`` and a ``3d`` shell -- hold 0.076.
 with: how much of it lies in its atom's correlating shells. ``in neither`` is
 what remains unassigned, and is the measure of how complete the resolution is.
 
+The same numbers are written to the output file, under
+``bonding_correlating``: ``correlating_basis`` (the set the shells came from),
+``electrons`` (the trace of the density analysed), ``quasi_atomic_electrons``,
+``correlating_electrons`` and ``remainder``, which add up to it, and ``atoms``,
+one entry per atom with its ``orbitals`` count, the ``electrons`` in them, the
+``weakest_overlap`` and ``has_shells``. Atom indices from 0. An atom the set
+has no correlating shells for is listed with no orbitals and zeros, so the
+list is as long as the molecule. From Python it is ``Result.bonding_correlating``,
+beside ``Result.bonding_formation`` for the energy of formation.
+
+A fragmented run does not assemble these: every term would build its own
+correlating orbitals and nothing sums them. Such a run -- fragments, a
+correlated density, and a ``minimal_basis`` that carries correlating shells
+-- is refused by name before anything is computed. On ``aambs`` the same run
+assembles its bond index as before.
+
 The molecule's basis has to have room: at least as many orbitals outside the
 minimal-basis span as the correlating shells have functions. When it does not,
 the analysis says so and prints the tables above it unchanged.
@@ -1225,7 +1241,9 @@ keyword named, and the run stops:
 - ``energy_decomposition``, ``no_sharing`` or ``adaptation_split`` set to
   ``true`` beside ``"type": "none"``, which would run nothing and say nothing;
 - any of it on the cuEST backend, which does not run the analysis, and the
-  energy tables under ``keywords.pcm`` on the terco backend.
+  energy tables under ``keywords.pcm`` on the terco backend;
+- a fragmented run on a correlated density with a ``minimal_basis`` that
+  carries correlating shells, whose correlating orbitals nothing assembles.
 
 What only the converged wave function decides is a **warning**, and the energy
 stands: an orientation that stalls, a valence space the minimal basis cannot
@@ -1249,8 +1267,12 @@ Limits
 - Under ``model.relativistic: "sfx2c1e"`` the reference is Hartree-Fock or
   Kohn-Sham, because the multiconfigurational methods do not run with it; the
   energy tables are refused there.
-- The tables are printed, and of them only the atom-pair bond index and kinetic
-  bond order (above) are written to the JSON output, except under ``driver: "InteractionEnergy"``. There the
+- The tables are printed, and of them the atom-pair bond index and kinetic
+  bond order (``quao_bond_index``), the atom and atom-pair energies
+  (``bonding_energy``), the resolution of the energy of formation
+  (``bonding_formation``) and the correlating orbitals' electrons
+  (``bonding_correlating``) are written to the JSON output; the orbital-pair
+  tables are not. Under ``driver: "InteractionEnergy"`` the
   bonding between the reference fragment and the rest of each term is written
   instead; see :doc:`interaction_energy`.
 - Over fragments, only a many-body expansion of disjoint fragments assembles

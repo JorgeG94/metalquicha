@@ -815,6 +815,82 @@ class Result:
         return document.get("bonding_energy")
 
     @property
+    def bonding_formation(self):
+        """The energy of formation, resolved into seven contributions, or None.
+
+        Present after a ``properties={"bonding_analysis": {"type": "gms_quao",
+        "adaptation_split": True}}`` run that wrote its output. Hartree
+        throughout, atom indices 0-based.
+
+        ``rows``
+            The seven contributions of Del Angel Cruz, Gordon and Ruedenberg,
+            J. Am. Chem. Soc. 147, 42262 (2025), Table 1, in the paper's
+            order. Each has a ``name`` (``configurational_promotion``,
+            ``orbital_modification``, ``antisymmetry_exclusion``,
+            ``coulombic_interaction``, ``sharing_intra_atomic``,
+            ``sharing_coulombic``, ``interference``) and its ``energy``,
+            ``kinetic`` and ``potential`` part.
+        ``no_sharing``, ``sharing``, ``energy_of_formation``
+            Rows one to four, rows five to seven, and all seven, each with
+            the same three parts.
+        ``atoms``
+            Per atom: the ``free_atom`` and ``quasi_atom`` energies and the
+            three intra-atomic steps between them, each with ``energy``,
+            ``kinetic``, ``nuclear_attraction``, ``electron_repulsion`` and
+            the same again by ``shells`` (``valence``, ``core_valence``,
+            ``core``).
+        ``energy``, ``energy_no_sharing``, ``neutral_weight``
+            The full valence wave function the table resolves, its
+            projection on the determinants that leave every atom neutral, and
+            that projection's squared norm.
+        ``free_atom``
+            Which free atom the molecule was measured against, in words.
+
+        **The rows sum to** ``energy_of_formation`` **exactly**, and that is
+        ``energy`` less the atoms' ``free_atom`` energies: the identities to
+        assert when using this. The first three rows and the total depend on
+        the free atom, so compare them only between runs whose ``free_atom``
+        reads the same; rows four to seven do not.
+
+        On a Hartree-Fock run the wave function resolved is a full valence CI
+        over the Hartree-Fock orbitals, so ``energy`` is not `energy`.
+        """
+        return self._section("bonding_formation")
+
+    @property
+    def bonding_correlating(self):
+        """Where a correlated density sits outside the valence space, or None.
+
+        Present after a bonding analysis of a correlated density -- a CASSCF
+        or CASCI wave function, or closed-shell RI-MP2 with
+        ``properties={"density": "relaxed", ...}`` -- on a ``minimal_basis``
+        that carries atomic correlating shells (``"caambs"``,
+        ``"caambs-scf"``). Electrons throughout, atom indices 0-based.
+
+        ``electrons``
+            The trace of the density analysed.
+        ``quasi_atomic_electrons``, ``correlating_electrons``, ``remainder``
+            The electrons in the quasi-atomic orbitals, in the quasi-atomic
+            correlating orbitals, and in neither. **The three sum to**
+            ``electrons``; ``remainder`` is how complete the resolution is.
+        ``atoms``
+            One entry per atom: how many correlating ``orbitals`` it has, the
+            ``electrons`` in them, and the ``weakest_overlap`` any of them
+            was claimed with -- how much of that orbital lies in the atom's
+            own correlating shells. An atom whose element the set has no
+            correlating shells for (hydrogen, lithium, sodium) has
+            ``has_shells`` false, no orbitals and zeros; what it would have
+            held is in ``remainder``.
+        ``correlating_basis``
+            The set the correlating shells came from.
+
+        None for a Hartree-Fock reference, which has nothing outside the
+        quasi-atomic orbitals to assign, and when the molecule's basis is too
+        small to hold the correlating orbitals, which the log says.
+        """
+        return self._section("bonding_correlating")
+
+    @property
     def gradient_norm(self):
         """Norm of the nuclear gradient in Hartree/Bohr, or None.
 

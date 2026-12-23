@@ -70,6 +70,8 @@ contains
                                test_bonding_cuest_refused), &
                   new_unittest("bonding_energy_tables_are_refused_under_pcm_on_terco", &
                                test_bonding_terco_pcm_refused), &
+                  new_unittest("correlating_orbitals_are_refused_over_fragments", &
+                               test_bonding_correlating_over_fragments), &
                   new_unittest("bonding_settings_reach_the_method_config", &
                                test_bonding_roundtrip), &
                   new_unittest("hf_settings_reach_the_method", test_hf_roundtrip), &
@@ -720,6 +722,67 @@ contains
       call check(error,.not. err%has_error(), "the adaptation split on terco in the "// &
                  "gas phase must be allowed: "//err%get_message())
    end subroutine test_bonding_terco_pcm_refused
+
+   subroutine test_bonding_correlating_over_fragments(error)
+      !! A fragmented run that would build correlating orbitals is refused by name
+      !!
+      !! The quasi-atomic correlating orbitals are built whenever the analysis
+      !! is handed a correlated density and a minimal basis with correlating
+      !! shells. Their counts are on the result and in the output of one
+      !! calculation; nothing sums them over terms or sends them between
+      !! ranks, so a fragmented run computed them in every term and wrote none.
+      type(error_type), allocatable, intent(out) :: error
+      type(driver_config_t) :: driver
+      type(error_t) :: err
+
+      driver%method_config%method_type = METHOD_TYPE_HF
+      driver%method_config%backend = "libcint"
+      driver%method_config%properties%bonding_analysis = "gms_quao"
+      driver%method_config%properties%bonding_minimal_basis = "caambs"
+      driver%method_config%properties%density = "relaxed"
+      driver%nlevel = 2
+      driver%expansion_kind = "mbe"
+      driver%allow_overlapping_fragments = .false.
+
+      call check_bonding_analysis_support(driver, err)
+      call check(error, err%has_error(), "correlating orbitals over fragments were "// &
+                 "not refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), &
+                              "properties.bonding_analysis.minimal_basis 'caambs'") > 0 &
+                 .and. index(err%get_message(), "caambs-correlating") > 0 &
+                 .and. index(err%get_message(), "fragments") > 0, &
+                 "the refusal should name the set, its correlating basis and the "// &
+                 "fragmentation: "//err%get_message())
+      if (allocated(error)) return
+
+      ! The same run on a set without correlating shells assembles its bond
+      ! index and has nothing to lose.
+      driver%method_config%properties%bonding_minimal_basis = "aambs"
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "a set without correlating shells must "// &
+                 "pass over fragments: "//err%get_message())
+      if (allocated(error)) return
+
+      ! On the reference's own determinant there is no density outside the
+      ! quasi-atomic orbitals to assign, whatever the set.
+      driver%method_config%properties%bonding_minimal_basis = "caambs"
+      driver%method_config%properties%density = "scf"
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "a reference determinant builds no "// &
+                 "correlating orbitals and must pass: "//err%get_message())
+      if (allocated(error)) return
+
+      ! And one calculation writes them, so it is none of this check's business.
+      driver%method_config%properties%density = "relaxed"
+      driver%nlevel = 0
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "an unfragmented run must pass: "// &
+                 err%get_message())
+   end subroutine test_bonding_correlating_over_fragments
 
    subroutine test_property_support(error)
       !! Which fragmentations may carry `properties.nmr` and

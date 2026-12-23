@@ -5453,10 +5453,13 @@ def x2c_mp2_entries(written, dry_run):
 #: orbitals, sf-X2C-1e, set). An `ri-mp2` case sets `properties.density` to
 #: `relaxed`, so the analysis runs on the natural orbitals of the relaxed
 #: density and, with a correlated set, assigns what lies outside the
-#: quasi-atomic span to atoms.
+#: quasi-atomic span to atoms. Both correlated sets have such a case: they
+#: share a core and differ in the valence shells, so the electrons the
+#: correlating orbitals hold differ in the fifth decimal.
 MINIMAL_BASIS_CASES = [
     ("water", "6-31g", "hf", "", 0, False, "aambs-nr"),
     ("water", "6-31g", "hf", "", 0, False, "caambs"),
+    ("water", "cc-pvtz", "ri-mp2", "cc-pvtz-rifit", 1, False, "caambs"),
     ("water", "cc-pvtz", "ri-mp2", "cc-pvtz-rifit", 1, False, "caambs-scf"),
     ("hbr", "cc-pvdz", "hf", "", 0, True, "aambs-x2c"),
     ("cucl", "cc-pvtz", "hf", "", 0, True, "aambs-x2c"),
@@ -5469,6 +5472,13 @@ MINIMAL_BASIS_CASES = [
 #: elsewhere -- the sets by `tools/aambs/` and `basis_sets/aambs/PROVENANCE.md`,
 #: the construction by `test_mqc_quao` against GAMESS and by
 #: `test_mqc_correlating`. Symmetric in the two hydrogens to the digits kept.
+#:
+#: `correlating` is the `bonding_correlating` section of a correlated density
+#: on a set with atomic correlating shells: the electrons in the density
+#: analysed, in the quasi-atomic orbitals, in the correlating ones and in
+#: neither, then per atom the orbital count, the electrons and the weakest
+#: overlap. Hydrogen has no correlating shells in either set, so only the
+#: oxygen holds any.
 MINIMAL_BASIS_PINS = {
     "cpu_water_6-31g_hf_quao_aambs-nr": {
         "index": [[0.0, 0.87142408, 0.87142408],
@@ -5498,6 +5508,25 @@ MINIMAL_BASIS_PINS = {
                     [-49.25378, 0.0, 0.034],
                     [-49.25378, 0.034, 0.0]],
     },
+    "cpu_water_cc-pvtz_rimp2_quao_caambs": {
+        "index": [[0.0, 0.81572119, 0.81572119],
+                  [0.81572119, 0.0, 0.00018086],
+                  [0.81572119, 0.00018086, 0.0]],
+        "kinetic": [[0.0, -47.61567, -47.61567],
+                    [-47.61567, 0.0, -0.20635],
+                    [-47.61567, -0.20635, 0.0]],
+        "correlating": {
+            "basis": "caambs-correlating",
+            "electrons": 10.0,
+            "quasi_atomic": 9.91964254,
+            "correlating": 0.06784318,
+            "remainder": 0.01251428,
+            "has_shells": [True, False, False],
+            "orbitals": [9, 0, 0],
+            "atom_electrons": [0.06784318, 0.0, 0.0],
+            "weakest_overlap": [0.54038947, 0.0, 0.0],
+        },
+    },
     "cpu_water_cc-pvtz_rimp2_quao_caambs-scf": {
         "index": [[0.0, 0.81651483, 0.81651483],
                   [0.81651483, 0.0, 0.00018083],
@@ -5505,6 +5534,17 @@ MINIMAL_BASIS_PINS = {
         "kinetic": [[0.0, -46.60046, -46.60046],
                     [-46.60046, 0.0, -0.20434],
                     [-46.60046, -0.20434, 0.0]],
+        "correlating": {
+            "basis": "caambs-scf-correlating",
+            "electrons": 10.0,
+            "quasi_atomic": 9.91958272,
+            "correlating": 0.06787163,
+            "remainder": 0.01254565,
+            "has_shells": [True, False, False],
+            "orbitals": [9, 0, 0],
+            "atom_electrons": [0.06787163, 0.0, 0.0],
+            "weakest_overlap": [0.54177133, 0.0, 0.0],
+        },
     },
 }
 #: Tolerance on a total energy above a thousand hartree under sf-X2C-1e.
@@ -5518,6 +5558,10 @@ MINIMAL_BASIS_HEAVY_X2C_TOLERANCE = 1.0e-8
 MINIMAL_BASIS_HEAVY_X2C = ("cucl",)
 MINIMAL_BASIS_INDEX_TOLERANCE = 1.0e-6
 MINIMAL_BASIS_KINETIC_TOLERANCE = 1.0e-3   # kcal/mol
+#: Electrons, and the overlap an orbital was claimed with. One thread and four
+#: agree to 1e-14 on both water cases; this is the room the relaxed density's
+#: response equations and the eight decimals kept above need.
+MINIMAL_BASIS_CORRELATING_TOLERANCE = 1.0e-6
 
 
 def minimal_basis_entries(written, dry_run):
@@ -5571,6 +5615,30 @@ def minimal_basis_entries(written, dry_run):
                 "quao_bond_index.kinetic_bond_order_kcal_mol": {
                     "value": pins["kinetic"], "tolerance": MINIMAL_BASIS_KINETIC_TOLERANCE},
             }
+        if pins and "correlating" in pins:
+            held = pins["correlating"]
+            tol = MINIMAL_BASIS_CORRELATING_TOLERANCE
+            section = "bonding_correlating"
+            entry["expected_output"].update({
+                f"{section}.correlating_basis": held["basis"],
+                f"{section}.electrons": {"value": held["electrons"], "tolerance": tol},
+                f"{section}.quasi_atomic_electrons": {
+                    "value": held["quasi_atomic"], "tolerance": tol},
+                f"{section}.correlating_electrons": {
+                    "value": held["correlating"], "tolerance": tol},
+                f"{section}.remainder": {"value": held["remainder"], "tolerance": tol},
+                f"{section}.atoms[*].has_shells": held["has_shells"],
+                f"{section}.atoms[*].orbitals": held["orbitals"],
+                f"{section}.atoms[*].electrons": {
+                    "value": held["atom_electrons"], "tolerance": tol},
+                f"{section}.atoms[*].weakest_overlap": {
+                    "value": held["weakest_overlap"], "tolerance": tol},
+            })
+            entry["reference_note"] += (
+                " The electrons in the quasi-atomic correlating orbitals "
+                "(bonding_correlating) are this program's own as well, held for "
+                "the same reason; test_mqc_correlating holds the construction to "
+                "what is true of any shells.")
         entries.append(entry)
         print(f"{mol.label:6s} {basis:12s} {method:7s} quao on {minimal:16s} "
               f"E={energy:.12f}", flush=True)

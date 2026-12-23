@@ -22,7 +22,8 @@ module mqc_czt_bonding
                         aambs_correlating_set, AAMBS_HAMILTONIAN_SFX2C1E
    use mqc_czt_correlating, only: correlating_result_t, &
                                   quasi_atomic_correlating_orbitals, &
-                                  print_correlating_report
+                                  summarize_correlating, print_correlating_report
+   use mqc_quao_correlating_types, only: quao_correlating_t
    use mqc_czt_integrals, only: czt_molecule_t, mixed_basis_overlap, subshell_layout
    use mqc_czt_quao, only: build_aambs_molecule, build_correlating_molecule, &
                            mo_aambs_overlap, &
@@ -202,7 +203,8 @@ contains
                                 free_atom_energy, pair_energy, pair_classical, &
                                 formation_energy, max_sweeps, rows, cube, cube_stem, &
                                 minimal_basis, correlating, adaptation_split, &
-                                formation_table, free_atom_provider)
+                                formation_table, free_atom_provider, &
+                                correlating_summary)
       !! The quasi-atomic bonding analysis, start to finish
       ! TODO(mqc): the dummy arguments are interrupted by local declarations --
       ! `aambs` through `labels` sit between `occupations` and `active_orbitals`
@@ -326,6 +328,10 @@ contains
          !! The free atom the adaptation split measures every atom against.
          !! Absent is `uhf_free_atom_t`: unrestricted Hartree-Fock at the Hund
          !! multiplicity.
+      type(quao_correlating_t), intent(out), optional :: correlating_summary
+         !! What `correlating` holds, counted atom by atom and without the
+         !! orbitals: what the report prints, for the result and the output
+         !! file. `available` is false wherever `correlating` is empty.
 
       real(dp), allocatable :: s_mbs(:, :), mixed(:, :), projection(:, :)
       real(dp), allocatable :: valence_internal(:, :), kinetic(:, :)
@@ -609,7 +615,8 @@ contains
          call resolve_correlating_density(mol, atomic_numbers, element_symbols, &
                                           coordinates, orbitals, occupations, &
                                           dims%n_core, valence_internal, loud, error, &
-                                          minimal_basis, correlating)
+                                          minimal_basis, correlating, &
+                                          correlating_summary)
          if (error%has_error()) return
       end if
 
@@ -1270,7 +1277,7 @@ contains
    subroutine resolve_correlating_density(mol, atomic_numbers, element_symbols, &
                                           coordinates, orbitals, occupations, n_core, &
                                           valence_internal, loud, error, minimal_basis, &
-                                          correlating)
+                                          correlating, summary)
       !! Assign the density outside the quasi-atomic span to atoms, if the set can
       !!
       !! Does nothing for a minimal basis that names no correlating basis. A
@@ -1289,9 +1296,13 @@ contains
       type(error_t), intent(inout) :: error
       character(len=*), intent(in), optional :: minimal_basis
       type(correlating_result_t), intent(out), optional :: correlating
+      type(quao_correlating_t), intent(out), optional :: summary
+         !! The same, counted: left with `available` false when nothing was
+         !! assigned
 
       type(czt_molecule_t) :: shells
       type(correlating_result_t) :: found
+      type(quao_correlating_t) :: counted
       type(error_t) :: build_error
       character(len=:), allocatable :: companion
       real(dp), allocatable :: s_ao(:, :), internal(:, :)
@@ -1319,9 +1330,10 @@ contains
                              "assigned to atoms: "//build_error%get_message())
          return
       end if
-      if (loud) call print_correlating_report(found, element_symbols, companion, &
-                                              has_shells)
+      counted = summarize_correlating(found, size(atomic_numbers), companion, has_shells)
+      if (loud) call print_correlating_report(counted, element_symbols)
       if (present(correlating)) correlating = found
+      if (present(summary)) summary = counted
    end subroutine resolve_correlating_density
 
    subroutine check_minimal_basis_hamiltonian(mol, error, minimal_basis)

@@ -6,6 +6,7 @@ module mqc_result_types
    use mqc_error, only: error_t
    use mqc_quao_rows, only: quao_rows_t
    use mqc_ieda_formation_types, only: ieda_formation_t
+   use mqc_quao_correlating_types, only: quao_correlating_t
    use mqc_rigid_gradient, only: rigid_gradient_t
    use mqc_calculation_defaults, only: STATE_SPIN_UNKNOWN, STATE_SPIN_SINGLET, &
                                        STATE_SPIN_TRIPLET, STATE_SPIN_UNRESTRICTED, &
@@ -242,6 +243,13 @@ module mqc_result_types
          !! `properties.bonding_analysis.adaptation_split` asked for it. Its
          !! own `available` says whether it ran. Not sent between ranks: the
          !! resolution is refused in a fragmented run.
+      type(quao_correlating_t) :: quao_correlating
+         !! What a correlated density holds outside the quasi-atomic orbitals,
+         !! assigned to atoms, when `properties.bonding_analysis` ran on one
+         !! with a minimal basis that carries atomic correlating shells. Its
+         !! own `available` says whether it was built. Not sent between
+         !! ranks: nothing assembles it over fragments, and the config
+         !! adapter refuses the fragmented run that would compute it.
       type(quao_rows_t) :: quao_rows
          !! The quasi-atomic bonds and delocalization tables, and atom-pair
          !! sums, in this calculation's own atom numbering, caps included
@@ -666,6 +674,7 @@ contains
       if (allocated(this%ieda_pair)) deallocate (this%ieda_pair)
       if (allocated(this%ieda_classical)) deallocate (this%ieda_classical)
       call this%formation_resolution%destroy()
+      call this%quao_correlating%destroy()
       ! `result_recv` destroys precisely so a container can be reused, so an
       ! array left behind here comes back on the next fragment at the previous
       ! fragment's size.

@@ -275,6 +275,7 @@ contains
       call write_polarizability_section(json, main_obj, data)
       call write_ieda_section(json, main_obj, data)
       call write_formation_section(json, main_obj, data)
+      call write_correlating_section(json, main_obj, data)
       call write_charges_section(json, main_obj, data)
       call write_bond_orders_section(json, main_obj, data)
       call write_quao_bond_index_section(json, main_obj, data)
@@ -1863,6 +1864,50 @@ contains
       end subroutine add_columns
 
    end subroutine write_formation_section
+
+   subroutine write_correlating_section(json, parent, data)
+      !! The quasi-atomic correlating orbitals' electrons, under `bonding_correlating`
+      !!
+      !! Written when the bonding analysis ran on a correlated density with a
+      !! minimal basis that names atomic correlating shells
+      !! (`correlating_basis`). `electrons` is the trace of the density
+      !! analysed, and `quasi_atomic_electrons`, `correlating_electrons` and
+      !! `remainder` add up to it. `atoms` holds, for every atom, how many
+      !! correlating orbitals it has, the electrons in them and the weakest
+      !! overlap any of them was claimed with; an atom whose element the set
+      !! has no shells for has `has_shells` false, no orbitals and zeros.
+      !! **Atom indices are 0-based.**
+      type(json_core), intent(inout) :: json
+      type(json_value), pointer, intent(in) :: parent
+      type(json_output_data_t), intent(in) :: data
+
+      type(json_value), pointer :: section, atoms_arr, atom_obj
+      integer :: i
+
+      if (.not. data%quao_correlating%available) return
+      associate (c => data%quao_correlating)
+         call json%create_object(section, "bonding_correlating")
+         call json%add(parent, section)
+         call json%add(section, "correlating_basis", c%correlating_basis)
+         call json%add(section, "electrons", c%density_electrons)
+         call json%add(section, "quasi_atomic_electrons", c%quasi_atomic_electrons)
+         call json%add(section, "correlating_electrons", c%correlating_electrons)
+         call json%add(section, "remainder", c%remainder)
+
+         if (.not. allocated(c%n_orbitals)) return
+         call json%create_array(atoms_arr, "atoms")
+         call json%add(section, atoms_arr)
+         do i = 1, size(c%n_orbitals)
+            call json%create_object(atom_obj, "")
+            call json%add(atoms_arr, atom_obj)
+            call json%add(atom_obj, "index", i - 1)
+            call json%add(atom_obj, "has_shells", c%has_shells(i))
+            call json%add(atom_obj, "orbitals", c%n_orbitals(i))
+            call json%add(atom_obj, "electrons", c%atom_electrons(i))
+            call json%add(atom_obj, "weakest_overlap", c%weakest_overlap(i))
+         end do
+      end associate
+   end subroutine write_correlating_section
 
    subroutine write_ieda_section(json, parent, data)
       !! The energy resolved onto atoms and atom pairs, under `bonding_energy`

@@ -418,9 +418,20 @@ are orthogonalised symmetrically. It reports electrons in the quasi-atomic
 orbitals, in the correlating ones and in neither, which add up to the trace.
 Called from `run_quao_analysis` whenever `occupations` is present; a molecular
 basis with fewer external orbitals than the shells have functions is a
-warning, not an error. The numbers are printed and are **not in the JSON
-output**: `quao_rows_t` travels through both MPI sends and both receives, and
-the counts were not added to it. `properties.density: "relaxed"` now points the
+warning, not an error. What the report prints is `quao_correlating_t`
+(`src/core/mqc_quao_correlating_types.f90`), built by `summarize_correlating`
+and printed from it, so the table and the file cannot disagree: it is
+`result%quao_correlating`, the `bonding_correlating` section of the output and
+`Result.bonding_correlating` in Python, and the two RI-MP2 water decks pin it.
+Until review of the pull request the result never left `run_quao_analysis`:
+no caller passed `correlating=`, and the table printed only when verbose.
+**It is not sent between ranks and not assembled over fragments**, like
+`formation_resolution` and the `ieda_*` arrays, so `check_bonding_analysis_support`
+refuses the fragmented run that would build it in every term -- fragments, a
+relaxed density or an MCSCF method, and a set whose file names a
+`correlating_basis` -- rather than leave the output without it. That check
+reads the set's file from the adapter, and lets a set it cannot read pass:
+the backend refuses that with the molecule in hand. `properties.density: "relaxed"` now points the
 bonding analysis at the relaxed RI-MP2 density's natural orbitals as well as
 the charges and bond orders (`relaxed_bonding_analysis` in `run_czt_hf`); it
 has no two-particle density, so the energy tables are refused with it.

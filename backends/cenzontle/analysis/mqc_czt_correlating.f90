@@ -39,11 +39,13 @@ module mqc_czt_correlating
    use pic_logger, only: logger => global_logger
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_czt_integrals, only: czt_molecule_t, mixed_basis_overlap, atom_ao_blocks
+   use mqc_quao_correlating_types, only: quao_correlating_t
    implicit none
    private
 
    public :: correlating_result_t
    public :: quasi_atomic_correlating_orbitals
+   public :: summarize_correlating
    public :: print_correlating_report
 
    real(dp), parameter :: NULL_OVERLAP = 1.0e-8_dp
@@ -320,53 +322,85 @@ contains
                          result%correlating_electrons
    end subroutine quasi_atomic_correlating_orbitals
 
-   subroutine print_correlating_report(result, element_symbols, set_name, has_shells)
-      !! Where the electrons of the correlated density are, atom by atom
+   function summarize_correlating(result, n_atoms, set_name, has_shells) result(summary)
+      !! What the correlating orbitals hold, atom by atom, without the orbitals
+      !!
+      !! The numbers the report prints and the output file carries: the same
+      !! ones, from this one place.
       type(correlating_result_t), intent(in) :: result
-      character(len=*), intent(in) :: element_symbols(:)
+      integer, intent(in) :: n_atoms
       character(len=*), intent(in) :: set_name   !! The correlating basis used
       logical, intent(in), optional :: has_shells(:)
          !! (n_atoms) whether the basis holds shells for each atom's element.
-         !! An atom it has none for is listed as such rather than left out,
-         !! since whatever that atom would have held is in the remainder.
+         !! Absent, an atom is taken to have them exactly when it has orbitals.
+      type(quao_correlating_t) :: summary
+
+      integer :: iatom
+
+      summary%correlating_basis = trim(set_name)
+      allocate (summary%n_orbitals(n_atoms), summary%atom_electrons(n_atoms))
+      allocate (summary%weakest_overlap(n_atoms), summary%has_shells(n_atoms))
+      summary%atom_electrons = 0.0_dp
+      summary%weakest_overlap = 0.0_dp
+      do iatom = 1, n_atoms
+         summary%n_orbitals(iatom) = count(result%atom_of == iatom)
+         if (summary%n_orbitals(iatom) == 0) cycle
+         summary%atom_electrons(iatom) = result%atom_population(iatom)
+         summary%weakest_overlap(iatom) = minval(result%overlap, &
+                                                 mask=result%atom_of == iatom)
+      end do
+      summary%has_shells = summary%n_orbitals > 0
+      if (present(has_shells)) summary%has_shells = has_shells
+      summary%density_electrons = result%n_electrons
+      summary%quasi_atomic_electrons = result%internal_electrons
+      summary%correlating_electrons = result%correlating_electrons
+      summary%remainder = result%remainder
+      summary%available = .true.
+   end function summarize_correlating
+
+   subroutine print_correlating_report(summary, element_symbols)
+      !! Where the electrons of the correlated density are, atom by atom
+      !!
+      !! An atom the set has no shells for is listed as such rather than left
+      !! out, since whatever it would have held is in the remainder.
+      type(quao_correlating_t), intent(in) :: summary
+      character(len=*), intent(in) :: element_symbols(:)
 
       character(len=120) :: line
-      integer :: iatom, n_on_atom
-      real(dp) :: weakest
+      integer :: iatom
 
+      if (.not. summary%available) return
       call logger%info("")
-      call logger%info("  Quasi-atomic correlating orbitals ("//trim(set_name)//")")
+      call logger%info("  Quasi-atomic correlating orbitals ("// &
+                       summary%correlating_basis//")")
       call logger%info("  "//repeat("-", 60))
       call logger%info("    atom      orbitals   electrons   weakest overlap")
       do iatom = 1, size(element_symbols)
-         n_on_atom = count(result%atom_of == iatom)
-         if (n_on_atom == 0) then
-            if (present(has_shells)) then
-               if (.not. has_shells(iatom)) then
-                  write (line, "(4x,a2,i4,6x,a)") element_symbols(iatom), iatom, &
-                     "no correlating shells in this set"
-                  call logger%info(trim(line))
-               end if
+         if (summary%n_orbitals(iatom) == 0) then
+            if (.not. summary%has_shells(iatom)) then
+               write (line, "(4x,a2,i4,6x,a)") element_symbols(iatom), iatom, &
+                  "no correlating shells in this set"
+               call logger%info(trim(line))
             end if
             cycle
          end if
-         weakest = minval(result%overlap, mask=result%atom_of == iatom)
          write (line, "(4x,a2,i4,i10,f13.6,f14.4)") element_symbols(iatom), iatom, &
-            n_on_atom, result%atom_population(iatom), weakest
+            summary%n_orbitals(iatom), summary%atom_electrons(iatom), &
+            summary%weakest_overlap(iatom)
          call logger%info(trim(line))
       end do
       call logger%info("  "//repeat("-", 60))
       write (line, "(4x,a,f14.6)") "electrons in the density analysed   ", &
-         result%n_electrons
+         summary%density_electrons
       call logger%info(trim(line))
       write (line, "(4x,a,f14.6)") "in the quasi-atomic orbitals        ", &
-         result%internal_electrons
+         summary%quasi_atomic_electrons
       call logger%info(trim(line))
       write (line, "(4x,a,f14.6)") "in the correlating orbitals         ", &
-         result%correlating_electrons
+         summary%correlating_electrons
       call logger%info(trim(line))
       write (line, "(4x,a,f14.6)") "in neither                          ", &
-         result%remainder
+         summary%remainder
       call logger%info(trim(line))
    end subroutine print_correlating_report
 

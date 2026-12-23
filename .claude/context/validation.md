@@ -52,7 +52,15 @@ both (`MINIMAL_BASIS_CASES`, `--only-minimal-basis`). The older `quao` decks
 pin the energy alone, from when it wrote nothing. `--only-minimal-basis`
 splices its entries into the manifest as text (`splice_entries_in_place`):
 the other `--only-*` branches load and dump it, which reflows every entry
-that was written compactly -- 600 lines of diff for two new cases. **An X2C
+that was written compactly -- 600 lines of diff for two new cases. **It
+recomputes every case's PySCF energy, and the two X2C ones do not come back
+the same**: HBr moved by 3.8e-11 and CuCl by 1.1e-11 on a rerun that was only
+meant to add a water deck. Both are inside their tolerances and neither is a
+better reference than the one committed, so after a regeneration read the
+manifest's diff for `expected_energy` lines and put back any that moved
+without a reason. The two RI-MP2 water decks on `caambs` and `caambs-scf`
+also pin `bonding_correlating`, this program's own numbers like the bond
+index; one thread and four agree on them to 1e-14. **An X2C
 total energy above a thousand hartree is not reproducible to 1e-9**: CuCl in
 cc-pVTZ differs by 1.06e-9 between one thread and four, so that entry carries
 1e-8, with the measurement beside it in the generator.
@@ -69,9 +77,9 @@ deck that writes its result pins it. Those pins are this program's own
 numbers, there to catch drift and absence; the comparison with another
 program is in the unit test each `reference_note` names. The runner checks
 every entry's keys before it runs anything, so a misspelt key is an error
-and not a check that never happens. **The quasi-atomic bonding tables are
-printed and not written to the output file**, so those seven decks still pin
-the energy alone. The resolution of the energy of formation is written
+and not a check that never happens. **The quasi-atomic orbital-pair tables
+are printed and not written to the output file**, so the seven older decks
+still pin the energy alone. The resolution of the energy of formation is written
 (`bonding_formation`), and its three decks pin every row and every per-atom
 step against `tools/cpu_validation/ieda_formation_reference.py` -- PySCF's
 numbers, not this program's.

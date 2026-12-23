@@ -62,7 +62,9 @@ contains
                   new_unittest("efp_terms_and_fragment_gradients_are_written", &
                                test_efp_section), &
                   new_unittest("bond_matrices_say_whether_they_were_assembled", &
-                               test_bond_matrices) &
+                               test_bond_matrices), &
+                  new_unittest("correlating_orbitals_are_written_atom_by_atom", &
+                               test_correlating_section) &
                   ]
    end subroutine collect_mqc_json_writer_tests
 
@@ -355,6 +357,95 @@ contains
       call json%info("jw_bond_index_mbe.quao_bond_index.kinetic_bond_order_kcal_mol", found=found)
       call check(error,.not. found, "a kinetic bond order was written for an assembled run")
    end subroutine test_bond_matrices
+
+   subroutine test_correlating_section(error)
+      !! `bonding_correlating` holds what the report prints, and only when it was built
+      !!
+      !! Water as a correlated set sees it: nine correlating orbitals on the
+      !! oxygen, and two hydrogens the set has no correlating shells for. The
+      !! hydrogens are written, with no orbitals, so the atom list is as long
+      !! as the molecule and an index means an atom.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(json_output_data_t) :: data
+      type(json_file) :: json
+      character(len=:), allocatable :: name
+      real(dp) :: value
+      integer :: count, n_atoms
+      logical :: found, flag
+
+      data%output_mode = OUTPUT_MODE_UNFRAGMENTED
+      data%total_energy = -76.0_dp
+      data%has_energy = .true.
+
+      call written_document(data, json, "jw_no_correlating.json")
+      call json%info("jw_no_correlating.bonding_correlating", found=found)
+      call check(error,.not. found, "a correlating section was written with nothing built")
+      if (allocated(error)) return
+      call json%destroy()
+
+      data%quao_correlating%available = .true.
+      data%quao_correlating%correlating_basis = "caambs-correlating"
+      data%quao_correlating%n_orbitals = [9, 0, 0]
+      data%quao_correlating%atom_electrons = [0.068_dp, 0.0_dp, 0.0_dp]
+      data%quao_correlating%weakest_overlap = [0.47_dp, 0.0_dp, 0.0_dp]
+      data%quao_correlating%has_shells = [.true., .false., .false.]
+      data%quao_correlating%density_electrons = 10.0_dp
+      data%quao_correlating%quasi_atomic_electrons = 9.92_dp
+      data%quao_correlating%correlating_electrons = 0.068_dp
+      data%quao_correlating%remainder = 0.012_dp
+      call written_document(data, json, "jw_correlating.json")
+
+      call json%get("jw_correlating.bonding_correlating.correlating_basis", name, found)
+      call check(error, found, "the correlating basis is not named")
+      if (allocated(error)) return
+      call check(error, name, "caambs-correlating")
+      if (allocated(error)) return
+      call json%get("jw_correlating.bonding_correlating.electrons", value, found)
+      call check(error, found .and. abs(value - 10.0_dp) < 1.0e-12_dp, &
+                 "the trace of the density analysed is missing")
+      if (allocated(error)) return
+      call json%get("jw_correlating.bonding_correlating.quasi_atomic_electrons", value, found)
+      call check(error, found .and. abs(value - 9.92_dp) < 1.0e-12_dp, &
+                 "the electrons in the quasi-atomic orbitals are missing")
+      if (allocated(error)) return
+      call json%get("jw_correlating.bonding_correlating.correlating_electrons", value, found)
+      call check(error, found .and. abs(value - 0.068_dp) < 1.0e-12_dp, &
+                 "the electrons in the correlating orbitals are missing")
+      if (allocated(error)) return
+      call json%get("jw_correlating.bonding_correlating.remainder", value, found)
+      call check(error, found .and. abs(value - 0.012_dp) < 1.0e-12_dp, &
+                 "the electrons in neither are missing")
+      if (allocated(error)) return
+
+      call json%info("jw_correlating.bonding_correlating.atoms", found=found, &
+                     n_children=n_atoms)
+      call check(error, found .and. n_atoms == 3, &
+                 "every atom should have an entry, with or without orbitals")
+      if (allocated(error)) return
+      ! 0-based in the file, as an atom is everywhere else in it.
+      call json%get("jw_correlating.bonding_correlating.atoms(1).index", count, found)
+      call check(error, found .and. count == 0, "atom indices should start at zero")
+      if (allocated(error)) return
+      call json%get("jw_correlating.bonding_correlating.atoms(1).orbitals", count, found)
+      call check(error, found .and. count == 9, "the oxygen's orbital count is wrong")
+      if (allocated(error)) return
+      call json%get("jw_correlating.bonding_correlating.atoms(1).electrons", value, found)
+      call check(error, found .and. abs(value - 0.068_dp) < 1.0e-12_dp, &
+                 "the oxygen's electrons are wrong")
+      if (allocated(error)) return
+      call json%get("jw_correlating.bonding_correlating.atoms(1).weakest_overlap", value, found)
+      call check(error, found .and. abs(value - 0.47_dp) < 1.0e-12_dp, &
+                 "the oxygen's weakest overlap is wrong")
+      if (allocated(error)) return
+      call json%get("jw_correlating.bonding_correlating.atoms(3).has_shells", flag, found)
+      call check(error, found .and. .not. flag, &
+                 "a hydrogen should be marked as having no correlating shells")
+      if (allocated(error)) return
+      call json%get("jw_correlating.bonding_correlating.atoms(3).orbitals", count, found)
+      call check(error, found .and. count == 0, "a hydrogen should hold no orbitals")
+      call json%destroy()
+   end subroutine test_correlating_section
 
    subroutine written_document(data, json, path)
       !! Write `data` and open what came out, under a name of this test's own.

@@ -4599,7 +4599,8 @@ contains
                                    rows=result%quao_rows, &
                                    cube=settings%bonding_cube, &
                                    cube_stem=cube_file_stem(settings%bonding_cube), &
-                                   minimal_basis=trim(settings%bonding_minimal_basis))
+                                   minimal_basis=trim(settings%bonding_minimal_basis), &
+                                   correlating_summary=result%quao_correlating)
          end if
          if (analysis_error%has_error()) then
             call logger%warning("  the bonding analysis could not run: "// &
@@ -5817,6 +5818,7 @@ contains
                                       valence_wavefunction=converged, &
                                       adaptation_split=settings%bonding_adaptation_split, &
                                       formation_table=result%formation_resolution, &
+                                      correlating_summary=result%quao_correlating, &
                                       atom_energy=ieda_atom, &
                                       free_atom_energy=ieda_free, &
                                       pair_energy=ieda_pair, &
@@ -5844,6 +5846,7 @@ contains
                                       valence_wavefunction=converged, &
                                       adaptation_split=settings%bonding_adaptation_split, &
                                       formation_table=result%formation_resolution, &
+                                      correlating_summary=result%quao_correlating, &
                                       atom_energy=ieda_atom, &
                                       free_atom_energy=ieda_free, &
                                       pair_energy=ieda_pair, &

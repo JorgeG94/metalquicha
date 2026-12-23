@@ -1489,23 +1489,29 @@ contains
    subroutine check_bonding_analysis_support(driver_config, error)
       !! Refuse a `properties.bonding_analysis` request the run would drop or get wrong
       !!
-      !! Three things no backend is in a position to refuse for itself. An
+      !! Four things no backend is in a position to refuse for itself. An
       !! energy table asked for beside `"type": "none"` reaches no analysis at
       !! all. cuEST never looks at the bonding keywords, so it would converge,
       !! say nothing and write no table. terco converges its own orbitals and
       !! hands them to the CPU analysis, which under `keywords.pcm` would
       !! rebuild the atom energies from gas-phase operators; the CPU bridge
       !! refuses that for its own SCF, before it, and terco has no counterpart.
+      !! And a fragmented run on a correlated density with a minimal basis
+      !! that carries correlating shells would have every term build its
+      !! quasi-atomic correlating orbitals, which nothing assembles or sends
+      !! between ranks, and finish with none in the output.
       !!
       !! Here rather than in the two GPU drivers so that the refusals are
       !! compiled and tested on a build without either.
       use mqc_cuest_iface, only: parse_backend_name, BACKEND_AUTO, BACKEND_CUEST, &
                                  BACKEND_TERCO
+      use mqc_aambs, only: aambs_correlating_set, aambs_set_name
+      use mqc_method_types, only: METHOD_TYPE_MCSCF
       type(driver_config_t), intent(in) :: driver_config
       type(error_t), intent(inout) :: error
 
-      type(error_t) :: parse_error
-      character(len=:), allocatable :: asked
+      type(error_t) :: parse_error, set_error
+      character(len=:), allocatable :: asked, companion
       integer :: backend_kind
       logical :: on_cuest
 
@@ -1565,6 +1571,30 @@ contains
                            "saying so. Not wired up on any backend; run it without "// &
                            "keywords.pcm.")
             return
+         end if
+
+         ! The two routes that hand the analysis a correlated density. A set
+         ! that cannot be read is the backend's to refuse, with the molecule.
+         if (driver_config%nlevel > 0 &
+             .and. (trim(properties%density) == "relaxed" &
+                    .or. method%method_type == METHOD_TYPE_MCSCF)) then
+            call aambs_correlating_set(companion, set_error, &
+                                       trim(properties%bonding_minimal_basis))
+            if (.not. set_error%has_error()) then
+               if (len(companion) > 0) then
+                  call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                                 "minimal_basis '"// &
+                                 aambs_set_name(trim(properties%bonding_minimal_basis))// &
+                                 "' carries atomic correlating shells ('"//companion// &
+                                 "'), and the quasi-atomic correlating orbitals they "// &
+                                 "give a correlated density are not assembled over "// &
+                                 "fragments: every term would build its own and the "// &
+                                 "output would hold none. Run it without "// &
+                                 "keywords.fragmentation, or name a minimal basis "// &
+                                 "without correlating shells, such as 'aambs'.")
+                  return
+               end if
+            end if
          end if
       end associate
    end subroutine check_bonding_analysis_support

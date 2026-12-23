@@ -488,6 +488,9 @@ contains
             if (result%formation_resolution%available) then
                json_data%formation_resolution = result%formation_resolution
             end if
+            if (result%quao_correlating%available) then
+               json_data%quao_correlating = result%quao_correlating
+            end if
 
             ! Partial charges, when `properties.charges` asked. Fragment-local
             ! and caps included, exactly as the backend produced them -- for an
