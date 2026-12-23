@@ -10,6 +10,7 @@ module mqc_aambs
    use mqc_basis_utils, only: basis_search_path
    use json_module, only: json_file
    use pic_io, only: to_char
+   use pic_ascii, only: to_lower
    implicit none
    private
 
@@ -199,18 +200,10 @@ contains
       character(len=*), intent(in), optional :: set
       character(len=:), allocatable :: name
 
-      integer :: i, code
-
       name = AAMBS_DEFAULT_SET
       if (.not. present(set)) return
       if (len_trim(set) == 0) return
-      name = trim(adjustl(set))
-      do i = 1, len(name)
-         code = iachar(name(i:i))
-         if (code >= iachar("A") .and. code <= iachar("Z")) then
-            name(i:i) = achar(code + iachar("a") - iachar("A"))
-         end if
-      end do
+      name = to_lower(trim(adjustl(set)))
    end function aambs_set_name
 
    pure function is_set_name(name) result(valid)

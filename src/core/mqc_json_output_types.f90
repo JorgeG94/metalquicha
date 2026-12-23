@@ -612,16 +612,7 @@ contains
          deallocate (this%fmo_pair_doubly_cut_neighbor)
       end if
       if (allocated(this%ieda_atom)) deallocate (this%ieda_atom)
-      if (allocated(this%formation_resolution%free_energy)) then
-         deallocate (this%formation_resolution%free_energy)
-      end if
-      if (allocated(this%formation_resolution%atom_steps)) then
-         deallocate (this%formation_resolution%atom_steps)
-      end if
-      if (allocated(this%formation_resolution%quasi_atom_energy)) then
-         deallocate (this%formation_resolution%quasi_atom_energy)
-      end if
-      this%formation_resolution%available = .false.
+      call this%formation_resolution%destroy()
       if (allocated(this%atomic_charges)) deallocate (this%atomic_charges)
       if (allocated(this%spin_populations)) deallocate (this%spin_populations)
       if (allocated(this%bond_orders)) deallocate (this%bond_orders)

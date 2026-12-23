@@ -65,12 +65,17 @@ module mqc_czt_free_atom
    integer, parameter :: START_GUESSES(4) = [SCF_GUESS_MINAO, SCF_GUESS_GWH, &
                                              SCF_GUESS_CORE, SCF_GUESS_SAP]
       !! Where the atomic SCF is started from, in turn; the lowest solution
-      !! reached is the free atom. One guess is not enough: from
-      !! Wolfsberg-Helmholz carbon in STO-3G converges, self-consistently and
-      !! aufbau, on the 2s2p^3 configuration 0.29 hartree above its ground
-      !! state.
+      !! reached is the free atom.
+   ! One guess is not enough: from Wolfsberg-Helmholz carbon in STO-3G
+   ! converges, self-consistently and aufbau, on the 2s2p^3 configuration
+   ! 0.29 hartree above its ground state.
    real(dp), parameter :: SAME_STATE_TOL = 1.0e-9_dp
       !! Hartree. Two solutions closer than this are one, and the first is kept.
+   integer, parameter :: ATOM_DIIS_VECTORS = 8
+      !! Error vectors the atomic SCF extrapolates over
+   real(dp), parameter :: OVERLAP_FLOOR = 1.0e-12_dp
+      !! Smallest eigenvalue a radial overlap may have before the atom's
+      !! functions of that angular momentum count as linearly dependent
 
    type :: free_atom_t
       !! One free atom, as the decomposition needs it
@@ -214,7 +219,7 @@ contains
             ! than as a starting guess, so the thresholds are this module's own.
             call run_czt_uhf(atom_mol, atomic_number, multiplicity, ATOM_MAX_ITER, &
                              ATOM_ENERGY_TOL, ATOM_DENSITY_TOL, .false., trial, &
-                             trial_error, diis_vectors=8, &
+                             trial_error, diis_vectors=ATOM_DIIS_VECTORS, &
                              in_core=(atom_mol%nao <= ATOM_INCORE_MAX), &
                              guess=SCF_GUESS_MINAO, guess_density_alpha=half, &
                              guess_density_beta=half, grad_tol=ATOM_GRAD_TOL)
@@ -222,7 +227,7 @@ contains
             ! mqc: scf-subset -- as above.
             call run_czt_uhf(atom_mol, atomic_number, multiplicity, ATOM_MAX_ITER, &
                              ATOM_ENERGY_TOL, ATOM_DENSITY_TOL, .false., trial, &
-                             trial_error, diis_vectors=8, &
+                             trial_error, diis_vectors=ATOM_DIIS_VECTORS, &
                              in_core=(atom_mol%nao <= ATOM_INCORE_MAX), &
                              guess=START_GUESSES(k), grad_tol=ATOM_GRAD_TOL)
          end if
@@ -560,7 +565,7 @@ contains
       allocate (vectors(n, n), values(n), scaled(n, n), half(n, n), inv_half(n, n))
       vectors = matrix
       call pic_syev(vectors, values, jobz="V", uplo="U", info=info)
-      if (info /= 0 .or. values(1) < 1.0e-12_dp) then
+      if (info /= 0 .or. values(1) < OVERLAP_FLOOR) then
          call error%set(ERROR_VALIDATION, "a radial overlap of the free atom is not "// &
                         "positive definite, so its basis is linearly dependent.")
          return

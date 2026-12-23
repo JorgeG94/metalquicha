@@ -110,9 +110,22 @@ module mqc_ieda_formation_types
          !! (IEDA_N_PARTS, IEDA_N_SHELLS, IEDA_N_STEPS, n_atoms). The three
          !! intra-atomic steps on each atom: part by shell. Summed over the
          !! first two indices and over the atoms, step `k` is row `k`.
+   contains
+      procedure :: destroy => ieda_formation_destroy
    end type ieda_formation_t
 
 contains
+
+   subroutine ieda_formation_destroy(this)
+      !! Release every component and mark the resolution as not run
+      class(ieda_formation_t), intent(inout) :: this
+
+      if (allocated(this%free_atom)) deallocate (this%free_atom)
+      if (allocated(this%free_energy)) deallocate (this%free_energy)
+      if (allocated(this%quasi_atom_energy)) deallocate (this%quasi_atom_energy)
+      if (allocated(this%atom_steps)) deallocate (this%atom_steps)
+      this%available = .false.
+   end subroutine ieda_formation_destroy
 
    pure function ieda_row_name(row) result(name)
       !! The key a row is written under in the output file

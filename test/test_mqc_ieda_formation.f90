@@ -40,7 +40,7 @@ module test_mqc_ieda_formation
    use mqc_czt_free_atom, only: free_atom_t, free_atom_provider_t, uhf_free_atom_t
    use mqc_czt_ieda_formation, only: adapted_atomic_orbitals, free_atom_hybrids, &
                                      intra_atomic_parts, resolve_state, state_energy, &
-                                     state_resolution_t
+                                     state_resolution_t, quao_operators_t
    use mqc_ieda_formation_types, only: ieda_formation_t, IEDA_N_ROWS, IEDA_N_STEPS, &
                                        IEDA_N_PARTS, IEDA_N_SHELLS, IEDA_N_COLUMNS, &
                                        IEDA_ROW_PROMOTION, IEDA_ROW_ORBITAL, &
@@ -197,7 +197,9 @@ contains
                   new_unittest("water_identities_hold", water_identities_hold), &
                   new_unittest("far_atoms_leave_nothing", far_atoms_leave_nothing), &
                   new_unittest("provider_is_swappable", provider_is_swappable), &
-                  new_unittest("refuses_a_charged_molecule", refuses_a_charged_molecule) &
+                  new_unittest("refuses_a_charged_molecule", refuses_a_charged_molecule), &
+                  new_unittest("destroy_releases_every_component", &
+                               destroy_releases_every_component) &
                   ]
    end subroutine collect_mqc_ieda_formation_tests
 
@@ -460,6 +462,23 @@ contains
       end do
    end subroutine arbitrary_state
 
+   function operators_of(kinetic, attraction, repulsion, atom_of, n_core, charges, &
+                         nuclear) result(operators)
+      !! The arrays of a made-up Hamiltonian, grouped as `resolve_state` takes them
+      real(dp), intent(in) :: kinetic(:, :), attraction(:, :, :), repulsion(:, :, :, :)
+      integer, intent(in) :: atom_of(:), n_core
+      real(dp), intent(in) :: charges(:), nuclear(:, :)
+      type(quao_operators_t) :: operators
+
+      operators%kinetic = kinetic
+      operators%attraction = attraction
+      operators%repulsion = repulsion
+      operators%atom_of = atom_of
+      operators%n_core = n_core
+      operators%charges = charges
+      operators%nuclear = nuclear
+   end function operators_of
+
    subroutine resolution_adds_back_up(error)
       !! Intra-atomic, Coulombic, exchange and interference sum to the energy
       !!
@@ -484,8 +503,8 @@ contains
       call arbitrary_state(N, N_CORE, N_ATOMS, kinetic, attraction, repulsion, dm1, dm2)
       nuclear = reshape([0.0_dp, 4.0_dp, 0.5_dp, 4.0_dp, 0.0_dp, 0.25_dp, &
                          0.5_dp, 0.25_dp, 0.0_dp], [N_ATOMS, N_ATOMS])
-      call resolve_state(kinetic, attraction, repulsion, ATOM_OF, N_CORE, CHARGES, &
-                         nuclear, dm1, dm2, resolved, err)
+      call resolve_state(operators_of(kinetic, attraction, repulsion, ATOM_OF, N_CORE, &
+                                      CHARGES, nuclear), dm1, dm2, resolved, err)
       call check(error,.not. err%has_error(), err%get_message())
       if (allocated(error)) return
 
@@ -571,8 +590,8 @@ contains
       attraction = 0.0_dp
       repulsion = 0.0_dp
       repulsion(2, 1, 1, 2) = 1.0_dp
-      call resolve_state(kinetic, attraction, repulsion, ATOM_OF, N_CORE, CHARGES, &
-                         nuclear, dm1, dm2, resolved, err)
+      call resolve_state(operators_of(kinetic, attraction, repulsion, ATOM_OF, N_CORE, &
+                                      CHARGES, nuclear), dm1, dm2, resolved, err)
       call check(error,.not. err%has_error(), err%get_message())
       if (allocated(error)) return
       call check(error, resolved%coulomb(IEDA_REPULSION, 1, 2), -1.0_dp, thr=TOL_EXACT, &
@@ -586,8 +605,8 @@ contains
       ! that atom's core-valence repulsion.
       repulsion = 0.0_dp
       repulsion(3, 1, 1, 3) = 1.0_dp
-      call resolve_state(kinetic, attraction, repulsion, ATOM_OF, N_CORE, CHARGES, &
-                         nuclear, dm1, dm2, resolved, err)
+      call resolve_state(operators_of(kinetic, attraction, repulsion, ATOM_OF, N_CORE, &
+                                      CHARGES, nuclear), dm1, dm2, resolved, err)
       call check(error, resolved%intra(IEDA_REPULSION, IEDA_CORE_VALENCE, 2), -1.0_dp, &
                  thr=TOL_EXACT, more="exchange with the atom's own core is core-valence")
       if (allocated(error)) return
@@ -596,8 +615,8 @@ contains
       ! as exchange, half the density element times the integral.
       repulsion = 0.0_dp
       repulsion(2, 3, 3, 2) = 1.0_dp
-      call resolve_state(kinetic, attraction, repulsion, ATOM_OF, N_CORE, CHARGES, &
-                         nuclear, dm1, dm2, resolved, err)
+      call resolve_state(operators_of(kinetic, attraction, repulsion, ATOM_OF, N_CORE, &
+                                      CHARGES, nuclear), dm1, dm2, resolved, err)
       call check(error, resolved%exchange(1, 2), 0.5_dp, thr=TOL_EXACT, &
                  more="a two-centre exchange term belongs in `exchange`")
       if (allocated(error)) return
@@ -608,8 +627,8 @@ contains
       ! [v1 v1 | v2 v2]: two atomic clouds, Coulombic.
       repulsion = 0.0_dp
       repulsion(2, 2, 3, 3) = 1.0_dp
-      call resolve_state(kinetic, attraction, repulsion, ATOM_OF, N_CORE, CHARGES, &
-                         nuclear, dm1, dm2, resolved, err)
+      call resolve_state(operators_of(kinetic, attraction, repulsion, ATOM_OF, N_CORE, &
+                                      CHARGES, nuclear), dm1, dm2, resolved, err)
       call check(error, resolved%coulomb(IEDA_REPULSION, 1, 2), 0.5_dp, thr=TOL_EXACT, &
                  more="two atomic charge clouds repel Coulombically")
       if (allocated(error)) return
@@ -617,8 +636,8 @@ contains
       ! [v1 v2 | v2 v2]: one distribution shared, interference.
       repulsion = 0.0_dp
       repulsion(2, 3, 3, 3) = 1.0_dp
-      call resolve_state(kinetic, attraction, repulsion, ATOM_OF, N_CORE, CHARGES, &
-                         nuclear, dm1, dm2, resolved, err)
+      call resolve_state(operators_of(kinetic, attraction, repulsion, ATOM_OF, N_CORE, &
+                                      CHARGES, nuclear), dm1, dm2, resolved, err)
       call check(error, resolved%interference(IEDA_REPULSION, 1, 2), 0.5_dp, thr=TOL_EXACT, &
                  more="a shared distribution is interference")
       if (allocated(error)) return
@@ -630,8 +649,8 @@ contains
       kinetic(2, 3) = 1.0_dp
       attraction(2, 2, 2) = -1.0_dp
       attraction(3, 3, 2) = -2.0_dp
-      call resolve_state(kinetic, attraction, repulsion, ATOM_OF, N_CORE, CHARGES, &
-                         nuclear, dm1, dm2, resolved, err)
+      call resolve_state(operators_of(kinetic, attraction, repulsion, ATOM_OF, N_CORE, &
+                                      CHARGES, nuclear), dm1, dm2, resolved, err)
       call check(error, resolved%interference(IEDA_KINETIC, 1, 2), 1.0_dp, thr=TOL_EXACT, &
                  more="kinetic energy between two atoms is interference")
       if (allocated(error)) return
@@ -1369,6 +1388,38 @@ contains
                  "a refused resolution must not be marked available")
       call mol%destroy()
    end subroutine refuses_a_charged_molecule
+
+   subroutine destroy_releases_every_component(error)
+      !! `ieda_formation_t%destroy` leaves nothing allocated, the free atom's name included
+      !!
+      !! The two result containers that carry a resolution used to deallocate
+      !! its arrays by hand and both forgot `free_atom`, so a container reused
+      !! for another calculation kept the last one's description.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ieda_formation_t) :: formation
+
+      formation%available = .true.
+      formation%free_atom = "a free atom"
+      allocate (formation%free_energy(2), formation%quasi_atom_energy(2))
+      allocate (formation%atom_steps(IEDA_N_PARTS, IEDA_N_SHELLS, IEDA_N_STEPS, 2))
+      call formation%destroy()
+      call check(error,.not. formation%available, &
+                 "a destroyed resolution must not be marked available")
+      if (allocated(error)) return
+      call check(error,.not. allocated(formation%free_atom), &
+                 "the free atom's description was left allocated")
+      if (allocated(error)) return
+      call check(error,.not. (allocated(formation%free_energy) .or. &
+                              allocated(formation%quasi_atom_energy) .or. &
+                              allocated(formation%atom_steps)), &
+                 "an array of the resolution was left allocated")
+      if (allocated(error)) return
+      ! A second call on an empty one is harmless.
+      call formation%destroy()
+      call check(error,.not. formation%available, &
+                 "destroying an empty resolution must leave it empty")
+   end subroutine destroy_releases_every_component
 
 end module test_mqc_ieda_formation
 

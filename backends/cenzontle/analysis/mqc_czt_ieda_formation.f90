@@ -66,6 +66,7 @@ module mqc_czt_ieda_formation
 
    public :: valence_densities_t
    public :: state_resolution_t
+   public :: quao_operators_t
    public :: adapted_atomic_orbitals
    public :: free_atom_hybrids
    public :: intra_atomic_parts
@@ -81,6 +82,12 @@ module mqc_czt_ieda_formation
       !! before the resolution is refused. Every one of these is a regrouping,
       !! so what this allows is the convergence of the CI and rounding.
    real(dp), parameter :: TOL_ORTHONORMAL = 1.0e-8_dp
+   real(dp), parameter :: KINETIC_FLOOR = 1.0e-12_dp
+      !! Hartree. A kinetic energy of formation smaller than this gives no
+      !! virial ratio worth printing.
+   real(dp), parameter :: PRINTED_ZERO = 5.0e-4_dp
+      !! Millihartree. Half a unit of the last of the three decimals the
+      !! tables print: anything smaller is shown as zero, without a sign.
    real(dp), parameter :: MIN_SINGULAR = 0.1_dp
       !! Smallest singular value an overlap may have and still define an
       !! orthogonal factor worth the name. Corresponding orbitals overlap by
@@ -105,6 +112,27 @@ module mqc_czt_ieda_formation
       real(dp) :: neutral_weight = 0.0_dp
          !! Squared norm of the projection before renormalising
    end type valence_densities_t
+
+   type :: quao_operators_t
+      !! The Hamiltonian over a set of quasi-atomic orbitals, and whose they are
+      !!
+      !! What `resolve_state` contracts a wave function's density matrices
+      !! with. The orbitals are orthonormal, the core ones first.
+      real(dp), allocatable :: kinetic(:, :)
+         !! (n, n) over the quasi-atomic orbitals
+      real(dp), allocatable :: attraction(:, :, :)
+         !! (n, n, n_atoms) attraction to each nucleus
+      real(dp), allocatable :: repulsion(:, :, :, :)
+         !! (n, n, n, n) `[pq|rs]`
+      integer, allocatable :: atom_of(:)
+         !! (n) the atom of each orbital, 1-based
+      integer :: n_core = 0
+         !! How many leading orbitals are core
+      real(dp), allocatable :: charges(:)
+         !! (n_atoms) nuclear charges
+      real(dp), allocatable :: nuclear(:, :)
+         !! (n_atoms, n_atoms) `Z_A Z_B / R_AB`, zero diagonal
+   end type quao_operators_t
 
    type :: state_resolution_t
       !! One wave function's energy, resolved. Hartree.
@@ -366,8 +394,7 @@ contains
       end do
    end function intra_atomic_parts
 
-   subroutine resolve_state(kinetic, attraction, repulsion, atom_of, n_core, charges, &
-                            nuclear, dm1, dm2, resolved, error)
+   subroutine resolve_state(operators, dm1, dm2, resolved, error)
       !! One wave function's energy as intra-atomic, Coulombic and interference
       !!
       !! Eqs 4.15 to 4.31, summed onto atoms and atom pairs. A term is filed by
@@ -387,20 +414,8 @@ contains
       !!
       !! An interference term over two distributions on different atom pairs
       !! is divided evenly between the two pairs.
-      real(dp), intent(in) :: kinetic(:, :)
-         !! (n, n) over the quasi-atomic orbitals, core ones first
-      real(dp), intent(in) :: attraction(:, :, :)
-         !! (n, n, n_atoms) attraction to each nucleus
-      real(dp), intent(in) :: repulsion(:, :, :, :)
-         !! (n, n, n, n) `[pq|rs]`
-      integer, intent(in) :: atom_of(:)
-         !! (n) the atom of each orbital
-      integer, intent(in) :: n_core
-         !! How many leading orbitals are core
-      real(dp), intent(in) :: charges(:)
-         !! (n_atoms) nuclear charges
-      real(dp), intent(in) :: nuclear(:, :)
-         !! (n_atoms, n_atoms) `Z_A Z_B / R_AB`, zero diagonal
+      type(quao_operators_t), intent(in) :: operators
+         !! Every component allocated, over one set of orbitals and atoms
       real(dp), intent(in) :: dm1(:, :)
          !! (n - n_core, n - n_core) the valence density matrices
       real(dp), intent(in) :: dm2(:, :, :, :)
@@ -409,147 +424,159 @@ contains
 
       real(dp), allocatable :: core_charge(:)
       real(dp) :: w, share
-      integer :: n, n_valence, n_atoms, p, q, r, s, c, d, k, a, b, ac, ad
+      integer :: n, n_core, n_valence, n_atoms, p, q, r, s, c, d, k, a, b, ac, ad
 
       if (error%has_error()) return
-      n = size(kinetic, 1)
+      if (.not. allocated(operators%kinetic) .or. .not. allocated(operators%attraction) &
+          .or. .not. allocated(operators%repulsion) .or. .not. allocated(operators%atom_of) &
+          .or. .not. allocated(operators%charges) .or. .not. allocated(operators%nuclear)) then
+         call error%set(ERROR_VALIDATION, "an energy resolution was handed integrals "// &
+                        "over the quasi-atomic orbitals with a piece missing.")
+         return
+      end if
+      n = size(operators%kinetic, 1)
+      n_core = operators%n_core
       n_valence = n - n_core
-      n_atoms = size(charges)
-      if (size(atom_of) /= n .or. size(attraction, 1) /= n .or. &
-          size(attraction, 3) /= n_atoms .or. size(repulsion, 1) /= n .or. &
-          size(dm1, 1) /= n_valence .or. size(dm2, 1) /= n_valence .or. &
-          size(nuclear, 1) /= n_atoms) then
-         call error%set(ERROR_VALIDATION, "the integrals, the density matrices and the "// &
-                        "orbital-to-atom map of an energy resolution describe "// &
-                        "different numbers of orbitals or atoms.")
-         return
-      end if
-      if (n_core < 0 .or. n_valence < 0 .or. minval(atom_of) < 1 .or. &
-          maxval(atom_of) > n_atoms) then
-         call error%set(ERROR_VALIDATION, "an orbital of an energy resolution is "// &
-                        "assigned to an atom outside the molecule.")
-         return
-      end if
+      n_atoms = size(operators%charges)
+      associate (kinetic => operators%kinetic, attraction => operators%attraction, &
+                 repulsion => operators%repulsion, atom_of => operators%atom_of, &
+                 charges => operators%charges, nuclear => operators%nuclear)
+         if (size(atom_of) /= n .or. size(attraction, 1) /= n .or. &
+             size(attraction, 3) /= n_atoms .or. size(repulsion, 1) /= n .or. &
+             size(dm1, 1) /= n_valence .or. size(dm2, 1) /= n_valence .or. &
+             size(nuclear, 1) /= n_atoms) then
+            call error%set(ERROR_VALIDATION, "the integrals, the density matrices and the "// &
+                           "orbital-to-atom map of an energy resolution describe "// &
+                           "different numbers of orbitals or atoms.")
+            return
+         end if
+         if (n_core < 0 .or. n_valence < 0 .or. minval(atom_of) < 1 .or. &
+             maxval(atom_of) > n_atoms) then
+            call error%set(ERROR_VALIDATION, "an orbital of an energy resolution is "// &
+                           "assigned to an atom outside the molecule.")
+            return
+         end if
 
-      allocate (resolved%intra(IEDA_N_PARTS, IEDA_N_SHELLS, n_atoms))
-      allocate (resolved%coulomb(IEDA_N_PARTS, n_atoms, n_atoms))
-      allocate (resolved%interference(IEDA_N_PARTS, n_atoms, n_atoms))
-      allocate (resolved%exchange(n_atoms, n_atoms), core_charge(n_atoms))
-      resolved%intra = 0.0_dp
-      resolved%coulomb = 0.0_dp
-      resolved%interference = 0.0_dp
-      resolved%exchange = 0.0_dp
-      resolved%nuclear = nuclear
-      core_charge = 0.0_dp
-      do c = 1, n_core
-         core_charge(atom_of(c)) = core_charge(atom_of(c)) + 2.0_dp
-      end do
-
-      ! ---- the core, on its own and against every nucleus -------------------
-      do c = 1, n_core
-         a = atom_of(c)
-         resolved%intra(IEDA_KINETIC, IEDA_CORE, a) = &
-            resolved%intra(IEDA_KINETIC, IEDA_CORE, a) + 2.0_dp*kinetic(c, c)
-         do k = 1, n_atoms
-            w = 2.0_dp*attraction(c, c, k)
-            if (k == a) then
-               resolved%intra(IEDA_NUCLEAR, IEDA_CORE, a) = &
-                  resolved%intra(IEDA_NUCLEAR, IEDA_CORE, a) + w
-            else
-               call deposit(resolved%coulomb(IEDA_NUCLEAR, :, :), a, k, w)
-            end if
+         allocate (resolved%intra(IEDA_N_PARTS, IEDA_N_SHELLS, n_atoms))
+         allocate (resolved%coulomb(IEDA_N_PARTS, n_atoms, n_atoms))
+         allocate (resolved%interference(IEDA_N_PARTS, n_atoms, n_atoms))
+         allocate (resolved%exchange(n_atoms, n_atoms), core_charge(n_atoms))
+         resolved%intra = 0.0_dp
+         resolved%coulomb = 0.0_dp
+         resolved%interference = 0.0_dp
+         resolved%exchange = 0.0_dp
+         resolved%nuclear = nuclear
+         core_charge = 0.0_dp
+         do c = 1, n_core
+            core_charge(atom_of(c)) = core_charge(atom_of(c)) + 2.0_dp
          end do
-         do d = 1, n_core
-            b = atom_of(d)
-            w = 2.0_dp*repulsion(c, c, d, d) - repulsion(c, d, d, c)
-            if (a == b) then
-               resolved%intra(IEDA_REPULSION, IEDA_CORE, a) = &
-                  resolved%intra(IEDA_REPULSION, IEDA_CORE, a) + w
-            else
-               call deposit(resolved%coulomb(IEDA_REPULSION, :, :), a, b, w)
-            end if
-         end do
-      end do
 
-      ! ---- one valence density element against everything one-electron ------
-      do q = 1, n_valence
-         b = atom_of(n_core + q)
-         do p = 1, n_valence
-            a = atom_of(n_core + p)
-            w = dm1(p, q)*kinetic(n_core + p, n_core + q)
-            if (a == b) then
-               resolved%intra(IEDA_KINETIC, IEDA_VALENCE, a) = &
-                  resolved%intra(IEDA_KINETIC, IEDA_VALENCE, a) + w
-            else
-               call deposit(resolved%interference(IEDA_KINETIC, :, :), a, b, w)
-            end if
-
+         ! ---- the core, on its own and against every nucleus -------------------
+         do c = 1, n_core
+            a = atom_of(c)
+            resolved%intra(IEDA_KINETIC, IEDA_CORE, a) = &
+               resolved%intra(IEDA_KINETIC, IEDA_CORE, a) + 2.0_dp*kinetic(c, c)
             do k = 1, n_atoms
-               w = dm1(p, q)*attraction(n_core + p, n_core + q, k)
-               if (a /= b) then
-                  call deposit(resolved%interference(IEDA_NUCLEAR, :, :), a, b, w)
-               else if (k == a) then
-                  share = core_charge(a)/charges(a)
-                  resolved%intra(IEDA_NUCLEAR, IEDA_CORE_VALENCE, a) = &
-                     resolved%intra(IEDA_NUCLEAR, IEDA_CORE_VALENCE, a) + share*w
-                  resolved%intra(IEDA_NUCLEAR, IEDA_VALENCE, a) = &
-                     resolved%intra(IEDA_NUCLEAR, IEDA_VALENCE, a) + (1.0_dp - share)*w
+               w = 2.0_dp*attraction(c, c, k)
+               if (k == a) then
+                  resolved%intra(IEDA_NUCLEAR, IEDA_CORE, a) = &
+                     resolved%intra(IEDA_NUCLEAR, IEDA_CORE, a) + w
                else
                   call deposit(resolved%coulomb(IEDA_NUCLEAR, :, :), a, k, w)
                end if
             end do
-
-            ! The mean field of each core orbital, Coulomb and exchange
-            ! together, labelled by the atom that core orbital sits on.
-            do c = 1, n_core
-               k = atom_of(c)
-               w = dm1(p, q)*(2.0_dp*repulsion(n_core + p, n_core + q, c, c) &
-                              - repulsion(n_core + p, c, c, n_core + q))
-               if (a /= b) then
-                  call deposit(resolved%interference(IEDA_REPULSION, :, :), a, b, w)
-               else if (k == a) then
-                  resolved%intra(IEDA_REPULSION, IEDA_CORE_VALENCE, a) = &
-                     resolved%intra(IEDA_REPULSION, IEDA_CORE_VALENCE, a) + w
+            do d = 1, n_core
+               b = atom_of(d)
+               w = 2.0_dp*repulsion(c, c, d, d) - repulsion(c, d, d, c)
+               if (a == b) then
+                  resolved%intra(IEDA_REPULSION, IEDA_CORE, a) = &
+                     resolved%intra(IEDA_REPULSION, IEDA_CORE, a) + w
                else
-                  call deposit(resolved%coulomb(IEDA_REPULSION, :, :), a, k, w)
+                  call deposit(resolved%coulomb(IEDA_REPULSION, :, :), a, b, w)
                end if
             end do
          end do
-      end do
 
-      ! ---- the valence two-particle density ---------------------------------
-      do s = 1, n_valence
-         ad = atom_of(n_core + s)
-         do r = 1, n_valence
-            ac = atom_of(n_core + r)
-            do q = 1, n_valence
-               b = atom_of(n_core + q)
-               do p = 1, n_valence
-                  a = atom_of(n_core + p)
-                  w = 0.5_dp*dm2(p, q, r, s)* &
-                      repulsion(n_core + p, n_core + q, n_core + r, n_core + s)
-                  if (a == b .and. ac == ad) then
-                     if (a == ac) then
-                        resolved%intra(IEDA_REPULSION, IEDA_VALENCE, a) = &
-                           resolved%intra(IEDA_REPULSION, IEDA_VALENCE, a) + w
-                     else
-                        call deposit(resolved%coulomb(IEDA_REPULSION, :, :), a, ac, w)
-                     end if
-                  else if (a /= b .and. ac /= ad .and. &
-                           ((a == ac .and. b == ad) .or. (a == ad .and. b == ac))) then
-                     call deposit(resolved%exchange, a, b, w)
-                  else if (a /= b .and. ac /= ad) then
-                     call deposit(resolved%interference(IEDA_REPULSION, :, :), a, b, 0.5_dp*w)
-                     call deposit(resolved%interference(IEDA_REPULSION, :, :), ac, ad, 0.5_dp*w)
-                  else if (a /= b) then
-                     call deposit(resolved%interference(IEDA_REPULSION, :, :), a, b, w)
+         ! ---- one valence density element against everything one-electron ------
+         do q = 1, n_valence
+            b = atom_of(n_core + q)
+            do p = 1, n_valence
+               a = atom_of(n_core + p)
+               w = dm1(p, q)*kinetic(n_core + p, n_core + q)
+               if (a == b) then
+                  resolved%intra(IEDA_KINETIC, IEDA_VALENCE, a) = &
+                     resolved%intra(IEDA_KINETIC, IEDA_VALENCE, a) + w
+               else
+                  call deposit(resolved%interference(IEDA_KINETIC, :, :), a, b, w)
+               end if
+
+               do k = 1, n_atoms
+                  w = dm1(p, q)*attraction(n_core + p, n_core + q, k)
+                  if (a /= b) then
+                     call deposit(resolved%interference(IEDA_NUCLEAR, :, :), a, b, w)
+                  else if (k == a) then
+                     share = core_charge(a)/charges(a)
+                     resolved%intra(IEDA_NUCLEAR, IEDA_CORE_VALENCE, a) = &
+                        resolved%intra(IEDA_NUCLEAR, IEDA_CORE_VALENCE, a) + share*w
+                     resolved%intra(IEDA_NUCLEAR, IEDA_VALENCE, a) = &
+                        resolved%intra(IEDA_NUCLEAR, IEDA_VALENCE, a) + (1.0_dp - share)*w
                   else
-                     call deposit(resolved%interference(IEDA_REPULSION, :, :), ac, ad, w)
+                     call deposit(resolved%coulomb(IEDA_NUCLEAR, :, :), a, k, w)
+                  end if
+               end do
+
+               ! The mean field of each core orbital, Coulomb and exchange
+               ! together, labelled by the atom that core orbital sits on.
+               do c = 1, n_core
+                  k = atom_of(c)
+                  w = dm1(p, q)*(2.0_dp*repulsion(n_core + p, n_core + q, c, c) &
+                                 - repulsion(n_core + p, c, c, n_core + q))
+                  if (a /= b) then
+                     call deposit(resolved%interference(IEDA_REPULSION, :, :), a, b, w)
+                  else if (k == a) then
+                     resolved%intra(IEDA_REPULSION, IEDA_CORE_VALENCE, a) = &
+                        resolved%intra(IEDA_REPULSION, IEDA_CORE_VALENCE, a) + w
+                  else
+                     call deposit(resolved%coulomb(IEDA_REPULSION, :, :), a, k, w)
                   end if
                end do
             end do
          end do
-      end do
+
+         ! ---- the valence two-particle density ---------------------------------
+         do s = 1, n_valence
+            ad = atom_of(n_core + s)
+            do r = 1, n_valence
+               ac = atom_of(n_core + r)
+               do q = 1, n_valence
+                  b = atom_of(n_core + q)
+                  do p = 1, n_valence
+                     a = atom_of(n_core + p)
+                     w = 0.5_dp*dm2(p, q, r, s)* &
+                         repulsion(n_core + p, n_core + q, n_core + r, n_core + s)
+                     if (a == b .and. ac == ad) then
+                        if (a == ac) then
+                           resolved%intra(IEDA_REPULSION, IEDA_VALENCE, a) = &
+                              resolved%intra(IEDA_REPULSION, IEDA_VALENCE, a) + w
+                        else
+                           call deposit(resolved%coulomb(IEDA_REPULSION, :, :), a, ac, w)
+                        end if
+                     else if (a /= b .and. ac /= ad .and. &
+                              ((a == ac .and. b == ad) .or. (a == ad .and. b == ac))) then
+                        call deposit(resolved%exchange, a, b, w)
+                     else if (a /= b .and. ac /= ad) then
+                        call deposit(resolved%interference(IEDA_REPULSION, :, :), a, b, 0.5_dp*w)
+                        call deposit(resolved%interference(IEDA_REPULSION, :, :), ac, ad, 0.5_dp*w)
+                     else if (a /= b) then
+                        call deposit(resolved%interference(IEDA_REPULSION, :, :), a, b, w)
+                     else
+                        call deposit(resolved%interference(IEDA_REPULSION, :, :), ac, ad, w)
+                     end if
+                  end do
+               end do
+            end do
+         end do
+      end associate
    end subroutine resolve_state
 
    pure subroutine deposit(pair, a, b, value)
@@ -604,12 +631,11 @@ contains
       type(error_t), intent(inout) :: error
 
       type(state_resolution_t) :: shared, apart
+      type(quao_operators_t) :: ops
       type(solved_atom_t), allocatable :: solved(:)
       type(czt_molecule_t) :: atom_mol
       real(dp), allocatable :: overlap(:, :), kinetic_ao(:, :), attraction_ao(:, :, :)
-      real(dp), allocatable :: packed(:, :), work(:, :), kinetic(:, :)
-      real(dp), allocatable :: attraction(:, :, :), repulsion(:, :, :, :)
-      real(dp), allocatable :: nuclear(:, :), adapted(:, :), charges(:)
+      real(dp), allocatable :: packed(:, :), work(:, :), adapted(:, :)
       real(dp), allocatable :: mine_c(:, :), kin_a(:, :), att_a(:, :), eri_a(:, :, :, :)
       real(dp), allocatable :: dm1_a(:, :), dm2_a(:, :, :, :), cross(:, :), rotation(:, :)
       real(dp), allocatable :: kin_f(:, :), att_f(:, :), eri_f(:, :, :, :)
@@ -684,25 +710,24 @@ contains
       call nuclear_attraction_per_atom(mol, atomic_numbers, coordinates, attraction_ao, &
                                        error)
       if (error%has_error()) return
-      call quao_nuclear_attraction(quao, attraction_ao, attraction, error)
+      call quao_nuclear_attraction(quao, attraction_ao, ops%attraction, error)
       if (error%has_error()) return
-      allocate (work(n_ao, n), kinetic(n, n))
+      allocate (work(n_ao, n), ops%kinetic(n, n))
       call pic_gemm(kinetic_ao, quao%orbitals, work)
-      call pic_gemm(quao%orbitals, work, kinetic, transa="T")
+      call pic_gemm(quao%orbitals, work, ops%kinetic, transa="T")
       deallocate (work)
       call mol%eris_packed(packed, screen_tol=0.0_dp)
       call transform_block(packed, quao%orbitals, quao%orbitals, quao%orbitals, &
-                           quao%orbitals, repulsion)
-      call nuclear_repulsion_pairs(atomic_numbers, coordinates, nuclear, error)
+                           quao%orbitals, ops%repulsion)
+      call nuclear_repulsion_pairs(atomic_numbers, coordinates, ops%nuclear, error)
       if (error%has_error()) return
-      charges = real(atomic_numbers, dp)
+      ops%charges = real(atomic_numbers, dp)
+      ops%atom_of = quao%atom_of(1:n)
+      ops%n_core = n_core
 
       ! ---- both wave functions, resolved ------------------------------------
-      call resolve_state(kinetic, attraction, repulsion, quao%atom_of(1:n), n_core, &
-                         charges, nuclear, densities%dm1, densities%dm2, shared, error)
-      call resolve_state(kinetic, attraction, repulsion, quao%atom_of(1:n), n_core, &
-                         charges, nuclear, densities%dm1_zero, densities%dm2_zero, apart, &
-                         error)
+      call resolve_state(ops, densities%dm1, densities%dm2, shared, error)
+      call resolve_state(ops, densities%dm1_zero, densities%dm2_zero, apart, error)
       if (error%has_error()) return
 
       residual = state_energy(shared) - densities%energy
@@ -751,14 +776,15 @@ contains
          m = size(mine)
          n_core_a = count(mine <= n_core)
          valence_of = mine(n_core_a + 1:m) - n_core
-         charge = charges(a)
+         charge = ops%charges(a)
          dm1_a = densities%dm1_zero(valence_of, valence_of)
          dm2_a = densities%dm2_zero(valence_of, valence_of, valence_of, valence_of)
 
          ! The quasi-atom of Psi0 over its own orbitals. `resolve_state`
          ! reached the same number through the molecule's loops.
-         in_quao = intra_atomic_parts(kinetic(mine, mine), attraction(mine, mine, a), &
-                                      repulsion(mine, mine, mine, mine), n_core_a, &
+         in_quao = intra_atomic_parts(ops%kinetic(mine, mine), &
+                                      ops%attraction(mine, mine, a), &
+                                      ops%repulsion(mine, mine, mine, mine), n_core_a, &
                                       charge, dm1_a, dm2_a)
          if (maxval(abs(in_quao - apart%intra(:, :, a))) > TOL_ENERGY) then
             call error%set(ERROR_VALIDATION, "atom "//to_char(a)//"'s energy in the "// &
@@ -1123,7 +1149,7 @@ contains
       call logger%info(trim(line))
       ! Eq 6.3. Two only where the wave function and the free atoms are both
       ! variationally optimised and the geometry is the equilibrium one.
-      if (abs(formation%formation(IEDA_KINETIC_COLUMN)) > 1.0e-12_dp) then
+      if (abs(formation%formation(IEDA_KINETIC_COLUMN)) > KINETIC_FLOOR) then
          write (line, "(4x,a28,f12.4,a)") "virial ratio of formation", &
             -formation%formation(IEDA_POTENTIAL_COLUMN) &
             /formation%formation(IEDA_KINETIC_COLUMN), &
@@ -1247,7 +1273,7 @@ contains
       real(dp) :: printed
 
       printed = value*TO_MILLIHARTREE
-      if (abs(printed) < 5.0e-4_dp) printed = 0.0_dp
+      if (abs(printed) < PRINTED_ZERO) printed = 0.0_dp
    end function shown
 
    pure function shell_title(shell) result(title)

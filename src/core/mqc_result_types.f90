@@ -665,16 +665,7 @@ contains
       if (allocated(this%ieda_free_atom)) deallocate (this%ieda_free_atom)
       if (allocated(this%ieda_pair)) deallocate (this%ieda_pair)
       if (allocated(this%ieda_classical)) deallocate (this%ieda_classical)
-      if (allocated(this%formation_resolution%free_energy)) then
-         deallocate (this%formation_resolution%free_energy)
-      end if
-      if (allocated(this%formation_resolution%atom_steps)) then
-         deallocate (this%formation_resolution%atom_steps)
-      end if
-      if (allocated(this%formation_resolution%quasi_atom_energy)) then
-         deallocate (this%formation_resolution%quasi_atom_energy)
-      end if
-      this%formation_resolution%available = .false.
+      call this%formation_resolution%destroy()
       ! `result_recv` destroys precisely so a container can be reused, so an
       ! array left behind here comes back on the next fragment at the previous
       ! fragment's size.

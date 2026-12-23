@@ -314,9 +314,10 @@ contains
       logical, intent(in), optional :: adaptation_split
          !! Resolve the energy of formation into the seven contributions of
          !! Del Angel Cruz, Gordon and Ruedenberg's Table 1, with the three
-         !! intra-atomic adaptation steps on each atom. Implies the no-sharing
-         !! analysis, whose density matrices it is built from, and so the
-         !! energy decomposition. Off by default.
+         !! intra-atomic adaptation steps on each atom. Runs the no-sharing
+         !! wave function, whose density matrices it is built from, and not
+         !! the atom and atom-pair tables of `energy_decomposition`. Off by
+         !! default.
       type(ieda_formation_t), intent(out), optional :: formation_table
          !! That resolution. `available` is false when it was not asked for
          !! or did not complete.
