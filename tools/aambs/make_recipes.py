@@ -13,7 +13,7 @@ Two sets are described.
 ``nr``       the calculation that reproduces the non-relativistic table GAMESS
              carries (Schmidt, Hull, Windus, J. Phys. Chem. A 119, 10408
              (2015)); which state average that is was established shell by
-             shell against the table, see FINDINGS.md.
+             shell against the table, see basis_sets/aambs/PROVENANCE.md.
 ``sfx2c1e``  the full-valence set of Schoendorff, West, Schmidt, Ruedenberg,
              Wilson, Gordon, J. Phys. Chem. A 121, 3588 (2017), Tables 1-3,
              with the spin-free one-electron X2C Hamiltonian standing in for
@@ -41,7 +41,8 @@ P_GROUND = {1: ("2P", (1, 0)), 2: ("3P", (2, 0)), 3: ("4S", (3, 0)),
 # --- non-relativistic transition metals --------------------------------------
 # Terms whose equally weighted average, in the complete (ns, (n-1)d) active
 # space, reproduces the tabulated shells.  [term, k] = the k-th lowest root of
-# that symmetry.  Found by comparison with the table; see FINDINGS.md.
+# that symmetry.  Found by comparison with the table; the agreement each
+# gives, and Ru, which none reproduces, are in basis_sets/aambs/PROVENANCE.md.
 NR_TM = {
     21: [["2D", 0], ["4F", 0]],
     22: [["3F", 0], ["5F", 0]],

@@ -21,7 +21,10 @@ integrals that involve the *added* functions:
              so its optimum in the enlarged basis is one eigenvalue problem
              and the energy change is exact for the frozen core.
 
-Both are validated against full calculations in FINDINGS.md.
+Both were checked against full calculations: the tight gain for argon is
+-5.940e-4 hartree against -5.941e-4 from two SCFs and for krypton -2.223e-4
+against -2.223e-4; the step-two gain for the lithium 2p is -2.8617e-6 against
+-2.8616e-6 from two CASSCFs, with the optimal 2p identical to 1e-15.
 """
 import numpy as np
 import scipy.linalg as sla

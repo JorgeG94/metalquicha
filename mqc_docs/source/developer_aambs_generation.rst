@@ -57,6 +57,8 @@ Architecture
         exponents.py                     even- and well-tempered formulas, fitted to the table
         generate_aambs.py                recipe -> basis_sets/aambs/<set>.json
         check_aambs.py, compare_aambs.py the acceptance checks; one set against another
+        verify_terms.py, crosscheck.py   term selection against exact relations; second routes
+        free_atom.py                     the free atom each element records
         catom.py, study_atoms.py         correlated free atoms and their natural shells
         generate_caambs.py               correlated set and its correlating shells
         x2c_kinetic_reference.py         reference for the X2C kinetic / potential split
