@@ -158,8 +158,8 @@ METHOD_NAMES = {
     "mp2-f12", "ri-mp2-f12", "df-mp2-f12",
     "ccsd", "ri-ccsd", "df-ccsd",
     "ccsd(t)", "ri-ccsd(t)", "df-ccsd(t)",
-    "ccsd-f12", "ri-ccsd-f12",
-    "ccsd(t)-f12", "ri-ccsd(t)-f12",
+    "ccsd-f12", "ri-ccsd-f12", "df-ccsd-f12",
+    "ccsd(t)-f12", "ri-ccsd(t)-f12", "df-ccsd(t)-f12",
 }  # fmt: skip
 
 
