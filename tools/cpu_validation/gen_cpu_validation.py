@@ -5224,11 +5224,23 @@ def nevpt2_entries(written, dry_run):
 
 
 #: The energy of formation resolved (`properties.bonding_analysis
-#: .adaptation_split`), one case with a core and one without.
+#: .adaptation_split`): one case with a core and one without on a
+#: Hartree-Fock deck, where the analysis solves its own full valence CI, and
+#: one on a full valence CASSCF deck, where it inherits the calculation's.
+#: (molecule, basis, whether the orbitals are optimised)
 FORMATION_CASES = [
-    ("h2", "6-31g"),
-    ("water", "6-31g"),
+    ("h2", "6-31g", False),
+    ("water", "6-31g", False),
+    ("water", "6-31g", True),
 ]
+
+#: The orbital gradient the CASSCF deck converges to. The rows are first order
+#: in the orbitals, and the rotation that trades the core's 1s for 2s
+#: character is soft in the energy and steep in the kinetic energy by shell.
+#: Measured on this deck: at the default convergence the rows sit 5e-6 hartree
+#: and the per-shell entries 9e-6 from where they settle, and at this one the
+#: whole table is 4e-8 from the reference.
+FORMATION_ORBITAL_CONVERGENCE = 1.0e-9
 
 #: Hartree. Two SCFs, two full valence CIs and the free atoms, each converged
 #: independently; what the unit test of the same comparison holds to.
@@ -5250,18 +5262,26 @@ def formation_entries(written, dry_run):
     steps = ("configurational_promotion", "orbital_modification",
              "antisymmetry_exclusion")
     entries = []
-    for name, basis in FORMATION_CASES:
+    for name, basis, optimised in FORMATION_CASES:
         mol = MOLECULES[name]
         atoms = [(s, (x, y, z)) for s, x, y, z in mol.atoms]
         ref = ieda_formation_reference.formation(atoms, basis, verbose=False,
-                                                 unit="Angstrom")
+                                                 unit="Angstrom", casscf=optimised)
         tag = normalize_basis_name(basis)
-        deck = deck_for(f"{CPU_MQC}/quao", f"cpu_{name}_{tag}_quao_formation")
+        stem = f"cpu_{name}_{tag}_quao_formation" + ("_casscf" if optimised else "")
+        deck = deck_for(f"{CPU_MQC}/quao", stem)
         written.add(str((VALIDATION / deck).relative_to(INPUTS)))
         if not dry_run:
             d = deck_json(xyz_for(mol), basis,
+                          method="casscf" if optimised else "hf",
                           properties={"bonding_analysis":
                                       {"type": "gms_quao", "adaptation_split": True}})
+            if optimised:
+                d["keywords"]["mcscf"] = {
+                    "full_valence": True,
+                    "orbital_convergence": FORMATION_ORBITAL_CONVERGENCE,
+                    "max_macro_iter": 200,
+                }
             _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
         rows = list(ref["rows"].values())
         pins = {
@@ -5291,9 +5311,12 @@ def formation_entries(written, dry_run):
             pins[f"bonding_formation.atoms[*].{key}.electron_repulsion"] = [
                 round(float(p[2].sum()), 10) for p in parts]
         entries.append({
-            "name": f"Energy of formation resolved {mol.label} {basis} (CPU)",
+            "name": f"Energy of formation resolved {mol.label} {basis}"
+                    f"{' full valence CASSCF' if optimised else ''} (CPU)",
             "input": deck,
-            "expected_energy": round(float(ref["e_scf"]), 12),
+            # What the deck's own method reports: the RHF energy, or the
+            # CASSCF one, which is then also the wave function resolved.
+            "expected_energy": round(float(ref["e_psi" if optimised else "e_scf"]), 12),
             "type": "unfragmented",
             "output_tolerance": FORMATION_TOLERANCE,
             "expected_output": pins,
@@ -5302,8 +5325,9 @@ def formation_entries(written, dry_run):
                 "resolution rebuilt in numpy over PySCF integrals, unrestricted "
                 "Hartree-Fock free atoms. Hartree."),
         })
-        print(f"{mol.label:6s} {basis:12s} formation E(Psi)={ref['e_psi']:.12f} "
-              f"E(formation)={ref['total'][0]:.12f}", flush=True)
+        print(f"{mol.label:6s} {basis:12s} formation "
+              f"{'CASSCF' if optimised else 'HF    '} E(Psi)={ref['e_psi']:.12f} "
+              f"E(formation)={ref['total'][0]:.12f}", file=sys.stderr, flush=True)
     return entries
 
 

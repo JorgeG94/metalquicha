@@ -35,6 +35,7 @@ tests give them.
 
     python3 tools/cpu_validation/ieda_formation_reference.py           # all cases
     python3 tools/cpu_validation/ieda_formation_reference.py water_sto3g
+    python3 tools/cpu_validation/ieda_formation_reference.py --casscf water_631g
 """
 
 import json
@@ -42,7 +43,8 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from pyscf import ao2mo, fci, gto, lib, scf
+from pyscf import ao2mo, fci, gto, lib, mcscf, scf
+from scipy.sparse.linalg import LinearOperator, cg
 from pyscf.fci import cistring
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -513,6 +515,56 @@ def free_atom(symbol, basis, tables, cartesian):
             "n_core": n_core, "n_valence": n_valence}
 
 
+#: Determinants up to which the CI matrix is built and diagonalised outright.
+DENSE_CI = 4000
+
+#: Largest residual `|H c - E c|` a CI vector may leave. The density matrices
+#: are first order in it and every number here is built from them.
+CI_RESIDUAL = 1.0e-8
+
+
+def ground_state(h1, eri, norb, nelec, ecore):
+    """The singlet ground state of an active-space Hamiltonian, energy and vector.
+
+    **The vector is held to a residual, not the energy to a change.** PySCF's
+    Davidson stops on the energy, where the vector is still `sqrt(tol)` out --
+    3e-7 at the tightest energy tolerance it will meet -- and a density matrix
+    that far out moves the rows below by as much. A small space is
+    diagonalised outright; a large one is iterated and its residual measured.
+    """
+    na = cistring.num_strings(norb, nelec[0])
+    nb = cistring.num_strings(norb, nelec[1])
+    if na * nb <= DENSE_CI:
+        addr, hmat = fci.direct_spin1.pspace(h1, eri, norb, nelec, np=na * nb)
+        if len(addr) != na * nb:
+            raise SystemExit("the CI matrix came back incomplete")
+        values, vectors = np.linalg.eigh(hmat)
+        # The lowest singlet: a triplet of the same energy, as two separated
+        # atoms have, is stepped over.
+        for k in range(len(values)):
+            ci = np.zeros(na * nb)
+            ci[addr] = vectors[:, k]
+            ci = ci.reshape(na, nb)
+            if abs(fci.spin_op.spin_square(ci, norb, nelec)[0]) < 1e-6:
+                return values[k] + ecore, ci
+            if values[k] - values[0] > 1e-8:
+                break
+        # Degenerate with a triplet and mixed with it: the spin-adapted
+        # iteration below separates them.
+    solver = fci.direct_spin1.FCI()
+    solver.conv_tol = 1e-13
+    solver.conv_tol_residual = 0.1 * CI_RESIDUAL
+    solver.max_cycle = 400
+    solver = fci.addons.fix_spin_(solver, ss=0.0)
+    energy, ci = solver.kernel(h1, eri, norb, nelec, ecore=ecore)
+    plain = fci.direct_spin1.FCI()
+    sigma = plain.contract_2e(plain.absorb_h1e(h1, eri, norb, nelec, 0.5), ci, norb, nelec)
+    residual = np.linalg.norm(sigma - np.vdot(ci, sigma) * ci)
+    if residual > CI_RESIDUAL:
+        raise SystemExit(f"the CI vector has a residual of {residual:.1e}")
+    return energy, ci
+
+
 def polar(m):
     """The orthogonal factor of a square matrix."""
     u, _, vt = np.linalg.svd(m)
@@ -523,11 +575,18 @@ def polar(m):
 # one molecule, start to finish
 # ---------------------------------------------------------------------------
 
-def formation(atoms, basis, verbose=True, unit="Bohr"):
+def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
     """Everything the Fortran reports for one molecule, as a dictionary.
 
     `atoms` is a list of (symbol, (x, y, z)) in `unit`. The validation
     generator calls this with the decks' own geometries, in Angstrom.
+
+    The wave function is the full valence CI over the Hartree-Fock valence
+    orbitals and the valence-virtual ones, which is what the analysis solves
+    on a Hartree-Fock deck. With `casscf` those orbitals are optimised first
+    -- a full valence CASSCF, the paper's wave function and what a `casscf`
+    deck with `mcscf.full_valence` hands the analysis -- and the quasi-atomic
+    orbitals are built in its active space, the core ones in its inactive.
     """
     tables = aambs_tables()
     mol = build(atoms, basis, unit=unit)
@@ -567,6 +626,53 @@ def formation(atoms, basis, verbose=True, unit="Bohr"):
     del w
     space = np.hstack([mo[:, n_core:n_occ], mo[:, n_occ:] @ vec[:, :n_vvo]])
     core_space = mo[:, :n_core]
+    if casscf:
+        n_act = space.shape[1]
+        n_act_el = mol.nelectron - 2 * n_core
+        mc = mcscf.CASSCF(mf, n_act, (n_act_el // 2, n_act_el // 2))
+        mc.conv_tol = 1e-11
+        mc.conv_tol_grad = 1e-7
+        mc.max_cycle_macro = 100
+        mc.fcisolver.conv_tol = 1e-13
+        start = np.hstack([core_space, space, mo[:, n_occ:] @ vec[:, n_vvo:]])
+        mc.kernel(start)
+        # PySCF's solvers stall with the orbital gradient near 1e-7, and that
+        # is not enough here: every row below is first order in the orbitals,
+        # and the inactive-active rotation that trades 1s for 2s character is
+        # soft in the energy and steep in the core and valence kinetic
+        # energies. So the orbitals are polished: Newton steps on the orbital
+        # Hessian at fixed CI, with the CI solved by `ground_state` before
+        # each gradient. With the vector PySCF's own `casci` returns -- a
+        # residual of 7e-7 on water -- the gradient reads 1e-11 at a point
+        # whose true gradient, by finite differences of the energy, is 6e-7.
+        mo_now = mc.mo_coeff
+        h_ao = mf.get_hcore()
+        for _ in range(60):
+            inactive, active = mo_now[:, :n_core], mo_now[:, n_core:n_core + n_act]
+            dm_core = 2.0 * inactive @ inactive.T
+            vj, vk = scf.hf.get_jk(mol, dm_core)
+            e_inactive = mol.energy_nuc() + 0.5 * np.sum(dm_core * (2.0 * h_ao + vj - 0.5 * vk))
+            _, ci_now = ground_state(
+                active.T @ (h_ao + vj - 0.5 * vk) @ active,
+                ao2mo.restore(1, ao2mo.kernel(mol, active, compact=False), n_act),
+                n_act, mc.nelecas, e_inactive)
+            dm1, dm2 = fci.direct_spin1.make_rdm12(ci_now, n_act, mc.nelecas)
+            g_orb, _, h_op, _ = mcscf.mc1step.gen_g_hop(
+                mc, mo_now, 1, dm1, dm2, mc.ao2mo(mo_now))
+            gradient = np.linalg.norm(g_orb)
+            if gradient < 1e-9:
+                break
+            step, _ = cg(LinearOperator((g_orb.size, g_orb.size), matvec=h_op),
+                         -g_orb, rtol=1e-3, maxiter=200)
+            mo_now = mo_now @ mc.update_rotate_matrix(step)
+        else:
+            raise SystemExit(f"the full valence CASSCF stopped at an orbital "
+                             f"gradient of {gradient:.1e}")
+        mc.mo_coeff = mo_now
+        if verbose:
+            print(f"  full valence CASSCF, orbital gradient {gradient:.1e}")
+        core_space = mc.mo_coeff[:, :n_core]
+        space = mc.mo_coeff[:, n_core:n_core + n_act]
 
     quao_v, atom_v, to_space = quasi_atomic(space, mixed, ranges_val)
     maao_v = adapted_atomic(space, mixed, ranges_val, quao_v, atom_v, overlap)
@@ -591,10 +697,7 @@ def formation(atoms, basis, verbose=True, unit="Bohr"):
     e_core = mol.energy_nuc() + 0.5 * np.sum(core_dm * (2.0 * h_core + vj - 0.5 * vk))
     h_eff = space.T @ (h_core + vj - 0.5 * vk) @ space
     eri_space = ao2mo.restore(1, ao2mo.kernel(mol, space, compact=False), n_val)
-    solver = fci.direct_spin1.FCI()
-    solver.conv_tol = 1e-13
-    solver = fci.addons.fix_spin_(solver, ss=0.0)
-    e_psi, ci_mo = solver.kernel(h_eff, eri_space, n_val, nelec, ecore=e_core)
+    e_psi, ci_mo = ground_state(h_eff, eri_space, n_val, nelec, e_core)
     ci = fci.addons.transform_ci(ci_mo, nelec, to_space)
 
     kin, nuc, eri = orbital_integrals(mol, quao)
@@ -737,11 +840,14 @@ def report(r):
 
 
 def main():
-    names = sys.argv[1:] or [n for n in CASES if not n.startswith("ethane")]
+    args = sys.argv[1:]
+    casscf = "--casscf" in args
+    names = [a for a in args if a != "--casscf"] \
+        or [n for n in CASES if not n.startswith("ethane")]
     for name in names:
         atoms, basis, *unit = CASES[name]
-        print(f"== {name}: {basis}")
-        formation(atoms, basis, unit=unit[0] if unit else "Bohr")
+        print(f"== {name}: {basis}{', full valence CASSCF' if casscf else ''}")
+        formation(atoms, basis, unit=unit[0] if unit else "Bohr", casscf=casscf)
         print()
 
 
