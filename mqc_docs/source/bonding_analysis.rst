@@ -25,6 +25,13 @@ with no reference to a Lewis structure anyone drew.
   take (default: 2000, at least 1). See `When the orientation is slow`_.
 - ``cube``: write the quasi-atomic orbitals as Gaussian cube files. Absent
   means none. See `Viewing the orbitals`_.
+- ``energy_decomposition``, ``no_sharing``, ``no_sharing_ci``,
+  ``restrict_localization``: the energy tables and the no-sharing wave
+  function, each described where it is introduced below (all off by default).
+- ``adaptation_split``: resolve the energy of formation into the seven
+  contributions of Del Angel Cruz, Gordon and Ruedenberg, with what each atom
+  pays to become its quasi-atom (default: false). See `Resolving the energy of
+  formation`_.
 
 ``properties`` sits beside ``keywords``, not inside it, and the distinction is
 worth keeping. ``keywords`` say how to compute the wave function and change the
@@ -325,6 +332,10 @@ unrestricted Hartree--Fock level, so a CASSCF molecule is being measured against
 uncorrelated atoms and the formation energy inherits that imbalance. The
 molecular correlation is included and the atomic correlation is not.
 
+This table takes an atom from free to in-the-molecule in one step. `Resolving
+the energy of formation`_ divides that step in three, and the interatomic
+total in four.
+
 
 The no-sharing wave function
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -575,6 +586,196 @@ a defect.
 default. Water is 225 determinants and ethane is 11,778,624; benzene, at
 2.4 x 10^16, is out of reach by any engineering.
 
+Resolving the energy of formation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The no-sharing wave function divides the energy of formation in two: what it
+costs to turn free atoms into quasi-atoms that share nothing, and what sharing
+then returns. Del Angel Cruz, Gordon and Ruedenberg (*J. Am. Chem. Soc.*
+**147**, 42262 (2025), Section 5) resolve each half further, into seven
+contributions with a kinetic and a potential part each. This asks for that
+table::
+
+    "properties": {
+      "bonding_analysis": {"type": "gms_quao", "adaptation_split": true}
+    }
+
+It runs the no-sharing analysis, whose density matrices it is built from, so
+the cost is that analysis's: a full valence CI. It does **not** switch on the
+atom and atom-pair tables above, which go through the dense ``n_ao**4``
+integral array; the resolution needs only the packed integrals, a quarter of
+the size. Ask for ``energy_decomposition`` as well if both are wanted.
+
+Water in 6-31G::
+
+    resolution of the energy of formation
+         interaction                                      E            T            V
+       quasi-atom adaptations, no sharing
+         configurational promotion                   344.869     -262.934      607.802
+         orbital modification                        315.175     -424.776      739.951
+       quasi-atoms in the molecule, no sharing
+         antisymmetry exclusion                      736.264     2347.672    -1611.408
+         Coulombic interaction                        -1.278                    -1.278
+       electron sharing between quasi-atoms
+         intra-atomic energy change                  544.727     1649.494    -1104.767
+         Coulombic interaction change               -496.233                  -496.233
+            the two together                          48.494     1649.494    -1601.000
+         interference                              -1693.783    -3049.024     1355.242
+
+         no sharing, Psi0 less the free atoms       1395.030     1659.963     -264.932
+         sharing, Psi less Psi0                    -1645.289    -1399.530     -245.759
+         energy of formation                        -250.258      260.433     -510.691
+       millihartree
+
+The rows are the paper's Table 1, and they sum to the energy of formation.
+
+**Configurational promotion** (eq 5.20) is the free atom's own orbitals
+carrying the density matrices the atom has in the no-sharing wave function,
+against the free atom: the cost of going from a ground-state configuration to
+the hybridised valence state, with no orbital changed.
+
+**Orbital modification** (eq 5.21) holds those density matrices and deforms
+the orbitals, from the free atom's to the *molecule-adapted atomic orbitals*.
+
+**Antisymmetry exclusion** (eq 5.17) holds them again and replaces the
+molecule-adapted orbitals by the quasi-atomic ones. The only difference
+between the two sets is that the quasi-atomic orbitals are orthogonal between
+atoms, so this is what orthogonality to the neighbours costs. It is the
+largest of the three, and nearly all kinetic.
+
+**Coulombic interaction** is everything between the quasi-atoms that share
+nothing: each atom's density in the others' nuclear fields, the repulsion of
+the atomic charge clouds with the exchange antisymmetry adds to it, and the
+nuclear repulsion. Large terms that nearly cancel.
+
+The two **changes** are what sharing does to the first two kinds of term, and
+**interference** is what exists only because density is shared between
+orbitals on different atoms. The claim the paper makes is in the last row and
+its T column: bonding is the kinetic interference.
+
+The molecule-adapted atomic orbitals
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The paper's QUAO* set (its Section 3.2). A quasi-atomic orbital is built in
+three steps: each atom claims the combinations of valence orbitals that best
+match its own free-atom minimal basis; the claims of different atoms overlap,
+so they are orthogonalised symmetrically across the molecule; and each atom's
+set is then rotated to point along its bonds. The molecule-adapted orbitals
+undo the second step and keep the third. Each atom's oriented quasi-atomic
+orbitals are projected back on the span of that atom's own claims and
+orthogonalised symmetrically *among themselves*. Nothing is done between
+atoms, so two atoms' sets overlap: the "minimally deformed free-atom orbitals
+that lie in the molecular orbital space".
+
+The free atom, and which one
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The first two rows and the energy of formation are measured from a free atom,
+and the table names the one it used::
+
+    free atoms: unrestricted Hartree-Fock at the Hund multiplicity, each atom
+    in its own basis functions; orbitals from its spherically averaged density
+
+**This is not the paper's free atom**, which is a full valence MCSCF of the
+ground term, and the difference is in the numbers. An unrestricted
+determinant has no near-degeneracy correlation, so a correlated molecule is
+measured against uncorrelated atoms. It is also not spherical and has a
+spatial orbital per spin, so it has no minimal set of orbitals to hand over:
+the ones used are the leading natural orbitals of its *spherically averaged*
+spin-summed density, one radial function per shell, with shells of one
+angular momentum told apart by the Fock operator of that averaged density.
+The free atom's energy is the determinant's own. Promotion, which compares
+the two, therefore also contains what it costs the atom to give up its spin
+polarisation and its orientation -- visible as the small non-zero promotion
+of oxygen's *core* above, which a spin-restricted free atom would not have.
+
+Rows three to seven do not involve the free atom at all.
+
+The free atom is one swappable piece of the code (``free_atom_provider_t`` in
+``mqc_czt_free_atom``): a different one changes the first two rows and the
+total, and nothing else.
+
+Putting the molecule's density on the free atom's orbitals needs the two sets
+of orbitals to correspond one to one. The paper asks for the free atom's
+orbitals "symmetry adapted to the hybridization of the QUAOs". Here that is
+the free atom's minimal orbitals rotated by the **orthogonal factor of their
+overlap with the atom's molecule-adapted orbitals**, core and valence
+separately: the combination of free-atom orbitals closest to each adapted
+one. Where the adapted orbitals were built against the same free-atom
+orbitals, this is exactly the rotation that carries an atom's claims into its
+adapted orbitals, applied to their free-atom partners. Two diagnostics say
+how well defined it was::
+
+    QUAO on its adapted orbital      0.9142   smallest singular value of the overlap
+    free atom on adapted orbital     0.9922   smallest singular value of the overlap
+
+Near one, the correspondence is unambiguous; below 0.1 the resolution is
+refused.
+
+Atom by atom
+^^^^^^^^^^^^
+
+Two more tables give the first three rows per atom, with the potential divided
+into nucleus-electron and electron-electron (the paper's Table 5), and each
+step again by valence, core-valence and core (its Table 6)::
+
+    intra-atomic adaptation, free atom to quasi-atom of Psi0 (Table 5)
+      atom      step                               E            T            V       V(n-e)       V(e-e)
+      O 1       promotion                     344.869     -262.934      607.802      570.825       36.977
+                orbital modification           46.846     -952.551      999.398     1791.440     -792.042
+                exclusion                     259.804     1805.105    -1545.301    -2481.707      936.406
+                free atom to quasi-atom       651.519      589.620       61.899     -119.442      181.341
+      H 2       promotion                       0.000        0.000        0.000        0.000        0.000
+                orbital modification          134.164      263.888     -129.723     -129.723        0.000
+                exclusion                     238.230      271.284      -33.053      -33.053        0.000
+                free atom to quasi-atom       372.394      535.171     -162.777     -162.777        0.000
+
+A hydrogen atom has one electron and nothing to promote; the zero is exact.
+The valence electrons' attraction to their own nucleus is divided between
+core-valence and valence in the ratio of the charge the core screens to the
+charge it leaves, as the paper divides it.
+
+Every number in these tables is a sum over one atom's orbitals, so none of
+them depends on how the orbitals are oriented within the atom.
+
+What is checked
+^^^^^^^^^^^^^^^
+
+The table is refused, not printed, unless: the intra-atomic, Coulombic and
+interference parts of each wave function sum to that wave function's energy;
+the no-sharing wave function has no interference between any pair of atoms;
+each quasi-atom's energy comes out the same from the molecule's resolution and
+from the one-atom expression the steps use; and the seven rows sum to the
+energy of formation. All to 1e-8 hartree.
+
+The **virial ratio of formation**, ``-V/T`` of the bottom row, is eq 6.3. It
+is 2 only where the wave function and the free atoms are both variationally
+optimised and the geometry is the equilibrium one, so it is printed as a
+diagnostic and not enforced: a fixed-orbital CASCI at an arbitrary geometry
+measured against Hartree-Fock atoms has no reason to satisfy it.
+
+No other program available here computes this resolution. The reference is
+``tools/cpu_validation/ieda_formation_reference.py``, which rebuilds every
+number in numpy over PySCF integrals and shares nothing with the Fortran but
+the paper -- its own valence-virtual and quasi-atomic orbitals, its own CI and
+projection, its own free atoms, and no orientation step. H\ :sub:`2` and
+water in 6-31G agree with it to 5e-8 hartree in every row and every per-atom
+entry.
+
+The numbers are also written to the output file, under ``bonding_formation``:
+``rows`` (name, energy, kinetic, potential), the ``no_sharing``, ``sharing``
+and ``energy_of_formation`` totals, and per atom the three steps with their
+kinetic, ``nuclear_attraction`` and ``electron_repulsion`` parts and
+``shells``. Hartree, atom indices from 0, and ``free_atom`` naming the free
+atom used.
+
+Refused by name: a charged molecule (an energy of formation from neutral
+atoms is defined for a neutral one), a fragmented run, a continuum solvent, an
+effective core potential, a basis with Cartesian d or higher functions (a
+Cartesian d shell holds an s, so the free atom's density cannot be averaged
+shell by shell), and a localization confined to occupation-restricted
+subspaces that leaves some atom without its own minimal set.
+
 Reading the diagnostics
 -----------------------
 
@@ -764,7 +965,10 @@ West, Schmidt, Gordon and Ruedenberg, *J. Phys. Chem. A* **119**, 10368 (2015)
 -- the kinetic bond order and the orientation of the orbitals.
 
 Del Angel Cruz, Gordon and Ruedenberg, *J. Am. Chem. Soc.* **147**, 42262
-(2025) -- the intrinsic energy decomposition the energy tables implement.
+(2025) -- the intrinsic energy decomposition the energy tables implement: the
+resolution into intra-atomic, Coulombic and interference energies (Section 4),
+the no-sharing wave function, the molecule-adapted atomic orbitals and the
+resolution of the energy of formation (Sections 3.2 and 5).
 
 The orbital labels and the thresholds that assign them follow GAMESS's
 implementation rather than the papers, which define neither; the quantities

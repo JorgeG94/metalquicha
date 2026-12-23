@@ -68,23 +68,24 @@ def tetrahedral(r):
     return [(s, s, s), (s, -s, -s), (-s, s, -s), (-s, -s, s)]
 
 
-def ethane(r_cc=2.883703, r_ch=2.056011, theta_deg=111.2):
-    """Staggered ethane, Bohr: C-C 1.526 A, C-H 1.088 A, H-C-C 111.2 degrees."""
-    theta = np.radians(theta_deg)
-    s, c = np.sin(theta), np.cos(theta)
-    atoms = [("C", (0.0, 0.0, 0.0)), ("C", (0.0, 0.0, r_cc))]
-    for k in range(3):
-        phi = 2.0 * np.pi * k / 3.0
-        atoms.append(("H", (r_ch * s * np.cos(phi), r_ch * s * np.sin(phi), -r_ch * c)))
-    for k in range(3):
-        phi = 2.0 * np.pi * k / 3.0 + np.pi / 3.0
-        atoms.append(("H", (r_ch * s * np.cos(phi), r_ch * s * np.sin(phi),
-                            r_cc + r_ch * c)))
-    return atoms
+#: Staggered ethane at the geometry of the paper's Table 3 (rCC 1.549, rCH
+#: 1.105 Angstrom, HCH 107.68 degrees), as `validation/inputs/sample_inputs/
+#: ethane.xyz` has it. Angstrom, unlike the other cases.
+ETHANE = [
+    ("C", (0.00000000, 0.00000000, 0.00000000)),
+    ("C", (0.00000000, 0.00000000, 1.54900000)),
+    ("H", (0.00000000, 1.03016209, -0.39973874)),
+    ("H", (-0.89214654, -0.51508105, -0.39973874)),
+    ("H", (0.89214654, -0.51508105, -0.39973874)),
+    ("H", (0.89214654, 0.51508105, 1.94873874)),
+    ("H", (-0.89214654, 0.51508105, 1.94873874)),
+    ("H", (0.00000000, -1.03016209, 1.94873874)),
+]
 
 
-#: name: (atoms in Bohr, basis). The geometries are the ones the Fortran test
-#: builds, to the digit.
+#: name: (atoms, basis), with a third entry naming the unit where it is not
+#: Bohr. The Bohr geometries are the ones the Fortran test builds, to the
+#: digit.
 CASES = {
     "h2_sto3g": ([("H", (0.0, 0.0, 0.0)), ("H", (0.0, 0.0, 1.4))], "sto-3g"),
     "h2_631g": ([("H", (0.0, 0.0, 0.0)), ("H", (0.0, 0.0, 1.4))], "6-31g"),
@@ -97,8 +98,10 @@ CASES = {
                     ("H", (0.0, -1.43, 1.11))], "6-31g"),
     "methane_sto3g": ([("C", (0.0, 0.0, 0.0))]
                       + [("H", p) for p in tetrahedral(2.05)], "sto-3g"),
-    "ethane_sto3g": (ethane(), "sto-3g"),
-    "ethane_631g": (ethane(), "6-31g"),
+    # A full valence CAS(14,14), 11,778,624 determinants: minutes to tens of
+    # minutes each, and not run unless named.
+    "ethane_sto3g": (ETHANE, "sto-3g", "Angstrom"),
+    "ethane_631g": (ETHANE, "6-31g", "Angstrom"),
 }
 
 
@@ -736,9 +739,9 @@ def report(r):
 def main():
     names = sys.argv[1:] or [n for n in CASES if not n.startswith("ethane")]
     for name in names:
-        atoms, basis = CASES[name]
+        atoms, basis, *unit = CASES[name]
         print(f"== {name}: {basis}")
-        formation(atoms, basis)
+        formation(atoms, basis, unit=unit[0] if unit else "Bohr")
         print()
 
 

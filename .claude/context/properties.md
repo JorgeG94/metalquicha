@@ -342,6 +342,68 @@ printed nothing, wrote nothing and said nothing; and `result_send` never sent
 kinetic bond order is not expanded: its per-term interaction tables are what
 `InteractionEnergy` reports instead.
 
+**The energy of formation is resolved by `properties.bonding_analysis.adaptation_split`**
+(`mqc_czt_ieda_formation`, Section 5 of Del Angel Cruz, Gordon and Ruedenberg,
+JACS 147, 42262 (2025)): the paper's seven rows with E, T and V, and per atom
+the three steps free atom -> promoted free atom -> molecule-adapted orbitals
+(MAAO, the paper's QUAO*) -> quasi-atom of `Psi0`. All four atomic energies
+are one expression, `intra_atomic_parts`, with `Psi0`'s density matrices; only
+the orbitals change. It runs the no-sharing analysis and **not** the dense
+atom-pair tables: it needs the packed integrals only, which is what lets
+ethane in the paper's basis (186 functions) fit where `energy_decomposition`
+does not. Unfragmented, neutral, all-electron, gas phase, spherical d and f;
+everything else refused by name. The result is `result%formation_resolution`
+and the `bonding_formation` section of the output, which the two validation
+decks pin against PySCF.
+
+**The MAAOs need each atom's precursors**, the per-atom singular vectors
+`quasi_atomic_orbitals` used to discard after orthogonalising them; they are
+`quao_result_t%precursors` now, and only each atom's *span* of them means
+anything (orientation rotates `orbitals` and leaves them alone). An atom's
+MAAOs are `B c (c^T c)^(-1/2)` with `B` an orthonormal basis of that span and
+`c = B^T S Q`: the orthogonal polar factor again. Every atom-level number is a
+trace over one atom's orbitals, so **none of it depends on the orientation**
+-- the reference script does not orient at all and agrees to 5e-8.
+
+**The free atom is behind `free_atom_provider_t`** (`mqc_czt_free_atom`), and
+`run_quao_analysis` is the one place that picks it (`free_atom_provider=`,
+default `uhf_free_atom_t`). A provider returns the energy by part and shell,
+a minimal set of whole shells in the atom's own slice of the molecular basis,
+and the integrals over them. **An unrestricted determinant has no such set**
+-- a spatial orbital per spin, and none for the empty component of an open
+shell -- so the UHF provider takes the leading natural orbitals of the
+*spherically averaged* spin-summed density and separates 1s from 2s with the
+Fock operator of that density, because both occupations are 2 and the
+natural orbitals cannot. Its promotion row therefore carries the atom's spin
+polarisation (oxygen's core "promotes" by -0.2 mh), and it is not the paper's
+MCSCF atom: rows one and two and the total depend on the provider, **rows
+three to seven do not**, which is what makes them comparable with the paper
+whatever the free atom. The free atom's orbitals get the molecule's
+hybridisation from the orthogonal factor of `<free | MAAO>`, core and valence
+blocks separately; where the QUAOs were built against the same free-atom
+orbitals that is exactly the rotation taking an atom's precursors to its
+MAAOs.
+
+**Which exchange is Coulombic is a convention, and the older tables use the
+other one.** The paper files a term by the atoms of its *density-matrix
+element*, so the exchange between one atom's valence and another's core is
+Coulombic (eqs 4.23, 4.24); `two_electron_decomposition` files by the atoms
+of the *integral's* two distributions and calls the same term interference.
+The totals agree; the classical/interference split of the atom-pair tables
+and the Coulombic/interference rows of the formation table differ by the
+interatomic core exchange. For `Psi0` the valence two-centre exchange
+`[AB|BA]` is all the interatomic exchange there is and goes with the Coulombic
+row, as the paper says; for `Psi` it is interference (eq 4.28). It is kept in
+its own array (`state_resolution_t%exchange`) so either reading can be taken.
+
+**The pair arrays hold the whole pair energy in both `(A,B)` and `(B,A)`, so
+every term is deposited in full and the total is half the sum.** It is
+tempting to halve a term because the loop reaches the pair in both orders;
+that is the halving `state_energy` already does, and doing it twice leaves
+every interatomic row a factor of two short while the table still looks
+reasonable. `resolution_files_terms_by_atom` switches on one integral at a
+time and reads the bin it lands in, which is what pins it.
+
 `properties.natural_orbitals` diagonalises the most complete one-particle
 density the method has (`mqc_czt_natural_orbitals`, density in the AO basis,
 overlap orthogonalised canonically): the spin-summed density of an
