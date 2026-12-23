@@ -44,6 +44,7 @@ contains
                      new_unittest("slater_is_the_yukawa_exponent_derivative", test_derivative), &
                      new_unittest("ri_mp2_f12_matches_the_numpy_reference", test_reference), &
                      new_unittest("ri_mp2_f12_approaches_the_exact_integrals", test_exact), &
+                     new_unittest("ri_mp2_f12_of_two_far_apart_atoms_adds_up", test_separated), &
                      new_unittest("ri_mp2_f12_refuses_what_it_cannot_correlate", test_refusals) &
                      ]
       else
@@ -168,6 +169,55 @@ contains
       if (allocated(error)) return
       call check(error, f12%correction, -0.05536989259094517_dp, thr=2.0e-7_dp)
    end subroutine test_exact
+
+   subroutine test_separated(error)
+      !! Two argon atoms 40 bohr apart, all electrons, against twice one
+      !!
+      !! The core exponents at this distance are past the end of libfint's
+      !! geminal quadrature table. Up to v0.11.0 it held the integral at the
+      !! table's last value, and this difference was -2.05e-2 hartree. What is
+      !! left, 3.2e-7, is the fitting error.
+      type(error_type), allocatable, intent(out) :: error
+      type(f12_result_t) :: one, two
+      type(error_t) :: err
+
+      call run_argon(1, one, err)
+      if (.not. err%has_error()) call run_argon(2, two, err)
+      call check(error,.not. err%has_error(), err%get_full_trace())
+      if (allocated(error)) return
+      call check(error, two%correction, 2.0_dp*one%correction, thr=1.0e-6_dp)
+   end subroutine test_separated
+
+   subroutine run_argon(n_atoms, f12, err)
+      !! One or two argon atoms, 40 bohr apart, with nothing frozen
+      integer, intent(in) :: n_atoms
+      type(f12_result_t), intent(out) :: f12
+      type(error_t), intent(inout) :: err
+
+      type(czt_molecule_t) :: mol, cabs, aux
+      type(rhf_result_t) :: scf
+      integer :: numbers(n_atoms)
+      character(len=2) :: symbols(n_atoms)
+      real(dp) :: coords(3, n_atoms)
+
+      numbers = 18
+      symbols = "Ar"
+      coords = 0.0_dp
+      coords(3, n_atoms) = 40.0_dp*(n_atoms - 1)
+      call build_czt_molecule(numbers, symbols, coords, "cc-pvdz-f12", mol, err)
+      if (.not. err%has_error()) then
+         call build_czt_molecule(numbers, symbols, coords, "cc-pvdz-f12-optri", cabs, err)
+      end if
+      if (.not. err%has_error()) then
+         call build_czt_molecule(numbers, symbols, coords, "aug-cc-pvdz-rifit", aux, err)
+      end if
+      if (.not. err%has_error()) then
+         call run_czt_rhf(mol, 18*n_atoms, 200, E_TOL, D_TOL, .false., scf, err)
+      end if
+      if (err%has_error()) return
+      call run_czt_ri_f12(mol, cabs, aux, scf%orbitals, scf%orbital_energies, 9*n_atoms, &
+                          0.5_dp, f12, err, n_frozen=0)
+   end subroutine run_argon
 
    subroutine test_refusals(error)
       type(error_type), allocatable, intent(out) :: error
