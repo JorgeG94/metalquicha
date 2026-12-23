@@ -10,7 +10,7 @@ module frg_fragmenter
    use frg_bonding, only: bond_graph_t, chemistry_t, BOND_FIXED, N_BOND_CLASSES
    use frg_disjoint_set, only: disjoint_set_t
    use frg_spatial, only: neighbour_pairs
-   use frg_partition, only: partition_graph, partition_greedy
+   use frg_partition, only: partition_graph, partition_greedy, absorb_small
    implicit none
    private
 
@@ -82,6 +82,8 @@ module frg_fragmenter
          !! Summed charge of every other fragment when one was set from the total
    end type fragmentation_t
 
+   real(dp), parameter :: GROUP_FILL = 0.9_dp
+      !! Share of the group bound that greedy grouping fills, the rest left for stragglers
    integer(default_int), parameter :: SEARCH_WINDOW = 16
       !! Size bounds tried on each side of the bisection's answer when a fragment count is asked for
 
@@ -289,7 +291,7 @@ contains
          real(dp), allocatable :: vals(:)
          type(csr_t) :: contacts
          type(error_t) :: local_err
-         integer(default_int) :: m, k, n_nodes, n_edges, ma, mb, n_parts, v
+         integer(default_int) :: m, k, n_nodes, n_edges, ma, mb, n_parts, v, fill_bound
 
          allocate (node_of(graph%n_molecules))
          node_of = 0
@@ -319,7 +321,15 @@ contains
             n_edges = n_edges + 2
          end do
          call contacts%build_from_coo(n_nodes, n_nodes, rows(1:n_edges), cols(1:n_edges), vals(1:n_edges), local_err)
-         call partition_greedy(contacts, weight, group_atoms, part, n_parts)
+         ! Groups are filled short of the bound, and the molecules that end up
+         ! alone, their neighbours all taken, are then let into a group next
+         ! to them. Filling to the brim first leaves those stranded.
+         ! Only where a group holds several molecules: a bound that fits two
+         ! has no slack to give.
+         fill_bound = int(GROUP_FILL*real(group_atoms, dp), default_int)
+         if (fill_bound < 2*maxval(weight)) fill_bound = group_atoms
+         call partition_greedy(contacts, weight, fill_bound, part, n_parts)
+         call absorb_small(contacts, weight, group_atoms, part, n_parts)
 
          ! Grouped molecules take labels past every existing one; the caller renumbers.
          do v = 1, graph%n_atoms

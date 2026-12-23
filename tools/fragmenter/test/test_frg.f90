@@ -44,6 +44,7 @@ contains
                   new_unittest("butane_is_cut_in_the_middle", test_butane), &
                   new_unittest("wrong_total_charge_is_refused", test_charge_refused), &
                   new_unittest("fragment_count_groups_molecules", test_fragment_count), &
+                  new_unittest("group_bound_that_fits_two_pairs_them", test_group_pairs), &
                   new_unittest("lone_unit_fragment_can_merge", test_repair_lone_unit), &
                   new_unittest("repair_moves_one_neighbour", test_repair_branch), &
                   new_unittest("phenoxide_keeps_its_ring", test_phenoxide), &
@@ -471,6 +472,28 @@ contains
       call run(structure, options, graph, chem, frag, err)
       call check(error, err%has_error(), "a system charge that contradicts the formal charges was accepted")
    end subroutine test_charge_refused
+
+   subroutine test_group_pairs(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(structure_t) :: structure
+      type(options_t) :: options
+      type(bond_graph_t) :: graph
+      type(chemistry_t) :: chem
+      type(fragmentation_t) :: frag
+      type(error_t) :: err
+
+      ! Groups are filled short of their bound to leave room for stragglers.
+      ! With a bound of six atoms and three-atom waters there is no room to
+      ! leave: filling to five would group nothing at all.
+      call water_chain(8_default_int, structure)
+      options%group_atoms = 6
+      call run(structure, options, graph, chem, frag, err)
+      call check(error,.not. err%has_error(), "the pipeline reported an error")
+      if (allocated(error)) return
+      call check(error, int(frag%n_fragments), 4, "eight waters in groups of six atoms should give four")
+      if (allocated(error)) return
+      call check(error, all(frag%n_atoms == 6), "each group should be two waters")
+   end subroutine test_group_pairs
 
    subroutine test_fragment_count(error)
       type(error_type), allocatable, intent(out) :: error

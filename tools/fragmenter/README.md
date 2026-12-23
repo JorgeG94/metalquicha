@@ -71,7 +71,10 @@ every bond cut and every atom that carries a formal charge.
    exact answer is dropped when that moved anything. If an atom is still left
    with two cut bonds the run stops and no deck is written.
 5. **Groups.** `--group-atoms` merges whole molecules that touch, closest
-   first, up to that many atoms. `--fragments N` searches for a size bound
+   first, up to that many atoms. Groups are first filled to nine tenths of
+   the bound, and molecules left alone with all their neighbours taken then
+   join a group beside them; filled to the brim, the hydrated silica
+   particle left 19 single waters as fragments of their own. `--fragments N` searches for a size bound
    that gives as many fragments as possible without passing N, cutting and
    grouping as needed; it is given without `--max-atoms` or `--group-atoms`.
    The count does not fall steadily as the bound grows, so the search tries
