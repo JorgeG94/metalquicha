@@ -1015,6 +1015,9 @@ Specifies the calculation type:
   step. ``Optimization`` and ``Opt`` are accepted for the same thing. Needs a build
   with the optimizer, and a method that has gradients. See
   :doc:`geometry_optimization`.
+- ``Dynamics``: Propagate the nuclei in time at constant energy or temperature,
+  one gradient per step. ``MolecularDynamics``, ``MD`` and ``AIMD`` are accepted
+  for the same thing. See :doc:`molecular_dynamics`.
 
 ..
    Hidden until the feature is announced:

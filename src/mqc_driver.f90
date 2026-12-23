@@ -33,7 +33,7 @@ module mqc_driver
                                  check_counterpoise_support, check_interaction_energy_support, &
                                  check_pieda_support
    use mqc_calc_types, only: calc_type_to_string, CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, &
-                             CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS, &
+                             CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS, CALC_TYPE_DYNAMICS, &
                              CALC_TYPE_HESSIAN, CALC_TYPE_MAKEFP, &
                              CALC_TYPE_INTERACTION_ENERGY
    use mqc_config_types, only: bond_t, mqc_config_t
@@ -173,6 +173,18 @@ contains
             call logger%error("  works for a single molecule from an input deck, and "// &
                               "not from a")
             call logger%error("  multi-molecule deck, a session or the C API.")
+         end if
+         call abort_run(resources%mpi_comms%world_comm, 1)
+      end if
+
+      if (config%calc_type == CALC_TYPE_DYNAMICS) then
+         if (resources%mpi_comms%world_comm%rank() == 0) then
+            call logger%error('driver "Dynamics" is not available on this path.')
+            call logger%error("  It is driven above run_calculation, so it works for a "// &
+                              "single molecule")
+            call logger%error("  from an input deck, and not from a multi-molecule deck, "// &
+                              "a session")
+            call logger%error("  or the C API.")
          end if
          call abort_run(resources%mpi_comms%world_comm, 1)
       end if

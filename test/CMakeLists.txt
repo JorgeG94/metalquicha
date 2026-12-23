@@ -909,6 +909,8 @@ addtest(mqc_acknowledgements)
 # compiled whether or not MQC_ENABLE_DLFIND is on, so this runs in CI, where the
 # optimizer backend is off.
 addtest(mqc_optimizer_types)
+# The integrator on springs, and its files. No quantum chemistry.
+addtest(mqc_molecular_dynamics)
 # Conical intersection search on a two-state model with a known answer. The pure
 # functions run on any build; the searches themselves need DL-FIND.
 addtest(mqc_conical_intersection)
@@ -1014,6 +1016,32 @@ if(MQC_ENABLE_CZT
   mqc_add_mpi_run(mqc_hessian_mpi 2 w1_hessian "${water_modes}")
   mqc_add_mpi_run(mqc_hessian_mpi_doublet 2 oh_hessian
                   "thermal \\(G\\): +-74\\.37202")
+
+  # Molecular dynamics, on one rank and two and then stopped and continued. The
+  # first two have to agree, so they share an expression: the last row of the
+  # table, whose potential is the whole trajectory's to seven figures. The third
+  # stops at step 5, the fourth carries its restart file to step 10, and the
+  # fifth goes to step 10 without stopping, under a thermostat so that the
+  # random numbers have to be carried too.
+  set(md_done
+      "conserved energy.* 5\\.00 +-149\\.93992[0-9]+ +368\\.6.*Total processing time"
+  )
+  mqc_add_mpi_run(mqc_dynamics_one_rank 1 w2_md_nve "${md_done}")
+  mqc_add_mpi_run(mqc_dynamics_mpi 2 w2_md_nve "${md_done}")
+  # Starts with a compressed O-H bond that opens towards the other water, just
+  # outside the cutoff. The pair comes inside and the frozen list lacks it.
+  mqc_add_mpi_run(mqc_dynamics_stale_terms 1 w2_md_approach
+                  "1 fragment pair.*now inside the cutoff.*stopped at step 8")
+  set(md_continued
+      " 5\\.00 +-149\\.93976[0-9]+ +399\\.3.*Total processing time")
+  mqc_add_mpi_run(mqc_dynamics_stop 1 w2_md_nvt_first
+                  "Dynamics stopped at step 5.*Total processing time")
+  mqc_add_mpi_run(mqc_dynamics_continue 1 w2_md_nvt_resumed "${md_continued}")
+  mqc_add_mpi_run(mqc_dynamics_whole 1 w2_md_nvt_whole "${md_continued}")
+  set_tests_properties(${project_name}/mqc_dynamics_stop
+                       PROPERTIES FIXTURES_SETUP md_restart)
+  set_tests_properties(${project_name}/mqc_dynamics_continue
+                       PROPERTIES FIXTURES_REQUIRED md_restart)
 
   if(MQC_ENABLE_DLFIND)
     set(converged "Optimization converged.*Final energy: ")

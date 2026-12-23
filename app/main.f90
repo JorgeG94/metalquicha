@@ -13,7 +13,8 @@ program main
    use mqc_resources, only: resources_t
    use mqc_driver, only: run_calculation, run_multi_molecule_calculations
    use mqc_geometry_optimizer, only: run_geometry_optimization
-   use mqc_calc_types, only: CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS
+   use mqc_calc_types, only: CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS, CALC_TYPE_DYNAMICS
+   use mqc_molecular_dynamics, only: run_molecular_dynamics
    use mqc_crest_driver, only: run_conformer_search
    use mqc_physical_fragment, only: system_geometry_t
    use mqc_config_types, only: mqc_config_t
@@ -172,6 +173,14 @@ program main
          if (error%has_error()) then
             if (resources%mpi_comms%world_comm%rank() == 0) then
                call logger%error("Geometry optimization failed: "//error%get_message())
+            end if
+            call abort_run(resources%mpi_comms%world_comm, 1)
+         end if
+      else if (config%calc_type == CALC_TYPE_DYNAMICS) then
+         call run_molecular_dynamics(resources, config, sys_geom, mqc_config%bonds, error)
+         if (error%has_error()) then
+            if (resources%mpi_comms%world_comm%rank() == 0) then
+               call logger%error("Molecular dynamics failed: "//error%get_message())
             end if
             call abort_run(resources%mpi_comms%world_comm, 1)
          end if
