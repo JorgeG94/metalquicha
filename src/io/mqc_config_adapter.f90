@@ -46,7 +46,7 @@ module mqc_config_adapter
    public :: check_fragment_overlap  !! Check for overlapping fragments (for testing)
    public :: check_counterpoise_support  !! Refuse a counterpoise this expansion cannot honour
    public :: check_pieda_support  !! Refuse a PIEDA request this expansion or driver cannot honour
-   public :: check_interaction_energy_support
+   public :: check_interaction_energy_support, check_local_correlation_support
    public :: check_efp_support
    public :: check_property_support
    public :: check_raman_support
@@ -435,6 +435,10 @@ contains
       driver_config%method_config%corr%use_scs = mqc_config%corr_scs
       driver_config%method_config%corr%scs_ss = mqc_config%corr_scs_ss
       driver_config%method_config%corr%scs_os = mqc_config%corr_scs_os
+      driver_config%method_config%corr%local = mqc_config%corr_local
+      if (allocated(mqc_config%corr_aux_basis)) then
+         driver_config%method_config%corr%aux_basis_set = mqc_config%corr_aux_basis
+      end if
       driver_config%method_config%dft%grid_level = mqc_config%dft_grid_level
       driver_config%method_config%dft%nlc_grid_level = &
          mqc_config%dft_nlc_grid_level
@@ -601,6 +605,7 @@ contains
          if (.not. error%has_error()) call check_property_support(driver_config, error)
          if (.not. error%has_error()) call check_raman_support(driver_config, error)
          if (.not. error%has_error()) call check_bond_order_support(driver_config, error)
+         if (.not. error%has_error()) call check_local_correlation_support(driver_config, error)
       end if
 
       ! Output control
@@ -1451,6 +1456,40 @@ contains
                      "'mbe'). Overlapping fragments and the embedded schemes compute "// &
                      "each term's and do not carry them into the whole system's.")
    end subroutine check_bond_order_support
+
+   subroutine check_local_correlation_support(driver_config, error)
+      !! Refuse what DLPNO-MP2 has not been built for, by the name the deck used
+      !!
+      !! What depends on the molecule or on the backend's own state, an open
+      !! shell the electron count implies for one, is refused by the backend.
+      type(driver_config_t), intent(in) :: driver_config
+      type(error_t), intent(inout) :: error
+
+      if (driver_config%method_config%neo%active) then
+         ! The nuclear-electronic path reads neither key, so it would ignore them.
+         if (driver_config%method_config%corr%local%enabled) then
+            call error%set(ERROR_VALIDATION, "DLPNO-MP2 (keywords.correlation.local) is not "// &
+                           "implemented with keywords.neo. Remove one of them.")
+         else if (len_trim(driver_config%method_config%corr%aux_basis_set) > 0) then
+            call error%set(ERROR_VALIDATION, "keywords.correlation.aux_basis does nothing "// &
+                           "with keywords.neo, which fits no correlation. Remove it.")
+         end if
+         if (error%has_error()) return
+      end if
+      if (.not. driver_config%method_config%corr%local%enabled) return
+      if (driver_config%nlevel > 0) then
+         call error%set(ERROR_VALIDATION, "DLPNO-MP2 (keywords.correlation.local) is not "// &
+                        "implemented under fragmentation: each fragment would choose its "// &
+                        "own domains and pairs, and the errors of those choices do not "// &
+                        "cancel between a fragment and the terms it is subtracted from. "// &
+                        "Run it unfragmented (keywords.fragmentation.level 0), or use "// &
+                        "'ri-mp2' for the fragments.")
+      else if (driver_config%calc_type /= CALC_TYPE_ENERGY) then
+         call error%set(ERROR_VALIDATION, "DLPNO-MP2 (keywords.correlation.local) has an "// &
+                        "energy only: no gradient of it is implemented, so nothing built "// &
+                        "from one is either. Set driver to 'Energy', or use 'ri-mp2'.")
+      end if
+   end subroutine check_local_correlation_support
 
    subroutine check_raman_support(driver_config, error)
       !! Refuse `properties.raman` where the fragmentation does not assemble it

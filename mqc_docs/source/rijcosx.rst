@@ -216,13 +216,15 @@ What it does not do
 -------------------
 
 Chain-of-spheres exchange is implemented for a **restricted Hartree-Fock or
-global-hybrid DFT energy on the CPU backend**. Each of the following is refused
-by name, not run with a different exchange:
+global-hybrid DFT energy on the CPU backend**, and as the reference of an
+``ri-mp2``, ``dlpno-mp2`` (:doc:`dlpno_mp2`) or double-hybrid energy, whose
+second-order term has fitted integrals of its own. Each of the following is
+refused by name, not run with a different exchange:
 
 * gradients, Hessians and geometry optimisation;
 * unrestricted references;
-* range-separated functionals and double hybrids;
-* MP2, coupled cluster and other correlated methods;
+* range-separated functionals;
+* conventional MP2, coupled cluster and other correlated methods;
 * excited states, the stability analysis, the second-order SCF and quantum
   nuclei (``keywords.neo``);
 * Fukui functions and the bonding energy decomposition;

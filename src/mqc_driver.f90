@@ -32,7 +32,7 @@ module mqc_driver
    use mqc_config_adapter, only: driver_config_t, config_to_driver, config_to_system_geometry, &
                                  check_counterpoise_support, check_interaction_energy_support, &
                                  check_efp_support, &
-                                 check_pieda_support
+                                 check_pieda_support, check_local_correlation_support
    use mqc_calc_types, only: calc_type_to_string, CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, &
                              CALC_TYPE_OPTIMIZE, CALC_TYPE_CONFORMERS, CALC_TYPE_DYNAMICS, &
                              CALC_TYPE_HESSIAN, CALC_TYPE_MAKEFP, &
@@ -219,6 +219,9 @@ contains
          end if
          if (.not. support_error%has_error()) then
             call check_pieda_support(config, support_error)
+         end if
+         if (.not. support_error%has_error()) then
+            call check_local_correlation_support(config, support_error)
          end if
          if (.not. support_error%has_error()) call check_efp_support(config, support_error)
          ! A state-averaged CASSCF (`keywords.mcscf.n_states > 1`) has no

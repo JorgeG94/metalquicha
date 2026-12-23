@@ -863,6 +863,38 @@ RI_MP2_CASES = [
     ("ch4", "cc-pvdz", "cc-pvdz-rifit", 1),
 ]
 
+# DLPNO-MP2, as (molecule, basis, aux, frozen, `keywords.correlation.local`).
+#
+# At `accuracy: exact` nothing is left out, and the reference is PySCF's own
+# canonical DF-MP2. At finite thresholds no other program makes the same
+# choices, so the reference is `dlpno_mp2_reference.py`, which states them again
+# in dense arrays. Each threshold also has a case where it acts alone, or a
+# wrong domain and a wrong natural orbital could cancel.
+DLPNO_MP2_CASES = [
+    ("water", "cc-pvdz", "cc-pvdz-rifit", 1, {"accuracy": "exact"}),
+    ("w2dimer", "cc-pvdz", "cc-pvdz-rifit", 2, {"accuracy": "exact"}),
+    ("w2dimer", "cc-pvdz", "cc-pvdz-rifit", 0, {"accuracy": "exact"}),
+    ("w2dimer", "def2-svp", "def2-svp-rifit", 2,
+     {"accuracy": "exact", "localization": "ibo"}),
+    ("w2dimer", "cc-pvdz", "cc-pvdz-rifit", 2, {"accuracy": "loose"}),
+    ("w2dimer", "cc-pvdz", "cc-pvdz-rifit", 2, {"accuracy": "normal"}),
+    ("w2dimer", "cc-pvdz", "cc-pvdz-rifit", 0, {"accuracy": "normal"}),
+    ("w2dimer", "cc-pvdz", "cc-pvdz-rifit", 2, {"accuracy": "tight"}),
+    ("w2dimer", "cc-pvdz", "cc-pvdz-rifit", 2,
+     {"accuracy": "exact", "pno_threshold": 1e-6}),
+    ("w2dimer", "cc-pvdz", "cc-pvdz-rifit", 2,
+     {"accuracy": "exact", "domain_threshold": 5e-2}),
+    ("w2dimer", "cc-pvdz", "cc-pvdz-rifit", 2,
+     {"accuracy": "exact", "fitting_threshold": 1e-2}),
+    ("w2dimer", "cc-pvdz", "cc-pvdz-rifit", 2,
+     {"accuracy": "exact", "pair_threshold": 1e-4, "pair_overlap_threshold": 1e-2}),
+]
+
+#: Finite thresholds only. The two codes integrate the differential overlaps on
+#: different grids, and stop their localisations and their amplitude equations
+#: at different places; the exact cases are held to the suite's own bound.
+DLPNO_MP2_TOLERANCE = 1.0e-8
+
 FRAGMENTED_CASES = [
     ("w2dimer", "cc-pvdz", "mp2", 2, [[0, 1, 2], [3, 4, 5]]),
 ]
@@ -1894,6 +1926,83 @@ def pyscf_ri_mp2(atoms, basis, aux, frozen):
     pt.with_df = pt.with_df.__class__(mol, auxbasis={s: bse_to_pyscf(aux, s) for s in symbols})
     ecorr, _ = pt.kernel()
     return float(escf + ecorr), mol.nao
+
+
+def pyscf_dlpno_mp2(atoms, basis, aux, frozen, local):
+    """Reference local MP2 total energy, for one `keywords.correlation.local`."""
+    from dataclasses import replace
+
+    from dlpno_mp2_reference import NAMED, dlpno_mp2
+    from pyscf import gto, scf
+
+    local = dict(local)
+    scheme = local.pop("localization", "boys")
+    cut = replace(NAMED[local.pop("accuracy", "normal")],
+                  **{key.removesuffix("_threshold"): value for key, value in local.items()})
+    symbols = {a[0] for a in atoms}
+
+    def build(name):
+        mol = gto.Mole()
+        mol.atom = [(s, (x, y, z)) for s, x, y, z in atoms]
+        mol.unit = "Angstrom"
+        mol.basis = {s: bse_to_pyscf(name, s) for s in symbols}
+        mol.verbose = 0
+        mol.build()
+        return mol
+
+    mf = scf.RHF(build(basis))
+    mf.conv_tol = 1e-13
+    escf = mf.kernel()
+    n_core = sum(1 for a in atoms if a[0] not in ("H", "He"))
+    got = dlpno_mp2(mf, build(aux), frozen, n_core, cut, scheme)
+    # A domain is a set of atoms, so a value beside its threshold makes the
+    # energy a coin toss between two answers and no reference at all.
+    margin = min(got["domain_margin"], got["fitting_margin"])
+    if margin < 1e-3:
+        raise SystemExit(f"DLPNO-MP2 {basis} {local}: a domain is within {margin:.1e} "
+                         "of its threshold; choose another case")
+    return float(escf + got["corr"])
+
+
+def dlpno_mp2_entries(written, dry_run):
+    """Write the DLPNO-MP2 decks and return their manifest entries.
+
+    A function for the reason `cosx_entries` is: `--only-dlpno-mp2` splices
+    these cases into an existing manifest without regenerating the rest.
+    """
+    entries = []
+    for name, basis, aux, frozen, local in DLPNO_MP2_CASES:
+        mol = MOLECULES[name]
+        exact = set(local) <= {"accuracy", "localization"} and local["accuracy"] == "exact"
+        if exact:
+            energy, _ = pyscf_ri_mp2(mol.atoms, basis, aux, frozen)
+        else:
+            energy = pyscf_dlpno_mp2(mol.atoms, basis, aux, frozen, local)
+        what = "_".join(str(local[key]) if key in ("accuracy", "localization")
+                        else f"{key.removesuffix('_threshold')}{local[key]:.0e}"
+                        for key in local)
+        deck = deck_for(f"{CPU_MQC}/dlpno-mp2",
+                        f"cpu_{name}_{normalize_basis_name(basis)}_dlpnomp2_f{frozen}_{what}")
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            _write_deck(VALIDATION / deck, json.dumps(
+                deck_json(xyz_for(mol), basis, method="dlpno-mp2", aux=aux, aux_only=True,
+                          correlation={"freeze_core": frozen > 0, "n_frozen_core": frozen,
+                                       "local": {**local, "convergence": 1e-10}}),
+                indent=4) + "\n")
+        entry = {
+            "name": f"DLPNO-MP2 {mol.label} {basis}/{aux} frozen {frozen}, "
+                    f"{what.replace('_', ' ')} (CPU)",
+            "input": deck,
+            "expected_energy": round(energy, 12),
+            "type": "unfragmented",
+        }
+        if not exact:
+            entry["tolerance"] = DLPNO_MP2_TOLERANCE
+        entries.append(entry)
+        print(f"{mol.label:6s} {basis:12s} dlpno-mp2 frozen={frozen} {what:40s} "
+              f"E={energy:.12f}", flush=True)
+    return entries
 
 
 def pyscf_mp2(atoms, basis, method, frozen, ecp=""):
@@ -5823,6 +5932,10 @@ def main():
                     help="write only the RIJCOSX decks and splice their "
                          "entries into the existing manifest, leaving every "
                          "other entry and deck untouched")
+    ap.add_argument("--only-dlpno-mp2", action="store_true",
+                    help="write only the DLPNO-MP2 decks and splice their "
+                         "entries into the existing manifest, leaving every "
+                         "other entry and deck untouched")
     ap.add_argument("--only-ri-ccsd-gradient", action="store_true",
                     help="write only the RI-CCSD gradient decks and splice "
                          "their entries into the existing manifest, leaving "
@@ -5914,6 +6027,24 @@ def main():
             else:
                 mol.xyz = f"sample_inputs/{name}.xyz"
         entries = cosx_entries(set(), args.dry_run)
+        if args.dry_run:
+            return 0
+        manifest = json.loads(MANIFEST.read_text())
+        new_inputs = {e["input"] for e in entries}
+        manifest["tests"] = [t for t in manifest["tests"]
+                             if t["input"] not in new_inputs] + entries
+        MANIFEST.write_text(json.dumps(manifest, indent=4) + "\n")
+        print(f"\nspliced {len(entries)} entries into {MANIFEST}")
+        return 0
+
+    if args.only_dlpno_mp2:
+        for name in {c[0] for c in DLPNO_MP2_CASES}:
+            mol = MOLECULES[name]
+            if mol.xyz:
+                mol.atoms = read_xyz(INPUTS / mol.xyz)
+            else:
+                mol.xyz = f"sample_inputs/{name}.xyz"
+        entries = dlpno_mp2_entries(set(), args.dry_run)
         if args.dry_run:
             return 0
         manifest = json.loads(MANIFEST.read_text())
@@ -7298,6 +7429,7 @@ def main():
     tests.extend(ecp_gradient_entries(written, args.dry_run))
     tests.extend(x2c_entries(written, args.dry_run))
     tests.extend(soc_entries(written, args.dry_run))
+    tests.extend(dlpno_mp2_entries(written, args.dry_run))
 
     manifest = {"description": DESCRIPTION, "tolerance": TOLERANCE, "tests": tests}
     if args.dry_run:

@@ -123,6 +123,14 @@ contains
       ! cuEST build `backend: auto` falls into the default branch and runs
       ! `run_cuest_scf` for an MP2 or CC deck too -- which is exactly what the
       ! refusal's own message advises the user to do.
+      if (settings%local%enabled .and. &
+          (settings%backend == BACKEND_CUEST .or. settings%backend == BACKEND_TERCO)) then
+         call result%error%set(ERROR_VALIDATION, "DLPNO-MP2 (keywords.correlation.local) "// &
+                               "has no GPU implementation: ask for backend 'libcint' or "// &
+                               "'auto'.")
+         result%has_error = .true.
+         return
+      end if
       select case (settings%backend)
       case (BACKEND_CUEST)
          if (settings%cartesian) then
@@ -166,8 +174,9 @@ contains
 #ifdef MQC_WITH_CUEST
          ! The GPU backend builds its own non-relativistic core Hamiltonian and
          ! refuses model.relativistic; the CPU backend carries it. 'auto' named
-         ! no backend, so it resolves to the one that can run the deck.
-         if (trim(settings%relativistic) /= "none") then
+         ! no backend, so it resolves to the one that can run the deck. Local
+         ! correlation is the CPU backend's alone in the same way.
+         if (trim(settings%relativistic) /= "none" .or. settings%local%enabled) then
             call run_czt_hf(settings, fragment, result, want_gradient, want_hessian)
          else
             if (settings%cartesian) then

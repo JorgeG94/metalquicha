@@ -239,6 +239,27 @@ The methods:
   is every sign and index convention at once. The solver's operator is `df_response_mo`, in the MO
   basis, and only the virtual-occupied block of what it returns is read by
   the solve and only the occupied-occupied block by the assembly.
+- `DLPNO-MP2` - closed-shell energy only, `run_czt_dlpno_mp2` in
+  `mqc_czt_dlpno_mp2`, also the PT2 of a double hybrid with a
+  `keywords.correlation.local` block. It is `METHOD_TYPE_MP2` with
+  `corr%local%enabled`, not a method type of its own. Four things to know:
+  - **`accuracy: exact` is the test that matters.** With every threshold at
+    zero the energy is canonical RI-MP2 to 1e-12, through all of the local
+    machinery. A change that breaks this is wrong, however small the change.
+  - **The reference at finite thresholds is
+    `tools/cpu_validation/dlpno_mp2_reference.py`**, the same choices written
+    again in dense arrays. Another program's DLPNO-MP2 agrees to the error of
+    the approximation and no better. Change the script with the method.
+  - **PySCF's Boys localisation is not a reference for ours.** `pyscf.lo.Boys`
+    stopped 2.8 bohr^2 above the minimum on methanol from every start, and the
+    truncated energy moved 3e-6; it looked like a bug here. The
+    script has its own Jacobi rotations.
+  - A pair's domains are sets of atoms, so they jump: a deck whose overlap or
+    charge sits beside a threshold has two energies. The generator refuses to
+    write a case with a margin under 1e-3.
+  A correlation fitting set of its own (`keywords.correlation.aux_basis`) over
+  a fitted reference is an energy only: the relaxed density is written for one
+  set. See `mqc_docs/source/dlpno_mp2.rst`.
 - `NEO-HF` - nuclear-electronic orbital Hartree-Fock: `keywords.neo` with
   `quantum_nuclei` (0-based indices or symbols) and `nuclear_basis` (default
   `pb4-d`, from `basis_sets/neo/`) gives the named protons orbitals of their

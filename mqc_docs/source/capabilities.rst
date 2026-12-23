@@ -151,7 +151,8 @@ is GAMESS. The work is threaded with OpenMP throughout.
   double hybrids, MP2, RI-CCSD and RI-CCSD(T)), and their Hessian by central
   differences of that gradient;
   TDA and RPA excited states, restricted and unrestricted (not spin-flip).
-- **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling.
+- **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling,
+  and in local pair natural orbitals for large closed shells (:doc:`dlpno_mp2`).
   The same- and opposite-spin components are kept separately. ``freeze_core``
   is on by default. An open shell runs over an unrestricted reference, exact
   or density-fitted, as an energy: same-spin is then the alpha-alpha and
@@ -1052,8 +1053,9 @@ does not apply.
    on a state average, on an ORMAS space, or with a gradient is refused. The
    multiconfigurational path also needs an even electron count, because it
    starts from a closed-shell SCF. State averaging is singlets only
-4. **Local and explicitly correlated methods**: there is no DLPNO or
-   equivalent, so coupled cluster is canonical and scales like it. The F12
+4. **Local and explicitly correlated methods**: DLPNO-MP2 is a closed-shell
+   energy (:doc:`dlpno_mp2`), with no gradient and not for fragments. There is
+   no local coupled cluster, so that is canonical and scales like it. The F12
    method names parse and are then refused
 5. **Derivatives that do not exist**: there are no nuclear gradients for
    coupled cluster beyond closed-shell RI-CCSD(T), spin-scaled MP2, excited states,

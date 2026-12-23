@@ -25,7 +25,8 @@ module mqc_czt_bridge
    use mqc_program_limits, only: MAX_ELEMENT_SYMBOL_LEN, MAX_LINE_LENGTH, &
                                  ERI_CORE_BUDGET_CAP, ERI_CORE_BUDGET_SHARE, &
                                  ERI_CORE_BUDGET_BLIND, SAPT_CORE_BUDGET_SHARE
-   use mqc_cuest_iface, only: cuest_scf_settings_t
+   use mqc_cuest_iface, only: cuest_scf_settings_t, pt2_is_fitted, &
+                              correlation_fitting_set
    use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, RAMAN_METHOD_ANALYTIC, &
                                        RAMAN_METHOD_DISPLACEMENTS
    use mqc_czt_ecp, only: ecp_refuses_auto_frozen_core
@@ -70,6 +71,7 @@ module mqc_czt_bridge
    use mqc_czt_sf_tda, only: spin_flip_excitations
    use mqc_czt_cphf, only: static_polarizability
    use mqc_czt_ri_mp2_gradient, only: czt_ri_mp2_gradient
+   use mqc_czt_dlpno_mp2, only: dlpno_reference_t, run_czt_dlpno_mp2
    use mqc_czt_mp2, only: mp2_result_t, run_czt_mp2, run_czt_ri_mp2, &
                           run_czt_ump2, run_czt_uri_mp2
    use mqc_czt_cc, only: cc_result_t, run_czt_ccsd
@@ -206,17 +208,26 @@ contains
       !! into exactly the tensor the correlation step would have built. See
       !! `build_df_mo_block`.
       !!
-      !! Both halves have to be fitted, and are then necessarily the same
-      !! auxiliary basis: `model.aux_basis` is the only place a fitting set is
-      !! named. **If that ever stops being true this has to start comparing the
-      !! two basis names.** Restricted and MP2 only -- those are the paths
-      !! wired to accept it.
+      !! Both halves have to be fitted, and with one auxiliary basis.
+      !! Restricted, canonical MP2 only: those are the paths wired to accept it.
+      !! A chain-of-spheres reference makes no such tensor.
       type(cuest_scf_settings_t), intent(in) :: settings
       logical :: reuse
 
       reuse = settings%density_fitting .and. settings%corr_density_fitting &
-              .and. settings%run_mp2 .and. .not. settings%unrestricted
+              .and. settings%run_mp2 .and. .not. settings%unrestricted &
+              .and. .not. settings%local%enabled .and. .not. settings%cosx &
+              .and. .not. separate_correlation_basis(settings)
    end function reuse_scf_fit
+
+   pure function separate_correlation_basis(settings) result(separate)
+      !! Whether the correlation step fits with a basis other than the reference's
+      type(cuest_scf_settings_t), intent(in) :: settings
+      logical :: separate
+
+      separate = len_trim(settings%corr_aux_basis_set) > 0 .and. &
+                 trim(settings%corr_aux_basis_set) /= trim(settings%aux_basis_set)
+   end function separate_correlation_basis
 
    function eri_fits_in_core(nao) result(fits)
       !! Whether n^4 stored integrals fit in this rank's share of memory
@@ -1349,6 +1360,21 @@ contains
             end if
          end block
       end if
+      if (settings%local%enabled .or. separate_correlation_basis(settings)) then
+         block
+            character(len=:), allocatable :: why
+
+            why = local_correlation_refusal(settings, unrestricted, do_gradient, do_hessian)
+            if (len(why) == 0) then
+               why = separate_basis_refusal(settings, do_gradient, do_hessian)
+            end if
+            if (len(why) > 0) then
+               call result%error%set(ERROR_VALIDATION, why)
+               result%has_error = .true.
+               return
+            end if
+         end block
+      end if
       pcm_pte = settings%pcm%enabled .and. trim(settings%pcm%correlation) == "pte"
       pcm_ptd = settings%pcm%enabled .and. trim(settings%pcm%correlation) == "ptd"
 
@@ -1949,16 +1975,12 @@ contains
                end if
             end do
          end if
-         ! A double hybrid's perturbative term is an MP2 on top of the
-         ! reference, and correlation over a solvated reference is refused
-         ! above by name. This is the same refusal for the case where the deck
-         ! spells MP2 as part of the functional.
-         if (settings%cosx .and. xc%pt2_fraction /= 0.0_dp) then
-            call result%error%set(ERROR_VALIDATION, "chain-of-spheres exchange "// &
-                                  "(keywords.scf.exchange 'cosx') is not implemented "// &
-                                  "with a double hybrid: the perturbative term would "// &
-                                  "run on a reference converged with a different "// &
-                                  "exchange. Set keywords.scf.exchange to 'exact'.")
+         if ((settings%local%enabled .or. len_trim(settings%corr_aux_basis_set) > 0) &
+             .and. xc%pt2_fraction == 0.0_dp) then
+            call result%error%set(ERROR_VALIDATION, "keywords.correlation.local or "// &
+                                  "keywords.correlation.aux_basis was given, and this "// &
+                                  "functional has no second-order term for either to act "// &
+                                  "on. Remove them, or name a double hybrid.")
             result%has_error = .true.
             if (kohn_sham) call xc%destroy()
             call mol%destroy()
@@ -2697,7 +2719,7 @@ contains
             ! Fitted exactly when the energy's own PT2 term is fitted, so the
             ! IP and the total energy do not come from different correlation
             ! treatments.
-            fukui_fitted = fukui_pt2 /= 0.0_dp .and. settings%aux_basis_named
+            fukui_fitted = fukui_pt2 /= 0.0_dp .and. pt2_is_fitted(settings)
             if (fukui_fitted) then
                call correlation_aux_basis(settings, fragment, symbols, fukui_aux, fukui_error)
                if (fukui_error%has_error()) then
@@ -3163,7 +3185,7 @@ contains
                     .and. .not. settings%freeze_core
       ! Asked before the reference Hessian is built, so a declined metric costs
       ! one two-centre build rather than a whole coupled-perturbed solve.
-      if (do_hessian .and. dh_analytic .and. settings%aux_basis_named &
+      if (do_hessian .and. dh_analytic .and. pt2_is_fitted(settings) &
           .and. mol%necpbas == 0 &
           .and. settings%hessian_method == HESSIAN_METHOD_ANALYTIC) then
          call fitted_hessian_declined(settings, fragment, symbols, hessian_fallback, error)
@@ -3298,7 +3320,7 @@ contains
             ! both is the error.
             if (dh_analytic .and. .not. error%has_error()) then
                call logger%info("  computing the perturbative term's Hessian")
-               if (settings%aux_basis_named) then
+               if (pt2_is_fitted(settings)) then
                   ! The energy above was fitted, so its Hessian is the fitted
                   ! block's: the same auxiliary basis, an exact reference, and
                   ! the PT2 coefficient applied once inside.
@@ -3417,6 +3439,9 @@ contains
                                        scf%orbital_energies, scf%orbital_energies_beta, &
                                        scf%n_occupied, scf%n_occupied_beta, &
                                        scf%energy, mp2, error, n_frozen=frozen)
+               else if (settings%local%enabled) then
+                  call run_local_mp2(settings, fragment, mol, corr_aux, scf, nelec/2, frozen, &
+                                     mp2, error)
                else if (allocated(scf_b_ao)) then
                   call run_czt_ri_mp2(mol, corr_aux, scf%orbitals, scf%orbital_energies, &
                                       nelec/2, scf%energy, mp2, error, &
@@ -4053,7 +4078,7 @@ contains
                ! not an occupied count for an open shell, so the unrestricted
                ! calls take the SCF's own per-spin counts rather than deriving
                ! one.
-               if (settings%aux_basis_named) then
+               if (pt2_is_fitted(settings)) then
                   call correlation_aux_basis(settings, fragment, symbols, corr_aux, error)
                   if (error%has_error()) then
                      call result%error%set(ERROR_VALIDATION, error%get_message())
@@ -4067,6 +4092,9 @@ contains
                                           scf%orbital_energies, scf%orbital_energies_beta, &
                                           scf%n_occupied, scf%n_occupied_beta, &
                                           scf%energy, dh_mp2, error, n_frozen=dh_frozen)
+                  else if (settings%local%enabled) then
+                     call run_local_mp2(settings, fragment, mol, corr_aux, scf, nelec/2, &
+                                        dh_frozen, dh_mp2, error)
                   else
                      call run_czt_ri_mp2(mol, corr_aux, scf%orbitals, &
                                          scf%orbital_energies, nelec/2, &
@@ -4130,7 +4158,7 @@ contains
                      ! fitted. Rebuilt here because the SCF's copy was destroyed
                      ! above.
                      dh_aux_arg => null()
-                     if (settings%aux_basis_named .or. settings%density_fitting) then
+                     if (pt2_is_fitted(settings) .or. settings%density_fitting) then
                         call correlation_aux_basis(settings, fragment, symbols, dh_aux, error)
                         if (error%has_error()) then
                            call result%error%set(ERROR_VALIDATION, error%get_message())
@@ -4141,7 +4169,7 @@ contains
                         end if
                         dh_aux_arg => dh_aux
                      end if
-                     if (settings%aux_basis_named) then
+                     if (pt2_is_fitted(settings)) then
                         call czt_ri_mp2_gradient(mol, dh_aux, scf%orbitals, &
                                                  scf%orbital_energies, &
                                                  nelec/2, dh_grad, error, &
@@ -4535,6 +4563,90 @@ contains
       end if
    end function cc_gradient_decline_reason
 
+   function local_correlation_refusal(settings, unrestricted, do_gradient, do_hessian) &
+      result(reason)
+      !! What DLPNO-MP2 was asked for that it cannot do, or empty
+      type(cuest_scf_settings_t), intent(in) :: settings
+      logical, intent(in) :: unrestricted, do_gradient, do_hessian
+      character(len=:), allocatable :: reason
+
+      character(len=*), parameter :: LEAD = "DLPNO-MP2 (keywords.correlation.local) "
+
+      reason = ""
+      if (.not. settings%local%enabled) return
+      if (unrestricted) then
+         reason = LEAD//"is implemented for a closed-shell reference only: an open shell "// &
+                  "needs localised orbitals and pair natural orbitals per spin. Use "// &
+                  "'ri-mp2'."
+      else if (do_gradient .or. do_hessian) then
+         reason = LEAD//"has an energy only: no gradient or Hessian of it is implemented. "// &
+                  "Set driver to 'Energy', or use 'ri-mp2'."
+      else if (.not. settings%run_mp2 .and. .not. pt2_is_fitted(settings)) then
+         reason = LEAD//"has no unfitted form, and this double hybrid names no fitting "// &
+                  "basis. Set model.aux_basis or keywords.correlation.aux_basis."
+      else if (settings%run_cc) then
+         reason = LEAD//"is an MP2: there is no local coupled cluster here."
+      else if (settings%pcm%enabled) then
+         reason = LEAD//"with keywords.pcm is not implemented. Use 'ri-mp2', or run in the "// &
+                  "gas phase."
+      else if (len_trim(settings%ecp_set) > 0) then
+         reason = LEAD//"has not been validated with an effective core potential "// &
+                  "(model.ecp) and is refused. Use 'ri-mp2'."
+      else if (settings%natural_orbitals .or. trim(settings%properties_density) == "relaxed") then
+         reason = LEAD//"builds no relaxed density, which properties.natural_orbitals and "// &
+                  "properties.density 'relaxed' need. Use 'ri-mp2'."
+      else if (allocated(settings%fukui_population)) then
+         reason = LEAD//"cannot supply properties.fukui: its ionised states are open "// &
+                  "shells. Use 'ri-mp2'."
+      end if
+   end function local_correlation_refusal
+
+   function separate_basis_refusal(settings, do_gradient, do_hessian) result(reason)
+      !! What a correlation fitting set of its own cannot be combined with, or empty
+      !!
+      !! Over an exact reference the correlation set is the only one and
+      !! everything follows it. Over a fitted reference the response equations
+      !! differentiate the reference's fit too, and are written for one set.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      logical, intent(in) :: do_gradient, do_hessian
+      character(len=:), allocatable :: reason
+
+      reason = ""
+      if (.not. separate_correlation_basis(settings)) return
+      if (.not. settings%density_fitting) return
+      if (do_gradient .or. do_hessian .or. settings%natural_orbitals &
+          .or. trim(settings%properties_density) == "relaxed" &
+          .or. allocated(settings%fukui_population) &
+          .or. (settings%pcm%enabled .and. trim(settings%pcm%correlation) == "ptd")) then
+         reason = "keywords.correlation.aux_basis differs from the reference's "// &
+                  "model.aux_basis: that is implemented for energies only, because the "// &
+                  "response of a correlated energy over a fitted reference is written for "// &
+                  "one fitting basis. Name one set for both, or drop "// &
+                  "keywords.scf.density_fitting."
+      end if
+   end function separate_basis_refusal
+
+   subroutine run_local_mp2(settings, fragment, mol, aux, scf, n_occ, n_frozen, mp2, error)
+      !! DLPNO-MP2 on a converged closed-shell reference
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(czt_molecule_t), intent(in) :: mol, aux
+      type(rhf_result_t), intent(in) :: scf
+      integer, intent(in) :: n_occ, n_frozen
+      type(mp2_result_t), intent(out) :: mp2
+      type(error_t), intent(inout) :: error
+
+      type(dlpno_reference_t) :: reference
+
+      reference%coeff = scf%orbitals
+      reference%eps = scf%orbital_energies
+      reference%n_occ = n_occ
+      reference%n_frozen = n_frozen
+      reference%n_core = core_orbital_count(fragment%real_element_numbers())
+      reference%scf_energy = scf%energy
+      call run_czt_dlpno_mp2(mol, aux, reference, settings%local, mp2, error)
+   end subroutine run_local_mp2
+
    function cosx_decline_reason(settings, unrestricted, do_gradient, do_hessian) result(reason)
       !! What a chain-of-spheres run was asked for that it cannot do, or empty
       !!
@@ -4555,8 +4667,14 @@ contains
          reason = "a nuclear gradient"
       else if (do_hessian) then
          reason = "a Hessian"
-      else if (settings%run_mp2) then
-         reason = "MP2 or a double hybrid"
+      else if (settings%run_mp2 .and. .not. settings%corr_density_fitting) then
+         reason = "conventional MP2 (use 'ri-mp2' or 'dlpno-mp2')"
+      else if (settings%natural_orbitals .or. trim(settings%properties_density) == "relaxed") then
+         ! The relaxed density's response equations rebuild the exchange.
+         reason = "natural orbitals or a relaxed density"
+      else if (settings%pcm%enabled .and. trim(settings%pcm%correlation) == "ptd") then
+         ! The same relaxed density, handed to the continuum.
+         reason = "keywords.pcm.correlation 'ptd', which needs a relaxed density"
       else if (settings%run_cc) then
          reason = "coupled cluster"
       else if (settings%excited%n_states > 0) then
@@ -6014,10 +6132,8 @@ contains
       !! error is not the RI error it is supposed to be. A warning rather than a
       !! refusal.
       !!
-      !! `model.aux_basis` is the only place an auxiliary basis is named, so a
-      !! run that fits both the reference and the correlation uses one set for
-      !! both. That direction is ordinary practice; a JKFIT set fitting
-      !! correlation is the one to catch.
+      !! `keywords.correlation.aux_basis` when it is given, and
+      !! `model.aux_basis`, the reference's, when it is not.
       type(cuest_scf_settings_t), intent(in) :: settings
       type(physical_fragment_t), intent(in) :: fragment
       character(len=*), intent(in) :: symbols(:)
@@ -6026,7 +6142,7 @@ contains
 
       character(len=:), allocatable :: name
 
-      name = trim(settings%aux_basis_set)
+      name = correlation_fitting_set(settings)
       if (len_trim(name) == 0) then
          call error%set(ERROR_VALIDATION, "density-fitted correlation needs an "// &
                         "auxiliary basis: set model.aux_basis")
