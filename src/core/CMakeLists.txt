@@ -18,8 +18,10 @@ target_sources(
           mqc_mpi_comms.f90
           mqc_resources.f90
           mqc_quao_rows.f90
+          mqc_rigid_gradient.f90
           mqc_cube_config.f90
           mqc_result_types.f90
+          mqc_local_correlation.f90
           mqc_fingerprint.f90
           mqc_json_output_types.f90)
 

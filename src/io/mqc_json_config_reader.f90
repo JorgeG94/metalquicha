@@ -42,10 +42,10 @@ module mqc_json_config_reader
                                        HESSIAN_METHOD_NUMERICAL, RAMAN_METHOD_ANALYTIC, &
                                        RAMAN_METHOD_FIELD, RAMAN_METHOD_DISPLACEMENTS
    use mqc_method_types, only: parse_method_string, method_spin_scaling, &
-                               method_wants_density_fitting, method_type_to_string, &
+                               method_wants_density_fitting, method_is_local, method_type_to_string, &
                                method_is_casci, METHOD_TYPE_UNKNOWN, &
                                METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_F12, &
-                               METHOD_TYPE_HF, METHOD_TYPE_DFT, &
+                               METHOD_TYPE_HF, METHOD_TYPE_DFT, METHOD_TYPE_MP2, &
                                METHOD_TYPE_CCSD_T_F12
    use mqc_cuest_iface, only: parse_backend_name, method_runs_on_cuest, BACKEND_CUEST, &
                               BACKEND_TERCO
@@ -186,6 +186,7 @@ contains
       ! Likewise "ri-mp2" and "df-mp2", which the method type cannot distinguish
       ! from "mp2". A later keyword can still turn it off.
       config%corr_density_fitting = method_wants_density_fitting(text)
+      config%corr_local%enabled = method_is_local(text)
       ! And likewise "casci", which the method type cannot distinguish from
       ! "casscf" -- both are METHOD_TYPE_MCSCF, differing only in whether the
       ! orbitals are allowed to move. `keywords.mcscf.optimize_orbitals` below
@@ -311,7 +312,7 @@ contains
       if (config%calc_type == CALC_TYPE_UNKNOWN) then
          call error%set(ERROR_VALIDATION, "unknown driver '"//trim(text)// &
                         "'. Accepted: energy, gradient, hessian, optimize, "// &
-                        "makefp, conformers, interactionenergy")
+                        "dynamics, makefp, conformers, interactionenergy")
          return
       end if
       ! Raman activities are a column beside the frequencies: without a
@@ -419,9 +420,11 @@ contains
          return
       end if
 
-      call optional_logical(json, "keywords.correlation.scs", config%corr_scs)
-      call optional_real(json, "keywords.correlation.scs_ss", config%corr_scs_ss)
-      call optional_real(json, "keywords.correlation.scs_os", config%corr_scs_os)
+      call read_spin_scaling(json, config)
+      call read_correlation_basis(json, config, error)
+      if (error%has_error()) return
+      call read_local_correlation(json, config, error)
+      if (error%has_error()) return
       call read_f12(json, text, config, error)
       if (error%has_error()) return
       call optional_int(json, "keywords.cc.maxiter", config%cc_maxiter)
@@ -547,6 +550,15 @@ contains
       call optional_real(json, "keywords.aimd.temperature", config%aimd_initial_temperature)
       call optional_int(json, "keywords.aimd.output_frequency", config%aimd_output_frequency)
       call optional_int(json, "keywords.aimd.output_freq", config%aimd_output_frequency)
+      call optional_string(json, "keywords.aimd.thermostat", config%aimd_thermostat)
+      call optional_real_or_absent(json, "keywords.aimd.thermostat_temperature", &
+                                   config%aimd_thermostat_temperature)
+      call optional_real_or_absent(json, "keywords.aimd.relaxation_time", &
+                                   config%aimd_relaxation_time)
+      call optional_int(json, "keywords.aimd.seed", config%aimd_seed)
+      call optional_string(json, "keywords.aimd.restart", config%aimd_restart)
+      call optional_int(json, "keywords.aimd.restart_frequency", config%aimd_restart_frequency)
+      call optional_logical(json, "keywords.aimd.freeze_terms", config%aimd_freeze_terms)
 
       ! Geometry optimization. Both spellings of the two that have an obvious
       ! synonym, the way the hessian and aimd blocks above accept theirs.
@@ -868,11 +880,18 @@ contains
                         "keywords.scf.density_fitting to true and name model.aux_basis.")
          return
       end if
-      if (config%method /= METHOD_TYPE_HF .and. config%method /= METHOD_TYPE_DFT) then
-         call error%set(ERROR_VALIDATION, KEY//" is implemented for Hartree-Fock and "// &
-                        "DFT only, and the method is '"// &
-                        trim(method_type_to_string(config%method))//"'. A correlated "// &
-                        "method on a chain-of-spheres reference is not wired up.")
+      if (config%method == METHOD_TYPE_MP2) then
+         ! Fitted MP2 takes the reference's orbitals and energies and nothing
+         ! else, so any converged reference will do.
+         if (.not. config%corr_density_fitting) then
+            call error%set(ERROR_VALIDATION, KEY//" with conventional MP2 is not wired "// &
+                           "up. Use 'ri-mp2' or 'dlpno-mp2'.")
+            return
+         end if
+      else if (config%method /= METHOD_TYPE_HF .and. config%method /= METHOD_TYPE_DFT) then
+         call error%set(ERROR_VALIDATION, KEY//" is implemented for Hartree-Fock, DFT "// &
+                        "and fitted MP2 only, and the method is '"// &
+                        trim(method_type_to_string(config%method))//"'.")
          return
       end if
       if (config%calc_type /= CALC_TYPE_ENERGY) then
@@ -915,7 +934,7 @@ contains
       end if
       if (allocated(config%frag_method)) then
          select case (to_lower(trim(adjustl(config%frag_method))))
-         case ("fmo", "efmo")
+         case ("fmo", "efmo", "ee-mbe")
             call error%set(ERROR_VALIDATION, KEY//" is not implemented for "// &
                            "fragmentation method '"//trim(config%frag_method)// &
                            "', whose fragment SCF builds its own Fock matrix.")
@@ -1426,10 +1445,11 @@ contains
          call error%set(ERROR_VALIDATION, "keywords.correlation.scs with '"//trim(spelling)// &
                         "': spin-component scaling is not defined for the F12 correction "// &
                         "here. Drop it, or run 'ri-mp2'.")
-      else if (.not. allocated(config%aux_basis)) then
+      else if (.not. allocated(config%aux_basis) .and. .not. allocated(config%corr_aux_basis)) then
          call error%set(ERROR_VALIDATION, "'"//trim(spelling)//"' needs a "// &
-                        "correlation-fitting basis: set model.aux_basis, for instance "// &
-                        "to aug-cc-pvtz-rifit beside cc-pvdz-f12")
+                        "correlation-fitting basis: set model.aux_basis or "// &
+                        "keywords.correlation.aux_basis, for instance to "// &
+                        "aug-cc-pvtz-rifit beside cc-pvdz-f12")
       end if
    end subroutine read_f12
 
@@ -1455,7 +1475,7 @@ contains
       type(error_t), intent(inout) :: error
 
       character(len=*), parameter :: known = &
-                                     "gfn1, gfn2, hf, dft, mp2 (also scs-, sos-, ri-, df-), ccsd, ccsd(t) "// &
+                                     "gfn1, gfn2, hf, dft, mp2 (also scs-, sos-, ri-, df-, dlpno-), ccsd, ccsd(t) "// &
                                      "(also ri-, df-), ri-mp2-f12, ri-ccsd-f12, "// &
                                      "ri-ccsd(t)-f12 (also df-), casscf, casci, mcscf, sapt0, sapt2, efp2"
 
@@ -2250,6 +2270,115 @@ contains
                              nbonds, nbroken, bonds, error)
    end subroutine read_molecule
 
+   subroutine read_spin_scaling(json, config)
+      !! `keywords.correlation.scs` and its two factors
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config   !! `corr_scs` as the method name set it
+
+      type(mqc_config_t) :: defaults
+      logical :: name_scales
+
+      name_scales = config%corr_scs
+      call optional_logical(json, "keywords.correlation.scs", config%corr_scs)
+      ! A plain method name left both factors at one. Asked for by the key, the
+      ! scaling starts from the factors the key is documented to have.
+      if (config%corr_scs .and. .not. name_scales) then
+         config%corr_scs_ss = defaults%corr_scs_ss
+         config%corr_scs_os = defaults%corr_scs_os
+      end if
+      call optional_real(json, "keywords.correlation.scs_ss", config%corr_scs_ss)
+      call optional_real(json, "keywords.correlation.scs_os", config%corr_scs_os)
+   end subroutine read_spin_scaling
+
+   subroutine read_correlation_basis(json, config, error)
+      !! `keywords.correlation.aux_basis`, refused where nothing would fit with it
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      if (error%has_error()) return
+      call optional_string(json, "keywords.correlation.aux_basis", config%corr_aux_basis)
+      if (.not. allocated(config%corr_aux_basis)) return
+      if (config%corr_density_fitting) return
+      ! A double hybrid's second-order term is fitted when a fitting set is
+      ! named. Whether the functional is one is not known here; the backend
+      ! knows, and refuses it for one that is not.
+      if (config%method == METHOD_TYPE_DFT) return
+      call error%set(ERROR_VALIDATION, "keywords.correlation.aux_basis was given, and "// &
+                     "this calculation fits no correlation integrals. Use a fitted "// &
+                     "method such as 'ri-mp2' or 'dlpno-mp2', or remove it.")
+   end subroutine read_correlation_basis
+
+   subroutine read_local_correlation(json, config, error)
+      !! `keywords.correlation.local`, the truncation of a DLPNO-MP2 energy
+      !!
+      !! `accuracy` sets every threshold and is read first, so a threshold
+      !! named beside it replaces that one of the set.
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+         !! `corr_local%enabled` in: whether the method name asks for it
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.correlation.local"
+      character(len=:), allocatable :: text
+      integer :: kind
+      logical :: given
+
+      if (error%has_error()) return
+      call json%info(KEY, found=given, var_type=kind)
+      if (given) then
+         ! The block being there is the request, so `false` would turn it on.
+         if (kind /= json_object) then
+            call error%set(ERROR_VALIDATION, KEY//" must be an object, for example "// &
+                           '{"accuracy": "tight"}. Leave it out for the canonical energy.')
+            return
+         end if
+      end if
+      if (given .and. .not. config%corr_local%enabled) then
+         if (config%method /= METHOD_TYPE_DFT) then
+            call error%set(ERROR_VALIDATION, KEY//" was given, and model.method is not a "// &
+                           "local method. Set model.method to 'dlpno-mp2', or remove it.")
+            return
+         end if
+         ! A double hybrid has no local spelling, so the block is the request.
+         config%corr_local%enabled = .true.
+      end if
+      if (.not. config%corr_local%enabled) return
+      if (config%method /= METHOD_TYPE_DFT .and. .not. config%corr_density_fitting) then
+         call error%set(ERROR_VALIDATION, "keywords.correlation.density_fitting is off, and "// &
+                        "'dlpno-mp2' has no unfitted form. Remove it, or use 'mp2'.")
+         return
+      end if
+
+      call optional_string(json, KEY//".accuracy", text)
+      if (allocated(text)) then
+         call config%corr_local%set_accuracy(to_lower(trim(adjustl(text))), error)
+         if (error%has_error()) return
+         deallocate (text)
+      end if
+      call optional_string(json, KEY//".localization", text)
+      if (allocated(text)) then
+         if (len_trim(adjustl(text)) > len(config%corr_local%localization)) then
+            call error%set(ERROR_VALIDATION, KEY//".localization must be boys or ibo, not '"// &
+                           trim(text)//"'")
+            return
+         end if
+         config%corr_local%localization = to_lower(trim(adjustl(text)))
+      end if
+      associate (local => config%corr_local)
+         call optional_real(json, KEY//".pno_threshold", local%pno_threshold)
+         call optional_real(json, KEY//".domain_threshold", local%domain_threshold)
+         call optional_real(json, KEY//".fitting_threshold", local%fitting_threshold)
+         call optional_real(json, KEY//".pair_threshold", local%pair_threshold)
+         call optional_real(json, KEY//".pair_overlap_threshold", local%pair_overlap_threshold)
+         call optional_real(json, KEY//".fock_threshold", local%fock_threshold)
+         call optional_real(json, KEY//".integral_threshold", local%integral_threshold)
+         call optional_real(json, KEY//".convergence", local%convergence)
+         call optional_int(json, KEY//".max_iter", local%max_iter)
+      end associate
+      call config%corr_local%validate(error)
+   end subroutine read_local_correlation
+
    subroutine read_ormas_partition(json, config, error)
       !! `keywords.mcscf.ormas`, the subspaces and their occupation windows
       !!
@@ -3005,6 +3134,19 @@ contains
       call json%get(path, found_value, found)
       if (found) value = found_value
    end subroutine optional_real
+
+   subroutine optional_real_or_absent(json, path, value)
+      !! Fetch a real if present, leaving `value` unallocated otherwise
+      type(json_file), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      real(dp), allocatable, intent(out) :: value
+
+      real(dp) :: found_value
+      logical :: found
+
+      call json%get(path, found_value, found)
+      if (found) value = found_value
+   end subroutine optional_real_or_absent
 
    subroutine resolve_gpu_request(config, backend_named, error)
       !! Settle `system.gpu` against `backend`, then refuse a request nothing can honour

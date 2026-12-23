@@ -305,6 +305,9 @@ format accepts is reachable here by name:
    mqc.MBE(water, level=0, method="ri-mp2", basis="cc-pvdz",
            aux_basis="cc-pvdz-rifit").run()
 
+``dlpno-mp2`` needs ``level=0``, given explicitly because the default is 2: it
+runs one whole molecule on one rank, and is refused for fragments.
+
 .. list-table::
    :header-rows: 1
    :widths: 30 22 48
@@ -330,6 +333,9 @@ format accepts is reachable here by name:
    * - ``ri-mp2-f12``, ``ri-ccsd-f12``, ``ri-ccsd(t)-f12``
      - ``basis``, ``aux_basis``
      - Needs a build with ``MQC_ENABLE_F12``
+   * - ``dlpno-mp2``
+     - ``basis``, ``aux_basis``
+     - Closed shell, energy only; see :doc:`dlpno_mp2`
    * - ``ccsd``, ``ccsd(t)``
      - ``basis``
      - Spin-adapted by default; ``cc={"spin_adapted": False}`` for spin orbitals
@@ -528,6 +534,31 @@ one SAPT calculation per pair -- see :doc:`sapt`.
       dimer.auto_monomers()
       dimer.set_fragment_potentials(["water.efp", "water.efp"])
       mqc.MBE(dimer, level=0, method="efp2").run(write_to_file=False).energy
+
+   ``driver="gradient"`` adds what each fragment feels. A fragment is rigid, so
+   that is two vectors, ``dE/dX`` for shifting it (Hartree/Bohr) and ``dE/dw``
+   for turning it about its centre of mass (Hartree/radian). The force and the
+   torque are minus these:
+
+   .. code-block:: python
+
+      result = mqc.MBE(dimer, level=0, method="efp2",
+                       driver="gradient").run(write_to_file=False)
+      for fragment in result.fragment_gradients:
+          force = [-g for g in fragment["translational_gradient"]]
+          torque = [-g for g in fragment["rotational_gradient"]]
+
+   The per-atom ``gradient`` in the output file carries the same force and torque
+   spread over the fragment's atoms. It is **not** the derivative with respect to
+   moving one atom, which a rigid fragment does not have. The geometry has to
+   stay rigid to 1e-6 Bohr, so an integrator should rebuild the atoms from each
+   fragment's position and orientation rather than move them one by one.
+
+   A geometry carries no orientation for a fragment of one atom, which is always
+   placed as its potential stands. Its ``rotational_gradient`` can still be
+   nonzero, because the potential's tensors need not be isotropic, but there is
+   nothing to turn: leave it out of the motion. Fragments of two atoms, and those
+   whose first three atoms are on one line, are refused.
 
    Every monomer needs one. A mixed quantum/EFP system is a deck-only feature, and
    a system with no potentials at all is refused rather than returning the zero it

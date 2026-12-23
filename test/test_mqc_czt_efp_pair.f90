@@ -249,6 +249,14 @@ contains
       ! wrong factor somewhere.
       call check(error, e, -0.001172851_dp, thr=1.0e-9_dp, &
                  message="exchange repulsion disagrees with GAMESS")
+      if (allocated(error)) return
+
+      ! The centroids come from a section of their own, which a file can lack.
+      deallocate (a%pol_points)
+      e = exchange_repulsion(a, b, [0.0_dp, 0.0_dp, 0.0_dp], &
+                             [3.0_dp*ANG, 0.0_dp, 0.0_dp], err)
+      call check(error, index(err%get_message(), "POLARIZABLE POINTS") > 0, &
+                 "orbitals without centroids were not refused by name")
       call a%destroy()
       call b%destroy()
    end subroutine test_xr

@@ -12,6 +12,7 @@ module mqc_config_types
    use mqc_geometry, only: geometry_type
    use mqc_physical_fragment, only: bond_t
    use mqc_cube_config, only: cube_config_t
+   use mqc_local_correlation, only: local_correlation_t
    use mqc_calculation_defaults, only: DEFAULT_DISPLACEMENT, DEFAULT_TEMPERATURE, &
                                        DEFAULT_PRESSURE, DEFAULT_RESPONSE_TOL, &
                                        DEFAULT_RESPONSE_MAX_ITER, DEFAULT_AIMD_DT, &
@@ -21,6 +22,7 @@ module mqc_config_types
                                        DEFAULT_GDM_START, DEFAULT_GDM_MAX_ROTATION, &
                                        DEFAULT_AIMD_NSTEPS, DEFAULT_AIMD_TEMPERATURE, &
                                        DEFAULT_AIMD_OUTPUT_FREQ, DEFAULT_SCF_CONV, &
+                                       DEFAULT_AIMD_RESTART_FREQ, DEFAULT_AIMD_SEED, &
                                        DEFAULT_SCF_DENSITY_CONV, DEFAULT_VDW_SCALE, &
                                        DEFAULT_DYNAMIC_TOL, DEFAULT_DYNAMIC_MAXITER, &
                                        DEFAULT_RESPONSE_BATCH, &
@@ -282,6 +284,12 @@ module mqc_config_types
       logical :: corr_scs = .false.        !! Spin-component scaling
       real(dp) :: corr_scs_ss = 1.0_dp/3.0_dp
       real(dp) :: corr_scs_os = 1.2_dp
+      type(local_correlation_t) :: corr_local
+         !! `keywords.correlation.local`, enabled by the method name or, for a
+         !! double hybrid, by the block being there
+      character(len=:), allocatable :: corr_aux_basis
+         !! `keywords.correlation.aux_basis`: the correlation step's own fitting
+         !! set. Unallocated leaves it `aux_basis`.
       character(len=:), allocatable :: corr_cabs_basis
          !! `keywords.correlation.cabs_basis`: the complementary set of an F12
          !! method. Absent means the orbital set's own, `<basis>-optri`.
@@ -627,9 +635,17 @@ module mqc_config_types
 
       ! AIMD settings
       real(dp) :: aimd_dt = DEFAULT_AIMD_DT                          !! Timestep (femtoseconds)
-      integer :: aimd_nsteps = DEFAULT_AIMD_NSTEPS                   !! Number of MD steps (0 = no AIMD)
+      integer :: aimd_nsteps = DEFAULT_AIMD_NSTEPS                   !! Step the trajectory ends at
       real(dp) :: aimd_initial_temperature = DEFAULT_AIMD_TEMPERATURE  !! Initial temperature for velocity init (K)
       integer :: aimd_output_frequency = DEFAULT_AIMD_OUTPUT_FREQ    !! Write output every N steps
+      character(len=:), allocatable :: aimd_thermostat
+         !! As the deck spells it; parsed in the adapter. Unallocated: none.
+      real(dp), allocatable :: aimd_thermostat_temperature           !! K. Unallocated: the starting one
+      real(dp), allocatable :: aimd_relaxation_time                  !! fs. Unallocated: the default
+      integer :: aimd_seed = DEFAULT_AIMD_SEED                       !! Names the random stream
+      character(len=:), allocatable :: aimd_restart                  !! Restart file to continue from
+      integer :: aimd_restart_frequency = DEFAULT_AIMD_RESTART_FREQ  !! Write a restart every N steps
+      logical :: aimd_freeze_terms = .true.                          !! Keep the first MBE term list
 
       ! Geometry optimization settings. The spelled ones stay strings here and
       ! are parsed in the adapter, where a misspelling is refused by name.

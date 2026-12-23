@@ -26,15 +26,19 @@ module mqc_capi_run
    use mqc_session, only: mqc_session_t
    use mqc_result_types, only: calculation_result_t
    use mqc_error, only: error_t
+   use mqc_rigid_gradient, only: rigid_gradient_t
    use mqc_config_types, only: bond_t
    use mqc_bond_perception, only: missing_broken_bonds
    use mqc_capi_status, only: MQC_OK, MQC_FAIL, MQC_BAD_HANDLE
    implicit none
    private
 
-   public :: mqc_run, mqc_run_last_error
+   public :: mqc_run, mqc_run_last_error, mqc_run_fragment_gradient
    integer, parameter :: MESSAGE_LEN = 512
    character(len=MESSAGE_LEN), save :: last_message = ""
+   type(rigid_gradient_t), save :: last_gradient
+      !! What the most recent run's rigid fragments feel; empty after a run
+      !! that had none
 
 contains
 
@@ -68,6 +72,7 @@ contains
       integer(int64) :: n_supplied, iterm
 
       energy = 0.0_c_double
+      call last_gradient%destroy()
       status = MQC_BAD_HANDLE
       if (.not. c_associated(system)) then
          last_message = "mqc_run: null system handle"
@@ -130,9 +135,37 @@ contains
          return
       end if
 
+      if (result%has_fragment_gradient) last_gradient = result%fragment_gradient
       energy = real(result%energy%total(), c_double)
       status = MQC_OK
    end function mqc_run
+
+   function mqc_run_fragment_gradient(capacity, translational, rotational, reference) &
+      result(n_fragments) bind(C, name="mqc_run_fragment_gradient")
+      !! Copy out the rigid-fragment gradient of the most recent run
+      !!
+      !! Returns how many fragments it holds: zero unless that run was an EFP2
+      !! gradient which succeeded. Nothing is copied when `capacity` is less
+      !! than that, so a caller may ask with zero first. Each array is
+      !! `3*capacity` doubles, x, y, z contiguous per fragment, in the units
+      !! `rigid_gradient_t` states. They are gradients, not forces.
+      integer(c_int), value :: capacity
+      real(c_double), intent(inout) :: translational(3, capacity)
+      real(c_double), intent(inout) :: rotational(3, capacity)
+      real(c_double), intent(inout) :: reference(3, capacity)
+      integer(c_int) :: n_fragments
+
+      integer :: n
+
+      n_fragments = 0_c_int
+      if (.not. allocated(last_gradient%translational)) return
+      n = size(last_gradient%translational, 2)
+      n_fragments = int(n, c_int)
+      if (n > int(capacity)) return
+      translational(:, 1:n) = real(last_gradient%translational, c_double)
+      rotational(:, 1:n) = real(last_gradient%rotational, c_double)
+      reference(:, 1:n) = real(last_gradient%reference, c_double)
+   end function mqc_run_fragment_gradient
 
    subroutine mqc_run_last_error(buffer_len, buffer) bind(C, name="mqc_run_last_error")
       !! Copy the most recent failure message out as a C string

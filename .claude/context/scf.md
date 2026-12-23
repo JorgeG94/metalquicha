@@ -7,8 +7,9 @@ How a reference is started and finished, and what each route refuses. Read from 
 RIJCOSX is not a method name either. `keywords.scf.exchange: "cosx"` beside
 `keywords.scf.density_fitting` builds the Coulomb matrix from the fit and the
 exchange matrix by chain-of-spheres quadrature (`mqc_czt_cosx`), for a
-restricted Hartree-Fock or global-hybrid energy on the CPU backend; everything
-else is refused by name. Three things to know before touching it:
+restricted Hartree-Fock or global-hybrid energy on the CPU backend, or the
+reference of a fitted MP2 or double-hybrid energy; everything else is refused
+by name. Three things to know before touching it:
 
 - **The reference for it is a fitted Coulomb matrix with exact exchange**
   (PySCF's `only_dfj`), not Hartree-Fock and not another code's seminumerical

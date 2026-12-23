@@ -153,9 +153,10 @@ is GAMESS. The work is threaded with OpenMP throughout.
   TDA and RPA excited states, restricted and unrestricted (not spin-flip).
 - **RI-MP2-F12, RI-CCSD-F12 and RI-CCSD(T)-F12**: explicitly correlated, ansatz
   3C(FIX) with CABS singles, for closed-shell energies. Coupled cluster takes
-  the perturbative (2)\ :sub:`F12` correction, with an ordinary (T). Needs ``-DMQC_ENABLE_F12=ON``; see
-  :doc:`input_files`.
-- **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling.
+  the perturbative (2)\ :sub:`F12` correction, with an ordinary (T).
+  Needs ``-DMQC_ENABLE_F12=ON``; see :doc:`input_files`.
+- **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling,
+  and in local pair natural orbitals for large closed shells (:doc:`dlpno_mp2`).
   The same- and opposite-spin components are kept separately. ``freeze_core``
   is on by default. An open shell runs over an unrestricted reference, exact
   or density-fitted, as an energy: same-spin is then the alpha-alpha and
@@ -254,7 +255,8 @@ is GAMESS. The work is threaded with OpenMP throughout.
      from one closed-shell SCF and writes it as a ``.efp`` file GAMESS can read.
      The potential has multipoles, polarizabilities, dispersion, exchange-repulsion
      and charge transfer. An EFP run evaluates the EFP2 interaction energy of a
-     system made entirely of such fragments. A mixed quantum/EFP system is not
+     system made entirely of such fragments, and its gradient with respect to
+     shifting and turning each one. A mixed quantum/EFP system is not
      supported. EFMO uses both on the fly; see the makefp page and the efmo page.
 
 Basis sets come from the Basis Set Exchange data shipped in ``basis_sets/``, and
@@ -629,6 +631,17 @@ Geometry Optimization
 - **Conical intersections**: the lowest point where two SA-CASSCF states meet,
   by gradient projection or a penalty function
 - See :doc:`geometry_optimization`
+
+Molecular Dynamics
+------------------
+
+- **Integrator**: this program's own velocity Verlet, in every build
+- **Ensembles**: NVE, and NVT with a Langevin or a stochastic velocity-rescaling
+  (Bussi) thermostat
+- **Methods**: any with a gradient, fragmented or not
+- **Output**: an extended-xyz trajectory written as the run goes, a restart file
+  and a machine-readable summary
+- See :doc:`molecular_dynamics`
 
 Hessian Calculations
 --------------------
@@ -1044,8 +1057,9 @@ does not apply.
    on a state average, on an ORMAS space, or with a gradient is refused. The
    multiconfigurational path also needs an even electron count, because it
    starts from a closed-shell SCF. State averaging is singlets only
-4. **Local and explicitly correlated methods**: there is no DLPNO or
-   equivalent, so coupled cluster is canonical and scales like it. The F12
+4. **Local and explicitly correlated methods**: DLPNO-MP2 is a closed-shell
+   energy (:doc:`dlpno_mp2`), with no gradient and not for fragments. There is
+   no local coupled cluster, so that is canonical and scales like it. The F12
    methods are closed-shell energies, and coupled cluster has the perturbative
    correction only, not F12a or F12b
 5. **Derivatives that do not exist**: there are no nuclear gradients for
@@ -1088,12 +1102,13 @@ does not apply.
    Hidden until the feature is announced:
 
    11. **EFP**: an EFP run covers systems made entirely of effective fragments. A
-       mixed quantum/EFP system is refused, and there is no EFP gradient
+       mixed quantum/EFP system is refused. The gradient is analytic;
+       Hessians and optimizations are refused
 
 11. **Periodic boundaries**: not implemented
-12. **AIMD**: the ``keywords.aimd`` keys are accepted and reach the driver
-    configuration, but there is no propagator behind them. This is the one
-    item here that is **silently ignored** rather than refused
+12. **Dynamics beyond NVE and NVT**: no barostat, no constraints on bonds to
+    hydrogen, no biasing potential, and no isotopes -- every atom has its
+    standard atomic mass
 13. **Polarizabilities**: the static one is a deck property for closed-shell
     Hartree-Fock and Kohn-Sham (:doc:`polarizability`). The dynamic one, at
     imaginary frequencies, is computed internally and no deck can ask for it;
@@ -1133,8 +1148,8 @@ Planned Features
 
 4. **Advanced dynamics**:
 
-   - AIMD implementation
-   - Thermostats/barostats
+   - Barostats, with periodic boundaries
+   - Bond constraints
    - Trajectory analysis
 
 5. **Property calculations**:
