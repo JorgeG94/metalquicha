@@ -38,6 +38,7 @@ add_library(
   src/frg_fragmenter.f90
   src/frg_output.f90
   src/frg_partition.f90
+  src/frg_paths.f90
   src/frg_spatial.f90
   src/frg_structure.f90)
 set_target_properties(frg PROPERTIES Fortran_MODULE_DIRECTORY
