@@ -166,17 +166,20 @@ contains
    end subroutine run_czt_mayer_bond_orders
 
    subroutine run_czt_efp(potentials, fragment_sizes, fragment_atoms, &
-                          coordinates, terms, error)
+                          coordinates, terms, error, gradient, atom_gradient)
       !! No-op stand-in: an EFP interaction energy needs the CPU backend
       use pic_types, only: dp
       use mqc_program_limits, only: N_EFP_TERMS
       use mqc_error, only: error_t
+      use mqc_rigid_gradient, only: rigid_gradient_t
       character(len=*), intent(in) :: potentials(:)
       integer, intent(in) :: fragment_sizes(:)
       integer, intent(in) :: fragment_atoms(:, :)
       real(dp), intent(in) :: coordinates(:, :)
       real(dp), intent(out) :: terms(N_EFP_TERMS)
       type(error_t), intent(inout) :: error
+      type(rigid_gradient_t), intent(out), optional :: gradient
+      real(dp), allocatable, intent(out), optional :: atom_gradient(:, :)
 
       terms = 0.0_dp
       call error%set(ERROR_VALIDATION, &

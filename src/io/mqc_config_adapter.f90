@@ -9,8 +9,11 @@ module mqc_config_adapter
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_string_utils, only: int_to_text
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE, &
+                             CALC_TYPE_DYNAMICS, CALC_TYPE_MAKEFP, &
                              CALC_TYPE_INTERACTION_ENERGY, calc_type_to_string
-   use mqc_calculation_keywords, only: hessian_keywords_t, aimd_keywords_t, scf_keywords_t
+   use mqc_calculation_keywords, only: hessian_keywords_t, aimd_keywords_t, scf_keywords_t, &
+                                       MD_THERMOSTAT_NONE, MD_THERMOSTAT_UNKNOWN, &
+                                       md_thermostat_from_string
    use mqc_optimizer_types, only: optimizer_settings_t, &
                                   coordinates_from_string, algorithm_from_string, &
                                   hessian_update_from_string, target_from_string, &
@@ -43,7 +46,8 @@ module mqc_config_adapter
    public :: check_fragment_overlap  !! Check for overlapping fragments (for testing)
    public :: check_counterpoise_support  !! Refuse a counterpoise this expansion cannot honour
    public :: check_pieda_support  !! Refuse a PIEDA request this expansion or driver cannot honour
-   public :: check_interaction_energy_support
+   public :: check_interaction_energy_support, check_local_correlation_support
+   public :: check_efp_support
    public :: check_property_support
    public :: check_raman_support
       !! Refuse an interaction-energy run the reduced expansion cannot honour
@@ -334,6 +338,13 @@ contains
       driver_config%aimd%nsteps = mqc_config%aimd_nsteps
       driver_config%aimd%initial_temperature = mqc_config%aimd_initial_temperature
       driver_config%aimd%output_frequency = mqc_config%aimd_output_frequency
+      driver_config%aimd%seed = mqc_config%aimd_seed
+      driver_config%aimd%restart_frequency = mqc_config%aimd_restart_frequency
+      driver_config%aimd%freeze_terms = mqc_config%aimd_freeze_terms
+      if (allocated(mqc_config%aimd_restart)) then
+         driver_config%aimd%restart = mqc_config%aimd_restart
+      end if
+      call set_thermostat(mqc_config, driver_config, error)
       driver_config%optimization%max_steps = mqc_config%opt_max_steps
       driver_config%optimization%gradient_tolerance = mqc_config%opt_gradient_tolerance
       driver_config%optimization%energy_tolerance = mqc_config%opt_energy_tolerance
@@ -424,6 +435,10 @@ contains
       driver_config%method_config%corr%use_scs = mqc_config%corr_scs
       driver_config%method_config%corr%scs_ss = mqc_config%corr_scs_ss
       driver_config%method_config%corr%scs_os = mqc_config%corr_scs_os
+      driver_config%method_config%corr%local = mqc_config%corr_local
+      if (allocated(mqc_config%corr_aux_basis)) then
+         driver_config%method_config%corr%aux_basis_set = mqc_config%corr_aux_basis
+      end if
       if (allocated(mqc_config%corr_cabs_basis)) then
          driver_config%method_config%f12%cabs_basis = mqc_config%corr_cabs_basis
       end if
@@ -590,9 +605,11 @@ contains
          end if
       end if
       if (present(error)) then
+         if (.not. error%has_error()) call check_efp_support(driver_config, error)
          if (.not. error%has_error()) call check_property_support(driver_config, error)
          if (.not. error%has_error()) call check_raman_support(driver_config, error)
          if (.not. error%has_error()) call check_bond_order_support(driver_config, error)
+         if (.not. error%has_error()) call check_local_correlation_support(driver_config, error)
       end if
 
       ! Output control
@@ -641,6 +658,48 @@ contains
                 "theory perspective. If you want DFT with an MP2 term, use a double "// &
                 "hybrid: model.method 'dft' with model.functional one of: "//names
    end function functional_ignored_warning
+
+   subroutine set_thermostat(mqc_config, driver_config, error)
+      !! Resolve the thermostat's name, and the settings that go with it
+      type(mqc_config_t), intent(in) :: mqc_config
+      type(driver_config_t), intent(inout) :: driver_config
+      type(error_t), intent(inout), optional :: error
+
+      associate (md => driver_config%aimd)
+         if (allocated(mqc_config%aimd_thermostat)) then
+            md%thermostat = md_thermostat_from_string(mqc_config%aimd_thermostat)
+         end if
+
+         md%thermostat_temperature = md%initial_temperature
+         if (allocated(mqc_config%aimd_thermostat_temperature)) then
+            md%thermostat_temperature = mqc_config%aimd_thermostat_temperature
+         end if
+         if (allocated(mqc_config%aimd_relaxation_time)) then
+            md%relaxation_time = mqc_config%aimd_relaxation_time
+         end if
+
+         if (.not. present(error)) return
+         if (error%has_error()) return
+         if (md%thermostat == MD_THERMOSTAT_UNKNOWN) then
+            call error%set(ERROR_VALIDATION, "Unknown keywords.aimd.thermostat: '"// &
+                           trim(mqc_config%aimd_thermostat)//"'. Use none, langevin or bussi.")
+         else if (md%thermostat == MD_THERMOSTAT_NONE .and. &
+                  (allocated(mqc_config%aimd_thermostat_temperature) .or. &
+                   allocated(mqc_config%aimd_relaxation_time))) then
+            ! Dropped silently, the run would be at constant energy with a
+            ! deck that reads as constant temperature.
+            call error%set(ERROR_VALIDATION, "keywords.aimd sets thermostat_temperature or "// &
+                           "relaxation_time and names no thermostat, so neither would be "// &
+                           "used. Set keywords.aimd.thermostat to langevin or bussi.")
+         else if (allocated(mqc_config%aimd_thermostat_temperature) .and. &
+                  md%thermostat_temperature < 0.0_dp) then
+            call error%set(ERROR_VALIDATION, "keywords.aimd.thermostat_temperature cannot be "// &
+                           "negative.")
+         else if (md%thermostat /= MD_THERMOSTAT_NONE .and. md%relaxation_time <= 0.0_dp) then
+            call error%set(ERROR_VALIDATION, "keywords.aimd.relaxation_time has to be positive.")
+         end if
+      end associate
+   end subroutine set_thermostat
 
    subroutine set_optimization_vocabulary(mqc_config, driver_config, error)
       !! Turn the two spelled optimization settings into constants
@@ -1164,7 +1223,7 @@ contains
       ! level, and `validate_terms` and `check_subset_closure` would reject it,
       ! so a counterpoise optimization could not run if this let it through.
       select case (driver_config%calc_type)
-      case (CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE)
+      case (CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE, CALC_TYPE_DYNAMICS)
          call error%set(ERROR_VALIDATION, &
                         "counterpoise is available for energies only. The gradient, "// &
                         "Hessian and dipole-derivative path collapses the expansion "// &
@@ -1403,6 +1462,40 @@ contains
                      "each term's and do not carry them into the whole system's.")
    end subroutine check_bond_order_support
 
+   subroutine check_local_correlation_support(driver_config, error)
+      !! Refuse what DLPNO-MP2 has not been built for, by the name the deck used
+      !!
+      !! What depends on the molecule or on the backend's own state, an open
+      !! shell the electron count implies for one, is refused by the backend.
+      type(driver_config_t), intent(in) :: driver_config
+      type(error_t), intent(inout) :: error
+
+      if (driver_config%method_config%neo%active) then
+         ! The nuclear-electronic path reads neither key, so it would ignore them.
+         if (driver_config%method_config%corr%local%enabled) then
+            call error%set(ERROR_VALIDATION, "DLPNO-MP2 (keywords.correlation.local) is not "// &
+                           "implemented with keywords.neo. Remove one of them.")
+         else if (len_trim(driver_config%method_config%corr%aux_basis_set) > 0) then
+            call error%set(ERROR_VALIDATION, "keywords.correlation.aux_basis does nothing "// &
+                           "with keywords.neo, which fits no correlation. Remove it.")
+         end if
+         if (error%has_error()) return
+      end if
+      if (.not. driver_config%method_config%corr%local%enabled) return
+      if (driver_config%nlevel > 0) then
+         call error%set(ERROR_VALIDATION, "DLPNO-MP2 (keywords.correlation.local) is not "// &
+                        "implemented under fragmentation: each fragment would choose its "// &
+                        "own domains and pairs, and the errors of those choices do not "// &
+                        "cancel between a fragment and the terms it is subtracted from. "// &
+                        "Run it unfragmented (keywords.fragmentation.level 0), or use "// &
+                        "'ri-mp2' for the fragments.")
+      else if (driver_config%calc_type /= CALC_TYPE_ENERGY) then
+         call error%set(ERROR_VALIDATION, "DLPNO-MP2 (keywords.correlation.local) has an "// &
+                        "energy only: no gradient of it is implemented, so nothing built "// &
+                        "from one is either. Set driver to 'Energy', or use 'ri-mp2'.")
+      end if
+   end subroutine check_local_correlation_support
+
    subroutine check_raman_support(driver_config, error)
       !! Refuse `properties.raman` where the fragmentation does not assemble it
       !!
@@ -1561,6 +1654,30 @@ contains
          return
       end if
    end subroutine check_interaction_energy_support
+
+   subroutine check_efp_support(driver_config, error)
+      !! Refuse a driver the EFP2 run has no answer for
+      !!
+      !! The EFP path returns before the driver is looked at, so without this a
+      !! run asked for a derivative ends successfully with an energy alone.
+      !! Called by `config_to_driver` for a deck, and again by the driver and
+      !! the session for a configuration built some other way. Silent for every
+      !! other method.
+      type(driver_config_t), intent(in) :: driver_config
+      type(error_t), intent(inout) :: error
+
+      if (driver_config%method_config%method_type /= METHOD_TYPE_EFP2) return
+      select case (driver_config%calc_type)
+      case (CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_MAKEFP)
+         ! MakeFP builds a potential and never asks what the method is.
+      case default
+         call error%set(ERROR_VALIDATION, "driver '"// &
+                        calc_type_to_string(driver_config%calc_type)// &
+                        "' is not available for EFP (method 'efp2'), which computes "// &
+                        "the interaction energy of rigid fragments and its "// &
+                        "gradient. Use driver 'Energy' or 'Gradient'.")
+      end select
+   end subroutine check_efp_support
 
    subroutine copy_fragment_potentials(mqc_config, driver_config, molecule_index)
       !! The per-fragment potential paths, in fragment order
