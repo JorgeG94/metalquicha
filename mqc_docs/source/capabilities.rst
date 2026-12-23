@@ -154,7 +154,8 @@ is GAMESS. The work is threaded with OpenMP throughout.
   double hybrids, MP2, RI-CCSD and RI-CCSD(T)), and their Hessian by central
   differences of that gradient;
   TDA and RPA excited states, restricted and unrestricted (not spin-flip).
-- **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling.
+- **MP2**: conventional and density-fitted (RI-MP2), with SCS and SOS scaling,
+  and in local pair natural orbitals for large closed shells (:doc:`dlpno_mp2`).
   The same- and opposite-spin components are kept separately. ``freeze_core``
   is on by default. An open shell runs over an unrestricted reference, exact
   or density-fitted, as an energy: same-spin is then the alpha-alpha and
@@ -253,7 +254,8 @@ is GAMESS. The work is threaded with OpenMP throughout.
      from one closed-shell SCF and writes it as a ``.efp`` file GAMESS can read.
      The potential has multipoles, polarizabilities, dispersion, exchange-repulsion
      and charge transfer. An EFP run evaluates the EFP2 interaction energy of a
-     system made entirely of such fragments. A mixed quantum/EFP system is not
+     system made entirely of such fragments, and its gradient with respect to
+     shifting and turning each one. A mixed quantum/EFP system is not
      supported. EFMO uses both on the fly; see the makefp page and the efmo page.
 
 Basis sets come from the Basis Set Exchange data shipped in ``basis_sets/``, and
@@ -1060,8 +1062,9 @@ does not apply.
    on a state average, on an ORMAS space, or with a gradient is refused. The
    multiconfigurational path also needs an even electron count, because it
    starts from a closed-shell SCF. State averaging is singlets only
-4. **Local and explicitly correlated methods**: there is no DLPNO or
-   equivalent, so coupled cluster is canonical and scales like it. The F12
+4. **Local and explicitly correlated methods**: DLPNO-MP2 is a closed-shell
+   energy (:doc:`dlpno_mp2`), with no gradient and not for fragments. There is
+   no local coupled cluster, so that is canonical and scales like it. The F12
    method names parse and are then refused
 5. **Derivatives that do not exist**: there are no nuclear gradients for
    coupled cluster beyond closed-shell RI-CCSD(T), spin-scaled MP2, excited states,
@@ -1103,7 +1106,8 @@ does not apply.
    Hidden until the feature is announced:
 
    11. **EFP**: an EFP run covers systems made entirely of effective fragments. A
-       mixed quantum/EFP system is refused, and there is no EFP gradient
+       mixed quantum/EFP system is refused. The gradient is analytic;
+       Hessians and optimizations are refused
 
 11. **Periodic boundaries**: a plain many-body expansion with a dimer cutoff, or xTB
     on the whole cell; energies, gradients and dynamics only. No k-points, and no

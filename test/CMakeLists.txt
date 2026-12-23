@@ -86,6 +86,7 @@ addtest(mqc_tensor_contract)
 addtest(mqc_xyz_reader)
 addtest(mqc_xyz_reader_detailed)
 addtest(mqc_config_roundtrip)
+addtest(mqc_rigid_gradient)
 addtest(mqc_json_config)
 addtest(mqc_json_reader)
 addtest(mqc_terco_backend)
@@ -386,6 +387,17 @@ if(MQC_ENABLE_CZT)
   addtest(mqc_czt_efp_energy)
   target_link_libraries(test_mqc_czt_efp_energy PRIVATE ${MQC_INTEGRALS_LIBS})
 
+  # What each rigid fragment feels. The differences are held to the invariances
+  # of the energy and a finite screw motion made independently of them, and each
+  # analytic term to the differences.
+  addtest(mqc_czt_efp_gradient)
+  target_link_libraries(test_mqc_czt_efp_gradient PRIVATE ${MQC_INTEGRALS_LIBS})
+
+  # The same as a caller gets it: a deck's atoms in, the gradient about each
+  # centre of mass out, through the backend's entry point and through a live C
+  # session. A program of its own because the session starts and ends MPI.
+  addtest(mqc_czt_efp_run)
+
   # The five pieces EFMO is assembled from, each on its own: the SCF MAKEFP
   # hands back, a potential converted to a fragment in memory, the pair
   # induction that is subtracted from every near dimer, the vdW-scaled cutoff
@@ -548,6 +560,15 @@ if(MQC_ENABLE_CZT)
   # chiefly that the four-index transform keeps (ia|jb) == (jb|ia).
   addtest(mqc_czt_mp2)
   target_link_libraries(test_mqc_czt_mp2 PRIVATE ${MQC_INTEGRALS_LIBS})
+
+  # Local MP2 against canonical RI-MP2: equal with every threshold at zero, and
+  # converging to it as each threshold is lowered by itself.
+  addtest(mqc_czt_dlpno_mp2)
+  target_link_libraries(test_mqc_czt_dlpno_mp2 PRIVATE ${MQC_INTEGRALS_LIBS})
+  # The same as a deck reaches it: over each kind of reference, inside a double
+  # hybrid, and refused by name where there are no equations for it.
+  addtest(mqc_czt_dlpno_bridge)
+  target_link_libraries(test_mqc_czt_dlpno_bridge PRIVATE ${MQC_INTEGRALS_LIBS})
 
   # The unrestricted RI-MP2 gradient, against central differences of the energy
   # it differentiates and against the restricted gradient.

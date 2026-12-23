@@ -262,6 +262,7 @@ contains
       call write_unconverged_section(json, main_obj, data)
 
       call write_sapt_section(json, main_obj, data)
+      call write_efp_section(json, main_obj, data)
       call write_efmo_section(json, main_obj, data)
       call write_fmo_section(json, main_obj, data)
       call write_nmr_section(json, main_obj, data)
@@ -1832,6 +1833,42 @@ contains
          end do
       end do
    end subroutine write_ieda_section
+
+   subroutine write_efp_section(json, parent, data)
+      !! An EFP2 energy's terms and its fragments' gradients, under `efp`
+      !!
+      !! The gradient is here and not only in the per-atom `gradient`, because
+      !! these are its real coordinates: a rigid fragment has six, and the
+      !! per-atom array is made from them.
+      use mqc_program_limits, only: EFP_TERM_NAMES
+      type(json_core), intent(inout) :: json
+      type(json_value), pointer, intent(in) :: parent
+      type(json_output_data_t), intent(in) :: data
+
+      type(json_value), pointer :: efp_obj, frags_arr, frag_obj
+      integer :: i
+
+      if (.not. allocated(data%efp_terms)) return
+      call json%create_object(efp_obj, "efp")
+      call json%add(parent, efp_obj)
+      do i = 1, size(data%efp_terms)
+         call json%add(efp_obj, trim(EFP_TERM_NAMES(i)), data%efp_terms(i))
+      end do
+
+      if (.not. allocated(data%efp_gradient%translational)) return
+      call json%add(efp_obj, "translational_gradient_units", "hartree/bohr")
+      call json%add(efp_obj, "rotational_gradient_units", "hartree/radian")
+      call json%add(efp_obj, "reference_point_units", "bohr")
+      call json%create_array(frags_arr, "fragments")
+      call json%add(efp_obj, frags_arr)
+      do i = 1, size(data%efp_gradient%translational, 2)
+         call json%create_object(frag_obj, "")
+         call json%add(frags_arr, frag_obj)
+         call json%add(frag_obj, "translational_gradient", data%efp_gradient%translational(:, i))
+         call json%add(frag_obj, "rotational_gradient", data%efp_gradient%rotational(:, i))
+         call json%add(frag_obj, "reference_point", data%efp_gradient%reference(:, i))
+      end do
+   end subroutine write_efp_section
 
    subroutine write_efmo_section(json, parent, data)
       !! The EFMO breakdown, under `efmo`, when there is one

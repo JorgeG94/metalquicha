@@ -219,6 +219,8 @@ contains
       options%backend = config%backend
       options%freeze_core = config%corr%freeze_core
       options%n_frozen_core = config%corr%n_frozen_core
+      options%corr_aux_basis_set = config%corr%aux_basis_set
+      options%local = config%corr%local
       options%cartesian = config%scf%cartesian
       options%aux_basis_set = config%scf%aux_basis_set
       options%aux_basis_named = config%scf%aux_basis_named

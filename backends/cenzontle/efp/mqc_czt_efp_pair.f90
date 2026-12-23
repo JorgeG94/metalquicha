@@ -37,10 +37,31 @@ module mqc_czt_efp_pair
    ! Slot counts of the two higher dispersion records, exposed because anything
    ! unpacking one needs the same number.
    public :: N_DQ_SLOTS, N_QQ_SLOTS
+   ! What the gradients of the pair terms share with the energies here.
+   public :: LOG_MIN_OVERLAP
+   public :: N_QUAD_PAIR
+   public :: padded_lmo
+   public :: padded_ctvec
+   public :: project
+   public :: multipole_potential
+   public :: traceless_quadrupole
+   public :: overlap_damping
+   public :: valence_charges
+   public :: fragment_potential
+   public :: isotropic_alpha
+   public :: isotropic_quadquad
+   public :: dq_pairs
+   public :: t_tensors
 
    real(dp), parameter :: DAMPING_MIN_OVERLAP = 1.0e-5_dp
       !! Orbital overlap at or below which dispersion is left undamped; the
       !! published threshold (Sattasathuchana et al., JCTC 20, 2445 (2024)).
+
+   real(dp), parameter :: LOG_MIN_OVERLAP = 1.0e-7_dp
+      !! Orbital overlap at or below which the `sqrt(-ln|S|)` term of the
+      !! exchange repulsion is dropped; the published threshold
+      !! (Sattasathuchana et al., JCTC 20, 2445 (2024),
+      !! doi:10.1021/acs.jctc.3c01309).
 
    integer, parameter :: N_QUAD_PAIR = 9
       !! Cartesian index pairs of a quadrupole, `(j, k)` as one index.
@@ -459,7 +480,7 @@ contains
       deallocate (s_lmo, t_lmo)
    end function dispersion_e6_damped
 
-   pure subroutine overlap_damping(s, f6, f7, f8)
+   pure subroutine overlap_damping(s, f6, f7, f8, df6, df7, df8)
       !! Dispersion damping from an orbital pair's overlap
       !!
       !! Slipchenko and Gordon, Mol. Phys. 107, 999 (2009). Treating the two
@@ -478,6 +499,8 @@ contains
       !! `ln|S|` away from zero overlap.
       real(dp), intent(in) :: s
       real(dp), intent(out) :: f6, f7, f8
+      real(dp), intent(out), optional :: df6, df7, df8
+         !! `dF_n/dS = -S ( 2 P_n(x) - P_(n-1)(x)/x )`, `P_n` the truncated series
 
       integer, parameter :: HIGHEST_ORDER = 8
       real(dp) :: x, term
@@ -488,6 +511,9 @@ contains
       f6 = 1.0_dp
       f7 = 1.0_dp
       f8 = 1.0_dp
+      if (present(df6)) df6 = 0.0_dp
+      if (present(df7)) df7 = 0.0_dp
+      if (present(df8)) df8 = 0.0_dp
       if (abs(s) <= DAMPING_MIN_OVERLAP) return
 
       x = sqrt(-2.0_dp*log(abs(s)))
@@ -500,6 +526,9 @@ contains
       f6 = 1.0_dp - s*s*partial(6)
       f7 = 1.0_dp - s*s*partial(7)
       f8 = 1.0_dp - s*s*partial(8)
+      if (present(df6)) df6 = -s*(2.0_dp*partial(6) - partial(5)/x)
+      if (present(df7)) df7 = -s*(2.0_dp*partial(7) - partial(6)/x)
+      if (present(df8)) df8 = -s*(2.0_dp*partial(8) - partial(7)/x)
    end subroutine overlap_damping
 
    function dispersion_e8_damped(frag_a, frag_b, offset_a, offset_b, error) result(energy)
@@ -813,10 +842,6 @@ contains
       type(error_t), intent(inout) :: error
       real(dp) :: energy
 
-      real(dp), parameter :: LOG_MIN_OVERLAP = 1.0e-7_dp
-         !! Overlap at or below which the `sqrt(-ln|S|)` term is dropped; the
-         !! published threshold (Sattasathuchana et al., JCTC 20, 2445 (2024),
-         !! doi:10.1021/acs.jctc.3c01309).
       type(czt_molecule_t) :: pair
       real(dp), allocatable :: s_ao(:, :), t_ao(:, :), lmo_a(:, :), lmo_b(:, :)
       real(dp), allocatable :: s_lmo(:, :), t_lmo(:, :), work(:, :)
@@ -829,6 +854,12 @@ contains
       if (.not. (frag_a%has_fock .and. frag_b%has_fock)) then
          call error%set(ERROR_VALIDATION, "efp: exchange repulsion needs the LMO Fock "// &
                         "matrix of both fragments")
+         return
+      end if
+      if (.not. (allocated(frag_a%pol_points) .and. allocated(frag_b%pol_points))) then
+         call error%set(ERROR_VALIDATION, "efp: exchange repulsion needs the orbital "// &
+                        "centroids of both fragments, which a potential carries in its "// &
+                        "POLARIZABLE POINTS")
          return
       end if
 
@@ -909,6 +940,23 @@ contains
       real(dp) :: valence(frag%n_atoms)
       integer :: at, k
 
+      valence = valence_charges(frag)
+      v = 0.0_dp
+      do at = 1, frag%n_atoms
+         v = v - valence(at)/norm2(point - frag%points(:, at) - offset)
+      end do
+      do k = 1, size(centroids, 2)
+         v = v + 2.0_dp/norm2(point - centroids(:, k))
+      end do
+   end function fragment_potential
+
+   function valence_charges(frag) result(valence)
+      !! The charge each atom of a fragment shows to its valence orbitals
+      type(efp_fragment_t), intent(in) :: frag
+      real(dp) :: valence(frag%n_atoms)
+
+      integer :: at
+
       ! Valence charge, not the full nuclear one: the localized orbitals a
       ! potential carries are valence only, so the core electrons count as
       ! screening their own nucleus. The same number the PROJECTION BASIS SET
@@ -924,15 +972,7 @@ contains
                           - 2.0_dp*real(frozen_core([nint(frag%charge(at))]), dp)
          end do
       end if
-
-      v = 0.0_dp
-      do at = 1, frag%n_atoms
-         v = v - valence(at)/norm2(point - frag%points(:, at) - offset)
-      end do
-      do k = 1, size(centroids, 2)
-         v = v + 2.0_dp/norm2(point - centroids(:, k))
-      end do
-   end function fragment_potential
+   end function valence_charges
 
    subroutine padded_lmo(frag, pair, offset_ao, n_own, padded, error)
       !! One fragment's orbitals in the pair's full AO space, zero elsewhere

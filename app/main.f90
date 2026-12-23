@@ -204,6 +204,16 @@ program main
             call abort_run(resources%mpi_comms%world_comm, 1)
          end if
       else
+         ! One molecule taken whole runs on rank 0. For the method chosen
+         ! because the molecule is large, idle ranks are said and not hidden.
+         if (config%method_config%corr%local%enabled .and. &
+             resources%mpi_comms%world_comm%size() > 1) then
+            if (resources%mpi_comms%world_comm%rank() == 0) then
+               call logger%error("DLPNO-MP2 (keywords.correlation.local) does not share its "// &
+                                 "pairs between MPI ranks. Run one rank, with threads.")
+            end if
+            call abort_run(resources%mpi_comms%world_comm, 1)
+         end if
          ! TODO(mqc): `run_calculation` hands back no status, so a refusal
          ! inside it -- an unsupported method, a partition the backend will not
          ! answer for -- is logged and then exits 0. A script driving mqc

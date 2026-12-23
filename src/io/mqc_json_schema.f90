@@ -155,6 +155,7 @@ contains
       if (error%has_error()) return
       call check_avas_group(core, root, error)
       call check_ormas_group(core, root, error)
+      call check_local_correlation(core, root, error)
       call check_valence_choice(core, root, error)
       if (error%has_error()) return
       call check_grandchild_object(core, root, "keywords", "hessian", hessian_keys(), error)
@@ -559,10 +560,12 @@ contains
       !! conventional MP2 is a combination someone will ask for, and one
       !! `density_fitting` shared between them could not express it.
       !!
-      !! The auxiliary basis is deliberately *not* here: it is `model.aux_basis`,
-      !! beside the orbital basis it fits. Two places to name one thing let a
-      !! deck name both and silently prefer one.
+      !! `aux_basis` is the correlation step's own fitting set, for a run whose
+      !! reference is fitted with a different one. Left out, both use
+      !! `model.aux_basis`.
       type(key_set_t) :: keys
+      call allow(keys, "aux_basis")
+      call allow(keys, "local")
       call allow(keys, "freeze_core")
       call allow(keys, "n_frozen_core")
       call allow(keys, "density_fitting")
@@ -570,6 +573,22 @@ contains
       call allow(keys, "scs_ss")
       call allow(keys, "scs_os")
    end function correlation_keys
+
+   function local_correlation_keys() result(keys)
+      !! `keywords.correlation.local`: how a DLPNO-MP2 energy is truncated
+      type(key_set_t) :: keys
+      call allow(keys, "accuracy")
+      call allow(keys, "localization")
+      call allow(keys, "pno_threshold")
+      call allow(keys, "domain_threshold")
+      call allow(keys, "fitting_threshold")
+      call allow(keys, "pair_threshold")
+      call allow(keys, "pair_overlap_threshold")
+      call allow(keys, "fock_threshold")
+      call allow(keys, "integral_threshold")
+      call allow(keys, "convergence")
+      call allow(keys, "max_iter")
+   end function local_correlation_keys
 
    function dft_keys() result(keys)
       !! The integration grid, which is the only thing DFT adds to an SCF
@@ -1008,6 +1027,25 @@ contains
                         "counts would be discarded. Give one or the other.")
       end if
    end subroutine check_valence_choice
+
+   subroutine check_local_correlation(core, root, error)
+      !! The keys of `keywords.correlation.local`, an object three levels down
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: root
+      type(error_t), intent(inout) :: error
+
+      type(json_value), pointer :: keywords, correlation, local
+      logical :: found
+
+      if (error%has_error()) return
+      call core%get(root, "keywords", keywords, found)
+      if (.not. found .or. .not. associated(keywords)) return
+      call core%get(keywords, "correlation", correlation, found)
+      if (.not. found .or. .not. associated(correlation)) return
+      call core%get(correlation, "local", local, found)
+      if (.not. found .or. .not. associated(local)) return
+      call check_object(core, local, "keywords.correlation.local", local_correlation_keys(), error)
+   end subroutine check_local_correlation
 
    subroutine check_ormas_group(core, root, error)
       !! `keywords.mcscf.ormas`, and that it describes a partition
