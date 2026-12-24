@@ -35,10 +35,11 @@ module mqc_czt_casci
    use mqc_czt_mp2, only: transform_block
    use mqc_determinants, only: link_table_t, build_link_table, n_strings
    use mqc_ci, only: absorb_one_electron, ci_diagonal
-   use mqc_rdm, only: active_space_rdms
+   use mqc_rdm, only: active_space_rdms, spin_square_of_density
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
    use mqc_ormas_ci, only: ormas_solve, ormas_density_matrices
-   use mqc_davidson, only: davidson_lowest, davidson_lowest_of_spin, davidson_result_t
+   use mqc_davidson, only: davidson_lowest, davidson_lowest_of_spin, davidson_result_t, &
+                           starting_vectors
    use mqc_timing, only: timing_report_t
    implicit none
    private
@@ -48,6 +49,11 @@ module mqc_czt_casci
    public :: run_czt_casci
    public :: run_czt_ormas_ci
    public :: casci_result_t
+
+   real(dp), parameter :: SPIN_TOL = 1.0e-4_dp
+      !! On `<S^2>`, for a root to be the spin asked for. Two spins are two
+      !! apart at least, and what a converged residual leaves of another spin
+      !! goes as its square over the gap's.
 
    type :: casci_result_t
       !! What a CASCI leaves behind
@@ -78,6 +84,12 @@ module mqc_czt_casci
          !! be rebuilt from `dm1`: the single-determinant
          !! `Gamma = gamma gamma - (1/2) gamma gamma` is exactly what correlation
          !! makes false.
+      real(dp) :: spin_square = 0.0_dp
+         !! `<S^2>` of the ground root, from `dm2`
+      logical :: spin_penalised = .false.
+         !! The ground root needed a penalty on `S^2` to have the spin asked
+         !! for, so a re-solve at nearby orbitals should ask for it from the
+         !! start (`run_czt_casci`'s `spin_penalty`)
       integer :: n_determinants = 0
       integer :: iterations = 0
       integer :: sigma_products = 0
@@ -247,8 +259,18 @@ contains
    subroutine run_czt_casci(mol, orbitals, n_inactive, n_active, &
                             n_alpha, n_beta, result, error, n_roots, verbose, &
                             tolerance, guess, symmetrize_singlet, eri_packed, &
-                            lowest_of_spin)
+                            lowest_of_spin, spin_penalty)
       !! A complete-active-space CI on converged orbitals
+      !!
+      !! **One root is the lowest of spin `S = |n_alpha - n_beta|/2`**, or an
+      !! error. The component `M_S = S` also holds every higher spin, and one
+      !! of those can lie below: a nitrogen atom's doublet has the quartet
+      !! under it. The first solve does not look at the spin beyond what
+      !! `symmetrize_singlet` says; its `<S^2>` is then read off `dm2`, and a
+      !! root of another spin is solved for again with a penalty on `S^2`.
+      !! The penalty from the start would cost every CI about twice the time.
+      !! Several roots (`n_roots`) are the lowest whatever their spin, and
+      !! nothing here checks it.
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: orbitals(:, :)
       integer, intent(in) :: n_inactive, n_active
@@ -259,6 +281,9 @@ contains
       logical, intent(in), optional :: verbose
       real(dp), intent(in), optional :: tolerance
       real(dp), intent(in), optional :: guess(:, :, :)
+         !! Absent, one root starts from the determinant of lowest energy and
+         !! a little of every other, so that a state of another spatial
+         !! symmetry is not out of its reach
       logical, intent(in), optional :: symmetrize_singlet
          !! Restrict every root to even spin by alpha/beta symmetrisation of
          !! the Davidson (`davidson_lowest`): singlets, and quintets where
@@ -273,15 +298,20 @@ contains
          !! the whole space rather than the lowest root the starting
          !! determinant's symmetry reaches (`davidson_lowest_of_spin`).
          !! `n_roots`, `guess` and `symmetrize_singlet` are not used then.
+      logical, intent(in), optional :: spin_penalty
+         !! One root: penalise other spins from the start instead of looking
+         !! first, for a caller that has seen `spin_penalised` come back set
 
       real(dp), allocatable :: h_eff(:, :), eri_act(:, :, :, :)
       real(dp), allocatable :: folded(:, :), diagonal(:, :)
       type(link_table_t) :: alpha, beta
       type(davidson_result_t) :: davidson
       type(timing_report_t) :: clk
-      character(len=128) :: line
-      integer :: roots, i
-      logical :: loud, whole_space, even_spin
+      character(len=160) :: line
+      real(dp), allocatable :: start(:, :, :)
+      real(dp) :: spin_wanted
+      integer :: roots, i, products, solve_iterations
+      logical :: loud, whole_space, even_spin, penalised
 
       if (error%has_error()) return
       whole_space = .false.
@@ -295,6 +325,10 @@ contains
       if (present(symmetrize_singlet)) even_spin = symmetrize_singlet
       roots = 1
       if (present(n_roots) .and. .not. whole_space) roots = n_roots
+      penalised = whole_space
+      if (present(spin_penalty)) penalised = penalised .or. (spin_penalty .and. roots == 1)
+      spin_wanted = 0.5_dp*real(abs(n_alpha - n_beta), dp)
+      spin_wanted = spin_wanted*(spin_wanted + 1.0_dp)
       loud = .false.
       if (present(verbose)) loud = verbose
 
@@ -358,6 +392,16 @@ contains
          call davidson_lowest_of_spin(folded, diagonal, alpha, beta, davidson, error, &
                                       tolerance=tolerance, verbose=loud, &
                                       energy_offset=result%core_energy)
+      else if (penalised) then
+         call davidson_lowest_of_spin(folded, diagonal, alpha, beta, davidson, error, &
+                                      tolerance=tolerance, verbose=loud, &
+                                      energy_offset=result%core_energy, guess=guess)
+      else if (roots == 1 .and. .not. present(guess)) then
+         call starting_vectors(diagonal, 1, even_spin, start)
+         call davidson_lowest(folded, diagonal, alpha, beta, 1, davidson, error, &
+                              tolerance=tolerance, guess=start, verbose=loud, &
+                              energy_offset=result%core_energy, &
+                              symmetrize_singlet=even_spin)
       else
          call davidson_lowest(folded, diagonal, alpha, beta, roots, davidson, error, &
                               tolerance=tolerance, guess=guess, verbose=loud, &
@@ -366,10 +410,55 @@ contains
       end if
       if (error%has_error()) return
       call clk%lap("Davidson")
+      products = davidson%sigma_products
+      solve_iterations = davidson%iterations
 
+      if (roots == 1) then
+         call active_space_rdms(davidson%vectors(:, :, 1), alpha, beta, result%dm1, &
+                                result%dm2, error)
+         if (error%has_error()) return
+         result%spin_square = spin_square_of_density(result%dm2, n_alpha + n_beta)
+         call clk%lap("density matrices")
+
+         if (.not. penalised .and. abs(result%spin_square - spin_wanted) > SPIN_TOL) then
+            if (loud) then
+               write (line, "(a,f8.4,a,f8.4)") "    the lowest root has <S^2> = ", &
+                  result%spin_square, "; solving again with a penalty on spin, for ", spin_wanted
+               call logger%info(trim(line))
+            end if
+            penalised = .true.
+            call davidson_lowest_of_spin(folded, diagonal, alpha, beta, davidson, error, &
+                                         tolerance=tolerance, verbose=loud, &
+                                         energy_offset=result%core_energy, guess=guess)
+            if (error%has_error()) return
+            products = products + davidson%sigma_products
+            solve_iterations = solve_iterations + davidson%iterations
+            call clk%lap("Davidson, spin penalised")
+            call active_space_rdms(davidson%vectors(:, :, 1), alpha, beta, result%dm1, &
+                                   result%dm2, error)
+            if (error%has_error()) return
+            result%spin_square = spin_square_of_density(result%dm2, n_alpha + n_beta)
+            call clk%lap("density matrices")
+         end if
+
+         if (.not. whole_space) then
+            call check_spin(result%spin_square, spin_wanted, "the active-space CI", error)
+            if (error%has_error()) return
+            if (penalised .and. .not. davidson%converged) then
+               call error%set(ERROR_VALIDATION, "the active-space CI did not converge on "// &
+                              "the lowest state with <S^2> = "//to_char(spin_wanted)// &
+                              ", the spin molecular_multiplicity asks for. A state of "// &
+                              "higher spin lies below it, so its energy is not reported "// &
+                              "in its place.")
+               return
+            end if
+         end if
+      end if
+
+      result%spin_penalised = penalised
       result%converged = davidson%converged
-      result%iterations = davidson%iterations
-      result%sigma_products = davidson%sigma_products
+      result%iterations = solve_iterations
+      result%sigma_products = products
       result%active_energy = davidson%values(1)
       result%energy = result%core_energy + davidson%values(1)
       allocate (result%energies(roots))
@@ -379,14 +468,17 @@ contains
       call move_alloc(davidson%vectors, result%vectors)
       allocate (result%ci_vector(alpha%n_strings, beta%n_strings))
       result%ci_vector = result%vectors(:, :, 1)
-      call active_space_rdms(result%ci_vector, alpha, beta, result%dm1, result%dm2, error)
-      if (error%has_error()) return
-      call clk%lap("density matrices")
+      if (roots > 1) then
+         call active_space_rdms(result%ci_vector, alpha, beta, result%dm1, result%dm2, error)
+         if (error%has_error()) return
+         result%spin_square = spin_square_of_density(result%dm2, n_alpha + n_beta)
+         call clk%lap("density matrices")
+      end if
       call clk%finish()
 
       if (loud) then
          write (line, "(a,i0,a,i0,a)") "    iterations                  ", &
-            davidson%iterations, " (", davidson%sigma_products, " sigma products)"
+            result%iterations, " (", result%sigma_products, " sigma products)"
          call logger%large_info(trim(line))
          write (line, "(a,f22.10)") "    inactive plus nuclear       ", result%core_energy
          call logger%large_info(trim(line))
@@ -394,6 +486,8 @@ contains
             result%active_energy
          call logger%large_info(trim(line))
          write (line, "(a,f22.10)") "    total                       ", result%energy
+         call logger%info(trim(line))
+         write (line, "(a,f12.8)") "    <S^2> of the CI state       ", abs(result%spin_square)
          call logger%info(trim(line))
          if (.not. result%converged) then
             call logger%warning("    the CI did not converge to the requested residual")
@@ -405,6 +499,25 @@ contains
       call beta%destroy()
       deallocate (h_eff, eri_act, folded, diagonal)
    end subroutine run_czt_casci
+
+   subroutine check_spin(spin_square, wanted, what, error)
+      !! Refuse a CI root that is not a state of the spin asked for
+      real(dp), intent(in) :: spin_square   !! `<S^2>` of the root
+      real(dp), intent(in) :: wanted        !! `S(S+1)`
+      character(len=*), intent(in) :: what  !! The solve, to open the message with
+      type(error_t), intent(inout) :: error
+
+      character(len=12) :: found, asked
+
+      if (error%has_error()) return
+      if (abs(spin_square - wanted) <= SPIN_TOL) return
+      write (found, "(f10.4)") spin_square
+      write (asked, "(f10.4)") wanted
+      call error%set(ERROR_VALIDATION, what//" found a state with <S^2> = "// &
+                     trim(adjustl(found))//" where molecular_multiplicity asks for "// &
+                     trim(adjustl(asked))//". Its energy is another spin state's and is "// &
+                     "not reported.")
+   end subroutine check_spin
 
    subroutine run_czt_ormas_ci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
                                subspaces, min_electrons, max_electrons, result, &
@@ -419,6 +532,9 @@ contains
       !! being redundant the moment the space is not complete, so the orbital
       !! gradient acquires a block a CASSCF is entitled to ignore; the caller is
       !! refused rather than converged to the wrong answer.
+      !!
+      !! One root has the spin `S = |n_alpha - n_beta|/2` or is an error:
+      !! `ormas_solve` has no way to ask for a spin, so its root is looked at.
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: orbitals(:, :)
       integer, intent(in) :: n_inactive, n_active
@@ -438,6 +554,7 @@ contains
       type(ormas_space_t) :: space
       type(timing_report_t) :: clk
       character(len=128) :: line
+      real(dp) :: spin_wanted
       integer :: roots, i
       logical :: loud
 
@@ -495,6 +612,18 @@ contains
 
       call ormas_density_matrices(space, result%ci_flat, result%dm1, result%dm2, error)
       if (error%has_error()) return
+      ! A restriction on how many electrons a set of orbitals holds commutes
+      ! with spin, so the eigenvectors have one.
+      ! TODO(mqc): refused, not solved for. `weight*S^2` is a constant plus
+      ! `eri(p,q,q,p) - weight` in the integrals handed to `ormas_solve`, which
+      ! would give it the penalty `run_czt_casci` uses.
+      result%spin_square = spin_square_of_density(result%dm2, n_alpha + n_beta)
+      if (roots == 1) then
+         spin_wanted = 0.5_dp*real(abs(n_alpha - n_beta), dp)
+         call check_spin(result%spin_square, spin_wanted*(spin_wanted + 1.0_dp), &
+                         "the occupation-restricted CI (keywords.mcscf.ormas)", error)
+         if (error%has_error()) return
+      end if
       call clk%lap("density matrices")
       call clk%finish()
 
@@ -522,6 +651,8 @@ contains
             result%active_energy
          call logger%large_info(trim(line))
          write (line, "(a,f22.10)") "    total                       ", result%energy
+         call logger%info(trim(line))
+         write (line, "(a,f12.8)") "    <S^2> of the CI state       ", abs(result%spin_square)
          call logger%info(trim(line))
       end if
 

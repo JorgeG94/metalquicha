@@ -364,6 +364,59 @@ The methods:
   equal to 1e-11. Validate on molecules without degenerate orbitals. Refused by name: CASPT2, PC- and QD-NEVPT2, `n_states > 1`,
   ORMAS, a gradient.
 
+## CASCI and CASSCF: which state
+
+**One root is the lowest state of spin `S = (multiplicity - 1)/2`, or an
+error.** `M_S = S` holds every higher spin and the sigma product cannot tell
+them apart: N + He as a doublet returned the quartet, 80 millihartree down, and
+B2 a quintet for a singlet and, at 2.3 bohr, for a triplet. `run_czt_casci`
+solves, reads `<S^2>` off the two-particle density it builds anyway
+(`spin_square_of_density`, no cost), and only then solves again with
+`davidson_lowest_of_spin`. `spin_penalised` comes back set and `solve_ci` keeps
+the penalty for the rest of the CASSCF, continuing from the last vector.
+
+- **The penalty from the start costs twice the time**, which is why it is not
+  the default: N2 cc-pVDZ, 3 threads, CAS(10,10) 0.12-0.14 s and 20 products
+  against 0.24-0.28 s and 28; CAS(12,12) warm-started 2.8-3.3 s and 20 against
+  5.0-5.3 s and 26. The product is slower (it loses a symmetry of the tensor)
+  and the preconditioner worse. The full `davidson_lowest_of_spin`, with guard
+  roots, is ten times a plain solve.
+- **The penalty alone does not find the state.** From one determinant B2's
+  penalised solve stopped at -49.08442, a higher singlet of that determinant's
+  symmetry, with the lowest at -49.12137.
+- **Nor does the right spin mean the lowest state.** C2 CAS(8,8) from one
+  determinant is a singlet 64 millihartree above the lowest one, and B2 lands
+  on a quintet or a singlet by how its degenerate pi orbitals are rotated. So a
+  solve without a guess starts from the lowest determinant plus a little of
+  every other (`starting_vectors`). It costs two to five products, 13 of 62 on
+  stretched N2, and is not a proof: a root can still converge before a lower
+  one shows, and the guard roots that watch for it are only in the second
+  solve.
+- **That start broke the Davidson where the Hamiltonian is nearly its
+  diagonal.** `(H - theta) x` over `(theta - D)` is then `-x` itself, the
+  correction adds nothing, and the solve ended 2.6 millihartree up on a space
+  of ten determinants, and spoiled the CI vector of H2+, which has two.
+  `davidson_flat` falls back on the
+  bare residual, which is orthogonal to the subspace by construction. Starting
+  from determinant and mixture as two vectors is not the way round it: a
+  determinant alone in its symmetry is an eigenvector, has no residual, and
+  the solve stops on it at once.
+- `ormas_solve` cannot be asked for a spin. Its root is checked and refused.
+- A state average keeps whatever roots it finds and warns about a spin that is
+  not `S`. Symmetrisation excludes triplets and lets quintets in.
+- PySCF needs `fix_spin_` for all of this, over `direct_spin1`; `direct_spin0`
+  can stop with "State not singlet". Tighten it before believing the last
+  digits: B2's singlet CASSCF was first quoted as -49.171126357 and is
+  -49.171127239984 from six starts and from here. A 2D nitrogen at 5 bohr from
+  He has three CASSCF solutions within 2e-5 hartree and pins nothing; at 3
+  bohr there is one.
+
+**AVAS takes a restricted open shell**, doublets included. The singly occupied
+orbitals are active and stay out of both projections (PySCF's
+`openshell_option=3`; its default 2 gave the same energies on O2, NH, OH and
+NO). It was handed alpha's orbitals and alpha's count as doubly occupied, so O2
+had eighteen electrons, or, from a closed shell, was the singlet.
+
 ## Effective fragment potentials
 
 An `efp2` run is rigid fragments only, on rank zero, and takes neither the

@@ -135,6 +135,8 @@ module mqc_czt_mcscf
       real(dp), allocatable :: spins(:)
          !! `<S^2>` of each state in `energies`, from its CI vector
          !! (`spin_squared`). Same shape as `energies`.
+      real(dp) :: spin_square = 0.0_dp
+         !! `<S^2>` of the one state, zero under state averaging
       integer :: iterations = 0
       integer :: n_determinants = 0
       logical :: converged = .false.
@@ -1198,9 +1200,12 @@ contains
       real(dp) :: tol, largest, previous, trust, scaling, lowest, predicted
       real(dp) :: energy, trial_energy, resolution
       integer :: cycles, iteration, n_ao, n_mo, trial, n_roots, j
-      logical :: loud, have_guess, accepted, saddle, averaged
+      real(dp) :: spin_wanted
+      logical :: loud, have_guess, accepted, saddle, averaged, penalise
 
       integer, parameter :: MAX_BACKTRACKS = 12
+      real(dp), parameter :: AVERAGED_SPIN_TOL = 1.0e-4_dp
+         !! On `<S^2>`: past it a root of a state average is reported
 
       if (error%has_error()) return
 
@@ -1289,6 +1294,7 @@ contains
       end if
 
       have_guess = .false.
+      penalise = .false.
       trust = MAX_ROTATION
 
       ! Every macro-iteration's MO blocks and every CASCI read the same AO
@@ -1298,11 +1304,12 @@ contains
       ! The starting point, so the first step has something to improve on.
       if (restricted) then
          call solve_ci(mol, current, n_inactive, n_active, n_alpha, n_beta, alpha, beta, &
-                       guess, have_guess, ci, error, subspaces, min_electrons, &
+                       guess, have_guess, penalise, ci, error, subspaces, min_electrons, &
                        max_electrons, flat_guess, eri_packed=eri_packed)
       else
          call solve_ci(mol, current, n_inactive, n_active, n_alpha, n_beta, alpha, beta, &
-                       guess, have_guess, ci, error, n_roots=n_roots, eri_packed=eri_packed)
+                       guess, have_guess, penalise, ci, error, n_roots=n_roots, &
+                       eri_packed=eri_packed)
       end if
       if (error%has_error()) return
       energy = ci%energy
@@ -1403,12 +1410,12 @@ contains
 
             if (restricted) then
                call solve_ci(mol, updated, n_inactive, n_active, n_alpha, n_beta, &
-                             alpha, beta, guess, have_guess, trial_ci, error, &
+                             alpha, beta, guess, have_guess, penalise, trial_ci, error, &
                              subspaces, min_electrons, max_electrons, flat_guess, &
                              eri_packed=eri_packed)
             else
                call solve_ci(mol, updated, n_inactive, n_active, n_alpha, n_beta, &
-                             alpha, beta, guess, have_guess, trial_ci, error, &
+                             alpha, beta, guess, have_guess, penalise, trial_ci, error, &
                              n_roots=n_roots, eri_packed=eri_packed)
             end if
             if (error%has_error()) return
@@ -1463,9 +1470,17 @@ contains
          end do
       end if
 
+      if (.not. averaged) result%spin_square = ci%spin_square
+
       if (loud) then
          write (line, "(a,f22.12)") "    converged energy        ", result%energy
          call logger%info(trim(line))
+         if (.not. averaged) then
+            write (line, "(a,f22.8)") "    <S^2> of the CI state   ", abs(result%spin_square)
+            call logger%info(trim(line))
+            if (penalise) call logger%info("    a state of higher spin lies below this one; "// &
+                                           "the CI was solved with a penalty on spin")
+         end if
          if (averaged) then
             do j = 1, n_roots
                write (line, "(a,i0,a,f20.12,a,f8.4)") "      state ", j, "  E = ", &
@@ -1473,6 +1488,22 @@ contains
                call logger%info(trim(line))
             end do
          end if
+      end if
+
+      ! TODO(mqc): a state average keeps the `n_roots` lowest roots it finds.
+      ! Symmetrisation keeps triplets out of an average of singlets and lets
+      ! quintets in, and any other `M_S` averages every spin it holds. Said
+      ! here; choosing roots by spin would change which states an existing
+      ! deck averages.
+      if (averaged) then
+         spin_wanted = 0.5_dp*real(abs(n_alpha - n_beta), dp)
+         spin_wanted = spin_wanted*(spin_wanted + 1.0_dp)
+         do j = 1, n_roots
+            if (abs(result%spins(j) - spin_wanted) <= AVERAGED_SPIN_TOL) cycle
+            write (line, "(a,i0,a,f8.4,a,f8.4)") "    state ", j, &
+               " of the average has <S^2> = ", result%spins(j), " and not ", spin_wanted
+            call logger%warning(trim(line))
+         end do
       end if
 
       ! Outside the `loud` block on purpose: a warning says the answer may be
@@ -1585,7 +1616,7 @@ contains
    end subroutine natural_orbitals
 
    subroutine solve_ci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
-                       alpha, beta, guess, have_guess, ci, error, &
+                       alpha, beta, guess, have_guess, penalise, ci, error, &
                        subspaces, min_electrons, max_electrons, flat_guess, n_roots, &
                        eri_packed)
       !! One CASCI, started from the previous vector when there is one
@@ -1601,6 +1632,9 @@ contains
       type(link_table_t), intent(in) :: alpha, beta
       real(dp), allocatable, intent(inout) :: guess(:, :, :)
       logical, intent(inout) :: have_guess
+      logical, intent(inout) :: penalise
+         !! A solve of this run has needed the spin penalty, so every later
+         !! one starts with it. Set here, for one root of a complete space.
       type(casci_result_t), intent(out) :: ci
       type(error_t), intent(inout) :: error
       integer, intent(in), optional :: subspaces(:), min_electrons(:), max_electrons(:)
@@ -1657,19 +1691,19 @@ contains
          end if
       end if
 
-      ! TODO(mqc): without a guess this starts from one determinant and
-      ! converges on the lowest root of that determinant's symmetry, of
-      ! whatever spin, so a CASSCF can optimise an excited state without
-      ! saying so. `davidson_lowest_singlet` is the solve that does not.
+      ! The state is chosen by the first solve, at the starting orbitals: the
+      ! lowest of the spin asked for. Later ones follow that state, so one that
+      ! only drops below it as the orbitals move is not seen.
       if (have_guess) then
          call run_czt_casci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
                             ci, error, tolerance=CI_TOLERANCE, guess=guess, &
-                            eri_packed=eri_packed)
+                            eri_packed=eri_packed, spin_penalty=penalise)
       else
          call run_czt_casci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
                             ci, error, tolerance=CI_TOLERANCE, eri_packed=eri_packed)
       end if
       if (error%has_error()) return
+      penalise = penalise .or. ci%spin_penalised
 
       if (allocated(guess)) deallocate (guess)
       allocate (guess(alpha%n_strings, beta%n_strings, 1))

@@ -230,9 +230,9 @@ is GAMESS. The work is threaded with OpenMP throughout.
   or a fragment model with limited charge transfer -- and keeps the determinant
   count down where a complete space would be hopeless. Orbital optimisation is
   complete-space only; a restricted space runs its CI on the reference orbitals.
-  The SCF it starts from is closed-shell, so an odd electron count is refused.
-  An open-shell *state* of an even-electron molecule is allowed: set the
-  multiplicity and the CI finds it. See :doc:`input_files`.
+  The multiplicity names the spin of the state, for doublets and up too, and the
+  lowest state of that spin is what comes back even where another lies below.
+  An odd electron count has an energy only. See :doc:`input_files`.
 - **State-averaged CASSCF**: ``keywords.mcscf.n_states`` optimises one set of
   orbitals against several singlet roots. With equal weights, analytic
   gradients are available for any or all roots, and so are nonadiabatic

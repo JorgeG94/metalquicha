@@ -266,6 +266,10 @@ if(MQC_ENABLE_CZT)
   # CASCI on real molecules: the seam between the CI machinery and a basis set.
   addtest(mqc_casci)
   target_link_libraries(test_mqc_casci PRIVATE ${MQC_INTEGRALS_LIBS})
+  # The state a multiplicity asks for where one of higher spin lies below, and
+  # AVAS on restricted open-shell orbitals.
+  addtest(mqc_cas_spin)
+  target_link_libraries(test_mqc_cas_spin PRIVATE ${MQC_INTEGRALS_LIBS})
 
   addtest(mqc_mcscf)
   addtest(mqc_mcscf_iterative)

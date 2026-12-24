@@ -485,7 +485,7 @@ What cost time or would have:
 `davidson_lowest_of_spin` is `davidson_lowest_singlet` for unequal counts: no
 exchange of the two spins' strings to symmetrise under, and none needed, since
 `M_S = S` holds no lower spin; the penalty is taken off the eigenvalue again.
-An odd-electron CASSCF has an energy alone. Its gradient, NEVPT2, ORMAS and AVAS
+An odd-electron CASSCF has an energy alone. Its gradient, NEVPT2 and ORMAS
 are refused by name because nobody has compared them, not for a known defect.
 
 **The chemical core is chosen by projection, not by counting from the
@@ -913,10 +913,7 @@ determinant does not find it.** Proved by diagonalising C2's whole CI matrix
 to an open-shell determinant, `H` connects it to 1216 others, and the lowest
 eigenvalue of that block is the -75.496700438 hartree the default route
 returned, a triplet, against -75.541410625 for the space. The Davidson never
-leaves the starting determinant's symmetry except through rounding (a
-`casci` or `casscf` solve with as many alpha as beta electrons now starts
-even under exchanging the two spins' strings and stays so, which rules out a
-triplet and nothing else), which is
+leaves the starting determinant's symmetry except through rounding, which is
 also why NiO changed with the thread count (-1581.283641, a higher
 singlet, or -1581.318114, a triplet; the lowest singlet of that space is
 -1581.293905). `davidson_lowest_singlet` differs from `davidson_lowest` in
@@ -946,10 +943,10 @@ itself**, and a 200-iteration solve that had not converged was being used withou
 has to be the same determinant first: NiO from `minao` alone settles on an
 unstable RHF solution 15 millihartree up, whose valence space has another
 spectrum, and C2 from Wolfsberg-Helmholz does the like here.
-A `casscf` or `casci` deck still starts its CI from one determinant and can
-stop on a higher root the same way (a `TODO(mqc)` in `solve_ci`); its wave
-function is inherited when it is a singlet, without asking whether it is the
-lowest one.
+A `casscf` or `casci` deck has its own, cheaper way to the state its
+multiplicity names (`.claude/context/methods.md`, "CASCI and CASSCF: which
+state"); its wave function is inherited when it has the molecule's spin,
+without asking whether it is the lowest one.
 
 **The pair arrays hold the whole pair energy in both `(A,B)` and `(B,A)`, so
 every term is deposited in full and the total is half the sum.** It is

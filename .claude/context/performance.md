@@ -39,7 +39,7 @@ Things worth knowing before optimising anything here, all of them measured.
   be sequential; the piece is kept to sixteen rows because a pthreads
   OpenBLAS left threaded does not split a multiply that small (at 128 rows it
   did, and the product took 7 s instead of 2). The spin penalty of
-  `davidson_lowest_singlet` breaks `g(pq,rs) = g(qp,rs)` and keeps
+  `davidson_lowest_of_spin` breaks `g(pq,rs) = g(qp,rs)` and keeps
   `g(pq,rs) = g(qp,sr)`: it is a diagonal on the antisymmetric pairs, costs a
   scaling and not a second multiply, and a tensor without even that symmetry
   goes down the old route (`sigma_general`), slowly and correctly.
@@ -79,10 +79,8 @@ Things worth knowing before optimising anything here, all of them measured.
   Nothing is detected now. `run_czt_casci` starts even whenever the two
   spins have as many electrons, which is what a multiplicity of one asks
   for, through the `symmetrize_singlet` the state-averaged solves already
-  used; C2, B2 and CH2 then give PySCF's lowest even-spin state at one, two
-  and four threads. A quintet below the singlet is still returned for a
-  multiplicity of one, as on main: `davidson_lowest_singlet` is the solve
-  that would not, and a CASSCF does not use it yet.
+  used. What it leaves in, a quintet below the singlet, is found afterwards
+  from `<S^2>` and solved out with a penalty (`.claude/context/methods.md`).
 * **Collapsing the Davidson subspace to one vector throws away what it
   learnt**, and the residual sits on a plateau for ten iterations after every
   collapse. Half the subspace is kept now, as the lowest Ritz vectors: 501
