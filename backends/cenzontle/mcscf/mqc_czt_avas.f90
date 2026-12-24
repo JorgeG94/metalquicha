@@ -240,8 +240,13 @@ contains
    end subroutine valence_select
 
    subroutine avas_select(mol, atomic_numbers, element_symbols, coordinates, orbitals, &
-                          n_occupied, labels, result, error, threshold, verbose)
+                          n_occupied, labels, result, error, threshold, verbose, n_open)
       !! Choose an active space from a list of atomic orbital labels
+      !!
+      !! The singly occupied orbitals of a restricted open shell are active
+      !! whatever they project to, and are kept out of both projections: a
+      !! rotation of one with a doubly occupied orbital would change the
+      !! reference. PySCF's `avas` with `openshell_option=3`.
       type(czt_molecule_t), intent(in) :: mol
       integer, intent(in) :: atomic_numbers(:)
       character(len=*), intent(in) :: element_symbols(:)
@@ -253,6 +258,9 @@ contains
       type(error_t), intent(inout) :: error
       real(dp), intent(in), optional :: threshold
       logical, intent(in), optional :: verbose
+      integer, intent(in), optional :: n_open
+         !! Singly occupied orbitals, which follow the doubly occupied ones in
+         !! `orbitals`. Absent is a closed shell.
 
       type(czt_molecule_t) :: aambs
       real(dp), allocatable :: s_mbs(:, :), mixed(:, :)
@@ -265,7 +273,7 @@ contains
       character(len=160) :: line
       real(dp) :: cut
       integer :: n_ao, n_mo, n_mbs, n_ref, n_virtual, i, j, k, info
-      integer :: want_n, want_l, n_keep_occ, n_keep_vir, cursor
+      integer :: want_n, want_l, n_keep_occ, n_keep_vir, cursor, singly, first_virtual
       logical :: loud
       ! TODO(mqc): `info` is declared and never used here; `block_eigen` and
       ! `symmetric_inverse` each have their own.
@@ -278,8 +286,11 @@ contains
 
       n_ao = size(orbitals, 1)
       n_mo = size(orbitals, 2)
-      n_virtual = n_mo - n_occupied
-      if (n_occupied <= 0 .or. n_virtual < 0) then
+      singly = 0
+      if (present(n_open)) singly = n_open
+      first_virtual = n_occupied + singly + 1
+      n_virtual = n_mo - n_occupied - singly
+      if (n_occupied <= 0 .or. n_virtual < 0 .or. singly < 0) then
          call error%set(ERROR_VALIDATION, "AVAS needs an occupied and a virtual "// &
                         "space to divide; this reference has "//to_char(n_occupied)// &
                         " occupied of "//to_char(n_mo)//" orbitals.")
@@ -368,20 +379,25 @@ contains
       call rotate(orbitals(:, 1:n_occupied), &
                   block_matrix(:, n_occupied - n_keep_occ + 1:n_occupied), chosen, cursor)
 
-      call block_eigen(sigma, n_occupied + 1, n_mo, block_matrix, values, error)
+      if (singly > 0) then
+         chosen(:, cursor + 1:cursor + singly) = orbitals(:, n_occupied + 1:n_occupied + singly)
+         cursor = cursor + singly
+      end if
+
+      call block_eigen(sigma, first_virtual, n_mo, block_matrix, values, error)
       if (error%has_error()) return
       result%virtual_weights = values
       n_keep_vir = count(values >= cut)
       ! Descending would be tidier here, but `pic_syev` gives ascending and the
       ! kept ones are the tail, so the two slices below are the other way round.
-      call rotate(orbitals(:, n_occupied + 1:n_mo), &
+      call rotate(orbitals(:, first_virtual:n_mo), &
                   block_matrix(:, n_virtual - n_keep_vir + 1:n_virtual), chosen, cursor)
-      call rotate(orbitals(:, n_occupied + 1:n_mo), &
+      call rotate(orbitals(:, first_virtual:n_mo), &
                   block_matrix(:, 1:n_virtual - n_keep_vir), chosen, cursor)
 
-      result%n_active = n_keep_occ + n_keep_vir
-      result%n_active_occupied = n_keep_occ
-      result%n_active_electrons = 2*n_keep_occ
+      result%n_active = n_keep_occ + singly + n_keep_vir
+      result%n_active_occupied = n_keep_occ + singly
+      result%n_active_electrons = 2*n_keep_occ + singly
       result%orbitals = chosen
 
       if (result%n_active == 0) then
@@ -406,6 +422,11 @@ contains
          write (line, "(a,i0,a,i0,a)") "    from                 ", n_keep_occ, &
             " occupied and ", n_keep_vir, " virtual orbitals"
          call logger%large_info(trim(line))
+         if (singly > 0) then
+            write (line, "(a,i0,a)") "                         and the ", singly, &
+               " singly occupied"
+            call logger%large_info(trim(line))
+         end if
          write (line, "(a,i0)") "    inactive             ", result%n_inactive
          call logger%large_info(trim(line))
          ! The gap the cut fell in, which says whether the request was well posed.

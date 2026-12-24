@@ -5533,10 +5533,11 @@ contains
 
       open_reference = mod(fragment%nelec, 2) /= 0 &
                        .or. (fragment%multiplicity /= 1 &
-                             .and. (settings%restricted_open .or. settings%mcscf%full_valence))
+                             .and. (settings%restricted_open .or. settings%mcscf%full_valence &
+                                    .or. allocated(settings%mcscf%avas_orbitals)))
       if (mod(fragment%nelec, 2) /= 0) then
          ! The energy of an odd electron count has been held to a reference.
-         ! These have not, and AVAS counts closed-shell occupied orbitals.
+         ! These have not.
          is_gradient_request = .false.
          if (present(want_gradient)) is_gradient_request = want_gradient
          unsupported = ""
@@ -5546,16 +5547,15 @@ contains
             unsupported = "keywords.mcscf.pt2 'nevpt2'"
          else if (allocated(settings%mcscf%ormas_subspaces)) then
             unsupported = "an occupation-restricted active space (keywords.mcscf.ormas)"
-         else if (allocated(settings%mcscf%avas_orbitals)) then
-            unsupported = "an active space chosen by keywords.mcscf.avas"
          end if
          if (len(unsupported) > 0) then
             call result%error%set(ERROR_VALIDATION, "a multiconfigurational calculation "// &
                                   "with an odd number of electrons ("// &
                                   int_to_text(fragment%nelec)//") has an energy, for a "// &
                                   "complete active space given by "// &
-                                  "keywords.mcscf.full_valence or by its electron and "// &
-                                  "orbital counts. It is not implemented with "// &
+                                  "keywords.mcscf.full_valence, by keywords.mcscf.avas "// &
+                                  "or by its electron and orbital counts. It is not "// &
+                                  "implemented with "// &
                                   unsupported//".")
             result%has_error = .true.
             return
@@ -5746,10 +5746,14 @@ contains
       end if
 
       if (use_avas) then
+         ! `reference` and not `scf%orbitals`: for an open shell those are one
+         ! spin's, and the doubly and singly occupied ones are told apart by
+         ! their place in `reference`.
          call avas_select(mol, fragment%element_numbers, symbols, fragment%coordinates, &
-                          scf%orbitals, scf%n_occupied, settings%mcscf%avas_orbitals, &
+                          reference, (fragment%nelec - fragment%multiplicity + 1)/2, &
+                          settings%mcscf%avas_orbitals, &
                           avas, error, threshold=settings%mcscf%avas_threshold, &
-                          verbose=settings%verbose)
+                          verbose=settings%verbose, n_open=fragment%multiplicity - 1)
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())
             result%has_error = .true.
@@ -5757,16 +5761,9 @@ contains
             return
          end if
          reference = avas%orbitals
-         space = [avas%n_inactive, avas%n_active, avas%n_active_electrons/2, &
-                  avas%n_active_electrons/2]
-         if (modulo(avas%n_active_electrons, 2) /= 0) then
-            call result%error%set(ERROR_VALIDATION, "AVAS selected an odd number of "// &
-                                  "active electrons, which a closed-shell reference "// &
-                                  "cannot distribute evenly over two spins.")
-            result%has_error = .true.
-            call mol%destroy()
-            return
-         end if
+         space = [avas%n_inactive, avas%n_active, &
+                  (avas%n_active_electrons + fragment%multiplicity - 1)/2, &
+                  (avas%n_active_electrons - fragment%multiplicity + 1)/2]
       end if
 
       ! Singlet selection (alpha/beta symmetrisation of the CI, see
