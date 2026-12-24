@@ -27,7 +27,7 @@ module test_mqc_ecp_matrix
    use mqc_json_basis_reader, only: build_molecular_basis_json
    use mqc_json_ecp_reader, only: build_molecular_ecp_json
    use mqc_czt_ecp, only: ecp_matrix, ecp_deriv_matrix, ecp_on_atom
-   use mqc_czt_integrals, only: czt_molecule_t, atom_ao_blocks
+   use mqc_czt_integrals, only: czt_molecule_t, atom_ao_blocks, build_czt_molecule
    use pic_types, only: dp
    implicit none
    private
@@ -62,7 +62,8 @@ contains
                   new_unittest("lanthanide_ecp_matrix_is_symmetric", test_symmetric), &
                   new_unittest("ecp_derivative_matches_differences", test_derivative), &
                   new_unittest("ecp_derivative_splits_by_atom", test_derivative_by_atom), &
-                  new_unittest("ecp_is_found_on_a_late_atom", test_late_atom) &
+                  new_unittest("ecp_is_found_on_a_late_atom", test_late_atom), &
+                  new_unittest("valence_basis_without_its_ecp_is_refused", test_missing_ecp) &
                   ]
    end subroutine collect_mqc_ecp_matrix_tests
 
@@ -408,6 +409,62 @@ contains
       call check(error, maxval(abs(one - whole)) < 1.0e-12_dp*maxval(abs(whole)), &
                  "iodine carries the only potential, and its share is not the whole")
    end subroutine test_late_atom
+
+   subroutine test_missing_ecp(error)
+      !! def2-SVP iodine without its potential is refused, by name.
+      !!
+      !! It used to run: 54 electrons in functions made for 26, converged in
+      !! nine iterations to an energy 1700 hartree too low.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      type(czt_molecule_t) :: mol
+      integer, parameter :: Z(2) = [1, 53]
+      character(len=2), parameter :: SYMBOLS(2) = ["H ", "I "]
+      real(dp) :: coordinates(3, 2)
+
+      coordinates = 0.0_dp
+      coordinates(3, 2) = 3.04_dp
+
+      call build_czt_molecule(Z, SYMBOLS, coordinates, "def2-svp", mol, err)
+      call check(error, err%has_error(), "HI in def2-SVP without a potential must be refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "electrons of I and") > 0 .and. &
+                 index(err%get_message(), "def2-ecp") > 0, &
+                 "the refusal must name iodine and def2-ecp: "//err%get_message())
+      if (allocated(error)) return
+      call err%clear()
+
+      call build_czt_molecule(Z, SYMBOLS, coordinates, "def2-svp", mol, err, ecp_name="")
+      call check(error, err%has_error(), "an empty ECP name is none")
+      if (allocated(error)) return
+      call err%clear()
+
+      ! A set that is found and read, and has nothing for iodine.
+      call build_czt_molecule(Z, SYMBOLS, coordinates, "def2-svp", mol, err, &
+                              ecp_name="sto-3g")
+      call check(error, err%has_error(), "a potential set without iodine must be refused")
+      if (allocated(error)) return
+      call err%clear()
+
+      call build_czt_molecule(Z, SYMBOLS, coordinates, "def2-svp", mol, err, &
+                              ecp_name="def2-ecp")
+      call check(error,.not. err%has_error(), "with its potential: "//err%get_message())
+      if (allocated(error)) return
+      call mol%destroy()
+
+      ! A ghost has the functions and no electrons, so there is no core to replace.
+      call build_czt_molecule(Z, SYMBOLS, coordinates, "def2-svp", mol, err, &
+                              ghost=[.false., .true.])
+      call check(error,.not. err%has_error(), "a ghost needs no potential: "// &
+                 err%get_message())
+      if (allocated(error)) return
+      call mol%destroy()
+
+      call build_czt_molecule(Z, SYMBOLS, coordinates, "sto-3g", mol, err)
+      call check(error,.not. err%has_error(), "an all-electron basis needs none: "// &
+                 err%get_message())
+      call mol%destroy()
+   end subroutine test_missing_ecp
 
 end module test_mqc_ecp_matrix
 

@@ -46,7 +46,8 @@ while the run is going.
      - refused; both reference codes exclude it from the kernel
    * - Density-fitted reference
      - **no**
-     - refused; the fitted build assumes an idempotent density
+     - refused; the fitted build assumes an idempotent density. terco has it,
+       see `On the GPU, through terco`_
    * - Continuum solvation
      - **no**
      - refused; the solvent's response to a transition density is a
@@ -65,23 +66,24 @@ while the run is going.
      - **no**
      - refused; the solver is on the CPU backend
    * - terco (GPU) backend
-     - **no**
-     - *silently ignored*, see below
+     - partly
+     - singlets, triplets, unrestricted roots and spin-flip TDA, over LDA,
+       GGA and global hybrids; the rest is refused. See `On the GPU, through
+       terco`_
 
-Every "no" above is a refusal by name, not an approximation, **except the two
+Every "no" above is a refusal by name, not an approximation, **except the one
 marked silently ignored**. The reason for refusing is the same in every case
 and is worth stating once: a response operator missing a term still converges,
 and the spectrum it produces still looks like a spectrum. Nothing in an
 excitation energy says which terms went into it.
 
-The two exceptions are a defect rather than a decision, and a fix is in
-flight. An MCSCF deck and a ``backend: "terco"`` deck each carry
+The exception is a defect rather than a decision, and a fix is in
+flight. An MCSCF deck carries
 ``keywords.excited_states`` all the way through the reader, the schema and the
-settings object, and then reach a driver that does not look at it: the run
+settings object, and then reaches a driver that does not look at it: the run
 produces its ground state, reports no spectrum, and says nothing about the
 block it was handed. Until that lands, do not read a missing
-``excited_states`` section in the JSON output of either as "there were no
-roots".
+``excited_states`` section in its JSON output as "there were no roots".
 
 Two methods
 ===========
@@ -276,6 +278,59 @@ Example
 
 See :doc:`input_files` for the full keyword list and
 :doc:`developer_json_output` for the shape of what comes back.
+
+On the GPU, through terco
+=========================
+
+``"backend": "terco"`` runs the same block on the device (:doc:`installation`
+says how to build it in), over Hartree-Fock or an LDA, GGA or global-hybrid
+functional:
+
+- the TDA and RPA **singlets, triplets or both** of a closed shell, with
+  exact integrals or over a **density-fitted reference**
+  (``keywords.scf.density_fitting``), which the CPU backend does not have.
+  Under a fit the response is that of the fitted energy; the
+  exchange-correlation kernel is on the grid as before;
+- the TDA and RPA roots of an **unrestricted reference**, labelled
+  ``unrestricted`` as on the CPU, with exact integrals;
+- **spin-flip TDA** (``"method": "sf-tda"``) out of a high-spin reference,
+  each root with its :math:`\langle S^2\rangle` and no transition moment.
+
+``n_states``, ``method``, ``spin``, ``tolerance`` and ``max_iter`` mean what
+they do on the CPU, ``spin: "both"`` included: ``n_states`` roots of each
+manifold in one list ordered by energy. The output has the same keys. What
+terco does not compute is left out of it, not written as zero:
+
+- the velocity gauge (``oscillator_strength_velocity``,
+  ``transition_velocity``);
+- the natural transition orbitals (``nto_leading_weight``). The log names each
+  root's leading orbital pair and its share of the root instead.
+
+``dipole_origin_bohr`` is the coordinate origin there and the charge centroid
+here. The numbers are the same, for the reason given above; the overall sign
+of a root's dipole is arbitrary on either.
+
+``max_subspace`` and ``batch`` size the CPU solver and are not forwarded.
+terco is told to go on iterating any candidate root its guesses may have
+missed, for up to 24 cycles, and the run warns if some are still open at the
+end.
+
+Refused by name, before the SCF: ``spin_orbit``, a ``spin`` named over an
+unrestricted reference or beside ``sf-tda``, ``sf-tda`` out of anything below
+a triplet, a range-separated, meta-GGA, VV10 or double-hybrid functional, a
+continuum, a capped fragment, a correlated method, and a basis with f
+functions, whose transition dipoles terco does not have. A reference that
+lost functions to linear dependence is refused after the SCF, the only place
+that is known.
+
+Against the CPU backend, on water, ethane and formaldehyde in 6-31G* to
+def2-SVP with every threshold tight, over Hartree-Fock, SVWN, PBE, B3LYP and
+PBE0: excitation energies within 2e-9 hartree and oscillator strengths within
+2e-8. The fitted roots of water are PySCF's to 5e-9 hartree. The triplets,
+the unrestricted TDA roots of its cation and the spin-flip roots of its
+triplet are the CPU backend's within 3e-10 hartree, and the cation's
+unrestricted RPA roots are PySCF's within 5e-9. These were measured on a host
+build of terco, not on a device.
 
 Spin-flip states
 ================

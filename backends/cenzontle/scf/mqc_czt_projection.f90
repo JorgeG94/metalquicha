@@ -62,7 +62,7 @@ module mqc_czt_projection
 contains
 
    subroutine climb_basis_ladder(steps, atomic_numbers, symbols, coords, nelec, &
-                                 mol_target, density, error, verbose, scf_in)
+                                 mol_target, density, error, verbose, scf_in, ecp_name)
       !! Converge each basis in turn, projecting forward, and return a density
       !! in the target basis
       !!
@@ -91,6 +91,10 @@ contains
          !! `linear_dependence` is the one that matters: a ladder exists to climb
          !! into a large diffuse basis, which is exactly where the overlap goes
          !! near-singular.
+
+      character(len=*), intent(in), optional :: ecp_name
+         !! The target's effective core potential set, which every rung carries
+         !! too: `nelec` no longer counts the electrons it replaces.
 
       type(czt_molecule_t), allocatable :: rungs(:)
       type(rhf_result_t) :: scf
@@ -142,7 +146,7 @@ contains
       allocate (rungs(n))
       do i = 1, n
          call build_czt_molecule(atomic_numbers, symbols, coords, steps(i)%basis, &
-                                 rungs(i), error)
+                                 rungs(i), error, ecp_name=ecp_name)
          if (error%has_error()) then
             call error%set(ERROR_VALIDATION, "basis projection guess: rung "//to_char(i)// &
                            " ("//trim(steps(i)%basis)//"): "//error%get_message())
