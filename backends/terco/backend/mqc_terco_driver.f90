@@ -278,7 +278,7 @@ contains
          call refuse_spin_coupling(fragment, session, error)
          ! The request is for all four terms unless it names fewer, and a
          ! section that holds one must not be read as their sum.
-         if (.not. error%has_error() .and. count(settings%spin_spin_terms) > 1) then
+         if (.not. error%has_error() .and. .not. settings%spin_spin_terms_named) then
             call logger%warning("  terco computes the Fermi-contact term of a spin-spin "// &
                                 "coupling alone: the spin-dipole and the two spin-orbit "// &
                                 "terms are not in these couplings. The CPU backend has "// &
@@ -1317,8 +1317,8 @@ contains
    subroutine run_spin_coupling(fragment, session, result)
       !! The Fermi-contact reduced couplings, from the SCF just converged
       !!
-      !! The contact term alone, as on the CPU backend: no spin-dipole and no
-      !! spin-orbit terms. terco returns the reduced coupling in 10^19 T^2/J;
+      !! The contact term alone: no spin-dipole and no spin-orbit terms, which
+      !! the CPU backend has. terco returns the reduced coupling in 10^19 T^2/J;
       !! `result%spin_spin_coupling` holds it in atomic units, which is what
       !! the writer converts for each pair of isotopes. A failure is a warning,
       !! and a triplet instability of the reference is the usual one.
@@ -1639,11 +1639,13 @@ contains
          call error%set(ERROR_VALIDATION, "keywords.dft.radial_points/angular_points "// &
                         "have no terco counterpart; terco takes a grid level. Give "// &
                         "keywords.dft.grid_level instead.")
-      else if (settings%spin_spin_coupling .and. &
-               .not. settings%spin_spin_terms(COUPLING_FC)) then
-         call error%set(ERROR_VALIDATION, "properties.spin_spin_coupling.terms leaves out "// &
-                        "the Fermi-contact term, which is the only one terco computes. "// &
-                        "Ask for backend 'libcint' for the others.")
+      else if (settings%spin_spin_coupling .and. settings%spin_spin_terms_named .and. &
+               (count(settings%spin_spin_terms) > 1 &
+                .or. .not. settings%spin_spin_terms(COUPLING_FC))) then
+         call error%set(ERROR_VALIDATION, "properties.spin_spin_coupling.terms names a "// &
+                        "term other than the Fermi-contact one, which is the only one "// &
+                        "terco computes. Ask for backend 'libcint' for the others, or "// &
+                        "name 'fermi_contact' alone.")
       else if (allocated(settings%guess_steps)) then
          if (size(settings%guess_steps) > 0) then
             call error%set(ERROR_VALIDATION, "a basis-set projection guess runs its "// &

@@ -28,7 +28,8 @@ module mqc_czt_bridge
    use mqc_cuest_iface, only: cuest_scf_settings_t, pt2_is_fitted, &
                               correlation_fitting_set
    use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, RAMAN_METHOD_ANALYTIC, &
-                                       RAMAN_METHOD_DISPLACEMENTS
+                                       RAMAN_METHOD_DISPLACEMENTS, N_COUPLING_TERMS, &
+                                       COUPLING_TERM_NAMES
    use mqc_czt_ecp, only: ecp_refuses_auto_frozen_core
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, &
                                 angular_form_name
@@ -3069,16 +3070,31 @@ contains
          block
             type(error_t) :: coupling_error
             real(dp), allocatable :: terms(:, :, :)
+            logical :: computed(N_COUPLING_TERMS)
+            integer :: term
 
             call czt_spin_spin_coupling(mol, scf%orbitals, scf%orbital_energies, &
                                         scf%n_occupied, settings%spin_spin_terms, terms, &
-                                        coupling_error, xc=xc, density=scf%density)
+                                        coupling_error, xc=xc, density=scf%density, &
+                                        named=settings%spin_spin_terms_named, &
+                                        computed=computed)
             if (coupling_error%has_error()) then
                call logger%warning("  spin-spin couplings could not be computed: "// &
                                    coupling_error%get_message())
             else
+               ! One of the default four that this reference cannot have is
+               ! left out, and the couplings are then the sum of the rest:
+               ! the log and the output's `terms` both say which.
+               do term = 1, N_COUPLING_TERMS
+                  if (settings%spin_spin_terms(term) .and. .not. computed(term)) then
+                     call logger%warning("  the "//trim(COUPLING_TERM_NAMES(term))// &
+                                         " term of the spin-spin couplings is not built "// &
+                                         "for this functional and is left out: the "// &
+                                         "couplings are the sum of the other terms.")
+                  end if
+               end do
                result%spin_spin_coupling = sum(terms, dim=3)
-               result%spin_spin_has = settings%spin_spin_terms
+               result%spin_spin_has = computed
                call print_coupling_report(result%spin_spin_coupling, &
                                           fragment%element_numbers, symbols, terms=terms, &
                                           computed=result%spin_spin_has)

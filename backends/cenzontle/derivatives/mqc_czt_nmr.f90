@@ -50,8 +50,10 @@ module mqc_czt_nmr
 
    public :: czt_nmr_shielding
    public :: print_shielding_report
-   public :: solve_field_response   !! the orbital term of a spin-spin coupling is the same equations
-   public :: CP_MAX_ITER            !! and its caller sizes its batches by the subspace kept
+   ! The orbital term of a spin-spin coupling is the same equations, and its
+   ! caller sizes its batches by the subspace the solver keeps.
+   public :: solve_field_response
+   public :: CP_MAX_ITER
 
    real(dp), parameter :: PER_MILLION = 1.0e6_dp
    real(dp), parameter :: TO_PPM = (FINE_STRUCTURE**2)*PER_MILLION

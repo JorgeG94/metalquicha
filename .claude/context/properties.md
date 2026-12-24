@@ -259,12 +259,18 @@ and is a difference in either program** (`make_fcsd` less `make_fc`), so it
 agrees to 8e-6 of itself where the others agree to 1e-7. The paramagnetic
 term is the imaginary response `solve_field_response` in `mqc_czt_nmr` solves
 for a shielding, with `s1 = 0` and `int1e_prinvxp` about each nucleus; that
-routine took exactly three perturbations and now takes any number, batched by
-the caller so that its Krylov subspaces stay within 500 MB. Its sign and the
+routine takes any number of perturbations, and the caller batches them so
+that its Krylov subspaces stay within a fixed 500 MB, **each batch a call of
+its own that transforms the coupling matrix again** (marked `TODO(mqc)`).
+Its sign and the
 bra-ket order of the integral do not need knowing: the term is bilinear in
 the operator. Exact exchange is all it couples through, so a pure functional
-solves it in one step, and a meta-GGA or a range-separated one is refused for
-it. **libfint has no three-centre one-electron integral**, which is what
+solves it in one step. **Whether the deck named `terms` travels with the
+mask** (`spin_spin_terms_named`): a range-separated functional has no
+paramagnetic term, which is left out of the default four with a warning and
+refused when named, and terco refuses any named list but the contact term
+alone. A meta-GGA has no triplet kernel either, so only the diamagnetic term
+is left to it. **libfint has no three-centre one-electron integral**, which is what
 PySCF's diamagnetic term is built from, so that term is a quadrature of
 `rho (r_A . r_B) / (r_A^3 r_B^3)` on a level-5 molecular grid: 2e-7 from
 PySCF's own quadrature. Between hydrogens the two orbital terms are a few

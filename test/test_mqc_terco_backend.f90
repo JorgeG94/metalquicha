@@ -1450,6 +1450,7 @@ contains
       settings%spin_spin_coupling = .true.
       settings%spin_spin_terms = .false.
       settings%spin_spin_terms(COUPLING_FC) = .true.
+      settings%spin_spin_terms_named = .true.
       call check_couplings_against_cpu(error, settings, 1.0e-6_dp, "RHF/6-31G*")
       if (allocated(error)) return
       if (.not. xc_available()) return
@@ -1516,11 +1517,16 @@ contains
       call expect_property_refusal(error, settings, fragment, "capped")
       if (allocated(error)) return
 
-      ! The contact term is the one terco has: a request that leaves it out
-      ! would come back as that term under another's name.
+      ! The contact term is the one terco has. A deck that names another,
+      ! with it or without, asked for what would not come back; the default
+      ! four are not a naming and run under a warning.
       fragment%n_caps = 0
+      settings%spin_spin_terms_named = .true.
       settings%spin_spin_terms = .true.
       settings%spin_spin_terms(COUPLING_FC) = .false.
+      call expect_property_refusal(error, settings, fragment, "Fermi-contact")
+      if (allocated(error)) return
+      settings%spin_spin_terms = .true.
       call expect_property_refusal(error, settings, fragment, "Fermi-contact")
    end subroutine test_couplings_refused
 

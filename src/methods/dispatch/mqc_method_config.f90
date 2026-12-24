@@ -392,6 +392,8 @@ module mqc_method_config
       logical :: spin_spin_coupling = .false.
          !! `properties.spin_spin_coupling` asked for the J couplings.
       logical :: spin_spin_terms(N_COUPLING_TERMS) = .true.
+      logical :: spin_spin_terms_named = .false.
+         !! The deck named the terms, and did not leave them at the default.
          !! Which of the four terms of a coupling, indexed by `COUPLING_*`.
       logical :: polarizability = .false.
          !! `properties.polarizability` asked for the static polarizability.

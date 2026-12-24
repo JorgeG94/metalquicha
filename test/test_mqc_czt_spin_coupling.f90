@@ -68,6 +68,8 @@ contains
                   new_unittest("each_term_matches_pyscf_at_hartree_fock", test_terms_hf), &
                   new_unittest("each_term_matches_pyscf_at_b3lyp", test_terms_b3lyp), &
                   new_unittest("terms_are_computed_only_when_asked", test_terms_asked), &
+                  new_unittest("a_term_the_functional_lacks_is_left_out_or_refused", &
+                               test_term_left_out), &
                   new_unittest("isotopes_and_units", test_units) &
                   ]
    end subroutine collect_mqc_czt_spin_coupling_tests
@@ -151,18 +153,29 @@ contains
       call compare(error, k, K_B3LYP, "B3LYP           ")
    end subroutine test_b3lyp
 
-   subroutine compare_terms(error, terms, reference, tolerance, label)
+   subroutine compare_terms(error, terms, reference, tolerance, label, only)
       !! Every term of every pair against its reference, each term relative
       !! to its own largest element
       type(error_type), allocatable, intent(out) :: error
       real(dp), intent(in) :: terms(:, :, :), reference(3, N_COUPLING_TERMS)
       real(dp), intent(in) :: tolerance(N_COUPLING_TERMS)
       character(len=*), intent(in) :: label
+      integer, intent(in), optional :: only
+         !! The one term that was asked for: it is compared and every other
+         !! has to be exactly zero.
 
       real(dp) :: got(3), worst
       integer :: term, iatom
 
       do term = 1, N_COUPLING_TERMS
+         if (present(only)) then
+            if (term /= only) then
+               call check(error, all(terms(:, :, term) == 0.0_dp), label//": "// &
+                          trim(COUPLING_TERM_NAMES(term))//" was not asked for and is not zero")
+               if (allocated(error)) return
+               cycle
+            end if
+         end if
          got = [terms(1, 2, term), terms(1, 3, term), terms(2, 3, term)]
          worst = maxval(abs(got - reference(:, term)))/maxval(abs(reference(:, term)))
          write (*, "(4x,a,a24,3es18.10,a,es9.2)") label//" ", COUPLING_TERM_NAMES(term), got, &
@@ -277,7 +290,83 @@ contains
                  "came back with the contact term, or empty")
       if (allocated(error)) return
       call check(error, maxval(abs(contact)) > 0.0_dp, "the contact term is empty")
+      if (allocated(error)) return
+
+      ! Each orbital term alone is the number it is beside the others. The
+      ! diamagnetic one alone is the only route on which nothing hands the
+      ! routine a density and it builds its own.
+      wanted = .false.
+      wanted(COUPLING_PSO) = .true.
+      call czt_spin_spin_coupling(mol, scf%orbitals, scf%orbital_energies, scf%n_occupied, &
+                                  wanted, terms, err)
+      call check(error,.not. err%has_error(), "the paramagnetic term alone: "// &
+                 err%get_full_trace())
+      if (allocated(error)) return
+      call compare_terms(error, terms, TERMS_HF, TERM_TOL, "Hartree-Fock, alone,", &
+                         only=COUPLING_PSO)
+      if (allocated(error)) return
+      wanted = .false.
+      wanted(COUPLING_DSO) = .true.
+      call czt_spin_spin_coupling(mol, scf%orbitals, scf%orbital_energies, scf%n_occupied, &
+                                  wanted, terms, err)
+      call check(error,.not. err%has_error(), "the diamagnetic term alone: "// &
+                 err%get_full_trace())
+      if (allocated(error)) return
+      call compare_terms(error, terms, TERMS_HF, TERM_TOL, "Hartree-Fock, alone,", &
+                         only=COUPLING_DSO)
    end subroutine test_terms_asked
+
+   subroutine test_term_left_out(error)
+      !! A term the functional cannot have: left out of the default four, refused when named
+      !!
+      !! The paramagnetic term couples through exact exchange at one fixed
+      !! fraction, which a range-separated functional does not have. The
+      !! default request then gives the other three and says which it gave;
+      !! a deck that named the term gets an error that names the functional's
+      !! kind, and nothing else.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(xc_context_t) :: xc
+      type(error_t) :: err
+      real(dp), allocatable :: terms(:, :, :)
+      logical :: wanted(N_COUPLING_TERMS), computed(N_COUPLING_TERMS)
+
+      if (.not. xc_available()) return
+      call water(mol, err)
+      if (.not. err%has_error()) call xc_context_create(mol, "wb97x", xc, err)
+      if (.not. err%has_error()) then
+         call run_czt_rhf(mol, 10, 200, 1.0e-12_dp, 1.0e-9_dp, .false., scf, err, xc=xc)
+      end if
+      call check(error,.not. err%has_error() .and. scf%converged, &
+                 "water must converge: "//err%get_full_trace())
+      if (allocated(error)) return
+
+      wanted = .true.
+      call czt_spin_spin_coupling(mol, scf%orbitals, scf%orbital_energies, scf%n_occupied, &
+                                  wanted, terms, err, xc=xc, density=scf%density, &
+                                  computed=computed)
+      call check(error,.not. err%has_error(), "the default four: "//err%get_full_trace())
+      if (allocated(error)) return
+      call check(error,.not. computed(COUPLING_PSO) .and. computed(COUPLING_FC) .and. &
+                 computed(COUPLING_SD) .and. computed(COUPLING_DSO), &
+                 "the paramagnetic term, and only it, must be reported as left out")
+      if (allocated(error)) return
+      call check(error, all(terms(:, :, COUPLING_PSO) == 0.0_dp) .and. &
+                 maxval(abs(terms(:, :, COUPLING_FC))) > 0.0_dp .and. &
+                 maxval(abs(terms(:, :, COUPLING_DSO))) > 0.0_dp, &
+                 "the term left out is not zero, or the others are empty")
+      if (allocated(error)) return
+
+      call czt_spin_spin_coupling(mol, scf%orbitals, scf%orbital_energies, scf%n_occupied, &
+                                  wanted, terms, err, xc=xc, density=scf%density, &
+                                  named=.true.)
+      call check(error, err%has_error(), "a named term that cannot be built was not refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "range-separated") > 0, &
+                 "the refusal does not name the functional's kind: "//err%get_message())
+   end subroutine test_term_left_out
 
    subroutine test_units(error)
       !! The table and the two conversions, against numbers worked by hand.
