@@ -47,15 +47,19 @@ in `energies.csv`.
   frozen orbitals with the exact field do not beat them.
 - At nine fragments the caps error is about 4 kcal/mol whichever way the cap
   is placed, and the frozen orbitals with the exact field are the best at 2.6.
-- The frozen orbitals without a field are worst on three of four and the only
-  scheme that overbinds, so what makes them competitive is the field.
+- The frozen orbitals without a field are the only scheme that overbinds. In
+  size of error they are the worst on the two smallest systems and not on
+  the other two: on `pep8` they beat the frozen orbitals in the exact field,
+  and on `pep12` they beat both caps. The field lowers their error on three
+  of the four systems and raises it on `pep8`.
 
 ## What it does not show
 
 One system carries the crossover. The basis is minimal, the peptides are
-neutral, and the geometries come from a force field. No run separates the
-field from the frozen orbital: caps in a point-charge field on `pep12` would,
-and has not been done.
+neutral, and the geometries come from a force field. It does not show what
+the field contributes and what the frozen orbital does: on `pep12` the frozen
+orbitals beat caps with no field at all. Caps in a point-charge field on
+`pep12` would separate the two, and has not been run.
 
 Each fragmented `pep12` run took about an hour on one core; with MPI across
 fragments the whole set is minutes.

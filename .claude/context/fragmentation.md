@@ -211,7 +211,9 @@ cut on the backbone; decks and energies in
   as good as or better than AFO in the exact field, all within 1.3 kcal/mol.
 - At nine fragments caps were off by about 4 kcal/mol at either cap position
   and AFO in the exact field by 2.6.
-- AFO with `embedding = "none"` overbound every time. The field is what makes
-  it competitive, which the frozen orbital alone does not.
+- AFO with `embedding = "none"` overbound every time. Its error was larger
+  than with the exact field on three systems and smaller on one, and at nine
+  fragments it already beat both caps, so these runs do not say whether the
+  gain over caps comes from the field or from the frozen orbital.
 - This rests on one nine-fragment system in a minimal basis. Do not quote it
   as a trend before it has been rerun larger.
