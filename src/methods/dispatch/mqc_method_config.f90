@@ -414,6 +414,9 @@ module mqc_method_config
          !! `properties.bonding_analysis.adaptation_split`
       logical :: bonding_restrict_localization = .false.
       character(len=32) :: bonding_no_sharing_ci = "transform"
+      character(len=16) :: bonding_free_atom = "uhf"
+         !! The free atom `adaptation_split` measures each atom against: "uhf",
+         !! "mcscf" or "mcscf_cartesian".
       character(len=64) :: bonding_minimal_basis = "aambs"
          !! The free-atom minimal basis the bonding analysis projects on, a
          !! file stem under `basis_sets/aambs/`.

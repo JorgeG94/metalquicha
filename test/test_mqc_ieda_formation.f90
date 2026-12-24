@@ -45,6 +45,8 @@ module test_mqc_ieda_formation
                                 minimal_shells, ground_term_multiplicity, &
                                 lowest_unrestricted_atom, atom_search_t, &
                                 FREE_ATOM_LAST_VERIFIED
+   use mqc_czt_mcscf_free_atom, only: mcscf_free_atom_t
+   use mqc_czt_angular_form, only: cartesian_form
    use mqc_elements, only: element_number_to_symbol
    use mqc_czt_ieda_formation, only: adapted_atomic_orbitals, free_atom_hybrids, &
                                      intra_atomic_parts, resolve_state, state_energy, &
@@ -192,6 +194,49 @@ module test_mqc_ieda_formation
    real(dp), parameter :: CO_REFERENCE = -1381.2110333757_dp
    real(dp), parameter :: BE_REFERENCE = -14.5543312064_dp
 
+   !! `ieda_formation_reference.py`, water as above in def2-SVP with the
+   !! multiconfigurational free atoms, in spherical and in Cartesian functions
+   real(dp), parameter :: WATER_MC_ROWS_SPH(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                               0.352115090707_dp, -0.449350354477_dp, 0.801465445184_dp, &
+                                                               0.299588845626_dp, -0.523599243558_dp, 0.823188089184_dp, &
+                                                               0.781508344361_dp, 2.528318013098_dp, -1.746809668738_dp, &
+                                                              -0.067575078755_dp, 0.000000000000_dp, -0.067575078755_dp, &
+                                                               0.551359974018_dp, 1.756231325779_dp, -1.204871351761_dp, &
+                                                              -0.508585791160_dp, 0.000000000000_dp, -0.508585791160_dp, &
+                                                             -1.697195998284_dp, -3.263768410774_dp, 1.566572412490_dp], &
+                                                                                   [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   real(dp), parameter :: WATER_MC_STEPS_SPH(4, IEDA_N_STEPS) = reshape([ &
+                                            0.352115090707_dp, -0.449350354477_dp, 0.771343757817_dp, 0.030121687367_dp, &
+                                           0.036897419176_dp, -1.025940695185_dp, 1.857893941130_dp, -0.795055826769_dp, &
+                                           0.267883108021_dp, 1.959576386023_dp, -2.608294965519_dp, 0.916601687517_dp], &
+                                                                        [4, IEDA_N_STEPS])
+   real(dp), parameter :: WATER_MC_SHELLS_SPH(IEDA_N_SHELLS, IEDA_N_STEPS) = reshape([ &
+                                                                0.168321890311_dp, 0.183793200396_dp, 0.000000000000_dp, &
+                                                               -0.010980338106_dp, 0.047406692064_dp, 0.000471065218_dp, &
+                                                             0.417565017216_dp, -0.149681909195_dp, -0.000000000000_dp], &
+                                                                                     [IEDA_N_SHELLS, IEDA_N_STEPS])
+   real(dp), parameter :: O_MC_SPH = -74.713746016249_dp
+   real(dp), parameter :: WATER_MC_ROWS_CART(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                               0.352322688442_dp, -0.411083414634_dp, 0.763406103076_dp, &
+                                                               0.300786241566_dp, -0.249653447565_dp, 0.550439689130_dp, &
+                                                               0.781508344361_dp, 2.528318013098_dp, -1.746809668738_dp, &
+                                                              -0.067575078755_dp, 0.000000000000_dp, -0.067575078755_dp, &
+                                                               0.551359974018_dp, 1.756231325779_dp, -1.204871351761_dp, &
+                                                              -0.508585791160_dp, 0.000000000000_dp, -0.508585791160_dp, &
+                                                             -1.697195998284_dp, -3.263768410774_dp, 1.566572412490_dp], &
+                                                                                    [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   real(dp), parameter :: WATER_MC_STEPS_CART(4, IEDA_N_STEPS) = reshape([ &
+                                            0.352322688442_dp, -0.411083414634_dp, 0.727486338459_dp, 0.035919764616_dp, &
+                                           0.038094815116_dp, -0.751994899192_dp, 1.574219492558_dp, -0.784129778251_dp, &
+                                           0.267883108021_dp, 1.959576386023_dp, -2.608294965519_dp, 0.916601687517_dp], &
+                                                                         [4, IEDA_N_STEPS])
+   real(dp), parameter :: WATER_MC_SHELLS_CART(IEDA_N_SHELLS, IEDA_N_STEPS) = reshape([ &
+                                                                0.174490515521_dp, 0.177832172921_dp, 0.000000000000_dp, &
+                                                               0.005328357563_dp, 0.032999105699_dp, -0.000232648146_dp, &
+                                                             0.417565017216_dp, -0.149681909195_dp, -0.000000000000_dp], &
+                                                                                      [IEDA_N_SHELLS, IEDA_N_STEPS])
+   real(dp), parameter :: O_MC_CART = -74.715151009923_dp
+
    real(dp), parameter :: WATER_E_PSI = -76.026614811808_dp
    real(dp), parameter :: WATER_E_ZERO = -74.383566629617_dp
    real(dp), parameter :: O_FREE_631G = -74.780309895517_dp
@@ -254,6 +299,15 @@ contains
                                free_atom_past_krypton_is_refused), &
                   new_unittest("free_atom_counts_shells_in_its_set", &
                                free_atom_counts_shells_in_its_set), &
+                  new_unittest("cartesian_form_holds_the_spherical_one", &
+                               cartesian_form_holds_the_spherical_one), &
+                  new_unittest("mcscf_free_atom_is_the_papers", &
+                               mcscf_free_atom_is_the_papers), &
+                  new_unittest("mcscf_free_atom_tells_the_core_from_the_pair", &
+                               mcscf_free_atom_tells_the_core_from_the_pair), &
+                  new_unittest("water_matches_the_reference_on_mcscf_atoms", &
+                               water_matches_the_reference_on_mcscf_atoms), &
+                  new_unittest("mcscf_free_atom_refusals", mcscf_free_atom_refusals), &
                   new_unittest("split_runs_on_a_named_set", split_runs_on_a_named_set), &
                   new_unittest("methane_matches_the_reference", methane_matches_the_reference), &
                   new_unittest("hydrogen_matches_the_reference", hydrogen_matches_the_reference), &
@@ -1059,6 +1113,256 @@ contains
       call mol%destroy()
       call atom_mol%destroy()
    end subroutine free_atom_is_whole_shells
+
+   subroutine cartesian_form_holds_the_spherical_one(error)
+      !! The overlap carried back from the Cartesian form is the overlap
+      !!
+      !! In a basis with d and f shells, on two atoms: a transformation with a
+      !! shell out of place or a function in another normalisation shows in
+      !! the blocks between the atoms.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol, wide
+      type(error_t) :: err
+      real(dp), allocatable :: overlap(:, :), wide_overlap(:, :), to_wide(:, :)
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "cc-pvtz", mol, err)
+      call cartesian_form(mol, wide, to_wide, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      ! Oxygen's two d shells and one f, and each hydrogen's one d: 58 to 65.
+      call check(error, mol%nao == 58 .and. wide%nao == 65, &
+                 "water in cc-pVTZ is 58 spherical and 65 Cartesian functions")
+      if (allocated(error)) return
+      call mol%overlap(overlap)
+      call wide%overlap(wide_overlap)
+      call check(error, maxval(abs(metric(to_wide, wide_overlap, to_wide) - overlap)), &
+                 0.0_dp, thr=1.0e-12_dp, &
+                 more="the spherical functions are not where the Cartesian form puts them")
+      call mol%destroy()
+      call wide%destroy()
+   end subroutine cartesian_form_holds_the_spherical_one
+
+   subroutine mcscf_free_atom_is_the_papers(error)
+      !! Carbon and hydrogen of Table 2, all six numbers
+      !!
+      !! E, V and T in millihartree as the paper prints them, for atoms in
+      !! 6-311++G(3df,3pd) with Cartesian d and f; and the reference script's
+      !! digits past the printed ones, for that form and for the spherical
+      !! one, whose T is 14 millihartree from the paper's.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: ORIGIN(3, 1) = 0.0_dp
+      real(dp), parameter :: PRINTED(3, 2) = reshape([ &
+                                                     -499.818_dp, -999.178_dp, 499.360_dp, &
+                                                     -37703.0_dp, -75397.8_dp, 37694.9_dp], [3, 2])
+         !! (E, V, T), hydrogen then carbon
+      real(dp), parameter :: ROUNDING(2) = [5.0e-4_dp, 5.0e-2_dp]
+      real(dp), parameter :: ENERGY(2, 2) = reshape([ &
+                                                    -0.4998179156_dp, -37.7025123837_dp, &
+                                                    -0.4998180363_dp, -37.7029908852_dp], [2, 2])
+         !! (hydrogen and carbon, spherical then Cartesian)
+      real(dp), parameter :: KINETIC(2, 2) = reshape([ &
+                                                     0.4993631_dp, 37.7089651_dp, &
+                                                     0.4993599_dp, 37.6948532_dp], [2, 2])
+      type(czt_molecule_t) :: mol
+      type(mcscf_free_atom_t) :: provider
+      type(free_atom_t) :: atom
+      type(error_t) :: err
+      character(len=2) :: symbol(1)
+      real(dp) :: t, v
+      integer :: which, form, z
+
+      do which = 1, 2
+         z = merge(1, 6, which == 1)
+         symbol(1) = merge("H ", "C ", which == 1)
+         call build_czt_molecule([z], symbol, ORIGIN, "6-311++g(3df,3pd)", mol, err)
+         call check(error,.not. err%has_error(), err%get_message())
+         if (allocated(error)) return
+         do form = 1, 2
+            provider%cartesian = form == 2
+            call provider%solve(mol, z, atom, err)
+            call check(error,.not. err%has_error(), err%get_message())
+            if (allocated(error)) return
+            t = sum(atom%parts(IEDA_KINETIC, :))
+            v = sum(atom%parts(IEDA_NUCLEAR, :)) + sum(atom%parts(IEDA_REPULSION, :))
+            call check(error, atom%energy, ENERGY(which, form), thr=1.0e-8_dp, &
+                       more="the free atom's energy is not the reference's")
+            if (allocated(error)) return
+            call check(error, t, KINETIC(which, form), thr=1.0e-6_dp, &
+                       more="the free atom's kinetic energy is not the reference's")
+            if (allocated(error)) return
+            if (form == 1) cycle
+            call check(error, maxval(abs(1000.0_dp*[atom%energy, v, t] - PRINTED(:, which))) &
+                       < ROUNDING(which), &
+                       "the free atom does not have the E, V and T of the paper's Table 2")
+            if (allocated(error)) return
+         end do
+         call mol%destroy()
+      end do
+      call check(error, all(atom%angular == [0, 0, 1, 1, 1]), &
+                 "carbon's orbitals should be 1s, 2s and the three 2p")
+      if (allocated(error)) return
+      call check(error, atom%dm1(1, 1) < 1.96_dp .and. atom%dm1(1, 1) > 1.94_dp, &
+                 "carbon's 2s pair is correlated by the empty 2p")
+   end subroutine mcscf_free_atom_is_the_papers
+
+   subroutine mcscf_free_atom_tells_the_core_from_the_pair(error)
+      !! Oxygen's 1s is tight, though the energy does not say which s is which
+      !!
+      !! Both s pairs stay full in every component of the ground term, so the
+      !! MCSCF is stationary under the rotation between them and stops on any
+      !! mixture. Left mixed, water's first two rows were ten hartree each way.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol, atom_mol
+      type(mcscf_free_atom_t) :: provider
+      type(free_atom_t) :: atom
+      type(error_t) :: err
+      real(dp), allocatable :: overlap(:, :), gram(:, :)
+      integer :: i
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "def2-svp", mol, err)
+      call mol%atom_subset(1, atom_mol, err)
+      call provider%solve(atom_mol, 8, atom, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      ! The reference's 2 T(1s), which its own Fock operator tells apart.
+      call check(error, atom%parts(IEDA_KINETIC, IEDA_CORE), 57.7520236402_dp, &
+                 thr=TOL_REFERENCE, more="the core of the free oxygen atom is not its 1s")
+      if (allocated(error)) return
+      call check(error, atom%dm1(1, 1), 2.0_dp, thr=1.0e-8_dp, &
+                 more="oxygen's 2s pair has nothing to correlate it")
+      if (allocated(error)) return
+      call check(error, sum(atom%parts), atom%energy, thr=TOL_IDENTITY)
+      if (allocated(error)) return
+      call atom_mol%overlap(overlap)
+      gram = metric(atom%orbitals, overlap, atom%orbitals)
+      do i = 1, 5
+         gram(i, i) = gram(i, i) - 1.0_dp
+      end do
+      call check(error, maxval(abs(gram)), 0.0_dp, thr=1.0e-9_dp, &
+                 more="the free atom's orbitals are not orthonormal")
+      if (allocated(error)) return
+      do i = 4, 5
+         call check(error, atom%kinetic(i, i), atom%kinetic(3, 3), thr=1.0e-7_dp, &
+                    more="the 2p components do not share a radial function")
+         if (allocated(error)) return
+      end do
+      call mol%destroy()
+      call atom_mol%destroy()
+   end subroutine mcscf_free_atom_tells_the_core_from_the_pair
+
+   subroutine water_matches_the_reference_on_mcscf_atoms(error)
+      !! Water in def2-SVP measured against multiconfigurational atoms
+      !!
+      !! In a basis with a d shell on oxygen, so that the two forms of the
+      !! atom differ: the Cartesian one's orbitals are in another basis than
+      !! the molecule's and reach it through the molecule's Cartesian form.
+      !! The kinetic energy of formation differs by 312 millihartree.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ieda_formation_t) :: formation
+      type(mcscf_free_atom_t) :: provider
+      type(error_t) :: err
+      real(dp) :: rows(IEDA_N_COLUMNS, IEDA_N_ROWS), steps(4, IEDA_N_STEPS)
+      real(dp) :: shells(IEDA_N_SHELLS, IEDA_N_STEPS), energy
+      character(len=:), allocatable :: label
+      integer :: form, k, shell
+
+      do form = 1, 2
+         provider%cartesian = form == 2
+         if (form == 1) then
+            rows = WATER_MC_ROWS_SPH
+            steps = WATER_MC_STEPS_SPH
+            shells = WATER_MC_SHELLS_SPH
+            energy = O_MC_SPH
+            label = "water on spherical MCSCF atoms"
+         else
+            rows = WATER_MC_ROWS_CART
+            steps = WATER_MC_STEPS_CART
+            shells = WATER_MC_SHELLS_CART
+            energy = O_MC_CART
+            label = "water on Cartesian MCSCF atoms"
+         end if
+         call analyse(WATER_Z, WATER_SYM, WATER, "def2-svp", formation, err, &
+                      provider=provider)
+         call check(error,.not. err%has_error(), err%get_message())
+         if (allocated(error)) return
+         call check(error, formation%available, "the resolution did not run")
+         if (allocated(error)) return
+         call check(error, formation%free_energy(1), energy, thr=TOL_REFERENCE, &
+                    more=label//": the free oxygen atom")
+         if (allocated(error)) return
+         call check_rows(error, formation, rows, label)
+         if (allocated(error)) return
+         do k = 1, IEDA_N_STEPS
+            call check(error, maxval(abs(step_columns(formation%atom_steps(:, :, k, 1)) &
+                                         - steps(:, k))), 0.0_dp, thr=TOL_REFERENCE, &
+                       more=label//": a step on oxygen")
+            if (allocated(error)) return
+            do shell = 1, IEDA_N_SHELLS
+               call check(error, sum(formation%atom_steps(:, shell, k, 1)), shells(shell, k), &
+                          thr=2.0_dp*TOL_REFERENCE, more=label//": a shell of a step on oxygen")
+               if (allocated(error)) return
+            end do
+         end do
+      end do
+      call check(error, index(formation%free_atom, "Cartesian") > 0, &
+                 "the table should say which free atom it used")
+   end subroutine water_matches_the_reference_on_mcscf_atoms
+
+   subroutine mcscf_free_atom_refusals(error)
+      !! What the multiconfigurational atom is not implemented for, by name
+      !!
+      !! A name nobody knows, a d shell in the valence, an element past the
+      !! ones checked, an effective core potential and a shell too high for
+      !! the Cartesian form: all from the bridge, before an SCF.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: SCH_Z(2) = [21, 1]
+      integer, parameter :: HI_Z(2) = [1, 53]
+      real(dp), parameter :: PAIR(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                   0.0_dp, 0.0_dp, 3.3_dp], [3, 2])
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      settings%basis_set = "def2-svp"
+      settings%bonding_analysis = "gms_quao"
+      settings%bonding_adaptation_split = .true.
+
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      settings%bonding_free_atom = "rohf"
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "free_atom", "rohf", "mcscf"], error)
+      if (allocated(error)) return
+
+      settings%bonding_free_atom = "mcscf"
+      call small_fragment(SCH_Z, PAIR, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "free_atom", "Z=21", "d shell"], error)
+      if (allocated(error)) return
+
+      settings%basis_set = "sto-3g"
+      call small_fragment(HI_Z, PAIR, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "free_atom", "Z=53", "krypton"], error)
+      if (allocated(error)) return
+
+      settings%basis_set = "def2-svp"
+      settings%ecp_set = "def2-ecp"
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "adaptation_split", &
+                                  "effective core potential"], error)
+      if (allocated(error)) return
+      settings%ecp_set = ""
+
+      settings%bonding_free_atom = "mcscf_cartesian"
+      settings%basis_set = "cc-pvqz-f12-optri"
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "mcscf_cartesian", "momentum 5"], error)
+   end subroutine mcscf_free_atom_refusals
 
    subroutine free_atom_is_the_ground_state(error)
       !! Carbon in STO-3G: the lowest solution, not the first one found

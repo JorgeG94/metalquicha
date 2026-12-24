@@ -49,6 +49,7 @@ module mqc_czt_ieda_formation
    use mqc_czt_quao, only: quao_result_t
    use mqc_czt_ieda, only: nuclear_attraction_per_atom, quao_nuclear_attraction, &
                            nuclear_repulsion_pairs
+   use mqc_czt_angular_form, only: cartesian_form
    use mqc_czt_free_atom, only: free_atom_t, free_atom_provider_t
    use mqc_ieda_formation_types, only: ieda_formation_t, IEDA_N_STEPS, &
                                        IEDA_N_PARTS, IEDA_N_SHELLS, IEDA_N_COLUMNS, &
@@ -655,7 +656,10 @@ contains
       type(state_resolution_t) :: shared, apart
       type(quao_operators_t) :: ops
       type(solved_atom_t), allocatable :: solved(:)
-      type(czt_molecule_t) :: atom_mol
+      type(czt_molecule_t) :: atom_mol, wide
+      real(dp), allocatable :: wide_overlap(:, :), to_wide(:, :), carried(:, :)
+      integer, allocatable :: wide_offsets(:), wide_counts(:)
+      integer :: n_free
       real(dp), allocatable :: overlap(:, :), kinetic_ao(:, :), attraction_ao(:, :, :)
       real(dp), allocatable :: packed(:, :), work(:, :), adapted(:, :)
       real(dp), allocatable :: mine_c(:, :), kin_a(:, :), att_a(:, :), eri_a(:, :, :, :)
@@ -844,14 +848,34 @@ contains
          end if
          call atom_mol%destroy()
          associate (free => solved(k)%atom)
-            call check_free_atom(free, a, n_core_a, m - n_core_a, counts(a), error)
+            if (free%cartesian .and. .not. mol%cartesian .and. .not. allocated(to_wide)) then
+               ! The molecule's functions written in their Cartesian form,
+               ! which holds the free atom's: where the two sets of orbitals
+               ! have an overlap.
+               call cartesian_form(mol, wide, to_wide, error)
+               if (error%has_error()) return
+               call wide%overlap(wide_overlap)
+               allocate (wide_offsets(n_atoms), wide_counts(n_atoms))
+               call atom_ao_blocks(wide, wide_offsets, wide_counts)
+            end if
+            n_free = counts(a)
+            if (free%cartesian .and. .not. mol%cartesian) n_free = wide_counts(a)
+            call check_free_atom(free, a, n_core_a, m - n_core_a, n_free, error)
             if (error%has_error()) return
 
             ! The free atom's orbitals given this atom's hybridisation, and
             ! Psi0's density matrices put on them: eq 5.20.
-            own_rows = overlap(offsets(a) + 1:offsets(a) + counts(a), :)
-            allocate (cross(m, m), half(counts(a), m))
-            call pic_gemm(own_rows, mine_c, half)
+            allocate (cross(m, m), half(n_free, m))
+            if (free%cartesian .and. .not. mol%cartesian) then
+               own_rows = wide_overlap(wide_offsets(a) + 1:wide_offsets(a) + n_free, :)
+               allocate (carried(wide%nao, m))
+               call pic_gemm(to_wide, mine_c, carried)
+               call pic_gemm(own_rows, carried, half)
+               deallocate (carried)
+            else
+               own_rows = overlap(offsets(a) + 1:offsets(a) + counts(a), :)
+               call pic_gemm(own_rows, mine_c, half)
+            end if
             call pic_gemm(free%orbitals, half, cross, transa="T")
             call free_atom_hybrids(cross, n_core_a, rotation, this_smallest, error)
             if (error%has_error()) then

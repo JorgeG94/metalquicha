@@ -85,6 +85,7 @@ module mqc_czt_bridge
    use mqc_cube_config, only: cube_config_t
    use mqc_io_helpers, only: get_basename
    use mqc_czt_free_atom, only: FREE_ATOM_LAST_VERIFIED
+   use mqc_czt_mcscf_free_atom, only: free_atom_kind, FREE_ATOM_UHF
    use mqc_czt_bonding, only: valence_wavefunction_t, check_quao_request, &
                               run_quao_analysis, bonding_analysis_kind, &
                               BONDING_GMS_QUAO
@@ -5911,6 +5912,7 @@ contains
                                       cube_stem=cube_file_stem(settings%bonding_cube), &
                                       valence_wavefunction=converged, &
                                       adaptation_split=settings%bonding_adaptation_split, &
+                                      free_atom=trim(settings%bonding_free_atom), &
                                       formation_table=result%formation_resolution, &
                                       correlating_summary=result%quao_correlating, &
                                       atom_energy=ieda_atom, &
@@ -5939,6 +5941,7 @@ contains
                                       cube_stem=cube_file_stem(settings%bonding_cube), &
                                       valence_wavefunction=converged, &
                                       adaptation_split=settings%bonding_adaptation_split, &
+                                      free_atom=trim(settings%bonding_free_atom), &
                                       formation_table=result%formation_resolution, &
                                       correlating_summary=result%quao_correlating, &
                                       atom_energy=ieda_atom, &
@@ -6329,12 +6332,14 @@ contains
                               energy_decomposition=settings%bonding_energy, &
                               no_sharing=settings%bonding_no_sharing, &
                               no_sharing_ci=settings%bonding_no_sharing_ci, &
-                              adaptation_split=settings%bonding_adaptation_split)
+                              adaptation_split=settings%bonding_adaptation_split, &
+                              free_atom=trim(settings%bonding_free_atom))
       if (error%has_error()) return
-      ! The free atom this bridge always hands the split is the unrestricted
-      ! one, which refuses an element it has not been verified for; said
-      ! here, before the SCF, rather than when the atom comes to be solved.
-      if (settings%bonding_adaptation_split) then
+      ! The unrestricted free atom refuses an element it has not been verified
+      ! for; said here, before the SCF, rather than when the atom comes to be
+      ! solved. `check_quao_request` has asked the same of the other kinds.
+      if (settings%bonding_adaptation_split &
+          .and. free_atom_kind(settings%bonding_free_atom) == FREE_ATOM_UHF) then
          if (any(fragment%element_numbers > FREE_ATOM_LAST_VERIFIED)) then
             call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
                            "adaptation_split with element Z="// &
@@ -6438,6 +6443,7 @@ contains
                              cube=settings%bonding_cube, &
                              cube_stem=cube_file_stem(settings%bonding_cube), &
                              adaptation_split=settings%bonding_adaptation_split, &
+                             free_atom=trim(settings%bonding_free_atom), &
                              formation_table=result%formation_resolution, &
                              atom_energy=ieda_atom, free_atom_energy=ieda_free, &
                              pair_energy=ieda_pair, pair_classical=ieda_classical, &

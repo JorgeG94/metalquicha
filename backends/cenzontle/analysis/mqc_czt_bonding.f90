@@ -53,7 +53,9 @@ module mqc_czt_bonding
                            active_cumulant, quao_projection, transform_cumulant
    use mqc_czt_ieda_formation, only: valence_densities_t, resolve_formation, &
                                      print_formation_resolution
-   use mqc_czt_free_atom, only: free_atom_provider_t, uhf_free_atom_t
+   use mqc_czt_free_atom, only: free_atom_provider_t
+   use mqc_czt_mcscf_free_atom, only: free_atom_kind, make_free_atom_provider, &
+                                      check_mcscf_free_atoms, FREE_ATOM_UHF
    use mqc_ieda_formation_types, only: ieda_formation_t
    use mqc_czt_quao_report, only: quao_labels_t, label_quasi_atomic_orbitals, &
                                   print_quao_report, build_quao_rows, quao_type_name
@@ -216,7 +218,7 @@ contains
                                 formation_energy, max_sweeps, rows, cube, cube_stem, &
                                 minimal_basis, correlating, adaptation_split, &
                                 formation_table, free_atom_provider, &
-                                correlating_summary, atom_populations)
+                                correlating_summary, atom_populations, free_atom)
       !! The quasi-atomic bonding analysis, start to finish
       ! TODO(mqc): the dummy arguments are interrupted by local declarations --
       ! `aambs` through `labels` sit between `occupations` and `active_orbitals`
@@ -338,8 +340,7 @@ contains
          !! or did not complete.
       class(free_atom_provider_t), intent(in), optional :: free_atom_provider
          !! The free atom the adaptation split measures every atom against.
-         !! Absent is `uhf_free_atom_t`: unrestricted Hartree-Fock at the Hund
-         !! multiplicity.
+         !! Absent is the one `free_atom` names.
       type(quao_correlating_t), intent(out), optional :: correlating_summary
          !! What `correlating` holds, counted atom by atom and without the
          !! orbitals: what the report prints, for the result and the output
@@ -349,6 +350,10 @@ contains
          !! For a correlated density they sum to the electrons in the
          !! quasi-atomic orbitals, which is the trace less what lies outside
          !! the valence space.
+      character(len=*), intent(in), optional :: free_atom
+         !! The free atom by name, as `free_atom_kind` reads it: "uhf",
+         !! "mcscf" or "mcscf_cartesian". Absent or blank is "uhf". Not used
+         !! with `free_atom_provider`.
 
       real(dp), allocatable :: s_mbs(:, :), mixed(:, :), projection(:, :)
       real(dp), allocatable :: valence_internal(:, :), kinetic(:, :)
@@ -375,7 +380,8 @@ contains
       real(dp), allocatable :: nuc_core(:), nuc_val(:)
       type(valence_densities_t) :: valence_densities
       type(ieda_formation_t) :: resolution
-      type(uhf_free_atom_t) :: default_free_atoms
+      class(free_atom_provider_t), allocatable :: named_free_atoms
+      character(len=:), allocatable :: atom_name, set_name
       logical :: want_split, want_no_sharing
       integer, allocatable :: core_off(:), core_n(:), val_off(:), val_n(:)
       integer, allocatable :: order(:), core_index(:), valence_index(:)
@@ -399,7 +405,7 @@ contains
       ! SCF; this one is for the caller that did not.
       call check_quao_request(mol, atomic_numbers, n_electrons, error, minimal_basis, &
                               energy_decomposition, no_sharing, no_sharing_ci, &
-                              adaptation_split)
+                              adaptation_split, free_atom)
       if (error%has_error()) return
 
       ! The dimensions first: they are pure counting, and the check above has
@@ -1005,10 +1011,15 @@ contains
                                    dims%n_core, valence_densities, &
                                    free_atom_provider, resolution, error, minimal_basis)
          else
-            if (present(minimal_basis)) default_free_atoms%minimal_basis = minimal_basis
+            atom_name = ""
+            if (present(free_atom)) atom_name = free_atom
+            set_name = ""
+            if (present(minimal_basis)) set_name = minimal_basis
+            call make_free_atom_provider(atom_name, set_name, named_free_atoms, error)
+            if (error%has_error()) return
             call resolve_formation(mol, atomic_numbers, coordinates, full_quao, &
                                    dims%n_core, valence_densities, &
-                                   default_free_atoms, resolution, error, minimal_basis)
+                                   named_free_atoms, resolution, error, minimal_basis)
          end if
          if (error%has_error()) return
          if (loud) call print_formation_resolution(resolution, element_symbols)
@@ -1276,7 +1287,7 @@ contains
 
    subroutine check_quao_request(mol, atomic_numbers, n_electrons, error, minimal_basis, &
                                  energy_decomposition, no_sharing, no_sharing_ci, &
-                                 adaptation_split)
+                                 adaptation_split, free_atom)
       !! Refuse a bonding analysis that the molecule and the request already rule out
       !!
       !! Everything here is decided by what a deck holds -- the atoms, the
@@ -1298,6 +1309,8 @@ contains
       logical, intent(in), optional :: energy_decomposition, no_sharing
       character(len=*), intent(in), optional :: no_sharing_ci
       logical, intent(in), optional :: adaptation_split
+      character(len=*), intent(in), optional :: free_atom
+         !! As `run_quao_analysis` takes it
 
       type(aambs_dimensions_t) :: dims
       type(error_t) :: counting
@@ -1389,6 +1402,19 @@ contains
                            "no_sharing_ci is '"//trim(adjustl(no_sharing_ci))// &
                            "'. It is 'transform' or 'resolve'.")
             return
+         end if
+      end if
+
+      if (want_split .and. present(free_atom)) then
+         if (free_atom_kind(free_atom) < 0) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis.free_atom is '"// &
+                           trim(free_atom)//"'. It is 'uhf', 'mcscf' or "// &
+                           "'mcscf_cartesian'.")
+            return
+         end if
+         if (free_atom_kind(free_atom) /= FREE_ATOM_UHF) then
+            call check_mcscf_free_atoms(mol, atomic_numbers, error, minimal_basis, free_atom)
+            if (error%has_error()) return
          end if
       end if
 

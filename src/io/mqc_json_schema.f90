@@ -22,7 +22,7 @@ module mqc_json_schema
    !! What is not: other types, and ranges. The reader reports those where it reads
    !! them, with the value in hand.
    use mqc_error, only: error_t, ERROR_VALIDATION
-   use json_module, only: json_file, json_core, json_value, json_object, json_string
+   use json_module, only: json_file, json_core, json_value, json_object, json_string, json_logical
    use mqc_string_utils, only: int_to_text
    implicit none
    private
@@ -425,6 +425,7 @@ contains
       call allow(keys, "no_sharing_ci")
       call allow(keys, "minimal_basis")
       call allow(keys, "adaptation_split")
+      call allow(keys, "free_atom")
       call allow(keys, "restrict_localization")
       call allow(keys, "orientation_max_sweeps")
       call allow(keys, "cube")
@@ -1715,7 +1716,7 @@ contains
       type(json_value), pointer :: properties, analysis, entry
       character(len=:), allocatable :: name
       integer :: kind
-      logical :: found
+      logical :: found, split
 
       if (error%has_error()) return
       call core%get(root, "properties", properties, found)
@@ -1767,6 +1768,38 @@ contains
                            "tools/aambs/generate_aambs.py such as 'aambs-nr', "// &
                            "'aambs-x2c' or 'caambs' -- so it may hold letters, "// &
                            "digits, '-', '_' and '.' only.")
+            return
+         end if
+      end if
+
+      call core%get(analysis, "free_atom", entry, found)
+      if (found .and. associated(entry)) then
+         call core%info(entry, var_type=kind)
+         name = ""
+         if (kind == json_string) call core%get(analysis, "free_atom", name)
+         select case (lowered(trim(adjustl(name))))
+         case ("uhf", "mcscf", "mcscf_cartesian")
+         case default
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis.free_atom "// &
+                           "is '"//trim(name)//"'. It names the free atom that "// &
+                           "adaptation_split measures each atom against: 'uhf' (the "// &
+                           "default, unrestricted Hartree-Fock), 'mcscf' (full valence "// &
+                           "MCSCF averaged over the ground term) or 'mcscf_cartesian' "// &
+                           "(the same with Cartesian d and f functions).")
+            return
+         end select
+         split = .false.
+         call core%get(analysis, "adaptation_split", entry, found)
+         if (found .and. associated(entry)) then
+            call core%info(entry, var_type=kind)
+            if (kind == json_logical) call core%get(analysis, "adaptation_split", split)
+         end if
+         if (.not. split) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis.free_atom "// &
+                           "chooses the atoms adaptation_split measures against, and "// &
+                           "adaptation_split is not on, so nothing would read it. The "// &
+                           "energy of formation of energy_decomposition has free "// &
+                           "atoms of its own.")
             return
          end if
       end if

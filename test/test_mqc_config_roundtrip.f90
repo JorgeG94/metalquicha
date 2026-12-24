@@ -1208,6 +1208,7 @@ contains
       config%bonding_no_sharing = .true.
       config%bonding_no_sharing_ci = "resolve"
       config%bonding_adaptation_split = .true.
+      config%bonding_free_atom = "mcscf"
       config%bonding_restrict_localization = .true.
       config%bonding_max_sweeps = 4321
       config%bonding_minimal_basis = "aambs-nr"
@@ -1231,6 +1232,9 @@ contains
                     "no_sharing_ci must survive the adapter")
          if (allocated(error)) return
          call check(error, p%bonding_adaptation_split, "adaptation_split must survive the adapter")
+         if (allocated(error)) return
+         call check(error, trim(p%bonding_free_atom), "mcscf", &
+                    "free_atom must survive the adapter")
          if (allocated(error)) return
          call check(error, p%bonding_restrict_localization, &
                     "restrict_localization must survive the adapter")

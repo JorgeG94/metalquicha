@@ -13,12 +13,13 @@ module mqc_czt_free_atom
    !! `resolve_formation`. Nothing else in the decomposition knows which free
    !! atom it was handed, and the report prints `describe()` so a reader does.
    !!
-   !! The one provider here, `uhf_free_atom_t`, is unrestricted Hartree-Fock at
+   !! The provider here, `uhf_free_atom_t`, is unrestricted Hartree-Fock at
    !! the Hund multiplicity in the functions the atom brings to the molecule.
    !! It is not the paper's free atom, which is a full valence MCSCF of the
-   !! ground term, and it differs from it in two ways that show in the numbers:
-   !! it has no near-degeneracy correlation, and its wave function is neither
-   !! spherical nor expressible over one set of spatial orbitals.
+   !! ground term (`mcscf_free_atom_t` in `mqc_czt_mcscf_free_atom`), and it
+   !! differs from it in two ways that show in the numbers: it has no
+   !! near-degeneracy correlation, and its wave function is neither spherical
+   !! nor expressible over one set of spatial orbitals.
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
    use pic_lapack_interfaces, only: pic_syev
@@ -45,6 +46,7 @@ module mqc_czt_free_atom
    public :: uhf_free_atom_t
    public :: free_atom_integrals
    public :: minimal_shells
+   public :: natural_minimal_orbitals
    public :: ground_term_multiplicity
    public :: lowest_unrestricted_atom
    public :: atom_search_t
@@ -113,6 +115,10 @@ module mqc_czt_free_atom
          !! atom brings to the molecule and in their order. Whole shells: the
          !! `2l+1` components of one share a radial function, so the set can
          !! be rotated into any hybridisation.
+      logical :: cartesian = .false.
+         !! `orbitals` are in the Cartesian form of the atom's functions. In a
+         !! molecule of spherical ones that is another basis, a larger one
+         !! wherever the atom has a d shell.
       integer, allocatable :: angular(:)
          !! (n_core + n_valence) the angular momentum of each orbital
       real(dp), allocatable :: kinetic(:, :)

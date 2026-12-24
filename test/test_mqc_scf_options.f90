@@ -247,6 +247,7 @@ contains
       properties%bonding_no_sharing = .true.
       properties%bonding_no_sharing_ci = "project"
       properties%bonding_adaptation_split = .true.
+      properties%bonding_free_atom = "mcscf"
       properties%bonding_restrict_localization = .true.
       properties%fukui_population = "mulliken"
       properties%charges_scheme = "chelpg"
@@ -285,6 +286,9 @@ contains
       if (allocated(error)) return
       call check(error, settings%bonding_adaptation_split .eqv. &
                  properties%bonding_adaptation_split, "bonding_adaptation_split")
+      if (allocated(error)) return
+      call check(error, settings%bonding_free_atom == properties%bonding_free_atom, &
+                 "bonding_free_atom")
       if (allocated(error)) return
       call check(error, settings%bonding_restrict_localization .eqv. &
                  properties%bonding_restrict_localization, "bonding_restrict_localization")

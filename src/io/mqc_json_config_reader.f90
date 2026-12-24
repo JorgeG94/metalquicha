@@ -302,6 +302,11 @@ contains
       end if
       call optional_logical(json, "properties.bonding_analysis.adaptation_split", &
                             config%bonding_adaptation_split)
+      call optional_string(json, "properties.bonding_analysis.free_atom", &
+                           config%bonding_free_atom)
+      if (allocated(config%bonding_free_atom)) then
+         config%bonding_free_atom = to_lower(trim(adjustl(config%bonding_free_atom)))
+      end if
       call optional_logical(json, "properties.bonding_analysis.restrict_localization", &
                             config%bonding_restrict_localization)
       call optional_int(json, "properties.bonding_analysis.orientation_max_sweeps", &

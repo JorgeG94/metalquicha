@@ -524,6 +524,10 @@ contains
          driver_config%method_config%properties%bonding_no_sharing_ci = &
             mqc_config%bonding_no_sharing_ci
       end if
+      if (allocated(mqc_config%bonding_free_atom)) then
+         driver_config%method_config%properties%bonding_free_atom = &
+            mqc_config%bonding_free_atom
+      end if
       if (allocated(mqc_config%bonding_minimal_basis)) then
          driver_config%method_config%properties%bonding_minimal_basis = &
             mqc_config%bonding_minimal_basis

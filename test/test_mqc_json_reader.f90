@@ -4016,6 +4016,47 @@ contains
                  "the reader should not switch on what the split implies")
       if (allocated(error)) return
 
+      ! Which free atom the split measures against: the default's to fill when
+      ! absent, one of three names, and refused where nothing would read it.
+      call check(error,.not. allocated(config%bonding_free_atom), &
+                 "an unmentioned free atom should be left for the default to fill")
+      if (allocated(error)) return
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "adaptation_split": true, '// &
+                      '"free_atom": "MCSCF_Cartesian"}}')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, allocated(config%bonding_free_atom), "the deck named a free atom")
+      if (allocated(error)) return
+      call check(error, config%bonding_free_atom, "mcscf_cartesian", &
+                 "the free atom should come back lower-cased")
+      if (allocated(error)) return
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "adaptation_split": true, '// &
+                      '"free_atom": "rohf"}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "an unknown free atom should be refused")
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), "free_atom") > 0, &
+                 "the refusal should name the key: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "energy_decomposition": true, '// &
+                      '"free_atom": "mcscf"}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a free atom without the split should be refused")
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), "adaptation_split") > 0, &
+                 "the refusal should name what reads it: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+
       ! A route nobody implements is refused with both spellings named, rather
       ! than falling back to the default and computing something the deck did
       ! not ask for.

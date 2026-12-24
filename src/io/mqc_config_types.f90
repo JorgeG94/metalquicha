@@ -185,6 +185,10 @@ module mqc_config_types
          !! Cruz, Gordon and Ruedenberg, J. Am. Chem. Soc. 147, 42262 (2025),
          !! Table 1, with the three intra-atomic adaptation steps on each atom.
          !! Implies `no_sharing`. Off by default.
+      character(len=:), allocatable :: bonding_free_atom
+         !! From `properties.bonding_analysis.free_atom`. The free atom the
+         !! adaptation split measures each atom against: "uhf", "mcscf" or
+         !! "mcscf_cartesian". Unallocated means "uhf".
       logical :: bonding_restrict_localization = .false.
          !! From `properties.bonding_analysis.restrict_localization`. Confine
          !! the quasi-atomic localization to the wave function's
