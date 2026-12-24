@@ -645,10 +645,10 @@ determinant does not find it.** Proved by diagonalising C2's whole CI matrix
 to an open-shell determinant, `H` connects it to 1216 others, and the lowest
 eigenvalue of that block is the -75.496700438 hartree the default route
 returned, a triplet, against -75.541410625 for the space. The Davidson never
-leaves the starting determinant's symmetry except through rounding (and, for
-a start that is even or odd under exchanging the two spins' strings, no
-longer through rounding to the other parity: `davidson_flat` holds such a
-solve to its own), which is
+leaves the starting determinant's symmetry except through rounding (a
+`casci` or `casscf` solve with as many alpha as beta electrons now starts
+even under exchanging the two spins' strings and stays so, which rules out a
+triplet and nothing else), which is
 also why NiO changed with the thread count (-1581.283641, a higher
 singlet, or -1581.318114, a triplet; the lowest singlet of that space is
 -1581.293905). `davidson_lowest_singlet` differs from `davidson_lowest` in

@@ -66,14 +66,23 @@ Things worth knowing before optimising anything here, all of them measured.
   floor of the sigma product, which for ethane is two orders lower. Checked
   with gfortran only: a compiler that reassociates floating point may take
   the compensation out.
-* **A starting vector taken for even has to be made even.** A solve held to
-  a parity under exchanging the spins' strings projects every correction, so
-  what the starting vector carries of the other parity is never corrected and
-  sits in the residual. Accepting a guess within 1e-12 of even without
-  projecting it left 13 of 48 reseeded solves on small model spaces
-  unconverged at 200 iterations, where the unprojected solver left none; an
-  independent review found it. Guesses within 1e-8 are taken for their
-  parity, projected, and orthonormalised again.
+* **The half-vector product needs the vector's parity to be exact, and the
+  Davidson was twice made to guess it, wrongly both times.** A solve from an
+  open-shell determinant has no parity under exchanging the spins' strings
+  and settles on a triplet or an even state by rounding. First the solver
+  took a starting vector within 1e-12 of a parity for that parity without
+  projecting it: what it carried of the other parity was never corrected, and
+  13 of 48 reseeded solves on small spaces stopped unconverged. Then it
+  projected and locked: a CASSCF whose first CI had landed on a triplet was
+  held there, and B2 (CAS(6,8), 6-31G) ended on the triplet at -49.196410
+  where main ends on the quintet at -49.198804. Two reviews found the two.
+  Nothing is detected now. `run_czt_casci` starts even whenever the two
+  spins have as many electrons, which is what a multiplicity of one asks
+  for, through the `symmetrize_singlet` the state-averaged solves already
+  used; C2, B2 and CH2 then give PySCF's lowest even-spin state at one, two
+  and four threads. A quintet below the singlet is still returned for a
+  multiplicity of one, as on main: `davidson_lowest_singlet` is the solve
+  that would not, and a CASSCF does not use it yet.
 * **Collapsing the Davidson subspace to one vector throws away what it
   learnt**, and the residual sits on a plateau for ten iterations after every
   collapse. Half the subspace is kept now, as the lowest Ritz vectors: 501

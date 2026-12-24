@@ -879,19 +879,18 @@ contains
       !! A guess that is even under exchanging the two spins' strings but for
       !! rounding is solved as an even one, from its first vector
       !!
-      !! With as many electrons of each spin the Hamiltonian commutes with the
-      !! exchange, and a solve whose starting vectors are even has every
-      !! correction projected to stay so. The starting vector has to be
-      !! projected with them. If it is only taken for even -- it is within the
-      !! tolerance -- what it carries of the other parity is never corrected,
-      !! because every correction is projected, and the residual keeps the
-      !! Hamiltonian applied to it: a floor a few times the eigenvalue times
-      !! the noise, at or above a tolerance of 1e-11.
+      !! A solve asked to keep its vectors even (`symmetrize_singlet`) projects
+      !! every correction. The starting vector has to be projected with them:
+      !! what it carries of the other parity is otherwise never corrected, and
+      !! the residual keeps the Hamiltonian applied to it -- a floor a few
+      !! times the eigenvalue times the noise, at or above a tolerance of
+      !! 1e-11. A solve that only took its guess for even, without projecting
+      !! it, left 13 of 48 reseeded solves on small spaces unconverged.
       !!
-      !! The guess is the converged ground state plus an odd part of 5e-13 a
-      !! coefficient, which is what an earlier solve that was not held to a
-      !! parity leaves behind, at three sizes of that. Each is asked for
-      !! 1e-11 and has to get there in a few products.
+      !! The guess is the converged ground state plus an odd part of 2e-13,
+      !! 5e-13 and 4e-10 a coefficient, which is what an earlier solve that
+      !! was not held to a parity leaves behind. Each is asked for 1e-11 and
+      !! has to get there in a few products, on a vector that is even.
       type(error_type), allocatable, intent(out) :: error
       type(error_t) :: err
       type(davidson_result_t) :: plain, noisy
@@ -905,7 +904,8 @@ contains
       call model(3, 3, folded, diagonal, alpha, beta, dense, err, ok)
       call check(error, ok, "the model should build")
       if (allocated(error)) return
-      call davidson_lowest(folded, diagonal, alpha, beta, 1, plain, err, tolerance=1.0e-11_dp)
+      call davidson_lowest(folded, diagonal, alpha, beta, 1, plain, err, tolerance=1.0e-11_dp, &
+                           symmetrize_singlet=.true.)
       call check(error, plain%converged, "the default start should converge")
       if (allocated(error)) return
 
@@ -921,7 +921,7 @@ contains
       do trial = 1, 3
          guess(:, :, 1) = plain%vectors(:, :, 1) + sizes(trial)*odd
          call davidson_lowest(folded, diagonal, alpha, beta, 1, noisy, err, &
-                              tolerance=1.0e-11_dp, guess=guess)
+                              tolerance=1.0e-11_dp, guess=guess, symmetrize_singlet=.true.)
          call check(error,.not. err%has_error(), "the seeded solve should run")
          if (allocated(error)) return
          call check(error, noisy%converged, &

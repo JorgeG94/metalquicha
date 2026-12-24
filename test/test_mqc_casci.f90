@@ -45,6 +45,7 @@ module test_mqc_casci
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
    use mqc_czt_casci, only: run_czt_casci, casci_result_t, active_space_integrals
+   use mqc_rdm, only: spin_squared
    implicit none
    private
 
@@ -63,6 +64,12 @@ module test_mqc_casci
    integer, parameter :: NITROGEN_Z(2) = [7, 7]
    character(len=2), parameter :: NITROGEN_SYM(2) = ["N ", "N "]
 
+   real(dp), parameter :: DIBORON(3, 2) = reshape( &
+                          [0.0_dp, 0.0_dp, -1.5118_dp, &
+                           0.0_dp, 0.0_dp, 1.5118_dp], [3, 2])
+   integer, parameter :: DIBORON_Z(2) = [5, 5]
+   character(len=2), parameter :: DIBORON_SYM(2) = ["B ", "B "]
+
 contains
 
    subroutine collect_mqc_casci_tests(testsuite)
@@ -72,6 +79,7 @@ contains
                   new_unittest("water_cas44", test_water), &
                   new_unittest("nitrogen_cas66", test_nitrogen), &
                   new_unittest("water_full_valence", test_full_valence), &
+                  new_unittest("equal_spins_give_even_spin", test_even_spin), &
                   new_unittest("empty_active_space_is_the_scf", test_no_active), &
                   new_unittest("refusals", test_refusals) &
                   ]
@@ -148,6 +156,50 @@ contains
                  "a CASCI containing the Hartree-Fock determinant cannot be "// &
                  "above the Hartree-Fock energy")
    end subroutine test_water
+
+   subroutine test_even_spin(error)
+      !! With as many alpha as beta electrons the state is one of even spin,
+      !! whatever determinant the solve starts from
+      !!
+      !! B2 in 6-31G, six electrons in the eight valence orbitals, where the
+      !! lowest state of the space is a triplet (-49.159338 hartree in PySCF on
+      !! these orbitals), a quintet lies 4 millihartree above it and the first
+      !! singlet 24, and the determinant of lowest energy is an open-shell one.
+      !! An open-shell determinant is neither even nor odd under exchanging the
+      !! two spins' strings, so a solve begun on it alone settles on a triplet
+      !! or on a state of even spin by rounding, and a CASSCF seeded with the
+      !! result followed it: one version of the solver ended B2 on the triplet
+      !! where the one before ended on the quintet. `run_czt_casci` starts
+      !! even whenever the two counts are equal, which is what a multiplicity
+      !! of one asks for and leaves no triplet to land on.
+      !!
+      !! Held to the property and not to an energy: which even state the solve
+      !! reaches still depends on the starting determinant's spatial symmetry,
+      !! and that on how the degenerate pi orbitals happen to be rotated.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      type(casci_result_t) :: result
+      real(dp) :: scf_energy, s2
+      logical :: ok
+
+      call one_case(DIBORON_Z, DIBORON_SYM, DIBORON, "6-31g", 10, 2, 8, 3, 3, &
+                    scf_energy, result, err, ok)
+      call check(error, ok, "the calculation should succeed")
+      if (allocated(error)) return
+      call check(error, result%converged, "the CI should converge")
+      if (allocated(error)) return
+
+      call check(error, maxval(abs(result%ci_vector - transpose(result%ci_vector))) < 1.0e-10_dp, &
+                 "the vector is not even under exchanging the two spins' strings")
+      if (allocated(error)) return
+      s2 = spin_squared(8, 3, 3, result%ci_vector, err)
+      call check(error,.not. err%has_error(), "the spin expectation value should evaluate")
+      if (allocated(error)) return
+      ! Six electrons: S(S+1) is 0, 2, 6 or 12, and the even spins are the
+      ! singlet and the quintet.
+      call check(error, min(abs(s2), abs(s2 - 6.0_dp)) < 1.0e-6_dp, &
+                 "the state is not a singlet or a quintet")
+   end subroutine test_even_spin
 
    subroutine test_nitrogen(error)
       !! N2, cc-pVDZ, CAS(6,6) -- the textbook active space

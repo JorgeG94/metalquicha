@@ -18,7 +18,7 @@ module mqc_davidson
    use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_determinants, only: link_table_t
-   use mqc_ci, only: sigma_vector, add_spin_penalty, exchange_parity
+   use mqc_ci, only: sigma_vector, add_spin_penalty
    use, intrinsic :: iso_fortran_env, only: output_unit, int64
    use pic_logger, only: logger => global_logger
    use mqc_convergence_report, only: convergence_header, convergence_footer
@@ -56,13 +56,6 @@ module mqc_davidson
    integer, parameter :: ROW_CHUNK = 4096
       !! Determinants one thread takes at a time in the subspace arithmetic:
       !! a few columns of that length stay in its cache.
-
-   real(dp), parameter :: SECTOR_TOLERANCE = 1.0e-8_dp
-      !! How far, relative to its largest coefficient, a starting vector may be
-      !! from even or odd under exchanging the two spins' strings and still be
-      !! taken for it and projected. What an earlier solve leaves of the other
-      !! parity is rounding, 1e-12 and under; a state that is meant to mix the
-      !! two does so in its leading digits.
 
    integer, parameter :: KEEP_DIVISOR = 2
       !! The share of the subspace kept when it is collapsed, as the lowest
@@ -247,7 +240,7 @@ contains
 
       type(cas_operator_t) :: operator
       real(dp), allocatable :: vectors(:, :), flat_guess(:, :)
-      integer, allocatable :: singlet_na, exchange_na
+      integer, allocatable :: singlet_na
       integer :: na, nb, ndet, iroot
 
       if (error%has_error()) return
@@ -273,10 +266,6 @@ contains
       operator%na = na
       operator%nb = nb
 
-      ! As many electrons of each spin: the two string tables are one table
-      ! and the Hamiltonian commutes with exchanging them.
-      if (na == nb .and. alpha%n_electrons == beta%n_electrons) exchange_na = na
-
       if (present(guess)) then
          allocate (flat_guess(ndet, size(guess, 3)))
          do iroot = 1, size(guess, 3)
@@ -288,8 +277,7 @@ contains
                             result%converged, error, tolerance, max_iterations, &
                             max_subspace, flat_guess, verbose, energy_offset, &
                             singlet_na=singlet_na, collapse_to=collapse_to, &
-                            n_converge=n_converge, guard_tolerance=guard_tolerance, &
-                            exchange_na=exchange_na)
+                            n_converge=n_converge, guard_tolerance=guard_tolerance)
       else
          call davidson_flat(operator, reshape(diagonal, [ndet]), n_roots, &
                             result%values, vectors, result%residuals, &
@@ -298,7 +286,7 @@ contains
                             max_subspace, verbose=verbose, &
                             energy_offset=energy_offset, singlet_na=singlet_na, &
                             collapse_to=collapse_to, n_converge=n_converge, &
-                            guard_tolerance=guard_tolerance, exchange_na=exchange_na)
+                            guard_tolerance=guard_tolerance)
       end if
       if (error%has_error()) return
 
@@ -439,7 +427,7 @@ contains
                             iterations_taken, sigma_products, converged, error, &
                             tolerance, max_iterations, max_subspace, guess, verbose, &
                             energy_offset, label, value_label, singlet_na, collapse_to, &
-                            n_converge, guard_tolerance, exchange_na)
+                            n_converge, guard_tolerance)
       !! The `n_roots` lowest eigenpairs of anything that can multiply a vector
       !!
       !! The method itself, over a flat vector. Everything that knows what a
@@ -510,13 +498,6 @@ contains
          !! root than that residual, which is how far the nearest eigenvalue
          !! can be. Stops a solve from ending on a root that a slower one is
          !! still on its way down past.
-      integer, intent(in), optional :: exchange_na
-         !! Says the vector is an `exchange_na` square rectangle and the
-         !! operator commutes with transposing it. A solve whose starting
-         !! vectors are all even under that, or all odd, to
-         !! `SECTOR_TOLERANCE`, is then kept so, the starting vectors
-         !! included: rounding otherwise puts the other kind back into every
-         !! correction, in a proportion that grows as the residual shrinks.
 
       real(dp), allocatable :: basis(:, :), sigma(:, :), small(:, :), small_values(:)
       character(len=128) :: line, header, name_of_value
@@ -527,7 +508,7 @@ contains
       real(dp), allocatable :: overlaps(:, :)
       real(dp) :: tol, norm, denominator
       integer :: ndet, nsub, nmax, nstart, iterations, iroot, i, info, added
-      integer :: iteration, pass, keep, nc, n_wait, sector
+      integer :: iteration, pass, keep, nc, n_wait
       logical, allocatable :: root_converged(:)
 
       if (error%has_error()) return
@@ -593,35 +574,6 @@ contains
       call initial_basis(diagonal, nstart, ndet, basis, error, guess, singlet_na)
       if (error%has_error()) return
       nsub = nstart
-
-      ! The parity every starting vector has, if they have one and it is the
-      ! same one. They are then made exactly so, because what is left of the
-      ! other kind is never corrected -- every correction is projected -- and
-      ! stays in the residual; and made orthonormal again, because the
-      ! projection moves their overlaps by the square of what it removed.
-      sector = 0
-      if (present(exchange_na) .and. .not. present(singlet_na)) then
-         if (exchange_na*exchange_na == ndet) then
-            sector = flat_parity(basis(:, 1), exchange_na)
-            do i = 2, nsub
-               if (flat_parity(basis(:, i), exchange_na) /= sector) sector = 0
-            end do
-         end if
-      end if
-      if (sector /= 0) then
-         do i = 1, nsub
-            call keep_exchange_parity(basis(:, i), exchange_na, sector)
-            norm = project_out_earlier(basis, i)
-            if (norm <= LINEAR_DEPENDENCE) then
-               call error%set(ERROR_VALIDATION, "starting vector "//to_char(i)// &
-                              " differs from the ones before it only by a part of "// &
-                              "the other parity under exchanging the two spins' "// &
-                              "strings, which a solve started in one parity drops.")
-               return
-            end if
-            call tall_scale(1.0_dp/norm, basis(:, i:i))
-         end do
-      end if
 
       ! Sigma for the starting vectors, as one block.
       call operator%apply_many(basis(:, 1:nsub), sigma(:, 1:nsub), error)
@@ -720,11 +672,7 @@ contains
             ! floating-point sums, and a correction built from a residual with
             ! a little of that noise would otherwise let it back into the
             ! basis. See `symmetrize_singlet_vector`.
-            if (present(singlet_na)) then
-               call symmetrize_singlet_vector(correction(:, 1), singlet_na)
-            else if (sector /= 0) then
-               call keep_exchange_parity(correction(:, 1), exchange_na, sector)
-            end if
+            if (present(singlet_na)) call symmetrize_singlet_vector(correction(:, 1), singlet_na)
 
             ! Normalise before projecting, so the linear-dependence test below
             ! measures direction rather than magnitude.
@@ -1063,26 +1011,6 @@ contains
       end do
       !$omp end parallel do
    end subroutine keep_exchange_parity
-
-   function flat_parity(v, na) result(parity)
-      !! `exchange_parity` of a flat vector seen as its `na` square rectangle,
-      !! to `SECTOR_TOLERANCE`
-      real(dp), intent(in) :: v(:)
-      integer, intent(in) :: na
-      integer :: parity
-
-      real(dp), allocatable :: square(:, :)
-      integer :: ib
-
-      allocate (square(na, na))
-      !$omp parallel do default(shared) schedule(static) private(ib)
-      do ib = 1, na
-         square(:, ib) = v((ib - 1)*na + 1:ib*na)
-      end do
-      !$omp end parallel do
-      parity = exchange_parity(square, SECTOR_TOLERANCE)
-      deallocate (square)
-   end function flat_parity
 
    subroutine initial_basis(diagonal, n_start, ndet, basis, error, guess, singlet_na)
       !! Starting vectors: the supplied ones, or the lowest determinants
