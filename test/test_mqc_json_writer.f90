@@ -19,7 +19,7 @@ module test_mqc_json_writer
    use mqc_json_output_types, only: json_output_data_t, OUTPUT_MODE_UNFRAGMENTED, &
                                     OUTPUT_MODE_MBE, OUTPUT_MODE_GMBE_PIE
    use mqc_json_writer, only: write_json_output
-   use mqc_io_helpers, only: set_output_json_filename, get_output_json_filename
+   use mqc_io_helpers, only: set_output_json_filename, get_output_json_filename, get_basename
    use json_module, only: json_file
    use mqc_program_limits, only: N_EFMO_TERMS
    use mqc_calculation_defaults, only: N_COUPLING_TERMS, COUPLING_FC, COUPLING_PSO
@@ -38,6 +38,7 @@ contains
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
 
       testsuite = [ &
+                  new_unittest("one_letter_deck_names_are_kept", test_basename), &
                   new_unittest("unfragmented_document_has_its_keys", test_unfragmented), &
                   new_unittest("gradient_and_hessian_norms_are_written", test_derivatives), &
                   new_unittest("dipole_is_written_with_its_magnitude", test_dipole), &
@@ -72,6 +73,17 @@ contains
                                test_correlating_section) &
                   ]
    end subroutine collect_mqc_json_writer_tests
+
+   subroutine test_basename(error)
+      !! The stem other files are named after, down to a single letter
+      type(error_type), allocatable, intent(out) :: error
+
+      call set_output_json_filename("w.json")
+      call check(error, trim(get_basename()), "w")
+      if (allocated(error)) return
+      call set_output_json_filename("some/where/wa.json")
+      call check(error, trim(get_basename()), "wa")
+   end subroutine test_basename
 
    subroutine test_nac_with_one_root(error)
       !! A coupling between roots `gradient_roots` did not all name is still written

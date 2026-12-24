@@ -13,22 +13,32 @@ module mqc_ci
    !! it is then: apply `E_pq` once, contract with the tensor, apply `E_pq`
    !! again. No case analysis, and the same excitation table for both spins.
    !!
-   !! The formulation is PySCF's, from `pyscf/fci/direct_spin1.py`; the
-   !! implementation is this repository's own.
+   !! The resolution of the Hamiltonian through `E_pq E_rs` is Knowles and
+   !! Handy's, Chem. Phys. Lett. 111, 315 (1984). The formulation here is
+   !! PySCF's, from `pyscf/fci/direct_spin1.py`, and so are the two reductions
+   !! `sigma_paired` makes, which `direct_spin1` and `direct_spin0` make there;
+   !! the implementation is this repository's own.
    !!
-   !! The cost is the intermediate, `n_orbitals^2` by the number of
-   !! determinants, which is blocked over beta strings.
+   !! The cost is the contraction of that tensor with the intermediate, one
+   !! row per orbital pair and one column per determinant. `sigma_vector` takes
+   !! a Hamiltonian's symmetry out of both: `sigma_paired` contracts over
+   !! unordered pairs and, for a vector even or odd under exchanging the two
+   !! spins' strings, over half the determinants. `sigma_general` assumes
+   !! nothing and is the route for any other tensor.
    use, intrinsic :: iso_fortran_env, only: int64
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
    use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_determinants, only: link_table_t
+   use omp_lib, only: omp_get_max_threads, omp_get_thread_num
    implicit none
    private
 
    public :: absorb_one_electron
    public :: sigma_vector
+   public :: sigma_general
+   public :: takes_paired_route
    public :: ci_hamiltonian
    public :: ci_diagonal
    public :: add_spin_penalty
@@ -40,6 +50,22 @@ module mqc_ci
       !! Working-set target for one block of the CI intermediate, per buffer
       !! pair. Not a hard limit on the routine: the vector, the diagonal and the
       !! Davidson subspace sit outside it.
+
+   integer, parameter :: ALPHA_BLOCK = 16
+      !! Alpha strings one piece of the paired sigma build covers. Any size
+      !! from 16 to 256 costs the same with a sequential BLAS; at this one a
+      !! piece is small enough that a threaded OpenBLAS does not split it.
+
+   real(dp), parameter :: PARITY_TOLERANCE = 1.0e-12_dp
+      !! Largest part of a vector, relative to its largest element, that may
+      !! break `c(ia,ib) = +-c(ib,ia)` and be dropped as rounding.
+
+   real(dp), parameter :: PAIR_TOLERANCE = 1.0e-12_dp
+      !! Largest part of the folded tensor, relative to its largest element,
+      !! that may break `g(pq,rs) = g(qp,sr)` and be dropped as rounding.
+
+   integer, parameter :: ANTI_NONE = 0, ANTI_DIAGONAL = 1, ANTI_FULL = 2
+      !! What the antisymmetric pairs of a folded tensor carry.
 
 contains
 
@@ -278,33 +304,25 @@ contains
    subroutine sigma_vector(folded, ci, alpha, beta, sigma, error)
       !! `sigma = H c`, with `H` the folded tensor acting as `E_pq E_rs`
       !!
-      !! Three passes. Apply `E_pq` to the vector for every orbital pair at
-      !! once, gathering into an intermediate indexed by pair and determinant;
-      !! contract that against the tensor, which is one matrix multiply and
-      !! where all the arithmetic is; then apply `E_pq` again, scattering back.
-      !!
-      !! The gather and the scatter have the same loop, because `E_pq` and its
-      !! adjoint are the same table read in opposite directions. Alpha
-      !! excitations move the first index of the vector and beta excitations the
-      !! second, which is the only place the two spins differ.
+      !! A tensor with `g(pq,rs) = g(qp,sr)` -- a Hamiltonian over real
+      !! orbitals, with or without the spin penalty -- goes through
+      !! `sigma_paired`, which contracts over unordered orbital pairs; any other
+      !! goes through `sigma_general`. Which is decided here, from the tensor.
       real(dp), intent(in) :: folded(:, :)   !! From `absorb_one_electron`
       real(dp), intent(in) :: ci(:, :)       !! (n_alpha_strings, n_beta_strings)
       type(link_table_t), intent(in) :: alpha, beta
       real(dp), intent(out) :: sigma(:, :)   !! Same shape as `ci`
       type(error_t), intent(inout) :: error
 
-      real(dp), allocatable :: gathered(:, :), contracted(:, :)
-      integer :: norb, na, nb, npair, ndet
-      integer :: source, target_string, row, pair, ia, ib
-      integer :: per_block, first, last, width
-      real(dp) :: weight
+      real(dp), allocatable :: symmetric(:, :), antisymmetric(:, :)
+      integer :: norb, na, nb, npair, anti_kind
+      logical :: paired
 
       if (error%has_error()) return
       norb = alpha%n_orbitals
       na = alpha%n_strings
       nb = beta%n_strings
       npair = norb*norb
-      ndet = na*nb
 
       if (beta%n_orbitals /= norb) then
          call error%set(ERROR_VALIDATION, "the alpha and beta excitation tables "// &
@@ -326,6 +344,451 @@ contains
                         " active orbitals need "//to_char(npair)//".")
          return
       end if
+
+      call split_by_pair_symmetry(folded, norb, symmetric, antisymmetric, anti_kind, paired)
+      if (paired) then
+         call sigma_paired(symmetric, antisymmetric, anti_kind, ci, alpha, beta, &
+                           transposition_parity(ci, alpha, beta), sigma)
+      else
+         call sigma_general(folded, ci, alpha, beta, sigma)
+      end if
+   end subroutine sigma_vector
+
+   subroutine split_by_pair_symmetry(folded, norb, symmetric, antisymmetric, anti_kind, &
+                                     paired)
+      !! The folded tensor over symmetric and antisymmetric orbital pairs
+      !!
+      !! For `p > q` write `S_pq = E_pq + E_qp` and `A_pq = E_pq - E_qp`, and
+      !! `S_pp = E_pp`. Then `sum g(pq,rs) E_pq E_rs` is a sum of `S S`, `A A`,
+      !! `S A` and `A S` products, and for a tensor with `g(pq,rs) = g(qp,sr)`
+      !! the last two vanish. `paired` says they do, to `PAIR_TOLERANCE`.
+      real(dp), intent(in) :: folded(:, :)
+      integer, intent(in) :: norb
+      real(dp), allocatable, intent(out) :: symmetric(:, :)
+         !! (norb(norb+1)/2 square), pair `(p >= q)` at `p(p-1)/2 + q`
+      real(dp), allocatable, intent(out) :: antisymmetric(:, :)
+         !! Pair `(p > q)` at `(p-1)(p-2)/2 + q`. Square for `ANTI_FULL`, one
+         !! column holding the diagonal for `ANTI_DIAGONAL`, empty for
+         !! `ANTI_NONE`.
+      integer, intent(out) :: anti_kind
+      logical, intent(out) :: paired
+
+      real(dp), allocatable :: anti(:, :)
+      real(dp) :: a, b, c, d, mixed, off_diagonal, on_diagonal, limit
+      integer :: n_sym, n_anti, p, q, r, s, row, column, arow, acolumn
+
+      n_sym = norb*(norb + 1)/2
+      n_anti = norb*(norb - 1)/2
+      allocate (symmetric(n_sym, n_sym), anti(n_anti, n_anti))
+      mixed = 0.0_dp
+      do r = 1, norb
+         do s = 1, r
+            column = r*(r - 1)/2 + s
+            acolumn = (r - 1)*(r - 2)/2 + s
+            do p = 1, norb
+               do q = 1, p
+                  row = p*(p - 1)/2 + q
+                  arow = (p - 1)*(p - 2)/2 + q
+                  a = folded(p + (q - 1)*norb, r + (s - 1)*norb)
+                  b = folded(p + (q - 1)*norb, s + (r - 1)*norb)
+                  c = folded(q + (p - 1)*norb, r + (s - 1)*norb)
+                  d = folded(q + (p - 1)*norb, s + (r - 1)*norb)
+                  symmetric(row, column) = 0.25_dp*(a + b + c + d)
+                  if (p > q .and. r > s) anti(arow, acolumn) = 0.25_dp*(a - b - c + d)
+                  ! The `S A` and `A S` parts, which a pair on the diagonal
+                  ! has one of and not the other.
+                  mixed = max(mixed, 0.25_dp*abs(a - b + c - d), 0.25_dp*abs(a + b - c - d))
+               end do
+            end do
+         end do
+      end do
+
+      limit = PAIR_TOLERANCE*maxval(abs(folded))
+      paired = mixed <= limit
+      anti_kind = ANTI_NONE
+      if (.not. paired) return
+
+      off_diagonal = 0.0_dp
+      on_diagonal = 0.0_dp
+      do acolumn = 1, n_anti
+         do arow = 1, n_anti
+            if (arow == acolumn) then
+               on_diagonal = max(on_diagonal, abs(anti(arow, acolumn)))
+            else
+               off_diagonal = max(off_diagonal, abs(anti(arow, acolumn)))
+            end if
+         end do
+      end do
+      if (off_diagonal > limit) then
+         anti_kind = ANTI_FULL
+         call move_alloc(anti, antisymmetric)
+      else if (on_diagonal > limit) then
+         anti_kind = ANTI_DIAGONAL
+         allocate (antisymmetric(n_anti, 1))
+         do arow = 1, n_anti
+            antisymmetric(arow, 1) = anti(arow, arow)
+         end do
+      else
+         allocate (antisymmetric(0, 0))
+      end if
+   end subroutine split_by_pair_symmetry
+
+   function transposition_parity(ci, alpha, beta) result(parity)
+      !! `exchange_parity` of a vector, or 0 where the two spins do not have
+      !! the same strings
+      !!
+      !! With as many alpha as beta electrons the Hamiltonian commutes with
+      !! exchanging the two spins' strings, a state of even spin is even under
+      !! it and one of odd spin odd, and `sigma_paired` works on half the
+      !! vector.
+      real(dp), intent(in) :: ci(:, :)
+      type(link_table_t), intent(in) :: alpha, beta
+      integer :: parity
+
+      parity = 0
+      if (alpha%n_electrons /= beta%n_electrons) return
+      if (alpha%n_strings /= beta%n_strings .or. alpha%n_rows /= beta%n_rows) return
+      if (any(alpha%dest /= beta%dest) .or. any(alpha%phase /= beta%phase) .or. &
+          any(alpha%cre /= beta%cre) .or. any(alpha%des /= beta%des)) return
+      parity = exchange_parity(ci)
+   end function transposition_parity
+
+   function exchange_parity(ci) result(parity)
+      !! Whether a square array is its own transpose, or minus it
+      !!
+      !! +1 for `c(ia,ib) = c(ib,ia)`, -1 for `c(ia,ib) = -c(ib,ia)`, both to
+      !! `PARITY_TOLERANCE` of the largest element, and 0 for neither, for an
+      !! array that is not square and for one that is all zeros.
+      real(dp), intent(in) :: ci(:, :)
+      integer :: parity
+
+      integer, parameter :: TILE = 64
+      real(dp) :: largest, even_miss, odd_miss
+      integer :: n, i, j, i0, j0
+
+      parity = 0
+      n = size(ci, 1)
+      if (size(ci, 2) /= n) return
+
+      largest = 0.0_dp
+      even_miss = 0.0_dp
+      odd_miss = 0.0_dp
+      !$omp parallel do default(shared) schedule(dynamic) private(i0, j0, i, j) &
+      !$omp   reduction(max: largest, even_miss, odd_miss)
+      do j0 = 1, n, TILE
+         do i0 = j0, n, TILE
+            do j = j0, min(j0 + TILE - 1, n)
+               do i = max(i0, j), min(i0 + TILE - 1, n)
+                  largest = max(largest, abs(ci(i, j)), abs(ci(j, i)))
+                  even_miss = max(even_miss, abs(ci(i, j) - ci(j, i)))
+                  odd_miss = max(odd_miss, abs(ci(i, j) + ci(j, i)))
+               end do
+            end do
+         end do
+      end do
+      !$omp end parallel do
+
+      if (largest <= 0.0_dp) return
+      if (even_miss <= PARITY_TOLERANCE*largest) then
+         parity = 1
+      else if (odd_miss <= PARITY_TOLERANCE*largest) then
+         parity = -1
+      end if
+   end function exchange_parity
+
+   function takes_paired_route(folded, n_orbitals) result(paired)
+      !! Whether `sigma_vector` contracts this tensor over unordered pairs
+      !!
+      !! False for a tensor it hands to `sigma_general`, and for one that is
+      !! not `n_orbitals^2` square.
+      real(dp), intent(in) :: folded(:, :)
+      integer, intent(in) :: n_orbitals
+      logical :: paired
+
+      real(dp), allocatable :: symmetric(:, :), antisymmetric(:, :)
+      integer :: anti_kind
+
+      paired = .false.
+      if (size(folded, 1) /= n_orbitals*n_orbitals) return
+      if (size(folded, 2) /= n_orbitals*n_orbitals) return
+      call split_by_pair_symmetry(folded, n_orbitals, symmetric, antisymmetric, anti_kind, &
+                                  paired)
+   end function takes_paired_route
+
+   subroutine pair_addresses(table, sym_pair, anti_pair, orientation)
+      !! Where each excitation of a table falls among the unordered pairs
+      type(link_table_t), intent(in) :: table
+      integer, allocatable, intent(out) :: sym_pair(:, :)
+         !! (n_rows, n_strings), `p(p-1)/2 + q` with `p` the larger orbital
+      integer, allocatable, intent(out) :: anti_pair(:, :)
+         !! `(p-1)(p-2)/2 + q`, and 1 for a diagonal excitation, whose
+         !! `orientation` is zero
+      real(dp), allocatable, intent(out) :: orientation(:, :)
+         !! The phase, signed by which of the two orbitals is created: plus
+         !! where it is the larger, minus the smaller, zero on the diagonal.
+
+      integer :: string, row, p, q
+
+      allocate (sym_pair(table%n_rows, table%n_strings))
+      allocate (anti_pair(table%n_rows, table%n_strings))
+      allocate (orientation(table%n_rows, table%n_strings))
+      do string = 1, table%n_strings
+         do row = 1, table%n_rows
+            p = max(table%cre(row, string), table%des(row, string))
+            q = min(table%cre(row, string), table%des(row, string))
+            sym_pair(row, string) = p*(p - 1)/2 + q
+            anti_pair(row, string) = (p - 1)*(p - 2)/2 + q
+            if (table%cre(row, string) > table%des(row, string)) then
+               orientation(row, string) = real(table%phase(row, string), dp)
+            else if (table%cre(row, string) < table%des(row, string)) then
+               orientation(row, string) = -real(table%phase(row, string), dp)
+            else
+               ! Not a pair of the antisymmetric kind: the address has to be
+               ! one that exists, and the weight says nothing is put there.
+               anti_pair(row, string) = 1
+               orientation(row, string) = 0.0_dp
+            end if
+         end do
+      end do
+   end subroutine pair_addresses
+
+   subroutine sigma_paired(symmetric, antisymmetric, anti_kind, ci, alpha, beta, parity, &
+                           sigma)
+      !! `sigma = H c` contracted over unordered orbital pairs
+      !!
+      !! The same three passes as `sigma_general` -- gather `E c`, contract with
+      !! the tensor, scatter -- over `S_pq` and `A_pq` in place of `E_pq`, so the
+      !! contraction is `norb(norb+1)/2` square where the general one is
+      !! `norb^2` square.
+      !!
+      !! Worked a piece at a time, one beta string by `ALPHA_BLOCK` alpha
+      !! strings, each piece gathered, contracted and scattered by one thread
+      !! out of buffers that fit its cache. The BLAS is called from inside the
+      !! threads and should be sequential.
+      !!
+      !! A vector even or odd under the exchange of the two spins' strings is
+      !! worked over `ia >= ib` alone: what the other half scatters is the
+      !! transpose of what this half does, with the vector's sign.
+      real(dp), intent(in) :: symmetric(:, :), antisymmetric(:, :)
+         !! From `split_by_pair_symmetry`
+      integer, intent(in) :: anti_kind
+      real(dp), intent(in) :: ci(:, :)       !! (n_alpha_strings, n_beta_strings)
+      type(link_table_t), intent(in) :: alpha, beta
+      integer, intent(in) :: parity          !! From `transposition_parity`
+      real(dp), intent(out) :: sigma(:, :)   !! Same shape as `ci`
+
+      integer, allocatable :: sym_a(:, :), sym_b(:, :), anti_a(:, :), anti_b(:, :)
+      real(dp), allocatable :: orient_a(:, :), orient_b(:, :)
+      real(dp), allocatable :: gathered(:, :), contracted(:, :)
+      real(dp), allocatable :: gathered_anti(:, :), contracted_anti(:, :)
+      real(dp), allocatable :: spill(:, :, :)
+      real(dp) :: weight
+      integer :: na, nb, n_sym, n_anti, per_block, n_blocks, n_threads, thread
+      integer :: first, last, width, ia, ib, k, row, pair, other
+      integer :: low, klow, last_beta, ja, jb, j0, i0
+      real(dp) :: summed, sign_of
+      logical :: with_anti, halved
+
+      integer, parameter :: TILE = 64
+
+      na = alpha%n_strings
+      nb = beta%n_strings
+      n_sym = size(symmetric, 1)
+      n_anti = size(antisymmetric, 1)
+      with_anti = anti_kind /= ANTI_NONE
+      halved = parity /= 0
+      sigma = 0.0_dp
+      if (na == 0 .or. nb == 0) return
+
+      call pair_addresses(alpha, sym_a, anti_a, orient_a)
+      call pair_addresses(beta, sym_b, anti_b, orient_b)
+
+      ! Pieces of equal length, so the contraction never works on padding.
+      n_blocks = (na + ALPHA_BLOCK - 1)/ALPHA_BLOCK
+      per_block = (na + n_blocks - 1)/n_blocks
+      n_threads = max(1, omp_get_max_threads())
+
+      ! A beta excitation scatters out of the beta string a thread owns, so it
+      ! lands in a buffer of the thread's own and the buffers are summed once
+      ! per block of alpha strings. Cleared whole, because the team may be
+      ! smaller than the count it was sized for.
+      allocate (spill(per_block, nb, n_threads), source=0.0_dp)
+
+      !$omp parallel default(shared) &
+      !$omp   private(thread, first, last, width, ia, ib, k, row, pair, other, weight) &
+      !$omp   private(low, klow, last_beta) &
+      !$omp   private(gathered, contracted, gathered_anti, contracted_anti)
+      thread = omp_get_thread_num() + 1
+      allocate (gathered(per_block, n_sym), contracted(per_block, n_sym))
+      if (with_anti) allocate (gathered_anti(per_block, n_anti), contracted_anti(per_block, n_anti))
+
+      do first = 1, na, per_block
+         last = min(first + per_block - 1, na)
+         width = last - first + 1
+         last_beta = nb
+         if (halved) last_beta = last
+
+         !$omp do schedule(static)
+         do ib = 1, last_beta
+            ! The alpha strings of this piece that are worked: all of them, or
+            ! those not below the beta string.
+            low = first
+            if (halved) low = max(first, ib)
+            klow = low - first + 1
+
+            ! Gather. Read by destination: row `r` of a string says which
+            ! string an excitation of the same pair reaches it from.
+            gathered = 0.0_dp
+            do row = 1, beta%n_rows
+               pair = sym_b(row, ib)
+               other = beta%dest(row, ib)
+               weight = real(beta%phase(row, ib), dp)
+               gathered(klow:width, pair) = gathered(klow:width, pair) &
+                                            + weight*ci(low:last, other)
+            end do
+            do ia = low, last
+               k = ia - first + 1
+               do row = 1, alpha%n_rows
+                  pair = sym_a(row, ia)
+                  gathered(k, pair) = gathered(k, pair) &
+                                      + real(alpha%phase(row, ia), dp)*ci(alpha%dest(row, ia), ib)
+               end do
+            end do
+            ! The determinant on the diagonal is its own transpose and would
+            ! be scattered twice.
+            if (halved .and. ib >= first) then
+               gathered(ib - first + 1, :) = 0.5_dp*gathered(ib - first + 1, :)
+            end if
+            call pic_gemm(gathered, symmetric, contracted)
+
+            if (with_anti) then
+               gathered_anti = 0.0_dp
+               do row = 1, beta%n_rows
+                  pair = anti_b(row, ib)
+                  other = beta%dest(row, ib)
+                  weight = -orient_b(row, ib)
+                  gathered_anti(klow:width, pair) = gathered_anti(klow:width, pair) &
+                                                    + weight*ci(low:last, other)
+               end do
+               do ia = low, last
+                  k = ia - first + 1
+                  do row = 1, alpha%n_rows
+                     pair = anti_a(row, ia)
+                     gathered_anti(k, pair) = gathered_anti(k, pair) &
+                                              - orient_a(row, ia)*ci(alpha%dest(row, ia), ib)
+                  end do
+               end do
+               if (halved .and. ib >= first) then
+                  gathered_anti(ib - first + 1, :) = 0.5_dp*gathered_anti(ib - first + 1, :)
+               end if
+               if (anti_kind == ANTI_FULL) then
+                  call pic_gemm(gathered_anti, antisymmetric, contracted_anti)
+               else
+                  do pair = 1, n_anti
+                     contracted_anti(:, pair) = antisymmetric(pair, 1)*gathered_anti(:, pair)
+                  end do
+               end if
+            end if
+
+            ! Scatter. An alpha excitation stays in this thread's beta string;
+            ! a beta one leaves it, for the thread's buffer.
+            do ia = low, last
+               k = ia - first + 1
+               do row = 1, alpha%n_rows
+                  other = alpha%dest(row, ia)
+                  sigma(other, ib) = sigma(other, ib) &
+                                     + real(alpha%phase(row, ia), dp)*contracted(k, sym_a(row, ia))
+               end do
+            end do
+            do row = 1, beta%n_rows
+               pair = sym_b(row, ib)
+               other = beta%dest(row, ib)
+               weight = real(beta%phase(row, ib), dp)
+               spill(klow:width, other, thread) = spill(klow:width, other, thread) &
+                                                  + weight*contracted(klow:width, pair)
+            end do
+            if (with_anti) then
+               do ia = low, last
+                  k = ia - first + 1
+                  do row = 1, alpha%n_rows
+                     other = alpha%dest(row, ia)
+                     sigma(other, ib) = sigma(other, ib) &
+                                        + orient_a(row, ia)*contracted_anti(k, anti_a(row, ia))
+                  end do
+               end do
+               do row = 1, beta%n_rows
+                  pair = anti_b(row, ib)
+                  other = beta%dest(row, ib)
+                  weight = orient_b(row, ib)
+                  spill(klow:width, other, thread) = spill(klow:width, other, thread) &
+                                                     + weight*contracted_anti(klow:width, pair)
+               end do
+            end if
+         end do
+         !$omp end do
+
+         !$omp do schedule(static)
+         do ib = 1, nb
+            do k = 1, n_threads
+               sigma(first:last, ib) = sigma(first:last, ib) + spill(1:width, ib, k)
+               spill(1:width, ib, k) = 0.0_dp
+            end do
+         end do
+         !$omp end do
+      end do
+
+      deallocate (gathered, contracted)
+      if (with_anti) deallocate (gathered_anti, contracted_anti)
+      !$omp end parallel
+
+      deallocate (spill, sym_a, sym_b, anti_a, anti_b, orient_a, orient_b)
+      if (.not. halved) return
+
+      ! The other half: the transpose of what was scattered, with the sign of
+      ! the vector. Each pair of elements belongs to one iteration.
+      sign_of = real(parity, dp)
+      !$omp parallel do default(shared) schedule(dynamic) private(j0, i0, ja, jb, summed)
+      do j0 = 1, nb, TILE
+         do i0 = j0, na, TILE
+            do jb = j0, min(j0 + TILE - 1, nb)
+               do ja = max(i0, jb), min(i0 + TILE - 1, na)
+                  summed = sigma(ja, jb) + sign_of*sigma(jb, ja)
+                  sigma(ja, jb) = summed
+                  sigma(jb, ja) = sign_of*summed
+               end do
+            end do
+         end do
+      end do
+      !$omp end parallel do
+   end subroutine sigma_paired
+
+   subroutine sigma_general(folded, ci, alpha, beta, sigma)
+      !! `sigma = H c` for any folded tensor, over ordered orbital pairs
+      !!
+      !! Three passes. Apply `E_pq` to the vector for every orbital pair at
+      !! once, gathering into an intermediate indexed by pair and determinant;
+      !! contract that against the tensor, which is one matrix multiply and
+      !! where all the arithmetic is; then apply `E_pq` again, scattering back.
+      !!
+      !! The gather and the scatter have the same loop, because `E_pq` and its
+      !! adjoint are the same table read in opposite directions. Alpha
+      !! excitations move the first index of the vector and beta excitations the
+      !! second, which is the only place the two spins differ.
+      real(dp), intent(in) :: folded(:, :)   !! From `absorb_one_electron`
+      real(dp), intent(in) :: ci(:, :)       !! (n_alpha_strings, n_beta_strings)
+      type(link_table_t), intent(in) :: alpha, beta
+      real(dp), intent(out) :: sigma(:, :)   !! Same shape as `ci`
+
+      real(dp), allocatable :: gathered(:, :), contracted(:, :)
+      integer :: norb, na, nb, npair
+      integer :: source, target_string, row, pair, ia, ib
+      integer :: per_block, first, last, width
+      real(dp) :: weight
+
+      norb = alpha%n_orbitals
+      na = alpha%n_strings
+      nb = beta%n_strings
+      npair = norb*norb
 
       ! Blocked over beta strings. The contraction below is column-wise, so it
       ! splits exactly; the scatters accumulate into `sigma`, which is the size
@@ -383,7 +846,7 @@ contains
       end do
 
       deallocate (gathered, contracted)
-   end subroutine sigma_vector
+   end subroutine sigma_general
 
    subroutine ci_hamiltonian(folded, alpha, beta, matrix, error)
       !! The Hamiltonian as a dense matrix, one column at a time

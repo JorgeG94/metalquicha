@@ -23,8 +23,9 @@ module test_mqc_ci
    use pic_lapack_interfaces, only: pic_syev
    use mqc_error, only: error_t
    use mqc_determinants, only: link_table_t, build_link_table
-   use mqc_ci, only: absorb_one_electron, sigma_vector, ci_hamiltonian, ci_diagonal, &
-                     apply_excitations, excitations_block, beta_strings_per_block
+   use mqc_ci, only: absorb_one_electron, sigma_vector, sigma_general, ci_hamiltonian, &
+                     ci_diagonal, add_spin_penalty, apply_excitations, excitations_block, &
+                     beta_strings_per_block, takes_paired_route
    implicit none
    private
 
@@ -45,6 +46,7 @@ contains
                   new_unittest("sigma_matches_dense_product", test_sigma_consistency), &
                   new_unittest("diagonal_matches_the_matrix", test_diagonal), &
                   new_unittest("blocking_is_exact", test_blocking), &
+                  new_unittest("the_two_routes_agree", test_routes), &
                   new_unittest("refusals", test_refusals) &
                   ]
    end subroutine collect_mqc_ci_tests
@@ -453,6 +455,145 @@ contains
       call alpha%destroy()
       call beta%destroy()
    end subroutine test_blocking
+
+   subroutine test_routes(error)
+      !! `sigma_vector` takes the paired route where it may and gives what the
+      !! general route gives
+      !!
+      !! The paired route contracts over unordered orbital pairs and, for a
+      !! vector even or odd under the exchange of the two spins' strings, works
+      !! on half of it. Every combination of what decides its path is run
+      !! against `sigma_general`, which makes no use of either:
+      !!
+      !! * the tensor: a Hamiltonian; one with the spin penalty, whose
+      !!   antisymmetric pairs carry a diagonal; one with a full antisymmetric
+      !!   block; and one that mixes the two kinds of pair, which the paired
+      !!   route cannot take and has to notice;
+      !! * the vector: no symmetry, even, odd;
+      !! * the electrons: as many of each spin, where the half-vector route
+      !!   applies, and not.
+      !!
+      !! Seven orbitals, so there are 35 strings and the paired route works in
+      !! more than one piece.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      integer, parameter :: WIDE = 7
+      real(dp), allocatable :: h1e(:, :), eri(:, :, :, :), plain(:, :), folded(:, :)
+      real(dp), allocatable :: diagonal(:, :), ci(:, :), base(:, :), sigma(:, :), reference(:, :)
+      real(dp) :: odd_pair(WIDE*WIDE), even_pair(WIDE*WIDE)
+      type(link_table_t) :: alpha, beta
+      integer :: n_beta, tensor, vector, na, nb, ia, ib, p, q, pq, rs
+      character(len=64) :: label
+
+      call wide_integrals(WIDE, h1e, eri)
+      ! One number per ordered pair, odd and even under exchanging the two
+      ! orbitals, to build tensors outside a Hamiltonian's symmetry from.
+      do q = 1, WIDE
+         do p = 1, WIDE
+            pq = p + (q - 1)*WIDE
+            odd_pair(pq) = real(p - q, dp)/real(p + q + 3, dp)
+            even_pair(pq) = 1.0_dp/real(p + q + 1, dp)
+         end do
+      end do
+
+      do n_beta = 3, 2, -1
+         call build_link_table(WIDE, 3, alpha, err)
+         call build_link_table(WIDE, n_beta, beta, err)
+         call absorb_one_electron(h1e, eri, 3 + n_beta, plain, err)
+         call check(error,.not. err%has_error(), "the setup should succeed")
+         if (allocated(error)) return
+         na = alpha%n_strings
+         nb = beta%n_strings
+         allocate (base(na, nb), ci(na, nb), sigma(na, nb), reference(na, nb))
+         do ib = 1, nb
+            do ia = 1, na
+               base(ia, ib) = 1.0_dp/real(ia + 2*ib, dp) - 0.01_dp*real(mod(3*ia + ib, 7), dp)
+            end do
+         end do
+
+         do tensor = 1, 4
+            folded = plain
+            select case (tensor)
+            case (2)
+               call ci_diagonal(h1e, eri, alpha, beta, diagonal, err)
+               call add_spin_penalty(alpha, beta, 0.5_dp, folded, diagonal, err)
+               call check(error,.not. err%has_error(), "the penalty should apply")
+               if (allocated(error)) return
+            case (3)
+               do rs = 1, WIDE*WIDE
+                  folded(:, rs) = folded(:, rs) + 0.3_dp*odd_pair*odd_pair(rs)
+               end do
+            case (4)
+               do rs = 1, WIDE*WIDE
+                  folded(:, rs) = folded(:, rs) + 0.3_dp*odd_pair*even_pair(rs)
+               end do
+            end select
+
+            ! The first three have to take the paired route and the fourth
+            ! must not: agreement alone would hold if every tensor were sent
+            ! down the general one.
+            call check(error, takes_paired_route(folded, WIDE) .eqv. (tensor /= 4), &
+                       "tensor "//char(48 + tensor)//" was sent down the wrong route")
+            if (allocated(error)) return
+
+            do vector = 1, 3
+               ci = base
+               if (vector > 1 .and. na /= nb) cycle
+               if (vector == 2) ci = base + transpose(base)
+               if (vector == 3) ci = base - transpose(base)
+
+               call sigma_vector(folded, ci, alpha, beta, sigma, err)
+               call check(error,.not. err%has_error(), "the sigma build should succeed")
+               if (allocated(error)) return
+               call sigma_general(folded, ci, alpha, beta, reference)
+               write (label, "(A,I0,A,I0,A,I0)") "tensor ", tensor, ", vector ", vector, &
+                  ", beta electrons ", n_beta
+               call check(error, maxval(abs(sigma - reference)) < 1.0e-12_dp, &
+                          "the two routes disagree for "//trim(label))
+               if (allocated(error)) return
+               call check(error, maxval(abs(reference)) > 1.0e-3_dp, &
+                          "the comparison is of nothing for "//trim(label))
+               if (allocated(error)) return
+            end do
+         end do
+
+         deallocate (base, ci, sigma, reference)
+         call alpha%destroy()
+         call beta%destroy()
+      end do
+   end subroutine test_routes
+
+   subroutine wide_integrals(norb, h1e, eri)
+      !! The model Hamiltonian of `model_integrals`, over any number of orbitals
+      integer, intent(in) :: norb
+      real(dp), allocatable, intent(out) :: h1e(:, :)
+      real(dp), allocatable, intent(out) :: eri(:, :, :, :)
+
+      real(dp), allocatable :: b(:, :, :)
+      integer :: p, q, r, s, l
+
+      allocate (h1e(norb, norb), eri(norb, norb, norb, norb), b(norb, norb, NCHOL))
+      do q = 1, norb
+         do p = 1, norb
+            h1e(p, q) = -1.0_dp/real(p + q, dp)
+            do l = 1, NCHOL
+               b(p, q, l) = 1.0_dp/real(p + q + l, dp)
+            end do
+         end do
+      end do
+      eri = 0.0_dp
+      do s = 1, norb
+         do r = 1, norb
+            do q = 1, norb
+               do p = 1, norb
+                  do l = 1, NCHOL
+                     eri(p, q, r, s) = eri(p, q, r, s) + b(p, q, l)*b(r, s, l)
+                  end do
+               end do
+            end do
+         end do
+      end do
+   end subroutine wide_integrals
 
    subroutine test_refusals(error)
       !! Shapes that do not describe one active space

@@ -36,6 +36,7 @@ module test_mqc_davidson
    use mqc_davidson, only: davidson_lowest, davidson_lowest_singlet, &
                            davidson_result_t, davidson_flat, &
                            sigma_operator_t
+   use omp_lib, only: omp_get_max_threads, omp_set_num_threads
    implicit none
    private
 
@@ -68,6 +69,14 @@ module test_mqc_davidson
       procedure :: apply => dense_apply
    end type dense_operator_t
 
+   type, extends(sigma_operator_t) :: long_operator_t
+      !! A diagonal plus a rank-one term, so a vector long enough to be summed
+      !! in several pieces costs its length to apply and not its square.
+      real(dp), allocatable :: diagonal(:), direction(:)
+   contains
+      procedure :: apply => long_apply
+   end type long_operator_t
+
    type, extends(dense_operator_t) :: blocked_operator_t
       !! The same matrix, with the block product overridden rather than
       !! inherited
@@ -76,6 +85,26 @@ module test_mqc_davidson
    end type blocked_operator_t
 
 contains
+
+   subroutine long_apply(this, vector, image, error)
+      !! `(D + u u^T) v`, in a fixed order of operations
+      class(long_operator_t), intent(inout) :: this
+      real(dp), intent(in) :: vector(:)
+      real(dp), intent(out) :: image(:)
+      type(error_t), intent(inout) :: error
+
+      real(dp) :: along
+      integer :: i
+
+      if (error%has_error()) return
+      along = 0.0_dp
+      do i = 1, size(vector)
+         along = along + this%direction(i)*vector(i)
+      end do
+      do i = 1, size(vector)
+         image(i) = this%diagonal(i)*vector(i) + along*this%direction(i)
+      end do
+   end subroutine long_apply
 
    subroutine dense_apply(this, vector, image, error)
       !! One matrix-vector product, and one more on the counter
@@ -155,6 +184,9 @@ contains
                   new_unittest("guess_scale_is_not_dependence", test_guess_scale), &
                   new_unittest("one_block_call_per_iteration", test_block_calls), &
                   new_unittest("block_matches_loop", test_block_matches_loop), &
+                  new_unittest("thread_count_changes_nothing", test_thread_count), &
+                  new_unittest("dominant_coefficient_does_not_stall", test_dominant_guess), &
+                  new_unittest("nearly_even_guess_does_not_stall", test_noisy_parity), &
                   new_unittest("refusals", test_refusals) &
                   ]
    end subroutine collect_mqc_davidson_tests
@@ -792,6 +824,173 @@ contains
       call check(error, operator%apply_calls, products, &
                  "and the blocks should hold exactly those vectors")
    end subroutine test_block_calls
+
+   subroutine test_thread_count(error)
+      !! The solver gives the same bits on one thread and on three
+      !!
+      !! Its sums over determinants are threaded, and a threaded sum that lets
+      !! the threads decide the order of addition gives a different last digit
+      !! from one run to the next. They are cut into pieces that do not depend
+      !! on the thread count and added in order, which this holds them to: a
+      !! vector of 20,000 is several pieces, and the thread counts are set
+      !! here because the comparison is to the bit.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      integer, parameter :: LONG = 20000
+      type(long_operator_t) :: op
+      real(dp), allocatable :: one_values(:), one_vectors(:, :), one_residuals(:)
+      real(dp), allocatable :: three_values(:), three_vectors(:, :), three_residuals(:)
+      integer :: one_iterations, one_products, three_iterations, three_products
+      logical :: one_converged, three_converged
+      integer :: i, threads_before
+
+      allocate (op%diagonal(LONG), op%direction(LONG))
+      do i = 1, LONG
+         op%diagonal(i) = real(i, dp)/100.0_dp + 0.3_dp*sin(real(i, dp))
+         op%direction(i) = 1.0_dp/real(10 + mod(7*i, 23), dp)
+      end do
+
+      threads_before = omp_get_max_threads()
+      call omp_set_num_threads(1)
+      call davidson_flat(op, op%diagonal, 2, one_values, one_vectors, one_residuals, &
+                         one_iterations, one_products, one_converged, err)
+      call omp_set_num_threads(3)
+      call davidson_flat(op, op%diagonal, 2, three_values, three_vectors, three_residuals, &
+                         three_iterations, three_products, three_converged, err)
+      call omp_set_num_threads(threads_before)
+
+      call check(error,.not. err%has_error(), "both solves should run")
+      if (allocated(error)) return
+      call check(error, one_converged .and. three_converged, "and both converge")
+      if (allocated(error)) return
+      call check(error, one_products > 4, "in more than a step or two")
+      if (allocated(error)) return
+      call check(error, one_products, three_products, &
+                 "the thread count changed the number of sigma products")
+      if (allocated(error)) return
+      call check(error, all(one_values == three_values), &
+                 "the thread count changed an eigenvalue")
+      if (allocated(error)) return
+      call check(error, all(one_vectors == three_vectors), &
+                 "the thread count changed an eigenvector")
+   end subroutine test_thread_count
+
+   subroutine test_noisy_parity(error)
+      !! A guess that is even under exchanging the two spins' strings but for
+      !! rounding is solved as an even one, from its first vector
+      !!
+      !! A solve asked to keep its vectors even (`symmetrize_singlet`) projects
+      !! every correction. The starting vector has to be projected with them:
+      !! what it carries of the other parity is otherwise never corrected, and
+      !! the residual keeps the Hamiltonian applied to it -- a floor a few
+      !! times the eigenvalue times the noise, at or above a tolerance of
+      !! 1e-11. A solve that only took its guess for even, without projecting
+      !! it, left 13 of 48 reseeded solves on small spaces unconverged.
+      !!
+      !! The guess is the converged ground state plus an odd part of 2e-13,
+      !! 5e-13 and 4e-10 a coefficient, which is what an earlier solve that
+      !! was not held to a parity leaves behind. Each is asked for 1e-11 and
+      !! has to get there in a few products, on a vector that is even.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      type(davidson_result_t) :: plain, noisy
+      type(link_table_t) :: alpha, beta
+      real(dp), allocatable :: folded(:, :), diagonal(:, :), dense(:, :)
+      real(dp), allocatable :: guess(:, :, :), odd(:, :)
+      real(dp) :: sizes(3)
+      integer :: ia, ib, trial
+      logical :: ok
+
+      call model(3, 3, folded, diagonal, alpha, beta, dense, err, ok)
+      call check(error, ok, "the model should build")
+      if (allocated(error)) return
+      call davidson_lowest(folded, diagonal, alpha, beta, 1, plain, err, tolerance=1.0e-11_dp, &
+                           symmetrize_singlet=.true.)
+      call check(error, plain%converged, "the default start should converge")
+      if (allocated(error)) return
+
+      allocate (guess(alpha%n_strings, beta%n_strings, 1))
+      allocate (odd(alpha%n_strings, beta%n_strings))
+      do ib = 1, beta%n_strings
+         do ia = 1, alpha%n_strings
+            odd(ia, ib) = sin(real(3*ia + 7*ib, dp)) - sin(real(3*ib + 7*ia, dp))
+         end do
+      end do
+
+      sizes = [2.0e-13_dp, 5.0e-13_dp, 4.0e-10_dp]
+      do trial = 1, 3
+         guess(:, :, 1) = plain%vectors(:, :, 1) + sizes(trial)*odd
+         call davidson_lowest(folded, diagonal, alpha, beta, 1, noisy, err, &
+                              tolerance=1.0e-11_dp, guess=guess, symmetrize_singlet=.true.)
+         call check(error,.not. err%has_error(), "the seeded solve should run")
+         if (allocated(error)) return
+         call check(error, noisy%converged, &
+                    "a guess even but for rounding did not converge")
+         if (allocated(error)) return
+         call check(error, noisy%sigma_products <= 6, &
+                    "a guess even but for rounding took more than a few products")
+         if (allocated(error)) return
+         call check(error, noisy%values(1), plain%values(1), &
+                    "to the same eigenvalue", thr=1.0e-11_dp)
+         if (allocated(error)) return
+         call check(error, maxval(abs(noisy%vectors(:, :, 1) &
+                                      - transpose(noisy%vectors(:, :, 1)))) < 1.0e-14_dp, &
+                    "the vector it returns is not even")
+         if (allocated(error)) return
+      end do
+      call alpha%destroy()
+      call beta%destroy()
+   end subroutine test_noisy_parity
+
+   subroutine test_dominant_guess(error)
+      !! A guess that is one large coefficient and many tiny ones is
+      !! normalised to the last digit, and so converges
+      !!
+      !! What a CI vector looks like: the reference determinant near one, the
+      !! rest near nothing. A plain sum of squares adds each tiny square to a
+      !! running total that is already one, and a square under half the
+      !! spacing of the numbers there -- 1.1e-16 -- is rounded away. Here every
+      !! one of 200,000 is 4.9e-17, so a plain sum returns a length that is
+      !! short by up to 1e-11. The subspace is then not orthonormal by that
+      !! much, the Ritz value is off by that times the eigenvalue, and the
+      !! residual keeps a component along the vector itself that no correction
+      !! can remove, because a correction is made orthogonal to the vector.
+      !!
+      !! The operator has -1e5 on the first determinant, zero on the rest of
+      !! the diagonal and a weak coupling between all of them, so the answer
+      !! is very nearly that determinant and the floor a wrong length leaves is
+      !! 1e-11 of 1e5, four orders above the tolerance. The coupling is there
+      !! because on an exactly diagonal operator the Davidson correction is
+      !! the vector itself and the solve has nothing to add. That floor was a
+      !! full valence CASSCF spending 200 iterations on every CI after its
+      !! first and stopping unconverged at 4e-10.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      integer, parameter :: LONG = 200000
+      type(long_operator_t) :: op
+      real(dp), allocatable :: guess(:, :), values(:), vectors(:, :), residuals(:)
+      integer :: iterations, products
+      logical :: converged
+
+      allocate (op%diagonal(LONG), op%direction(LONG), guess(LONG, 1))
+      op%diagonal = 0.0_dp
+      op%diagonal(1) = -1.0e5_dp
+      op%direction = 1.0e-3_dp
+      guess = 7.0e-9_dp
+      guess(1, 1) = 1.0_dp
+
+      call davidson_flat(op, op%diagonal, 1, values, vectors, residuals, iterations, &
+                         products, converged, err, max_iterations=30, guess=guess)
+      call check(error,.not. err%has_error(), "the solve should run")
+      if (allocated(error)) return
+      call check(error, converged, "a guess with one dominant coefficient did not converge")
+      if (allocated(error)) return
+      call check(error, values(1), -1.0e5_dp, thr=1.0e-5_dp, &
+                 more="the eigenvalue of the dominant determinant")
+      if (allocated(error)) return
+      call check(error, iterations <= 10, &
+                 "a gap this wide should take a few steps, not stall")
+   end subroutine test_dominant_guess
 
    subroutine test_block_matches_loop(error)
       !! Overriding the block product changes nothing about the answer

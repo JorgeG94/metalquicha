@@ -3851,6 +3851,22 @@ def _mcscf_starts(mf, mo0, count, seed, ncore, ncas):
         yield f"rotated-{i}", base @ expm(x - x.T)
 
 
+def _even_spin_solver(mc, mol):
+    """Give a CAS with as many alpha as beta electrons a solver of even spin.
+
+    PySCF's default solver without point-group symmetry returns the lowest
+    state with `M_s = 0` whatever its spin, a triplet where one lies lowest.
+    metalquicha's single-state CAS solve for a multiplicity of one starts even
+    under exchanging the two spins' strings and stays so -- singlets, and
+    quintets where there are any -- which is `direct_spin0` here.
+    """
+    from pyscf import fci
+
+    if mc.nelecas[0] == mc.nelecas[1]:
+        mc.fcisolver = fci.direct_spin0.FCI(mol)
+    return mc
+
+
 def _best_casscf(mf, mo, mol, nelecas, ncas, basis):
     """The lowest converged CASSCF over a fixed set of deterministic starts.
 
@@ -3867,7 +3883,7 @@ def _best_casscf(mf, mo, mol, nelecas, ncas, basis):
     ncore = (mol.nelectron - _nel) // 2
     for label, guess in _mcscf_starts(mf, mo, MCSCF_STARTS, MCSCF_SEED,
                                       ncore, ncas):
-        mc = mcscf.CASSCF(mf, ncas, nelecas)
+        mc = _even_spin_solver(mcscf.CASSCF(mf, ncas, nelecas), mol)
         mc.conv_tol = 1e-11
         mc.conv_tol_grad = 1e-7
         mc.fcisolver.conv_tol = 1e-12
@@ -3956,7 +3972,7 @@ def pyscf_mcscf(atoms, basis, nelecas, ncas, optimize=True, avas_labels=None):
         # per case and per basis, and that is a table somebody has to maintain.
         mc, mc_energy, mcscf_note = _best_casscf(mf, mo, mol, nelecas, ncas, basis)
     else:
-        mc = mcscf.CASCI(mf, ncas, nelecas)
+        mc = _even_spin_solver(mcscf.CASCI(mf, ncas, nelecas), mol)
         mc.fcisolver.conv_tol = 1e-12
         mc.kernel(mo)
         if not mc.converged:
@@ -3998,7 +4014,7 @@ def pyscf_nevpt2(atoms, basis, nelecas, ncas, optimize):
     if optimize:
         mc, cas_energy, note = _best_casscf(mf, None, mol, nelecas, ncas, basis)
     else:
-        mc = mcscf.CASCI(mf, ncas, nelecas)
+        mc = _even_spin_solver(mcscf.CASCI(mf, ncas, nelecas), mol)
         mc.fcisolver.conv_tol = 1e-12
         mc.kernel()
         cas_energy, note = float(mc.e_tot), None
