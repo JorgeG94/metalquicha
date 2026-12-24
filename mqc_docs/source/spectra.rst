@@ -78,6 +78,9 @@ What each spectrum needs
    * - ``cosy``, ``tocsy``, ``hsqc``, ``hmbc``
      - both of the above: shieldings and couplings
      - the same
+   * - ``dept``
+     - shieldings and couplings
+     - the same
    * - ``noesy``, ``roesy``
      - the shieldings, and the geometry as an xyz file
      - ``isotropic`` and ``element`` of each atom
@@ -503,6 +506,23 @@ least half of ``j_hz``.
 **The couplings are the Fermi-contact term alone.** Across one bond that is
 nearly all of a carbon-hydrogen coupling; across two and three the terms left
 out are a larger share, so read an HMBC as which carbons a hydrogen can see.
+
+DEPT
+~~~~
+
+.. code-block:: python
+
+   spectra.dept("output_ethanol.json", reference="output_tms.json",
+                couplings="output_ethanol_couplings.json", angle_deg=135.0)
+
+A one-dimensional carbon spectrum, a ``Spectrum`` like ``nmr``'s, in which
+each carbon is weighted by what the last pulse leaves of one with :math:`n`
+hydrogens, :math:`n \sin\theta \cos^{n-1}\theta`. At 135 degrees a CH and
+a CH\ :sub:`3` point up and a CH\ :sub:`2` down, at 90 only a CH is left, at 45
+all three point up, and a carbon with no hydrogen gives no line at any angle.
+The hydrogens on a carbon are counted as those coupled to it by at least half
+of ``j_hz``, 145 Hz unless given. Nothing is weighted by how far a coupling
+is from that.
 
 Conformers
 ~~~~~~~~~~

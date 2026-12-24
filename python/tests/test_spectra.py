@@ -889,6 +889,45 @@ def test_hsqc_keeps_bonded_pairs_and_hmbc_the_ones_further_off():
         raise AssertionError("a request that cannot be answered was answered")
 
 
+def test_dept_signs_each_carbon_by_its_hydrogens():
+    """n sin(a) cos(a)^(n-1): CH3 and CH up and CH2 down at 135, CH alone at 90."""
+    shieldings, couplings = ethyl_with_carbons()
+    # A third carbon with one hydrogen and a fourth with none.
+    atoms = shieldings["x"]["nmr_shielding"]["atoms"]
+    atoms += [
+        {"atom": 8, "element": "C", "isotropic": 100.0},
+        {"atom": 9, "element": "H", "isotropic": 24.0},
+        {"atom": 10, "element": "C", "isotropic": 60.0},
+    ]
+    pairs = {(1, h): 125.0 for h in (3, 4, 5)}
+    pairs.update({(2, h): 140.0 for h in (6, 7)})
+    pairs.update({(8, 9): 160.0, (10, 9): 6.0})
+    couplings = coupling_output(["C", "C"] + ["H"] * 5 + ["C", "H", "C"], pairs)
+
+    def lines(angle):
+        result = spectra.dept(shieldings, reference=190.0, couplings=couplings, angle_deg=angle)
+        return dict((round(shift, 6), weight) for shift, weight in result.sticks)
+
+    root_half = math.sqrt(0.5)
+    at_135 = lines(135.0)
+    assert sorted(at_135) == [20.0, 60.0, 90.0]  # the carbon with no hydrogen is absent
+    assert close(at_135[20.0], 3.0 * root_half * 0.5)  # CH3
+    assert close(at_135[60.0], -2.0 * root_half * root_half)  # CH2
+    assert close(at_135[90.0], root_half)  # CH
+    at_90 = lines(90.0)
+    assert list(at_90) == [90.0] and close(at_90[90.0], 1.0)
+    assert all(weight > 0.0 for weight in lines(45.0).values())
+    # The curve points the way the lines do.
+    curve = spectra.dept(shieldings, reference=190.0, couplings=couplings)
+    assert min(curve.y) < 0.0 < max(curve.y)
+    try:
+        spectra.dept(shieldings, reference=190.0)
+    except spectra.SpectrumError:
+        pass
+    else:
+        raise AssertionError("a DEPT spectrum was drawn with no couplings to count hydrogens by")
+
+
 # -- conformers -------------------------------------------------------------
 
 

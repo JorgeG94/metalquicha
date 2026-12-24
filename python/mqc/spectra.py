@@ -89,6 +89,7 @@ __all__ = [
     "roesy",
     "hsqc",
     "hmbc",
+    "dept",
     "ensemble",
     "load",
 ]
@@ -258,7 +259,9 @@ class Spectrum:
         ax.plot(self.x, self.y, **line_kwargs)
         ax.set_xlabel(self.x_label)
         ax.set_ylabel(self.y_label)
-        ax.set_ylim(bottom=0.0)
+        signed = min(self.y) < 0.0  # an edited spectrum has lines pointing down
+        if not signed:
+            ax.set_ylim(bottom=0.0)
         if sticks and self.sticks:
             twin = ax.twinx()
             twin.vlines(
@@ -269,7 +272,14 @@ class Spectrum:
                 linewidth=1.0,
             )
             twin.set_ylabel(self.stick_label)
-            twin.set_ylim(bottom=0.0)
+            if signed:
+                # Zero at the same height on both axes.
+                low, high = ax.get_ylim()
+                tallest = max(abs(s[1]) for s in self.sticks)
+                scale = 1.05 * tallest / max(high, -low)
+                twin.set_ylim(low * scale, high * scale)
+            else:
+                twin.set_ylim(bottom=0.0)
             if peaks_down:
                 twin.invert_yaxis()
             ax.set_zorder(twin.get_zorder() + 1)
@@ -1843,6 +1853,101 @@ def tocsy(
     )
 
 
+def dept(
+    source,
+    reference=None,
+    couplings=None,
+    nucleus="C",
+    attached="H",
+    angle_deg=135.0,
+    groups=None,
+    j_hz=145.0,
+    fwhm=0.5,
+    lineshape="lorentzian",
+    xmin=None,
+    xmax=None,
+    points=4000,
+):
+    """A DEPT spectrum: the carbons that carry hydrogens, signed by how many.
+
+    The lines are the shifts of `nucleus`, as `nmr` gives them without
+    couplings, each weighted by what the last pulse of the experiment, of
+    `angle_deg` degrees, leaves of a carbon with ``n`` hydrogens:
+
+        n sin(angle) cos(angle)^(n - 1)
+
+    At 135 degrees a CH and a CH3 point up and a CH2 down; at 90 only a CH is
+    left; at 45 all three point up. A carbon with no hydrogen gives no line
+    at any angle. The hydrogens on a carbon are counted as the `attached`
+    nuclei coupled to it by at least half of `j_hz`, so `couplings` is
+    required. The delays are taken as set for every coupling at once: there
+    is no weighting by how far a coupling is from `j_hz`.
+
+    `groups` may name sets of either element; `fwhm` is in ppm.
+    """
+    _positive(j_hz, "j_hz")
+    if couplings is None:
+        raise SpectrumError(
+            "dept counts the hydrogens on each carbon from the couplings: give the "
+            'output of a run with "properties": {"spin_spin_coupling": {}} as couplings.'
+        )
+    warnings = []
+    elements_of = {
+        entry.get("atom", index + 1): entry["element"].strip().lower()
+        for index, entry in enumerate(
+            (_find(load(source), "nmr_shielding") or {"atoms": []})["atoms"]
+        )
+    }
+    own = [g for g in groups or [] if elements_of.get(g[0]) == nucleus.strip().lower()]
+    atoms, shifts, group_of = _shifts(source, nucleus, reference, own, warnings)
+    table, elements = _coupling_matrix(couplings)
+    if any(elements.get(atom, "").lower() != elements_of[atom] for atom in atoms):
+        raise SpectrumError(
+            "the couplings output does not describe the same molecule: its atoms "
+            "and their elements differ from the shieldings'."
+        )
+    partners = [a for a, e in elements.items() if e.lower() == attached.strip().lower()]
+    theta = math.radians(angle_deg)
+    members = {}
+    for atom in atoms:
+        members.setdefault(group_of[atom], []).append(atom)
+    lines = []
+    for group in members.values():
+        count = int(
+            round(
+                sum(abs(table[(a, b)]) >= 0.5 * j_hz for a in group for b in partners)
+                / float(len(group))
+            )
+        )
+        weight = count * math.sin(theta) * math.cos(theta) ** max(count - 1, 0)
+        if abs(weight) > 1.0e-12:
+            lines.append((shifts[group[0]], len(group) * weight))
+    if not lines:
+        raise SpectrumError(
+            "no %s nucleus carries a %s that this angle leaves a line for."
+            % (nucleus, attached)
+        )
+    lines.sort()
+    positions = [line[0] for line in lines]
+    pad = max(25.0 * fwhm, 0.1 * (max(positions) - min(positions)))
+    grid = _axis(positions, xmin, xmax, pad, points)
+    curve = _broaden(positions, [line[1] for line in lines], grid, fwhm, lineshape)
+    warnings.append(
+        "every line is a singlet, and its sign and size are the editing's alone: "
+        "nothing is weighted by a coupling or by relaxation."
+    )
+    return Spectrum(
+        "nmr",
+        grid,
+        curve,
+        lines,
+        "%s chemical shift / ppm" % nucleus,
+        "edited nuclei per ppm",
+        "nuclei, signed by the editing",
+        warnings,
+    )
+
+
 def _geometries(geometry):
     """A list of conformers, each a list of `(element, x, y, z)` in angstrom."""
 
@@ -2324,7 +2429,7 @@ def main(argv=None):
         prog="spectra.py",
         description="Broaden the lines in a metalquicha output into a spectrum.",
     )
-    parser.add_argument("kind", choices=("ir", "raman", "uvvis", "nmr") + TWO_DIMENSIONAL)
+    parser.add_argument("kind", choices=("ir", "raman", "uvvis", "nmr", "dept") + TWO_DIMENSIONAL)
     parser.add_argument("output", help="the output_<name>.json of the run")
     parser.add_argument("--csv", help="write the curve here, or a 2D spectrum's peaks")
     parser.add_argument("--sticks", help="write the sticks here (needs --csv)")
@@ -2378,6 +2483,7 @@ def main(argv=None):
         "--indirect-reference", help="hsqc, hmbc: its reference shielding in ppm, or output file"
     )
     parser.add_argument("--edited", action="store_true", help="hsqc: CH2 peaks of opposite sign")
+    parser.add_argument("--angle", type=float, default=135.0, help="dept: the last pulse, degrees")
     parser.add_argument("--points", type=int, help="2D: points along each axis")
     parser.add_argument("--lineshape", choices=LINESHAPES)
     parser.add_argument("--scale", type=float, default=1.0, help="frequency scale")
@@ -2426,7 +2532,19 @@ def main(argv=None):
                     )
                 )
             return 0
-        if args.kind == "nmr":
+        if args.kind == "dept":
+            if args.fwhm:
+                common["fwhm"] = args.fwhm
+            result = dept(
+                args.output,
+                reference=reference,
+                couplings=args.couplings,
+                nucleus="C" if args.nucleus == "H" else args.nucleus,
+                angle_deg=args.angle,
+                groups=groups,
+                **common
+            )
+        elif args.kind == "nmr":
             if args.fwhm:
                 common["fwhm_hz" if args.couplings else "fwhm"] = args.fwhm
             result = nmr(
