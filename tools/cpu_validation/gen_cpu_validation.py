@@ -6072,15 +6072,21 @@ def nevpt2_entries(written, dry_run):
 #: +17.2 and -18.4 hartree. C2 is the case whose CI, started from its lowest
 #: determinant, converged on a triplet 44.7 millihartree above the lowest
 #: singlet: run by both `no_sharing_ci` routes, which are pinned to one table.
+#: The water cases with a hole count are occupation-restricted wave functions
+#: of the calculation itself (`mcscf.ormas.lone_pair_holes`), analysed in their
+#: own space with the localization confined to it: one hole on fixed orbitals,
+#: and none on optimised ones, which is the ORMAS-SCF the bridge once dropped.
 #: (molecule, basis, whether the orbitals are optimised, no_sharing_ci or
-#: None for the default)
+#: None for the default, lone-pair holes or None for the complete space)
 FORMATION_CASES = [
-    ("h2", "6-31g", False, None),
-    ("water", "6-31g", False, None),
-    ("water", "6-31g", True, None),
-    ("kf", "def2-svp", False, None),
-    ("c2", "def2-svp", False, None),
-    ("c2", "def2-svp", False, "resolve"),
+    ("h2", "6-31g", False, None, None),
+    ("water", "6-31g", False, None, None),
+    ("water", "6-31g", True, None, None),
+    ("water", "6-31g", False, None, 1),
+    ("water", "6-31g", True, None, 0),
+    ("kf", "def2-svp", False, None, None),
+    ("c2", "def2-svp", False, None, None),
+    ("c2", "def2-svp", False, "resolve", None),
 ]
 
 #: The orbital gradient the CASSCF deck converges to. The rows are first order
@@ -6111,22 +6117,28 @@ def formation_entries(written, dry_run):
     steps = ("configurational_promotion", "orbital_modification",
              "antisymmetry_exclusion")
     entries = []
-    for name, basis, optimised, route in FORMATION_CASES:
+    for name, basis, optimised, route, holes in FORMATION_CASES:
         mol = MOLECULES[name]
         atoms = [(s, (x, y, z)) for s, x, y, z in mol.atoms]
         ref = ieda_formation_reference.formation(atoms, basis, verbose=False,
-                                                 unit="Angstrom", casscf=optimised)
+                                                 unit="Angstrom", casscf=optimised,
+                                                 lone_pair_holes=holes)
+        # Whether the calculation brings the wave function that is resolved.
+        inherited = optimised or holes is not None
         tag = normalize_basis_name(basis)
         stem = f"cpu_{name}_{tag}_quao_formation" + ("_casscf" if optimised else "") \
-            + (f"_{route}" if route else "")
+            + (f"_{route}" if route else "") \
+            + (f"_ormas{holes}" if holes is not None else "")
         deck = deck_for(f"{CPU_MQC}/quao", stem)
         written.add(str((VALIDATION / deck).relative_to(INPUTS)))
         if not dry_run:
             analysis = {"type": "gms_quao", "adaptation_split": True}
             if route:
                 analysis["no_sharing_ci"] = route
+            if holes is not None:
+                analysis["restrict_localization"] = True
             d = deck_json(xyz_for(mol), basis,
-                          method="casscf" if optimised else "hf",
+                          method="casscf" if optimised else "casci" if inherited else "hf",
                           properties={"bonding_analysis": analysis})
             if optimised:
                 d["keywords"]["mcscf"] = {
@@ -6134,6 +6146,10 @@ def formation_entries(written, dry_run):
                     "orbital_convergence": FORMATION_ORBITAL_CONVERGENCE,
                     "max_macro_iter": 200,
                 }
+            elif inherited:
+                d["keywords"]["mcscf"] = {"full_valence": True, "optimize_orbitals": False}
+            if holes is not None:
+                d["keywords"]["mcscf"]["ormas"] = {"lone_pair_holes": holes}
             _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
         rows = list(ref["rows"].values())
         pins = {
@@ -6167,11 +6183,13 @@ def formation_entries(written, dry_run):
         entries.append({
             "name": f"Energy of formation resolved {mol.label} {basis}"
                     f"{' full valence CASSCF' if optimised else ''}"
-                    f"{f' by {route}' if route else ''} (CPU)",
+                    f"{f' by {route}' if route else ''}"
+                    f"{f' ORMAS, at most {holes} lone-pair holes' if holes is not None else ''} (CPU)",
             "input": deck,
             # What the deck's own method reports: the RHF energy, or the
-            # CASSCF one, which is then also the wave function resolved.
-            "expected_energy": round(float(ref["e_psi" if optimised else "e_scf"]), 12),
+            # multiconfigurational one, which is then also the wave function
+            # resolved.
+            "expected_energy": round(float(ref["e_psi" if inherited else "e_scf"]), 12),
             "type": "unfragmented",
             "output_tolerance": FORMATION_TOLERANCE,
             "expected_output": pins,
