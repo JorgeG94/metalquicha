@@ -1850,7 +1850,12 @@ In place of the three lists, ``"ormas": {"lone_pair_holes": n}`` beside
 lone pairs, which may lose at most ``n`` electrons between them, and the rest
 of the valence space. It is meant for the bonding analysis, which needs
 subspaces of whole atomic orbitals; see :doc:`bonding_analysis`. A molecule
-without lone pairs is refused.
+without lone pairs is refused, and so is one with nothing else.
+
+``"lone_pairs": [...]`` beside it counts them, one number per atom, instead of
+leaving it to how much of each localized orbital lies on one atom. **A scan needs
+it**: a polar bond can cross that line as it stretches, and the partition and the
+energy jump with it.
 
 With ``optimize_orbitals`` the orbitals are optimised for the restricted space.
 Rotating one active orbital into another of a different subspace stops being
@@ -1859,7 +1864,11 @@ like the rest; a subspace held full or empty is inactive or virtual in all but
 name. The optimiser alternates between the CI and the orbitals, and converges
 slowly where a window does nearly what a rotation does -- a subspace allowed
 one or two holes is the common case. A run that does not reach
-``orbital_convergence`` is an error, not a result.
+``orbital_convergence`` is an error, not a result. Where the windows let
+electrons move between subspaces, raising ``max_macro_iter`` is not a remedy:
+water in 6-31G with one lone-pair hole converged after 1972 iterations, on
+orbitals whose inactive one was no longer the core, and with two holes it had
+not after 2000. Use ``lone_pair_holes: 0``, or a CI on the reference orbitals.
 
 Reference: Ivanic, *J. Chem. Phys.* **119**, 9364 (2003). The implementation
 here is checked against GAMESS, which has had ORMAS since that paper: for water

@@ -526,8 +526,36 @@ What it cost to find out:
   virtual -- what a deck's `subspaces` by energy usually is -- leaves ethane's
   carbons with closed shells and its hydrogens empty; the expanded route then
   reported E(Psi0) -73.73 hartree out of a neutral part of 0.00%, which was
-  renormalised rounding. `NEUTRAL_FLOOR` refuses it. `ormas.lone_pair_holes`
+  renormalised rounding. `ormas.lone_pair_holes`
   makes the partition that works.
+- **The norm `Psi0` keeps cannot say whether it does**, and `NEUTRAL_FLOOR`
+  catches only a norm of nothing. Water cut that way with windows of two keeps
+  0.30% and printed an orbital modification of 4707 mEh; ethane's right answer
+  keeps 2%. `mqc_czt_confinement` asks one atom at a time instead: the chance
+  that independent electrons with its density block leave it neutral, confined
+  over free, refused under a tenth. Over 73 molecule and basis pairs the sound
+  partitions gave 0.41 or more and the others 0.017 or less. The bridge asks it
+  of the reference determinant before the CI and `run_quao_analysis` of the
+  converged density.
+- **That does not catch a partition that only makes the orbitals less atomic.**
+  N2 with its two lowest orbitals apart keeps 43% of the norm and neutral atoms,
+  and its orbital modification reads 4841 mEh against 1150 with the lone pairs apart. The mean atomic
+  character shows it (0.78 against 0.92 free; sound partitions lose 0.04 at
+  most), but the damage comes by degrees, so it warns above 0.05 and refuses
+  nothing.
+- **A share threshold makes the energy surface discontinuous.** BH2F's B-F bond
+  crosses 0.9 between 1.30 and 1.32 A and the energy jumps 9 mEh. Al-F, Be-F,
+  Mg-F and Na-O are above it at equilibrium. `ormas.lone_pairs` counts the pairs
+  per atom, and a scan needs it. In a linear molecule fluorine localizes into
+  one lone pair and three bent bonds, so BeHF's count is one, not three; it then
+  keeps 2.77% of the norm against the complete space's 2.82%.
+- **Jacobi sweeps do not converge lone pairs about a bond.** NH2F was short of
+  its Boys maximum after 3000, and `boys_localize` says nothing at its limit:
+  E(Psi) was 5.5e-7 off and a row 3.7e-4. `boys_maximum` finishes with Newton
+  steps on the full Hessian, and errors where it does not reach a maximum. The
+  other callers of `boys_localize` still take what the sweeps leave.
+- `no_sharing_ci: "resolve"` solves the complete space, so beside a restriction
+  it resolved another wave function than the one reported. Refused.
 - **Pick lone pairs by their share over quasi-atomic orbitals, not by overlap
   with the free atoms' orbitals.** Those of different atoms overlap, so 0.91 of
   water's O-H bond is "on" the oxygen; over the orthonormal set it is 0.68
@@ -548,9 +576,8 @@ What it cost to find out:
   result was the complete space's alone.
 - With no hole the ORMAS-SCF is the CASSCF of the bonds with the lone pairs
   inactive, so PySCF checks it: water in 6-31G, CASSCF(4,4), to 3e-12.
-- One or more holes on optimised orbitals does not converge in 100 iterations on
-  water (gradient 1e-3): the two-step optimiser ignores the coupling between
-  the single excitations the window allows and the rotation that does the same.
+- One or more holes on optimised orbitals does not converge usefully; an open
+  defect, in `methods.md`.
 
 **The MAAOs need each atom's precursors**, the per-atom singular vectors
 `quasi_atomic_orbitals` used to discard after orthogonalising them; they are
