@@ -1416,6 +1416,14 @@ contains
                                        "point; following the negative curvature out")
          end if
 
+         ! TODO(mqc): the step leaves out the coupling to the CI vector, and in
+         ! a restricted space whose windows are open the excitations they allow
+         ! do nearly what an active-active rotation across subspaces does. Water
+         ! in 6-31G with one lone-pair hole sits near -76.03758 hartree for most
+         ! of 1972 iterations, then drops to -76.038647 on orbitals whose
+         ! inactive one is no longer the core, which the bonding analysis
+         ! refuses; with two holes it had not converged after 2000.
+         !
          ! The trust region is what makes this converge rather than oscillate:
          ! an exact Hessian still describes the surface only near the point it
          ! was built at, and early steps are not near it. It is also what picks

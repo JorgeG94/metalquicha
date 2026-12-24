@@ -5770,7 +5770,23 @@ contains
       end if
       if (settings%mcscf%optimize_orbitals) then
          if (.not. error%has_error() .and. .not. casscf%converged) then
-            if (casscf%stalled) then
+            if (windows_are_open(ormas_min, ormas_max)) then
+               ! No advice to iterate on: what a longer run reaches is known,
+               ! and is not the state asked for.
+               call error%set(ERROR_VALIDATION, "the orbital optimisation of an "// &
+                              "occupation-restricted space did not reach an orbital "// &
+                              "gradient of "// &
+                              to_real_text(settings%mcscf%orbital_convergence)//" in "// &
+                              int_to_text(casscf%iterations)//" macro-iterations (it "// &
+                              "stopped at "//to_real_text(casscf%gradient_norm)//"). This "// &
+                              "is a known defect where the windows let electrons move "// &
+                              "between subspaces, and more iterations are not a remedy: "// &
+                              "water with one lone-pair hole took 1972 and ended on "// &
+                              "orbitals whose inactive one is no longer the core. Fix "// &
+                              "the electrons of each subspace (lone_pair_holes 0), keep "// &
+                              "the reference orbitals ('casci'), or use the complete "// &
+                              "active space.")
+            else if (casscf%stalled) then
                ! Distinguished from running out of iterations, because the
                ! advice is the opposite. A stall means no step downhill could be
                ! found at all, and more iterations will do nothing. It happens
@@ -6348,6 +6364,16 @@ contains
                      "not the state this asks for.")
    end subroutine check_singlet_tables
 
+   pure function windows_are_open(min_electrons, max_electrons) result(open)
+      !! Whether an occupation-restricted space lets electrons change subspace
+      integer, allocatable, intent(in) :: min_electrons(:), max_electrons(:)
+         !! Unallocated for a complete active space
+      logical :: open
+
+      open = .false.
+      if (allocated(min_electrons)) open = any(min_electrons /= max_electrons)
+   end function windows_are_open
+
    pure function asks_for_ormas(settings) result(restricted)
       !! Whether the deck asked for an occupation-restricted active space
       type(cuest_scf_settings_t), intent(in) :: settings
@@ -6375,6 +6401,10 @@ contains
       if (error%has_error()) return
       if (.not. asks_for_ormas(settings)) return
       if (.not. (settings%bonding_no_sharing .or. settings%bonding_adaptation_split)) return
+      if (no_sharing_ci_kind(settings%bonding_no_sharing_ci) == NO_SHARING_CI_RESOLVE) then
+         call refuse_resolved_restriction(error)
+         return
+      end if
       if (settings%bonding_restrict_localization) return
       call aambs_dimensions(fragment%element_numbers, fragment%nelec, dims, error, &
                             trim(settings%bonding_minimal_basis))
@@ -6386,36 +6416,6 @@ contains
                                         dims%n_valocc, reason, error)
    end subroutine check_restricted_analysis
 
-   subroutine check_bonding_request(settings, fragment, mol, nelec, open_shell, error)
-      !! Refuse, before any SCF, a bonding analysis the deck already rules out
-      !!
-      !! The reference's spin is the bridge's to know; the rest is
-      !! `check_quao_request`, which the analysis asks again when it runs.
-      type(cuest_scf_settings_t), intent(in) :: settings
-      type(physical_fragment_t), intent(in) :: fragment
-      type(czt_molecule_t), intent(in) :: mol
-         !! Built, and with sf-X2C-1e applied when the deck asks for it
-      integer, intent(in) :: nelec
-         !! Electrons the SCF solves for, less any effective core potential's
-      logical, intent(in) :: open_shell
-         !! The reference has two sets of occupied orbitals that differ,
-         !! restricted open-shell included. Refused for a molecule. For a term
-         !! of an expansion nothing is checked and nothing refused: the
-      if (no_sharing_ci_kind(settings%bonding_no_sharing_ci) == NO_SHARING_CI_RESOLVE) then
-         call refuse_resolved_restriction(error)
-         return
-      end if
-         !! analysis of that term is skipped with a warning, the terms that
-         !! ran before it and the energy being worth keeping.
-      type(error_t), intent(inout) :: error
-
-      if (error%has_error()) return
-      if (open_shell .and. is_expansion_term(fragment)) return
-      if (open_shell) then
-         ! Only an odd electron count was caught, by the analysis's own
-         ! counting and after the SCF. A triplet with an even count went
-         ! through: its alpha orbitals analysed as if each held two electrons.
-         call error%set(ERROR_VALIDATION, "properties.bonding_analysis with an "// &
    subroutine check_confined_partition(settings, fragment, mol, symbols, orbitals, space, &
                                        subspaces, min_electrons, max_electrons, error)
       !! Refuse, before the CI, subspaces the confined no-sharing analysis has no
@@ -6469,6 +6469,32 @@ contains
       end if
    end subroutine check_confined_partition
 
+   subroutine check_bonding_request(settings, fragment, mol, nelec, open_shell, error)
+      !! Refuse, before any SCF, a bonding analysis the deck already rules out
+      !!
+      !! The reference's spin is the bridge's to know; the rest is
+      !! `check_quao_request`, which the analysis asks again when it runs.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(czt_molecule_t), intent(in) :: mol
+         !! Built, and with sf-X2C-1e applied when the deck asks for it
+      integer, intent(in) :: nelec
+         !! Electrons the SCF solves for, less any effective core potential's
+      logical, intent(in) :: open_shell
+         !! The reference has two sets of occupied orbitals that differ,
+         !! restricted open-shell included. Refused for a molecule. For a term
+         !! of an expansion nothing is checked and nothing refused: the
+         !! analysis of that term is skipped with a warning, the terms that
+         !! ran before it and the energy being worth keeping.
+      type(error_t), intent(inout) :: error
+
+      if (error%has_error()) return
+      if (open_shell .and. is_expansion_term(fragment)) return
+      if (open_shell) then
+         ! Only an odd electron count was caught, by the analysis's own
+         ! counting and after the SCF. A triplet with an even count went
+         ! through: its alpha orbitals analysed as if each held two electrons.
+         call error%set(ERROR_VALIDATION, "properties.bonding_analysis with an "// &
                         "unrestricted or restricted open-shell reference "// &
                         "(molecular_multiplicity above 1 or an odd electron count): the "// &
                         "quasi-atomic analysis of a Hartree-Fock reference is of a "// &

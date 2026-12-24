@@ -355,6 +355,17 @@ The methods:
   orbitals: N2 CASSCF differed from PySCF by 8.5e-7 with the CAS energies
   equal to 1e-11. Validate on molecules without degenerate orbitals. Refused by name: CASPT2, PC- and QD-NEVPT2, `n_states > 1`,
   ORMAS, a gradient.
+- **Open defect: an ORMAS-SCF whose windows let electrons change subspace.** The
+  two-step optimiser leaves out the coupling between the CI vector and the
+  orbitals, and there the excitations a window allows do nearly what the
+  rotation between the subspaces does. Water in 6-31G with one lone-pair hole
+  (`ormas.lone_pair_holes: 1`) sits near -76.03758 hartree, then drops to
+  -76.038647 and converges after 1972 macro-iterations, where the inactive
+  orbital is no longer the core and the bonding analysis refuses it. With two
+  holes it had not converged after 2000. So more iterations are not the advice
+  the error gives. With every subspace's electrons fixed (no hole) it converges
+  like a CASSCF. Marked `TODO(mqc)` at the step in `run_czt_casscf`; the coupled
+  Hessian is what is missing.
 
 ## Effective fragment potentials
 
