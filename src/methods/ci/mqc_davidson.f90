@@ -28,6 +28,7 @@ module mqc_davidson
    public :: davidson_lowest
    public :: davidson_lowest_singlet
    public :: davidson_lowest_of_spin
+   public :: starting_vectors
    public :: davidson_flat
    public :: davidson_result_t
    public :: sigma_operator_t
@@ -381,7 +382,8 @@ contains
    end subroutine davidson_lowest_singlet
 
    subroutine davidson_lowest_of_spin(folded, diagonal, alpha, beta, result, error, &
-                                      tolerance, max_iterations, verbose, energy_offset)
+                                      tolerance, max_iterations, verbose, energy_offset, &
+                                      guess)
       !! The lowest state of spin `S = (n_alpha - n_beta)/2`, whatever its symmetry
       !!
       !! `davidson_lowest_singlet` for equal counts, and the same solve for
@@ -399,14 +401,19 @@ contains
       integer, intent(in), optional :: max_iterations
       logical, intent(in), optional :: verbose
       real(dp), intent(in), optional :: energy_offset
+      real(dp), intent(in), optional :: guess(:, :, :)
+         !! (n_alpha_strings, n_beta_strings, 1), a vector to continue from,
+         !! already near the state wanted. The solve then keeps the penalty
+         !! and drops the rest: no part of every determinant, no guard roots,
+         !! at the cost of a solve for one root.
 
       type(davidson_result_t) :: all_roots
-      real(dp), allocatable :: penalised(:, :), shifted(:, :), guess(:, :, :)
+      real(dp), allocatable :: penalised(:, :), shifted(:, :), starts(:, :, :)
       real(dp) :: settled, spin, lift, offset
       integer :: n_roots, n_start, n_subspace, ndet, iterations
 
       if (error%has_error()) return
-      if (alpha%n_electrons == beta%n_electrons) then
+      if (alpha%n_electrons == beta%n_electrons .and. .not. present(guess)) then
          call davidson_lowest_singlet(folded, diagonal, alpha, beta, result, error, &
                                       tolerance=tolerance, max_iterations=max_iterations, &
                                       verbose=verbose, energy_offset=energy_offset)
@@ -427,6 +434,22 @@ contains
       spin = 0.5_dp*real(alpha%n_electrons - beta%n_electrons, dp)
       lift = SPIN_PENALTY*spin*(spin + 1.0_dp)
 
+      offset = -lift
+      if (present(energy_offset)) offset = energy_offset - lift
+
+      iterations = 2*DEFAULT_MAX_ITERATIONS
+      if (present(max_iterations)) iterations = max_iterations
+
+      if (present(guess)) then
+         call davidson_lowest(penalised, shifted, alpha, beta, 1, result, error, &
+                              tolerance=tolerance, max_iterations=iterations, &
+                              guess=guess, verbose=verbose, energy_offset=offset, &
+                              symmetrize_singlet=(alpha%n_electrons == beta%n_electrons))
+         if (error%has_error()) return
+         result%values = result%values - lift
+         return
+      end if
+
       ndet = size(diagonal)
       if (ndet > LARGE_SPACE) then
          n_roots = 1 + GUARD_ROOTS_LARGE
@@ -441,15 +464,11 @@ contains
       end if
       n_roots = min(n_roots, ndet)
       n_start = min(n_start, ndet, n_subspace)
-      iterations = 2*DEFAULT_MAX_ITERATIONS
-      if (present(max_iterations)) iterations = max_iterations
-      offset = -lift
-      if (present(energy_offset)) offset = energy_offset - lift
 
-      call starting_vectors(shifted, n_start, .false., guess)
+      call starting_vectors(shifted, n_start, .false., starts)
       call davidson_lowest(penalised, shifted, alpha, beta, n_roots, all_roots, error, &
                            tolerance=tolerance, max_iterations=iterations, &
-                           max_subspace=n_subspace, guess=guess, verbose=verbose, &
+                           max_subspace=n_subspace, guess=starts, verbose=verbose, &
                            energy_offset=offset, symmetrize_singlet=.false., &
                            collapse_to=n_start, n_converge=1, &
                            guard_tolerance=settled)
@@ -592,10 +611,9 @@ contains
       real(dp) :: shift
       logical :: loud
       real(dp), allocatable :: ritz(:, :), hritz(:, :), correction(:, :)
-      real(dp), allocatable :: overlaps(:, :)
       real(dp) :: tol, norm, denominator
       integer :: ndet, nsub, nmax, nstart, iterations, iroot, i, info, added
-      integer :: iteration, pass, keep, nc, n_wait
+      integer :: iteration, keep, nc, n_wait
       logical, allocatable :: root_converged(:)
 
       if (error%has_error()) return
@@ -766,19 +784,24 @@ contains
             norm = tall_norm(correction)
             if (norm < tiny(1.0_dp)) cycle
             call tall_scale(1.0_dp/norm, correction)
+            call project_out(basis(:, 1:nsub + added), correction, norm)
 
-            ! Twice, because one pass of Gram-Schmidt loses orthogonality when
-            ! the new direction is nearly in the subspace already -- which near
-            ! convergence it always is. Each pass takes every overlap from the
-            ! same vector and removes them together.
-            allocate (overlaps(nsub + added, 1))
-            do pass = 1, 2
-               call tall_overlap(basis(:, 1:nsub + added), correction, overlaps)
-               call tall_remove(basis(:, 1:nsub + added), overlaps(:, 1), correction(:, 1))
-            end do
-            deallocate (overlaps)
-            norm = tall_norm(correction)
-            if (norm < LINEAR_DEPENDENCE) cycle
+            ! The correction can lie in the subspace while the residual does
+            ! not. A Hamiltonian that is nearly its diagonal gives back the
+            ! Ritz vector itself, whatever that vector still lacks, and the
+            ! solve would stop there: the quartet of N and He in a minimal
+            ! space did, 2.6 millihartree up. The residual is orthogonal to the
+            ! subspace by construction, so it always opens a direction.
+            if (norm < LINEAR_DEPENDENCE) then
+               call tall_residual(hritz(:, iroot), ritz(:, iroot), small_values(iroot), &
+                                  correction(:, 1))
+               if (present(singlet_na)) call symmetrize_singlet_vector(correction(:, 1), singlet_na)
+               norm = tall_norm(correction)
+               if (norm < tiny(1.0_dp)) cycle
+               call tall_scale(1.0_dp/norm, correction)
+               call project_out(basis(:, 1:nsub + added), correction, norm)
+               if (norm < LINEAR_DEPENDENCE) cycle
+            end if
 
             added = added + 1
             call tall_scale(1.0_dp/norm, correction)
@@ -813,6 +836,27 @@ contains
       deallocate (basis, sigma, ritz, hritz, correction)
       deallocate (root_converged)
    end subroutine davidson_flat
+
+   subroutine project_out(basis, vector, norm)
+      !! Remove from a vector its part in the span of an orthonormal set
+      !!
+      !! Twice, because one pass of Gram-Schmidt loses orthogonality when the
+      !! new direction is nearly in the subspace already -- which near
+      !! convergence it always is. Each pass takes every overlap from the same
+      !! vector and removes them together.
+      real(dp), intent(in) :: basis(:, :)       !! (n_determinants, n_vectors)
+      real(dp), intent(inout) :: vector(:, :)   !! (n_determinants, 1)
+      real(dp), intent(out) :: norm             !! Of what is left
+
+      real(dp) :: overlaps(size(basis, 2), 1)
+      integer :: pass
+
+      do pass = 1, 2
+         call tall_overlap(basis, vector, overlaps)
+         call tall_remove(basis, overlaps(:, 1), vector(:, 1))
+      end do
+      norm = tall_norm(vector)
+   end subroutine project_out
 
    subroutine tall_overlap(a, b, c)
       !! `c = a^T b` for two arrays with one row per determinant
