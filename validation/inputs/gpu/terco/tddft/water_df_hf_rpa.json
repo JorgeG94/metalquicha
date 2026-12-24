@@ -1,0 +1,41 @@
+{
+    "schema": {
+        "name": "mqc-terco-df-tdhf",
+        "version": "1.0"
+    },
+    "molecules": [
+        {
+            "xyz": "../../../sample_inputs/w1.xyz",
+            "molecular_charge": 0,
+            "molecular_multiplicity": 1
+        }
+    ],
+    "model": {
+        "method": "hf",
+        "basis": "cc-pvdz",
+        "aux_basis": "cc-pvtz-jkfit"
+    },
+    "backend": "terco",
+    "keywords": {
+        "scf": {
+            "maxiter": 100,
+            "tolerance": 1e-12,
+            "gradient_tolerance": 1e-09,
+            "guess": "sad",
+            "density_fitting": true
+        },
+        "excited_states": {
+            "n_states": 5,
+            "method": "rpa",
+            "spin": "singlet",
+            "tolerance": 1e-08,
+            "max_iter": 200
+        }
+    },
+    "system": {
+        "logger": {
+            "level": "Verbose"
+        }
+    },
+    "driver": "Energy"
+}

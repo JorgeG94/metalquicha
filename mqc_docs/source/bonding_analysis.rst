@@ -27,6 +27,8 @@ with no reference to a Lewis structure anyone drew.
   projected on (default: ``"aambs"``). See `Choosing the free-atom basis`_.
 - ``cube``: write the quasi-atomic orbitals as Gaussian cube files. Absent
   means none. See `Viewing the orbitals`_.
+- ``molden``: ``true`` writes the core and quasi-atomic orbitals to one Molden
+  file (default: ``false``). See `Viewing the orbitals`_.
 - ``energy_decomposition``, ``no_sharing``, ``no_sharing_ci``,
   ``restrict_localization``: the energy tables and the no-sharing wave
   function, each described where it is introduced below (all off by default).
@@ -1034,9 +1036,49 @@ limit was configurable. The same tripeptide settles in full with
 Viewing the orbitals
 --------------------
 
-The tables say which orbital is which; ``cube`` writes them out so they can be
-looked at. The object being present is the request, and every key in it is
-optional:
+The tables say which orbital is which; ``molden`` and ``cube`` write them out
+so they can be looked at. Use ``molden`` for a viewer that computes the surface
+from a basis set and coefficients (wxMacMolPlt, Avogadro, Jmol, ...): one small
+file holds every orbital, and the grid and isovalue are chosen in the viewer.
+Use ``cube`` for a viewer that only draws values on a grid (VMD, PyMOL,
+ChimeraX). Either key works without the other.
+
+Molden
+~~~~~~
+
+.. code-block:: json
+
+   "properties": {
+     "bonding_analysis": {"type": "gms_quao", "molden": true}
+   }
+
+The file is ``output_<deck>_quao.molden``, beside ``output_<deck>.json`` (a
+``cube.prefix`` replaces ``quao`` here too), and its path is logged. It holds:
+
+- **every orbital, in the report's order**: the core orbitals the analysis
+  leaves out first, labelled ``core``, then all the quasi-atomic orbitals,
+  empty ones included. A closed core has occupation 2; for a relaxed density it
+  is what that density puts in each core orbital. The n-th orbital of the file is
+  orbital n of the tables.
+- **a label** in ``Sym=``: element and atom, then the strongest bonding partner
+  if the orbital has one, then the type, as in ``O1_p-lone`` or
+  ``O1-H2_sigma``. Atoms count from 1 here, as in the report, and labels are
+  cut at 31 characters. Some viewers show only the first few.
+- **the occupation** in ``Occup=``. ``Ene=`` is zero: these orbitals have no
+  orbital energy.
+
+The basis is always written as **Cartesian functions**, each normalised by
+itself, also when the calculation used spherical ones: the coefficients are
+transformed, the orbitals are the same, and viewers without spherical harmonics
+can draw them. The sign of each orbital is fixed as in the cube files. Molden
+has no order for functions above g, so a basis with h or higher shells is
+refused before the SCF. With the terco backend it is only a warning after the
+SCF, and no file is written.
+
+Cube files
+~~~~~~~~~~
+
+The object being present is the request, and every key in it is optional:
 
 .. code-block:: json
 
@@ -1097,7 +1139,7 @@ grid point are written together. Every orbital must then be held in memory at
 once, so a request over 2 GiB is refused; write one file per orbital for a
 big grid.
 
-To view them:
+To view the cube files:
 
 - **VMD**: ``mol new file.cube``, then *Graphics > Representations* with draw
   style *Isosurface* and an isovalue of about 0.05; add a second
@@ -1118,10 +1160,10 @@ default of one file per orbital with them. The isovalue is in units of
 :math:`\phi` (atomic units to the power 3/2), so 0.05 to 0.1 shows the shape
 of a valence orbital.
 
-Cube output is for a single geometry of the whole system, so it is refused
-with a fragmented calculation (every fragment would write the orbitals of the
-fragment, and the many-body expansion has no way to combine them) and with any
-driver but ``Energy`` or ``Gradient``.
+Cube and Molden output are for a single geometry of the whole system, so both
+are refused with a fragmented calculation (every fragment would write the
+orbitals of the fragment, and the many-body expansion has no way to combine
+them) and with any driver but ``Energy`` or ``Gradient``.
 
 For correlated wave functions
 -----------------------------

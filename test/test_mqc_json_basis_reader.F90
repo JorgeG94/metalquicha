@@ -25,6 +25,7 @@ module test_mqc_json_basis_reader
    public :: collect_mqc_json_basis_reader_tests
 
    character(len=*), parameter :: DEF2_SVP = "../basis_sets/def2-svp.json"
+   character(len=*), parameter :: DEF2_MTZVP = "../basis_sets/def2-mtzvp.json"
    character(len=*), parameter :: STO_3G = "../basis_sets/sto-3g.json"
 
    real(dp), parameter :: TIGHT = 1.0e-10_dp  !! Basis data must survive exactly
@@ -55,7 +56,8 @@ contains
                   new_unittest("def2svp_oxygen_shell_structure", test_oxygen_structure), &
                   new_unittest("def2svp_oxygen_primitives", test_oxygen_primitives), &
                   new_unittest("sp_shell_is_split", test_sp_shell_split), &
-                  new_unittest("missing_element_errors", test_missing_element) &
+                  new_unittest("missing_element_errors", test_missing_element), &
+                  new_unittest("valence_only_elements_are_marked", test_needs_ecp) &
                   ]
    end subroutine collect_mqc_json_basis_reader_tests
 
@@ -173,6 +175,41 @@ contains
       call read_json_basis_element(DEF2_SVP, "U", basis, parse_error)
       call check(error, parse_error%has_error(), "a missing element must report an error")
    end subroutine test_missing_element
+
+   subroutine test_needs_ecp(error)
+      !! An element whose shells leave the core to a potential says so
+      !!
+      !! def2-SVP carries the potential beside iodine's shells; def2-mTZVP has
+      !! the same kind of shells and no potential in the file, so the reader has
+      !! to know it. Krypton and the all-electron STO-3G are the controls.
+      type(error_type), allocatable, intent(out) :: error
+
+      call expect(DEF2_SVP, "I", .true.)
+      call expect(DEF2_SVP, "Kr", .false.)
+      call expect(DEF2_MTZVP, "I", .true.)
+      call expect(DEF2_MTZVP, "Kr", .false.)
+      call expect(STO_3G, "I", .false.)
+
+   contains
+
+      subroutine expect(path, symbol, needs)
+         character(len=*), intent(in) :: path, symbol
+         logical, intent(in) :: needs
+         type(atomic_basis_type) :: basis
+         type(error_t) :: parse_error
+         logical :: there
+
+         if (allocated(error)) return
+         ! A build can leave a set out of MQC_BASIS_SETS.
+         inquire (file=path, exist=there)
+         if (.not. there) return
+         call read_json_basis_element(path, symbol, basis, parse_error)
+         call check(error,.not. parse_error%has_error(), path//" must hold "//symbol)
+         if (allocated(error)) return
+         call check(error, basis%needs_ecp .eqv. needs, "wrong needs_ecp for "// &
+                    symbol//" in "//path)
+      end subroutine expect
+   end subroutine test_needs_ecp
 
 end module test_mqc_json_basis_reader
 

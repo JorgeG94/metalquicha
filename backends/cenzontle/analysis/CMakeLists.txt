@@ -10,6 +10,7 @@ target_sources(
           mqc_czt_quao_report.f90
           mqc_czt_correlating.f90
           mqc_czt_cube.f90
+          mqc_czt_molden.f90
           mqc_czt_bonding.f90
           mqc_czt_ieda.f90
           mqc_czt_free_atom.f90

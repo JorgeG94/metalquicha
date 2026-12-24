@@ -24,6 +24,7 @@ module mqc_czt_cube
    public :: write_cube
    public :: write_cube_orbitals
    public :: cube_square_norm
+   public :: fix_orbital_phase
    public :: orbitals_per_pass
    public :: MAX_CUBE_POINTS
    public :: MAX_ORBITALS_PER_FILE_BYTES
@@ -171,6 +172,18 @@ contains
          first = last + 1
       end do
    end subroutine orbitals_on_grid
+
+   pure subroutine fix_orbital_phase(coefficients)
+      !! Flip an orbital so that its largest coefficient is positive
+      !!
+      !! The sign of an orbital is arbitrary; fixing it makes files repeatable.
+      real(dp), intent(inout) :: coefficients(:)   !! (n_ao)
+
+      if (size(coefficients) == 0) return
+      if (coefficients(maxloc(abs(coefficients), dim=1)) < 0.0_dp) then
+         coefficients = -coefficients
+      end if
+   end subroutine fix_orbital_phase
 
    pure function cube_square_norm(grid, values) result(norm)
       !! The integral of the squared function over the box, as the sum of

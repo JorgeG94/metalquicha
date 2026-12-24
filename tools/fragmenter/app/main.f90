@@ -6,6 +6,7 @@ program mqc_fragmenter
    use pic_cli, only: cli_t
    use pic_logger, only: global_logger, verbose_level
    use pic_string_type, only: string_type, char
+   use pic_ascii, only: to_lower
    use frg_structure, only: structure_t, read_xyz
    use frg_bonding, only: bond_graph_t, chemistry_t, build_bond_graph, assign_chemistry
    use frg_fragmenter, only: options_t, fragmentation_t, fragment_structure
@@ -41,6 +42,8 @@ program mqc_fragmenter
    call cli%add_option("method", "model.method written to the deck", default="gfn2")
    call cli%add_option("basis", "model.basis written to the deck", default="")
    call cli%add_option("level", "Order of the many-body expansion written to the deck", default="2")
+   call cli%add_flag("afo", "Write the deck for adjusted frozen orbitals (FMO) and not hydrogen caps")
+   call cli%add_option("embedding", "With --afo, the field: exact, ptc or none", default="exact")
    call cli%add_flag("allow-polar-cuts", "Also cut sp3 C-N, C-O and C-S bonds, at a higher cost")
    call cli%add_flag("allow-open-shell", "Make a fragment with an odd electron count a doublet; "// &
                      "a radical may need --fragment-charge too")
@@ -87,13 +90,39 @@ program mqc_fragmenter
    if (err%has_error()) call fail()
    options%allow_open_shell = cli%is_set("allow-open-shell")
    options%charge_stated = cli%occurrences("charge") > 0
+   options%frozen_orbitals = cli%is_set("afo")
+   call cli%get("embedding", text, err)
+   settings%embedding = char(text)
+   if (cli%occurrences("embedding") > 0 .and. .not. options%frozen_orbitals) then
+      call err%set(ERROR_PARSE, "--embedding is read only with --afo; a deck with hydrogen caps has no field")
+      call fail()
+   end if
+   if (options%frozen_orbitals) then
+      ! Frozen orbitals are built by the ab initio engine; xTB has none.
+      if (cli%occurrences("method") == 0) then
+         settings%method = "hf"
+         if (cli%occurrences("basis") == 0) settings%basis = "sto-3g"
+      else if (index(to_lower(settings%method), "gfn") > 0 .or. index(to_lower(settings%method), "xtb") > 0) then
+         call err%set(ERROR_PARSE, "--afo needs an ab initio method; '"//settings%method//"' is tight binding")
+         call fail()
+      else if (index(to_lower(settings%method), "mp2") > 0 .or. index(to_lower(settings%method), "cc") > 0) then
+         ! metalquicha detaches a bond under Hartree-Fock or Kohn-Sham only.
+         call err%set(ERROR_PARSE, "--afo cuts bonds under Hartree-Fock or Kohn-Sham only; '"// &
+                      settings%method//"' is a correlated method")
+         call fail()
+      end if
+      if (.not. any(settings%embedding == [character(len=5) :: "exact", "ptc", "none"])) then
+         call err%set(ERROR_PARSE, "--embedding is exact, ptc or none, not '"//settings%embedding//"'")
+         call fail()
+      end if
+   end if
    if (cli%is_set("verbose")) call global_logger%configure(verbose_level)
 
    call read_xyz(xyz_path, structure, err)
    if (err%has_error()) call fail()
    call build_bond_graph(structure, bond_scale, graph, err)
    if (err%has_error()) call fail()
-   call assign_chemistry(structure, graph, cli%is_set("allow-polar-cuts"), chem)
+   call assign_chemistry(structure, graph, cli%is_set("allow-polar-cuts"), chem, options%frozen_orbitals)
    call log_formal_charges(structure, graph, chem)
    call fragment_structure(structure, graph, chem, options, frag, err)
    if (err%has_error()) call fail()
