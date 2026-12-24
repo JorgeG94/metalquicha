@@ -671,6 +671,7 @@ contains
       !! The partition the molecule's lone pairs make, in place of the lists
       type(key_set_t) :: keys
       call allow(keys, "lone_pair_holes")
+      call allow(keys, "lone_pairs")
       call require(keys, "lone_pair_holes")
    end function ormas_lone_pair_keys
 

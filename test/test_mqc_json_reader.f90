@@ -4561,6 +4561,35 @@ contains
       call read_deck(config, parse_error)
       call check(error, parse_error%has_error(), "fewer than no holes was accepted")
       if (allocated(error)) return
+
+      ! The lone pairs counted atom by atom, which only means something beside
+      ! the holes they are allowed.
+      call write_deck('"method": "casscf", "basis": "sto-3g"', "Energy", &
+                      '"mcscf": {"full_valence": true, '// &
+                      '"ormas": {"lone_pair_holes": 0, "lone_pairs": [3, 0]}}', "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, allocated(config%mcscf_ormas_lone_pairs), "the count was dropped")
+      if (allocated(error)) return
+      call check(error, all(config%mcscf_ormas_lone_pairs == [3, 0]), "the lone pairs")
+      if (allocated(error)) return
+
+      call write_deck('"method": "casscf", "basis": "sto-3g"', "Energy", &
+                      '"mcscf": {"full_valence": true, '// &
+                      '"ormas": {"lone_pair_holes": 0, "lone_pairs": [3, -1]}}', "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "a negative count was accepted")
+      if (allocated(error)) return
+
+      call write_deck('"method": "casscf", "basis": "sto-3g"', "Energy", &
+                      '"mcscf": {"full_valence": true, '// &
+                      '"ormas": {"lone_pairs": [3, 0]}}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "lone pairs without holes were accepted")
+      if (allocated(error)) return
    end subroutine test_ormas_keywords
 
    subroutine test_avas_keywords(error)

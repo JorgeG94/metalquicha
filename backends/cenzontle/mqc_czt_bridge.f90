@@ -5667,7 +5667,8 @@ contains
                                      fragment%coordinates, &
                                      settings%mcscf%ormas_lone_pair_holes, avas, &
                                      ormas_first, ormas_min, ormas_max, error, &
-                                     verbose=settings%verbose)
+                                     verbose=settings%verbose, &
+                                     lone_pairs=settings%mcscf%ormas_lone_pairs)
             if (error%has_error()) then
                call result%error%set(ERROR_VALIDATION, error%get_message())
                result%has_error = .true.

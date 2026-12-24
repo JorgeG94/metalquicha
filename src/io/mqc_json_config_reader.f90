@@ -2477,7 +2477,7 @@ contains
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
-      integer :: n_spaces, i
+      integer :: n_spaces, n_atoms, i
       logical :: found
 
       if (error%has_error()) return
@@ -2490,6 +2490,20 @@ contains
             call error%set(ERROR_VALIDATION, "keywords.mcscf.ormas.lone_pair_holes is "// &
                            "the most electrons the lone pairs may lose between them, "// &
                            "so it is zero or more")
+            return
+         end if
+         call json%info("keywords.mcscf.ormas.lone_pairs", found=found, n_children=n_atoms)
+         if (.not. found) return
+         allocate (config%mcscf_ormas_lone_pairs(n_atoms))
+         do i = 1, n_atoms
+            call require_int(json, "keywords.mcscf.ormas.lone_pairs("//int_to_key(i)//")", &
+                             config%mcscf_ormas_lone_pairs(i), error)
+            if (error%has_error()) return
+         end do
+         if (n_atoms < 1 .or. any(config%mcscf_ormas_lone_pairs < 0)) then
+            call error%set(ERROR_VALIDATION, "keywords.mcscf.ormas.lone_pairs lists how "// &
+                           "many lone pairs each atom has, one entry per atom and none "// &
+                           "negative")
          end if
          return
       end if

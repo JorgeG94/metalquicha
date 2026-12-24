@@ -54,6 +54,7 @@ module mqc_method_mcscf
       integer, allocatable :: ormas_max_electrons(:)
       integer :: ormas_lone_pair_holes = -1
          !! See `mcscf_config_t`
+      integer, allocatable :: ormas_lone_pairs(:)   !! See `mcscf_config_t`
 
       ! State-averaging
       integer :: n_states = 1
@@ -163,6 +164,9 @@ contains
          settings%mcscf%ormas_max_electrons = this%options%ormas_max_electrons
       end if
       settings%mcscf%ormas_lone_pair_holes = this%options%ormas_lone_pair_holes
+      if (allocated(this%options%ormas_lone_pairs)) then
+         settings%mcscf%ormas_lone_pairs = this%options%ormas_lone_pairs
+      end if
       settings%mcscf%max_macro_iter = this%options%max_macro_iter
       settings%mcscf%orbital_convergence = this%options%orbital_tol
       settings%mcscf%n_states = this%options%n_states
