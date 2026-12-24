@@ -18,6 +18,7 @@ module test_mqc_mcscf_gradient
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
    use mqc_czt_gradient, only: czt_scf_gradient
+   use mqc_czt_iao, only: lowdin_orthonormalize
    use mqc_czt_mcscf, only: run_czt_casscf, casscf_result_t
    use mqc_czt_mcscf_gradient, only: czt_mcscf_gradient, &
                                      cumulant_two_particle_density
@@ -280,23 +281,35 @@ contains
       !!
       !! Differenced against the energy rather than against a reference code,
       !! because PySCF has no ORMAS to compare with.
+      !!
+      !! The Hartree-Fock orbitals are stationary here by symmetry and a saddle,
+      !! 26 millihartree above the minimum, which a Hessian without the CI
+      !! vector's response does not show. The minimum is one of a pair, mirror
+      !! images of one another, which moving one hydrogen makes two different
+      !! energies. So the moved geometries start from the orbitals of the first
+      !! and stay on its side. The energy is what
+      !! `tools/ormas_reference/ormas_scf_reference.py` minimises it to.
       type(error_type), allocatable, intent(out) :: error
       real(dp), parameter :: STEP = 2.0e-3_dp
-      real(dp) :: plus, minus, numerical, analytic
-      real(dp), allocatable :: gradient(:, :)
+      real(dp), parameter :: MINIMUM = -74.988426368707_dp
+      real(dp) :: plus, minus, numerical, analytic, here
+      real(dp), allocatable :: gradient(:, :), orbitals(:, :), unused(:, :)
       real(dp) :: moved(3, 3)
 
-      call ormas_at(error, WATER, gradient=gradient)
+      call ormas_at(error, WATER, orbitals, energy=here, gradient=gradient)
+      if (allocated(error)) return
+      call check(error, here, MINIMUM, thr=1.0e-9_dp, &
+                 message="the ORMAS-SCF should leave the saddle for the minimum")
       if (allocated(error)) return
       analytic = gradient(3, 2)
 
       moved = WATER
       moved(3, 2) = WATER(3, 2) + STEP
-      call ormas_at(error, moved, energy=plus)
+      call ormas_at(error, moved, unused, start=orbitals, energy=plus)
       if (allocated(error)) return
 
       moved(3, 2) = WATER(3, 2) - STEP
-      call ormas_at(error, moved, energy=minus)
+      call ormas_at(error, moved, unused, start=orbitals, energy=minus)
       if (allocated(error)) return
 
       numerical = (plus - minus)/(2.0_dp*STEP)
@@ -304,10 +317,13 @@ contains
                  "the ORMAS gradient should difference the ORMAS energy")
    end subroutine ormas_gradient_differences_the_energy
 
-   subroutine ormas_at(error, coordinates, energy, gradient)
+   subroutine ormas_at(error, coordinates, orbitals, start, energy, gradient)
       !! A converged restricted-space optimisation at one geometry
       type(error_type), allocatable, intent(out) :: error
       real(dp), intent(in) :: coordinates(3, 3)
+      real(dp), allocatable, intent(out) :: orbitals(:, :)   !! The optimised ones
+      real(dp), intent(in), optional :: start(:, :)
+         !! Orbitals of a nearby geometry to begin from, in place of the SCF's
       real(dp), intent(out), optional :: energy
       real(dp), allocatable, intent(out), optional :: gradient(:, :)
 
@@ -320,13 +336,20 @@ contains
       type(rhf_result_t) :: scf
       type(casscf_result_t) :: cas
       type(error_t) :: err
+      real(dp), allocatable :: overlap(:, :), guess(:, :)
 
       call build_czt_molecule(WATER_Z, WATER_SYM, coordinates, "sto-3g", mol, err)
       call run_czt_rhf(mol, 10, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
       call check(error, scf%converged, "the SCF should converge")
       if (allocated(error)) return
 
-      call run_czt_casscf(mol, scf%orbitals, 3, 4, 2, 2, cas, err, &
+      guess = scf%orbitals
+      if (present(start)) then
+         call mol%overlap(overlap)
+         guess = start
+         call lowdin_orthonormalize(guess, overlap, err)
+      end if
+      call run_czt_casscf(mol, guess, 3, 4, 2, 2, cas, err, &
                           max_iterations=400, gradient_tol=1.0e-9_dp, &
                           verbose=.false., subspaces=SUBSPACES, &
                           min_electrons=MIN_E, max_electrons=MAX_E)
@@ -335,6 +358,7 @@ contains
       call check(error, cas%converged, "the ORMAS-SCF should converge")
       if (allocated(error)) return
 
+      orbitals = cas%orbitals
       if (present(energy)) energy = cas%energy
       if (present(gradient)) then
          call czt_mcscf_gradient(mol, cas%orbitals, 3, 4, cas%dm1, cas%dm2, &

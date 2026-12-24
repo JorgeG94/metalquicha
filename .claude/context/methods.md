@@ -366,7 +366,11 @@ The methods:
   `mqc_ormas_response` solves `(H - E) x = -(V - <V>) c` per Hessian product
   and `run_czt_casscf` uses it when any window is open; 16 iterations there, 8
   for stretched N2, quadratic at the end. Fixed windows and complete spaces go
-  the old way. Three things that mattered:
+  the old way. **Before this it could also be silently wrong**: water in STO-3G
+  with one electron let into the upper two of four active orbitals converged in
+  one iteration on the Hartree-Fock orbitals, at -74.962007, which are a saddle
+  26 millihartree above the minimum (`test_mqc_mcscf_gradient` was differencing
+  that energy). Three things that mattered:
   - `MIN_CURVATURE` (1e-3) as the shift's floor holds back the real soft modes
     of such a surface (1e-5) and brings the creeping back; the floor is 1e-6.
   - A step cut to the trust radius keeps the direction of its softest mode. The
