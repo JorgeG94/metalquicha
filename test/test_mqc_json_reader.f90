@@ -3709,6 +3709,35 @@ contains
       call expect_refused('"raman": {"method": "resp"}', "properties.raman.method is 'resp'")
       if (allocated(error)) return
 
+      ! Points to take the shielding at: kept as written, in angstrom, a
+      ! column per point, and a point that is not three numbers is refused.
+      call read_request('"nmr": {}')
+      call check(error,.not. parse_error%has_error() .and. config%nmr_shielding &
+                 .and. .not. allocated(config%nmr_probes), &
+                 "shieldings with no probes must leave the probes unallocated")
+      if (allocated(error)) return
+      call read_request('"nmr": {"probes": [[0.0, 0.0, 1.0], [0.5, -2, 3.25]]}')
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, allocated(config%nmr_probes), "the probes were not read")
+      if (allocated(error)) return
+      call check(error, all(shape(config%nmr_probes) == [3, 2]), &
+                 "two probes must be two columns of three")
+      if (allocated(error)) return
+      call check(error, maxval(abs(config%nmr_probes(:, 2) - [0.5_dp, -2.0_dp, 3.25_dp])) &
+                 < 1.0e-14_dp .and. abs(config%nmr_probes(3, 1) - 1.0_dp) < 1.0e-14_dp, &
+                 "the probes are not the numbers the deck wrote")
+      if (allocated(error)) return
+      call expect_refused('"nmr": {"probes": [[0.0, 0.0, 1.0], [0.5, 2.0]]}', &
+                          "entry 2 is not three numbers")
+      if (allocated(error)) return
+      call expect_refused('"nmr": {"probes": [0.0, 0.0, 1.0]}', "is not three numbers")
+      if (allocated(error)) return
+      call expect_refused('"nmr": {"probes": []}', "is a list of points")
+      if (allocated(error)) return
+      call expect_refused('"nmr": {"probe": [[0.0, 0.0, 1.0]]}', "probe")
+      if (allocated(error)) return
+
       ! The terms of a coupling: all four unless named, by either spelling
       ! and in any case, and a name that is not one is refused.
       call read_request('"spin_spin_coupling": {}')

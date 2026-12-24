@@ -62,6 +62,8 @@ contains
                   new_unittest("polarizability_section_holds_the_tensor_and_its_invariants", &
                                test_polarizability_section), &
                   new_unittest("couplings_name_their_terms_and_add_up", test_coupling_terms), &
+                  new_unittest("probe_shieldings_are_written_with_their_nics", &
+                               test_probe_shieldings), &
                   new_unittest("efp_terms_and_fragment_gradients_are_written", &
                                test_efp_section), &
                   new_unittest("bond_matrices_say_whether_they_were_assembled", &
@@ -461,6 +463,75 @@ contains
       call json%initialize()
       call json%load_file(trim(get_output_json_filename()))
    end subroutine written_document
+
+   subroutine test_probe_shieldings(error)
+      !! A probe's entry: where it is, its tensor, and the shift read from it
+      !!
+      !! The position goes out in ångström though it is held in Bohr, `nics`
+      !! is the negative of the isotropic shielding and `nics_zz` of the
+      !! component along z. Without probes the section has no `probes`.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(json_output_data_t) :: data
+      type(json_file) :: json
+      real(dp) :: value
+      real(dp), parameter :: BOHR_PER_ANGSTROM = 1.8897261254578281_dp
+      logical :: found
+
+      data%output_mode = OUTPUT_MODE_UNFRAGMENTED
+      data%total_energy = -1.1_dp
+      data%has_energy = .true.
+      data%atomic_numbers = [1]
+      allocate (data%nmr_shielding(3, 3, 1))
+      data%nmr_shielding = 0.0_dp
+      data%nmr_shielding(1, 1, 1) = 30.0_dp
+      data%nmr_shielding(2, 2, 1) = 30.0_dp
+      data%nmr_shielding(3, 3, 1) = 30.0_dp
+
+      call written_document(data, json, "jw_no_probes.json")
+      call json%info("jw_no_probes.nmr_shielding.atoms", found=found)
+      call check(error, found, "the atoms' shieldings were not written")
+      if (allocated(error)) return
+      call json%info("jw_no_probes.nmr_shielding.probes", found=found)
+      call check(error,.not. found, "probes were written when none were asked for")
+      if (allocated(error)) return
+      call json%destroy()
+
+      allocate (data%nmr_probes(3, 2), data%nmr_probe_shielding(3, 3, 2))
+      data%nmr_probes(:, 1) = [0.0_dp, 0.0_dp, 0.0_dp]
+      data%nmr_probes(:, 2) = [0.0_dp, 0.0_dp, 1.0_dp*BOHR_PER_ANGSTROM]
+      data%nmr_probe_shielding = 0.0_dp
+      data%nmr_probe_shielding(1, 1, 2) = 3.0_dp
+      data%nmr_probe_shielding(2, 2, 2) = 6.0_dp
+      data%nmr_probe_shielding(3, 3, 2) = 21.0_dp
+      data%nmr_probe_shielding(1, 3, 2) = 0.5_dp
+
+      call written_document(data, json, "jw_probes.json")
+      call json%get("jw_probes.nmr_shielding.probes(2).position_angstrom(3)", value, found)
+      call check(error, found .and. abs(value - 1.0_dp) < 1.0e-9_dp, &
+                 "a probe's position is not written in angstrom")
+      if (allocated(error)) return
+      call json%get("jw_probes.nmr_shielding.probes(2).isotropic", value, found)
+      call check(error, found .and. abs(value - 10.0_dp) < 1.0e-12_dp, &
+                 "a probe's isotropic shielding is not a third of the trace")
+      if (allocated(error)) return
+      call json%get("jw_probes.nmr_shielding.probes(2).nics", value, found)
+      call check(error, found .and. abs(value + 10.0_dp) < 1.0e-12_dp, &
+                 "nics is not the negative of the isotropic shielding")
+      if (allocated(error)) return
+      call json%get("jw_probes.nmr_shielding.probes(2).nics_zz", value, found)
+      call check(error, found .and. abs(value + 21.0_dp) < 1.0e-12_dp, &
+                 "nics_zz is not the negative of the zz component")
+      if (allocated(error)) return
+      call json%get("jw_probes.nmr_shielding.probes(2).tensor(1)(3)", value, found)
+      call check(error, found .and. abs(value - 0.5_dp) < 1.0e-12_dp, &
+                 "a probe's tensor is not written row by row")
+      if (allocated(error)) return
+      call json%get("jw_probes.nmr_shielding.probes(1).probe", value, found)
+      call check(error, found .and. abs(value - 1.0_dp) < 1.0e-12_dp, &
+                 "probes are not numbered from one")
+      call json%destroy()
+   end subroutine test_probe_shieldings
 
    subroutine test_coupling_terms(error)
       !! A coupling section says which terms it is the sum of, and holds each

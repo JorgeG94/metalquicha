@@ -279,6 +279,8 @@ contains
       call read_raman_method(json, config, error)
       if (error%has_error()) return
       call json%info("properties.nmr", found=config%nmr_shielding)
+      call read_nmr_probes(json, config, error)
+      if (error%has_error()) return
       call json%info("properties.spin_spin_coupling", found=config%spin_spin_coupling)
       call read_coupling_terms(json, config, error)
       if (error%has_error()) return
@@ -1793,6 +1795,43 @@ contains
                         "nuclear positions).")
       end select
    end subroutine read_raman_method
+
+   subroutine read_nmr_probes(json, config, error)
+      !! `properties.nmr.probes`, a list of points each `[x, y, z]` in ångström
+      !!
+      !! Left unallocated when the key is absent. A point that is not three
+      !! numbers is refused with its position in the list.
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "properties.nmr.probes"
+      character(len=*), parameter :: SHAPE = " is a list of points, each [x, y, z] in "// &
+                                     "angstrom in the frame of the geometry"
+      real(dp), allocatable :: point(:)
+      integer :: kind, n, i
+      logical :: found
+
+      call json%info(KEY, found=found, var_type=kind, n_children=n)
+      if (.not. found) return
+      if (kind /= json_array .or. n < 1) then
+         call error%set(ERROR_VALIDATION, KEY//SHAPE//".")
+         return
+      end if
+      allocate (config%nmr_probes(3, n))
+      do i = 1, n
+         if (allocated(point)) deallocate (point)
+         call json%get(KEY//"("//int_to_key(i)//")", point, found)
+         if (json%failed()) call json%clear_exceptions()
+         if (.not. found .or. .not. allocated(point)) allocate (point(0))
+         if (size(point) /= 3) then
+            call error%set(ERROR_VALIDATION, KEY//SHAPE//"; entry "//int_to_key(i)// &
+                           " is not three numbers.")
+            return
+         end if
+         config%nmr_probes(:, i) = point
+      end do
+   end subroutine read_nmr_probes
 
    subroutine read_coupling_terms(json, config, error)
       !! `properties.spin_spin_coupling.terms`, as a mask over `COUPLING_*`, or a refusal

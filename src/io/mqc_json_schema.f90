@@ -295,10 +295,12 @@ contains
    end function properties_keys
 
    function nmr_keys() result(keys)
-      !! Settings for the nuclear magnetic shieldings: none, the object is
-      !! the request
+      !! Settings for the nuclear magnetic shieldings
+      !!
+      !! The object is the request. `probes` lists points with no nucleus at
+      !! which to take the shielding too.
       type(key_set_t) :: keys
-      keys%n_allowed = 0
+      call allow(keys, "probes")
    end function nmr_keys
 
    function spin_spin_coupling_keys() result(keys)

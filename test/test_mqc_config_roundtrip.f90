@@ -847,6 +847,25 @@ contains
       call check_property_support(driver, err)
       call check(error, err%has_error() .and. index(err%get_message(), "Hessian") > 0, &
                  "shieldings on a fragmented Hessian run were not refused by name")
+      if (allocated(error)) return
+      call err%clear()
+
+      ! A point in space belongs to no fragment: probes are refused over the
+      ! expansion that assembles the nuclei's own shieldings, and pass
+      ! unfragmented.
+      driver%calc_type = CALC_TYPE_ENERGY
+      allocate (driver%method_config%properties%nmr_probes(3, 1))
+      driver%method_config%properties%nmr_probes = 0.0_dp
+      call check_property_support(driver, err)
+      call check(error, err%has_error() .and. &
+                 index(err%get_message(), "properties.nmr.probes") > 0, &
+                 "probes over fragments were not refused by name")
+      if (allocated(error)) return
+      call err%clear()
+      driver%nlevel = 0
+      call check_property_support(driver, err)
+      call check(error,.not. err%has_error(), "probes on an unfragmented run must pass: "// &
+                 err%get_message())
    end subroutine test_property_support
 
    subroutine test_efp_support(error)

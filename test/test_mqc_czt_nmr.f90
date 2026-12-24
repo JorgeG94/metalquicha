@@ -48,6 +48,18 @@ module test_mqc_czt_nmr
                            0.0_dp, 25.938788_dp, 0.0_dp, &
                            -6.247660_dp, 0.0_dp, 29.677511_dp], [3, 3])
    real(dp), parameter :: PPM_TOL = 5.0e-5_dp
+   ! PySCF's Hartree-Fock tensors at two points with no nucleus, ppm, rows the
+   ! field's direction, from tools/cpu_validation/nmr_probe_reference.py. The
+   ! points are (0.3, 0.8, 0.2) and (-1.5, 2.0, 1.0) angstrom.
+   real(dp), parameter :: PROBE_POINTS(3, 2) = reshape( &
+                          [0.3_dp, 0.8_dp, 0.2_dp, -1.5_dp, 2.0_dp, 1.0_dp], [3, 2])
+   real(dp), parameter :: PROBE_REF(3, 3, 2) = reshape( &
+                          [5.8974681697_dp, 7.1257246669_dp, 1.1941401882_dp, &
+                           12.1286398524_dp, 33.6946902932_dp, 8.3202016388_dp, &
+                           1.0527992682_dp, 4.5437471070_dp, 4.3863204188_dp, &
+                           -0.0225542890_dp, -1.6291787739_dp, -0.6768359449_dp, &
+                           -1.4707602369_dp, 0.6000542887_dp, 0.8392989905_dp, &
+                           -0.5434569735_dp, 0.6095892456_dp, -0.7389840791_dp], [3, 3, 2])
       !! The references are printed to six decimals.
 
    ! The same molecule under two functionals, written as PySCF prints them,
@@ -91,11 +103,15 @@ contains
                   new_unittest("folded_two_electron_term_is_the_full_sum", test_folding), &
                   new_unittest("screen_skips_quartets_and_keeps_the_sum", test_screen), &
                   new_unittest("stored_and_direct_response_agree", test_response_routes), &
-                  new_unittest("summary_of_a_known_tensor", test_summary) &
+                  new_unittest("summary_of_a_known_tensor", test_summary), &
+                  new_unittest("probe_tensors_match_pyscf", test_probes), &
+                  new_unittest("kohn_sham_probe_on_a_nucleus_is_that_nucleus", &
+                               test_kohn_sham_probe) &
                   ]
    end subroutine collect_mqc_czt_nmr_tests
 
-   subroutine shield_water(shift, sigma, dia, para, err, functional, dielectric)
+   subroutine shield_water(shift, sigma, dia, para, err, functional, dielectric, &
+                           probes, probe_sigma)
       !! Water in 6-31G, moved by `shift`, and its shielding tensors
       real(dp), intent(in) :: shift(3)
       real(dp), allocatable, intent(out) :: sigma(:, :, :), dia(:, :, :), para(:, :, :)
@@ -105,6 +121,12 @@ contains
       real(dp), intent(in), optional :: dielectric
          !! In a conductor-like continuum of this dielectric constant;
          !! Hartree-Fock only here. Absent is the gas phase.
+      real(dp), intent(in), optional :: probes(:, :)
+         !! (3, n) Bohr, in the frame of the molecule before `shift`: points
+         !! with no nucleus, which move with the molecule. Not with a
+         !! continuum here.
+      real(dp), allocatable, intent(out), optional :: probe_sigma(:, :, :)
+         !! (3, 3, n) the tensors there. Given with `probes`.
 
       type(czt_molecule_t) :: mol
       type(rhf_result_t) :: scf
@@ -112,6 +134,7 @@ contains
       type(pcm_context_t) :: pcm
       type(pcm_config_t) :: config
       real(dp) :: c(3, 3)
+      real(dp), allocatable :: moved(:, :)
       integer :: i
 
       c = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
@@ -120,6 +143,13 @@ contains
       do i = 1, 3
          c(:, i) = c(:, i) + shift
       end do
+      ! Left unallocated without probes, which the routine reads as absent.
+      if (present(probes)) then
+         moved = probes
+         do i = 1, size(moved, 2)
+            moved(:, i) = moved(:, i) + shift
+         end do
+      end if
       call build_czt_molecule([8, 1, 1], ["O ", "H ", "H "], c, "6-31g", mol, err)
       if (err%has_error()) return
       if (present(functional)) then
@@ -129,7 +159,8 @@ contains
                           grad_tol=1.0e-10_dp, xc=xc)
          if (err%has_error()) return
          call czt_nmr_shielding(mol, scf%orbitals, scf%orbital_energies, scf%n_occupied, &
-                                sigma, err, diamagnetic=dia, paramagnetic=para, xc=xc)
+                                sigma, err, diamagnetic=dia, paramagnetic=para, xc=xc, &
+                                probes=moved, probe_shielding=probe_sigma)
          call mol%destroy()
          return
       end if
@@ -153,7 +184,8 @@ contains
                        grad_tol=1.0e-10_dp)
       if (err%has_error()) return
       call czt_nmr_shielding(mol, scf%orbitals, scf%orbital_energies, scf%n_occupied, &
-                             sigma, err, diamagnetic=dia, paramagnetic=para)
+                             sigma, err, diamagnetic=dia, paramagnetic=para, &
+                             probes=moved, probe_shielding=probe_sigma)
       call mol%destroy()
    end subroutine shield_water
 
@@ -439,6 +471,102 @@ contains
       call check(error, abs(sigma(1, 3, 2) - sigma(3, 1, 2)) > 1.0_dp, &
                  "the hydrogen tensor should be visibly asymmetric")
    end subroutine test_water
+
+   subroutine test_probes(error)
+      !! The shielding at a point with no nucleus, against PySCF's.
+      !!
+      !! Two points off every symmetry element of the molecule, one close in
+      !! and one where the tensor is a ppm, so that every element of both is
+      !! its own number. A third sits on the first hydrogen and must be that
+      !! hydrogen's tensor to the last digit: a probe is a nucleus to these
+      !! integrals. The nuclei's own tensors must not notice the probes, and
+      !! the probes move with the molecule, which is the gauge invariance
+      !! that makes a nucleus-independent shift a property of the molecule.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(error_t) :: err
+      real(dp), allocatable :: sigma(:, :, :), dia(:, :, :), para(:, :, :)
+      real(dp), allocatable :: at(:, :, :), moved(:, :, :), alone(:, :, :)
+      real(dp) :: probes(3, 3)
+      integer :: point, x
+
+      probes(:, 1:2) = PROBE_POINTS*ANG
+      probes(:, 3) = [0.0_dp, 0.0_dp, 0.9584_dp*ANG]
+      call shield_water([0.0_dp, 0.0_dp, 0.0_dp], sigma, dia, para, err, &
+                        probes=probes, probe_sigma=at)
+      call check(error,.not. err%has_error(), "shielding: "//err%get_full_trace())
+      if (allocated(error)) return
+      call check(error, size(at, 3) == 3 .and. size(sigma, 3) == 3, &
+                 "three probes and three atoms must give three tensors each")
+      if (allocated(error)) return
+      do point = 1, 2
+         write (*, "(4x,a,i0,a,es10.2)") "probe ", point, ", worst element against PySCF ", &
+            maxval(abs(at(:, :, point) - PROBE_REF(:, :, point)))
+         do x = 1, 3
+            write (*, "(6x,3f14.6)") at(x, :, point)
+         end do
+         call check(error, maxval(abs(at(:, :, point) - PROBE_REF(:, :, point))) < PPM_TOL, &
+                    "the shielding tensor at a probe does not match PySCF's")
+         if (allocated(error)) return
+      end do
+      call check(error, maxval(abs(at(:, :, 3) - sigma(:, :, 2))) < 1.0e-10_dp, &
+                 "a probe on a nucleus does not have that nucleus's tensor")
+      if (allocated(error)) return
+      call check(error, maxval(abs(sigma(:, :, 1) - O_REF)) < PPM_TOL, &
+                 "oxygen's tensor changed when probes were asked for")
+      if (allocated(error)) return
+
+      ! The parts must be the atoms' alone: they are not kept for a probe.
+      call check(error, size(dia, 3) == 3 .and. size(para, 3) == 3, &
+                 "the two parts must have one tensor per atom, probes or not")
+      if (allocated(error)) return
+      call shield_water([0.0_dp, 0.0_dp, 0.0_dp], alone, dia, para, err)
+      call check(error,.not. err%has_error(), "shielding: "//err%get_full_trace())
+      if (allocated(error)) return
+      ! Two runs, each with its own self-consistent field, so they agree as
+      ! well as that converges and no better: held like the translation.
+      write (*, "(4x,a,es10.2)") "the atoms with and without probes differ by ", &
+         maxval(abs(alone - sigma))
+      call check(error, maxval(abs(alone - sigma)) < 1.0e-6_dp, &
+                 "the atoms' tensors differ with and without probes")
+      if (allocated(error)) return
+
+      call shield_water([3.0_dp, -5.0_dp, 7.0_dp], sigma, dia, para, err, &
+                        probes=probes, probe_sigma=moved)
+      call check(error,.not. err%has_error(), "shielding: "//err%get_full_trace())
+      if (allocated(error)) return
+      write (*, "(4x,a,es10.2)") "largest change at a probe on moving both ", &
+         maxval(abs(moved - at))
+      call check(error, maxval(abs(moved - at)) < 1.0e-6_dp, &
+                 "a probe's tensor changed when it was moved with the molecule")
+   end subroutine test_probes
+
+   subroutine test_kohn_sham_probe(error)
+      !! With a functional, a probe on a nucleus is that nucleus.
+      !!
+      !! PySCF's Kohn-Sham shieldings do not run, so there is no table for a
+      !! point in space under a functional. What a probe adds to the
+      !! Kohn-Sham calculation is nothing but another centre for the last
+      !! three integrals, which this shows: the oxygen's tensor, already held
+      !! to PySCF, comes back from a probe placed on it.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(error_t) :: err
+      real(dp), allocatable :: sigma(:, :, :), dia(:, :, :), para(:, :, :), at(:, :, :)
+      real(dp) :: probes(3, 1)
+
+      if (.not. xc_available()) return
+      probes(:, 1) = [0.0_dp, 0.0_dp, 0.0_dp]
+      call shield_water([0.0_dp, 0.0_dp, 0.0_dp], sigma, dia, para, err, functional="b3lyp", &
+                        probes=probes, probe_sigma=at)
+      call check(error,.not. err%has_error(), "B3LYP shielding: "//err%get_full_trace())
+      if (allocated(error)) return
+      call check(error, maxval(abs(at(:, :, 1) - sigma(:, :, 1))) < 1.0e-10_dp, &
+                 "a probe on the oxygen does not have the oxygen's B3LYP tensor")
+      if (allocated(error)) return
+      call check(error, maxval(abs(at(:, :, 1) - B3LYP_REF(:, :, 1))) < PPM_TOL, &
+                 "the probe on the oxygen does not match PySCF's B3LYP tensor")
+   end subroutine test_kohn_sham_probe
 
    subroutine test_translation(error)
       type(error_type), allocatable, intent(out) :: error

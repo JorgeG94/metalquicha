@@ -480,6 +480,9 @@ contains
       driver_config%method_config%properties%raman = mqc_config%raman
       driver_config%method_config%properties%raman_method = mqc_config%raman_method
       driver_config%method_config%properties%nmr_shielding = mqc_config%nmr_shielding
+      if (allocated(mqc_config%nmr_probes)) then
+         driver_config%method_config%properties%nmr_probes = to_bohr(mqc_config%nmr_probes)
+      end if
       driver_config%method_config%properties%spin_spin_coupling = &
          mqc_config%spin_spin_coupling
       driver_config%method_config%properties%spin_spin_terms = mqc_config%spin_spin_terms
@@ -1597,6 +1600,13 @@ contains
          call error%set(ERROR_VALIDATION, "properties.polarizability is not "// &
                         "assembled over fragments: the terms' tensors are computed "// &
                         "and nothing sums them. Run it unfragmented.")
+         return
+      end if
+      if (allocated(driver_config%method_config%properties%nmr_probes)) then
+         call error%set(ERROR_VALIDATION, "properties.nmr.probes is not assembled over "// &
+                        "fragments: a point in space belongs to no fragment, and a "// &
+                        "term that does not reach it would still shield it. Run it "// &
+                        "unfragmented.")
          return
       end if
       if (driver_config%method_config%properties%nmr_shielding &

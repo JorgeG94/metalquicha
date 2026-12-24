@@ -145,6 +145,10 @@ module mqc_config_types
       logical :: nmr_shielding = .false.
          !! `properties.nmr` was given: nuclear magnetic shielding tensors of
          !! every nucleus, over gauge-including orbitals.
+      real(dp), allocatable :: nmr_probes(:, :)
+         !! `properties.nmr.probes`, (3, n) in ångström as the deck wrote
+         !! them: points with no nucleus at which to take the shielding as
+         !! well. Unallocated when none were given.
       logical :: spin_spin_coupling = .false.
          !! `properties.spin_spin_coupling` was given: the indirect nuclear
          !! spin-spin couplings.

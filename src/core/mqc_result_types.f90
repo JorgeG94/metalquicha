@@ -178,6 +178,12 @@ module mqc_result_types
          !! the nuclear moment's; not symmetric.
       real(dp), allocatable :: nmr_diamagnetic(:, :, :), nmr_paramagnetic(:, :, :)
          !! Its two parts, same shape. Only their sum is gauge independent.
+      real(dp), allocatable :: nmr_probes(:, :)
+         !! (3, n) Bohr: the points of `properties.nmr.probes`, when given.
+      real(dp), allocatable :: nmr_probe_shielding(:, :, :)
+         !! (3, 3, n) ppm, indexed as `nmr_shielding`: the shielding tensor
+         !! at each probe. A nucleus-independent chemical shift is the
+         !! negative of its isotropic part.
       real(dp), allocatable :: spin_spin_coupling(:, :)
          !! (n_atoms, n_atoms) reduced indirect spin-spin couplings in atomic
          !! units, from `properties.spin_spin_coupling`: the sum of the terms
@@ -703,6 +709,8 @@ contains
       if (allocated(this%nmr_shielding)) deallocate (this%nmr_shielding)
       if (allocated(this%nmr_diamagnetic)) deallocate (this%nmr_diamagnetic)
       if (allocated(this%nmr_paramagnetic)) deallocate (this%nmr_paramagnetic)
+      if (allocated(this%nmr_probes)) deallocate (this%nmr_probes)
+      if (allocated(this%nmr_probe_shielding)) deallocate (this%nmr_probe_shielding)
       if (allocated(this%spin_spin_coupling)) deallocate (this%spin_spin_coupling)
       if (allocated(this%spin_spin_terms)) deallocate (this%spin_spin_terms)
       this%spin_spin_has = .false.

@@ -7,7 +7,8 @@ module mqc_json_writer
                                     OUTPUT_MODE_UNFRAGMENTED, OUTPUT_MODE_MBE, OUTPUT_MODE_GMBE_PIE
    use mqc_io_helpers, only: get_output_json_filename, get_basename
    use mqc_physical_constants, only: HARTREE_TO_EV, HARTREE_TO_KCALMOL, HARTREE_TO_CM1
-   use mqc_physical_constants, only: HARTREE_TO_CALMOL, R_CALMOLK, AU_TO_DEBYE, CAL_TO_J
+   use mqc_physical_constants, only: HARTREE_TO_CALMOL, R_CALMOLK, AU_TO_DEBYE, CAL_TO_J, &
+                                     BOHR_TO_ANGSTROM
    use mqc_program_limits, only: JSON_REAL_FORMAT
    use mqc_ieda_formation_types, only: IEDA_N_ROWS, IEDA_N_STEPS, IEDA_N_SHELLS, &
                                        IEDA_KINETIC, IEDA_NUCLEAR, IEDA_REPULSION, &
@@ -776,6 +777,11 @@ contains
       !! rows are written as they are and not symmetrised. The two parts are
       !! written beside the total when they were kept; only the total is
       !! independent of the gauge.
+      !!
+      !! `probes`, when points were asked for, has one entry per point,
+      !! numbered from one: where it is in ångström, the same three fields,
+      !! and `nics` and `nics_zz`, the negatives of the isotropic value and
+      !! of the component along z.
       type(json_core), intent(inout) :: json
       type(json_value), pointer, intent(in) :: parent
       type(json_output_data_t), intent(in) :: data
@@ -806,6 +812,22 @@ contains
          if (allocated(data%nmr_paramagnetic)) then
             call add_tensor(atom, "paramagnetic", data%nmr_paramagnetic(:, :, iatom))
          end if
+      end do
+
+      if (.not. (allocated(data%nmr_probes) .and. allocated(data%nmr_probe_shielding))) return
+      call json%create_array(atoms, "probes")
+      call json%add(section, atoms)
+      do iatom = 1, size(data%nmr_probe_shielding, 3)
+         call shielding_summary(data%nmr_probe_shielding(:, :, iatom), iso, aniso)
+         call json%create_object(atom, "")
+         call json%add(atoms, atom)
+         call json%add(atom, "probe", iatom)
+         call json%add(atom, "position_angstrom", BOHR_TO_ANGSTROM*data%nmr_probes(:, iatom))
+         call json%add(atom, "isotropic", iso)
+         call json%add(atom, "anisotropy", aniso)
+         call json%add(atom, "nics", -iso)
+         call json%add(atom, "nics_zz", -data%nmr_probe_shielding(3, 3, iatom))
+         call add_tensor(atom, "tensor", data%nmr_probe_shielding(:, :, iatom))
       end do
 
    contains
