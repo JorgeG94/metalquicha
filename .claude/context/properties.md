@@ -560,10 +560,16 @@ PySCF's own CASSCF has the energy by macro iteration four and stalls at a
 gradient of 6e-7 for as many iterations as it is given, so the driver stops
 it at six. **The CI is the same size in every basis** -- a trial in STO-3G
 costs what the paper's basis does in the CI and saves only the integrals.
-metalquicha's `casscf` deck of ethane had not finished its first CAS(14,14)
-solve after 55 minutes on four threads: `sigma_vector` calls `pic_gemm`
-outside its OpenMP regions, so with a sequential BLAS the multiply is on one
-core (about 1.5 cores in use of four).
+metalquicha's `casscf` deck of ethane has not been run to the end.
+`sigma_vector` calls `pic_gemm` outside its OpenMP regions, so **with a
+sequential BLAS the multiply is on one core**: with `OPENBLAS_NUM_THREADS=1`
+the job used about 1.5 cores of four and had not finished its first
+CAS(14,14) solve after 55 minutes on a shared machine. With
+`OPENBLAS_NUM_THREADS=4` it used all four, 17 to 20 s a CI product, and gave
+-79.392640022 and -79.408738512 in its first two macro iterations in 1 h 40
+min before it was stopped. Output to a file is buffered, so the iteration
+table does not show until the buffer fills; `"level": "Verbose"` is not
+enough to watch a run this long.
 
 **One starting guess does not find a free atom's ground state.** From
 Wolfsberg-Helmholz, unrestricted carbon in STO-3G converges -- aufbau and

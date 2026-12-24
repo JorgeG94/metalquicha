@@ -988,9 +988,14 @@ the orbital optimisation, moves the same way:
      - -1693.8
      - -2196.6
 
-The ethane CASSCF has not been run in metalquicha itself. A ``casscf`` deck
-with ``mcscf.full_valence`` asks for it, and its first CAS(14,14) solve had
-not finished after 55 minutes on four threads; what ties metalquicha to the
+The ethane CASSCF has not been run to the end in metalquicha itself. A
+``casscf`` deck with ``mcscf.full_valence`` asks for it and starts where the
+reference does: on four cores with a threaded BLAS its first two macro
+iterations gave -79.392640022 and -79.408738512 hartree in an hour and forty
+minutes, at 17 to 20 seconds a CI product, and it was stopped there. **Link a
+threaded BLAS for a CI of this size**: the product is mostly one matrix
+multiply made outside the OpenMP regions, and with a sequential BLAS it runs
+on one core whatever ``OMP_NUM_THREADS`` says. What ties metalquicha to the
 reference on optimised orbitals is the water deck above,
 ``cpu_water_6-31g_quao_formation_casscf.json``, pinned in the validation
 suite.
