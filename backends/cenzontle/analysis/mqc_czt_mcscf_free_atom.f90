@@ -16,9 +16,12 @@ module mqc_czt_mcscf_free_atom
    !! does not change when core s is rotated into ns, so the pair is optimised
    !! as inactive and `separate_closed_shells` tells the two apart.
    !!
-   !! **The paper's atoms are in Cartesian d and f functions and its ethane is
-   !! in spherical ones**, which `cartesian` reproduces. Table 2 prints E, V
-   !! and T of both atoms, and only that reading has all six numbers.
+   !! With `cartesian` the atom is solved in Cartesian d and f functions, which
+   !! reproduces the paper's Table 2. **That the paper's atoms are Cartesian,
+   !! and its ethane spherical, is inferred from that table** and not stated in
+   !! its text, which defers to a supporting information not consulted here: of
+   !! the calculations tried, only this one has E, V and T of both atoms to the
+   !! digits printed.
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
    use pic_lapack_interfaces, only: pic_syev
@@ -143,25 +146,26 @@ contains
       type(error_t), intent(inout) :: error
       character(len=*), intent(in), optional :: minimal_basis
       character(len=*), intent(in), optional :: name
-         !! The free atom asked for, as `free_atom_kind` reads it. Absent, only
-         !! the elements are checked.
+         !! The free atom asked for, as `free_atom_kind` reads it, for the
+         !! refusals to name. Absent is "mcscf".
 
       integer, allocatable :: shells(:), ang(:), first(:), ncomp(:)
       integer :: n_sub
       integer :: a, z, n_core, n_valence, first_valence
+      character(len=:), allocatable :: asked
 
       if (error%has_error()) return
-      if (present(name)) then
-         if (free_atom_kind(name) == FREE_ATOM_MCSCF_CARTESIAN) then
-            call subshell_layout(mol, ang, first, ncomp, n_sub)
-            if (maxval(ang(1:n_sub)) > C2S_LMAX) then
-               call error%set(ERROR_VALIDATION, "properties.bonding_analysis.free_atom "// &
-                              "'mcscf_cartesian' in a basis with functions of angular "// &
-                              "momentum "//to_char(maxval(ang(1:n_sub)))//": their "// &
-                              "Cartesian form is held up to "//to_char(C2S_LMAX)// &
-                              ". Ask for free_atom 'mcscf'.")
-               return
-            end if
+      asked = "'mcscf'"
+      if (present(name)) asked = "'"//trim(adjustl(name))//"'"
+      if (asked == "'mcscf_cartesian'") then
+         call subshell_layout(mol, ang, first, ncomp, n_sub)
+         if (maxval(ang(1:n_sub)) > C2S_LMAX) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis.free_atom "// &
+                           asked//" in a basis with functions of angular "// &
+                           "momentum "//to_char(maxval(ang(1:n_sub)))//": their "// &
+                           "Cartesian form is held up to "//to_char(C2S_LMAX)// &
+                           ". Ask for free_atom 'mcscf'.")
+            return
          end if
       end if
       do a = 1, size(atomic_numbers)
@@ -169,7 +173,7 @@ contains
          z = atomic_numbers(a)
          if (z > FREE_ATOM_LAST_VERIFIED .or. z < 1) then
             call error%set(ERROR_VALIDATION, "properties.bonding_analysis.free_atom "// &
-                           "'mcscf' with element Z="//to_char(z)//": the atom has been "// &
+                           asked//" with element Z="//to_char(z)//": the atom has been "// &
                            "held to an independent calculation for hydrogen to "// &
                            "calcium and gallium to krypton only.")
             return
@@ -179,7 +183,7 @@ contains
          if (error%has_error()) return
          if (any(shells(first_valence:) > 1)) then
             call error%set(ERROR_VALIDATION, "properties.bonding_analysis.free_atom "// &
-                           "'mcscf' with element Z="//to_char(z)//", whose valence "// &
+                           asked//" with element Z="//to_char(z)//", whose valence "// &
                            "holds a d shell: a term of an open d shell is averaged "// &
                            "over more components than this implements, and the ns "// &
                            "and (n-1)d configurations compete. Ask for free_atom "// &
@@ -188,7 +192,7 @@ contains
          end if
          if (any(shells(first_valence:) == 1) .and. z - 2*n_core < 3) then
             call error%set(ERROR_VALIDATION, "properties.bonding_analysis.free_atom "// &
-                           "'mcscf' with element Z="//to_char(z)//" in a minimal "// &
+                           asked//" with element Z="//to_char(z)//" in a minimal "// &
                            "basis that gives it a valence p shell its ground "// &
                            "configuration leaves empty: nothing optimises that shell. "// &
                            "Use a minimal basis without it, such as 'aambs'.")
@@ -205,7 +209,7 @@ contains
       text = "full valence MCSCF of the ground term, averaged over its orbital components, "
       if (this%cartesian) then
          text = text//"each atom in the Cartesian form of its own basis functions; "// &
-                "the free atom of J. Am. Chem. Soc. 147, 42262 (2025)"
+                "reproduces the free atoms of Table 2 of J. Am. Chem. Soc. 147, 42262 (2025)"
       else
          text = text//"each atom in its own basis functions"
       end if
@@ -236,7 +240,10 @@ contains
                         "sf-X2C-1e is implemented for it.")
          return
       end if
-      call check_mcscf_free_atoms(atom_mol, [atomic_number], error, trim(this%minimal_basis))
+      call check_mcscf_free_atoms(atom_mol, [atomic_number], error, &
+                                  trim(this%minimal_basis), &
+                                  trim(merge("mcscf_cartesian", "mcscf          ", &
+                                             this%cartesian)))
       if (error%has_error()) return
 
       atom%atomic_number = atomic_number

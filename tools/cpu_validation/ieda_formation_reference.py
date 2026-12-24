@@ -28,8 +28,9 @@ What is rebuilt here, in numpy over PySCF integrals:
 * the free atoms: unrestricted Hartree-Fock at the ground term's multiplicity in the
   atom's own functions, and the minimal set of orbitals read off its
   spherically averaged density; or, by `free_atoms=`, the full valence MCSCF
-  of the ground term averaged over its components, which is the paper's atom
-  when it is solved in Cartesian d and f functions (`mcscf_free_atom`).
+  of the ground term averaged over its components, which reproduces the
+  paper's Table 2 when solved in Cartesian d and f functions
+  (`mcscf_free_atom`).
 
 **The basis comes out of this repository's own `basis_sets/`**, and so does
 the accurate atomic minimal basis. Coordinates are in Bohr, as the Fortran
@@ -39,6 +40,11 @@ tests give them.
     python3 tools/cpu_validation/ieda_formation_reference.py water_sto3g
     python3 tools/cpu_validation/ieda_formation_reference.py --free-atoms=mcscf water_631g
     python3 tools/cpu_validation/ieda_formation_reference.py --casscf water_631g
+
+The tables of `test/test_mqc_free_atoms.f90`, every multiconfigurational free
+atom in both forms, are printed as the test holds them by
+
+    python3 tools/cpu_validation/ieda_formation_reference.py --atom-tables
 """
 
 import json
@@ -567,10 +573,11 @@ def mcscf_free_atom(symbol, basis, tables, cartesian, molecule_cartesian):
     are themselves the atom's minimal set: the inactive ones its core, the
     active ones its valence. Every component has the averaged energy.
 
-    **With `cartesian` this is the free atom of the paper.** It gives no
-    definition in the text and points to its Supporting Information, but
-    Table 2 has E, V and T of both atoms to 0.1 millihartree. In
-    6-311++G(3df,3pd):
+    **With `cartesian` this reproduces the free atoms of the paper's Table 2.**
+    That it is the paper's calculation is inferred from those numbers: the
+    text gives no definition and points to the Supporting Information, which
+    has not been consulted. Table 2 has E, V and T of both atoms, carbon's to
+    0.1 millihartree. In 6-311++G(3df,3pd):
 
                              E          V          T       (millihartree)
         carbon, Table 2   -37703.0   -75397.8    37694.9
@@ -875,7 +882,7 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False, free_atoms=
 
     `free_atoms` is one of `FREE_ATOMS`: unrestricted Hartree-Fock, the full
     valence MCSCF in the functions the atom has in the molecule, or the same
-    in the Cartesian form of those functions, which is the paper's atom.
+    in the Cartesian form of those functions, which reproduces Table 2.
     """
     if free_atoms not in FREE_ATOMS:
         raise SystemExit(f"free_atoms is one of {', '.join(FREE_ATOMS)}")
@@ -1172,8 +1179,43 @@ def report(r):
     print(f"  <MAAO|QUAO> diagonal  min {r['overlap_maao_quao'].min():.6f}")
 
 
+#: The elements `mcscf_free_atom` covers: no open or filled d shell in the
+#: valence, and none past krypton.
+MCSCF_ELEMENTS = [*range(1, 21), *range(31, 37)]
+
+
+def print_atom_tables(basis="def2-svp"):
+    """The parameters of `test_mqc_free_atoms`, hydrogen to krypton.
+
+    For each multiconfigurational atom, spherical and Cartesian: the energy
+    and the kinetic energy of the valence and of the core, hartree. The
+    kinetic energies are what a wrong division into core and valence shows
+    in; the energy does not see one.
+    """
+    tables = aambs_tables()
+    for form in ("SPHERICAL", "CARTESIAN"):
+        columns = {"MCSCF": [], "T_VALENCE": [], "T_CORE": []}
+        for z in range(1, 37):
+            values = (None,) * 3
+            if z in MCSCF_ELEMENTS:
+                atom = mcscf_free_atom(gto.elements.ELEMENTS[z], basis, tables,
+                                       form == "CARTESIAN", False)
+                values = (atom["energy"], atom["parts"][KINETIC, VALENCE],
+                          atom["parts"][KINETIC, CORE])
+            for column, value in zip(columns.values(), values):
+                column.append("NOT_AVAILABLE" if value is None else f"{value:.10f}_dp")
+        for name, column in columns.items():
+            print(f"   real(dp), parameter :: {name}_{form}(N_ELEMENTS) = [ &")
+            for k in range(0, len(column), 3):
+                end = "]" if k + 3 >= len(column) else ", &"
+                print("      " + ", ".join(column[k:k + 3]) + end, flush=True)
+
+
 def main():
     args = sys.argv[1:]
+    if "--atom-tables" in args:
+        print_atom_tables()
+        return
     casscf = "--casscf" in args
     kinds = [a.split("=")[1] for a in args if a.startswith("--free-atoms=")] or ["uhf"]
     names = [a for a in args if not a.startswith("--")] \

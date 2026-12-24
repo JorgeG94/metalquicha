@@ -614,12 +614,14 @@ blocks separately; where the QUAOs were built against the same free-atom
 orbitals that is exactly the rotation taking an atom's precursors to its
 MAAOs.
 
-**The paper's free atom is a CAS(4,4) averaged over the three components of
-3P, in Cartesian d and f functions, beside a molecule in spherical ones**
-(`mcscf_free_atom_t`, `free_atom: "mcscf_cartesian"`). The paper's text does not
-say; it defers to an SI nobody here has read. What says it is Table 2: E, V and
-T of carbon *and hydrogen* to 0.1 and 0.001 millihartree. **The energy alone
-does not decide it**: -37703.0 is within half a millihartree of the spherical
+**The paper's free atom is, inferred from its Table 2, a CAS(4,4) averaged over
+the three components of 3P in Cartesian d and f functions, beside a molecule in
+spherical ones** (`mcscf_free_atom_t`, `free_atom: "mcscf_cartesian"`). The
+paper's text does not say; it defers to an SI nobody here has read, so word it
+as an inference. The evidence is Table 2, whose E, V and T of carbon *and
+hydrogen* that atom has to 0.1 and 0.001 millihartree, and for the molecule
+that E(Psi) in spherical functions is the paper's to its last digit. **The
+energy alone does not decide it**: -37703.0 is within half a millihartree of the spherical
 atom (-37702.5) and to the digit also the one with 1s active (-37703.004);
 T = 37694.9 against 37709.0 is what rules out the spherical one, and V the other.
 Hydrogen's V and T, off in the third decimal in spherical functions, are the
@@ -631,9 +633,9 @@ comparison. Its orbitals are in another basis than the molecule's
 (`free_atom_t%cartesian`), and `cartesian_form` in `mqc_czt_angular_form`
 carries the molecule's into it.
 
-**The paper's promotion row is not the one its text defines.** With that atom
-the total is -1005.0 and the first two rows sum to the paper's 1459 within 0.4
-in E, T and V, but divide 534.6 / 925.0 against 621.8 / 837.4. Section 5.2.3
+**The paper's promotion row is, inferred from its Table 5, not the one its text
+defines.** With that atom the total is -1005.0 and the first two rows sum to
+the paper's 1459 within 0.4 in E, T and V, but divide 534.6 / 925.0 against 621.8 / 837.4. Section 5.2.3
 says the free orbitals are "symmetry adapted to the hybridization of the
 QUAOs"; Tables 4 to 6 are what the density matrices over the oriented QUAOs
 give on the free atom's *unhybridised* 2s and 2p, the 2s in the place of a C-H
@@ -641,9 +643,12 @@ hybrid: 310.9, -179.2, 490.1, 546.7, -56.5 per carbon against the printed
 310.9, -179.2, 490.1, 546.7, -56.6. What gave it away is that the differences
 in V(n-e) and in T stood in the ratio of the 2s-2p differences of those
 integrals, -3.05, so both computations had the same orbitals and another 2s
-population: 0.93 here, 1.00 there. It is not implemented as an option: it
-depends on the orientation and on which hybrid the 2s replaces.
-`ethane_casscf_table.py` prints both.
+population: 0.93 here, 1.00 there. That is a numerical match and no more:
+section 6.2.1 says promotion is "without changes in the free-atom orbitals",
+and further on that the hybridisations "are accounted for in the
+configurational promotion", so the text can be quoted for either. It is not
+implemented as an option: it depends on the orientation and on which hybrid
+the 2s replaces. `ethane_casscf_table.py` prints both.
 
 **An ns pair that stays full cannot be told from the core by the energy.**
 From three p electrons on, no component of the ground term excites it, so the
@@ -654,6 +659,8 @@ did the same. The pair is optimised as inactive -- which also
 removes the null direction the optimiser stalled along in phosphorus -- and
 `separate_closed_shells` tells it from the core with a Fock operator. **A test
 of a free atom has to look at its core's kinetic energy, not only its energy.**
+The element sweep pins T(valence) and T(core) of every MCSCF atom in both forms;
+`ieda_formation_reference.py --atom-tables` prints the tables it holds.
 Two more from the element sweep (`test_mqc_free_atoms`): `run_czt_rhf` ignores
 `guess_density` unless `guess` names a kind that takes one, and magnesium went
 to an excited closed shell 0.27 hartree up without it; and `run_czt_casscf`'s

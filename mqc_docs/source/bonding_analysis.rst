@@ -737,7 +737,8 @@ chosen by name::
        calcium and gallium to krypton.
    * - ``"mcscf_cartesian"``
      - The same in the Cartesian form of those functions, six d and ten f to a
-       shell: the atom of the paper. The same elements, shells up to g.
+       shell, which reproduces the free atoms of the paper's Table 2. The same
+       elements, shells up to g.
 
 The table and the output file say which one was used. For the default::
 
@@ -823,8 +824,11 @@ millihartree. Prefer ``"mcscf"`` otherwise.
 
 Refused by name before any SCF: scandium to zinc, whose valence d shell has
 terms this does not average over; an element past krypton; a minimal basis with
-a valence p shell the ground configuration leaves empty, as lithium's 2p in a
-full valence set; and for ``"mcscf_cartesian"`` a shell above g.
+a valence p shell the ground configuration leaves empty; and for
+``"mcscf_cartesian"`` a shell above g. The third takes a minimal basis of your
+own, a non-relativistic one with a 2p on lithium, say. Of the shipped sets only
+``aambs-x2c`` has such shells, and this table refuses that one earlier, because
+its Hamiltonian is not the molecule's.
 
 Rows three to seven do not involve the free atom at all.
 
@@ -1001,10 +1005,10 @@ The first two rows and the total differ by the free carbon atom: twice the
 difference between the two carbon atoms is the 25.5 millihartree between the
 totals.
 
-**What the paper's free atom is, its Table 2 says.** The text gives no active
-space, averaging or angular form for it and points to the Supporting
+**What the paper's free atom is, is inferred from its Table 2.** The text gives
+no active space, averaging or angular form for it and points to the Supporting
 Information, which has not been consulted. Table 2 prints E, V and T of both
-atoms, and one calculation has all six:
+atoms, and of the calculations tried one has all six to the digits printed:
 
 .. list-table:: Free atoms in 6-311++G(3df,3pd), millihartree
    :header-rows: 1
@@ -1051,11 +1055,11 @@ atoms, and one calculation has all six:
      - -999.1810
      - 499.3631
 
-The ethane is in spherical functions all the same: ``E(Psi)`` here is the
-paper's to its last digit, and the Hartree--Fock energy of ethane is 0.57
-millihartree lower in Cartesian ones, with 11.4 less kinetic energy. So the
-paper's energy of formation takes a molecule from one basis and atoms from
-another.
+Its ethane, by the same kind of inference, is in spherical functions:
+``E(Psi)`` here, in spherical ones, is the paper's to its last digit, and the
+Hartree--Fock energy of ethane is 0.57 millihartree lower in Cartesian ones,
+with 11.4 less kinetic energy. If both inferences are right, the paper's
+energy of formation takes a molecule from one basis and atoms from another.
 
 .. list-table:: Ethane on the full valence CASSCF, millihartree: E, T and V
    :header-rows: 1
@@ -1079,16 +1083,25 @@ another.
      - 1459.2, 2058.6, -599.3
    * - Energy of formation
      - -1006.0, 981.1, -1987.1
-     - -1005.0, 1009.3, -2014.3
+     - -1005.0, 1009.3, -2014.4
      - -1005.0, 1008.4, -2013.4
 
 **The total and the sum of the two rows are the paper's; how the sum divides
-is not, and the reason is known.** The paper's text puts the density matrices
-of ``Psi0`` on the free atom's orbitals "symmetry adapted to the hybridization
-of the QUAOs", which is what this analysis does. Its numbers are what comes out
-when the free carbon's 2s and 2p are *not* hybridised: the density matrices
-over the four oriented quasi-atomic orbitals put on the 2s and three 2p as they
-are, the 2s in the place of a C-H hybrid. For one carbon:
+is not. The likely reason is inferred from its Table 5.** Section 5.2.3 of the
+paper puts the density matrices of ``Psi0`` on "the orbitals ... of the free
+atom, symmetry adapted to the hybridization of the QUAOs", which is what this
+analysis does. The printed numbers are what comes out when the free carbon's 2s
+and 2p are *not* hybridised: the density matrices over the four oriented
+quasi-atomic orbitals put on the 2s and three 2p as they are, the 2s in the
+place of a C-H hybrid. The evidence is that match, to 0.3 millihartree in ten
+numbers, and nothing in the text says it was done.
+
+Section 6.2.1, which discusses Table 5, can be read either way. Promotion
+"generally consists of changes in the values of the density matrix elements of
+the free atoms without changes in the free-atom orbitals [see eq 5.20]", which
+fits a 2s and 2p left alone; but also "the hybridizations among the free-atom
+(minimal basis) valence orbitals are accounted for in the configurational
+promotion", which fits section 5.2.3. For one carbon:
 
 .. list-table:: One carbon in ethane, millihartree
    :header-rows: 1

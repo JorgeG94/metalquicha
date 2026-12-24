@@ -45,7 +45,7 @@ module test_mqc_ieda_formation
                                 minimal_shells, ground_term_multiplicity, &
                                 lowest_unrestricted_atom, atom_search_t, &
                                 FREE_ATOM_LAST_VERIFIED
-   use mqc_czt_mcscf_free_atom, only: mcscf_free_atom_t
+   use mqc_czt_mcscf_free_atom, only: mcscf_free_atom_t, check_mcscf_free_atoms
    use mqc_czt_angular_form, only: cartesian_form
    use mqc_elements, only: element_number_to_symbol
    use mqc_czt_ieda_formation, only: adapted_atomic_orbitals, free_atom_hybrids, &
@@ -308,6 +308,8 @@ contains
                   new_unittest("water_matches_the_reference_on_mcscf_atoms", &
                                water_matches_the_reference_on_mcscf_atoms), &
                   new_unittest("mcscf_free_atom_refusals", mcscf_free_atom_refusals), &
+                  new_unittest("mcscf_free_atom_refuses_an_empty_p_shell", &
+                               mcscf_free_atom_refuses_an_empty_p_shell), &
                   new_unittest("split_runs_on_a_named_set", split_runs_on_a_named_set), &
                   new_unittest("methane_matches_the_reference", methane_matches_the_reference), &
                   new_unittest("hydrogen_matches_the_reference", hydrogen_matches_the_reference), &
@@ -1362,7 +1364,69 @@ contains
       call small_fragment(WATER_Z, WATER, 0, 1, fragment)
       call expect_bridge_refusal(settings, fragment, &
                                  [character(len=48) :: "mcscf_cartesian", "momentum 5"], error)
+      if (allocated(error)) return
+
+      ! An element refused under the Cartesian form is refused by the value
+      ! the deck holds, and not by the other form's.
+      settings%basis_set = "def2-svp"
+      call small_fragment(SCH_Z, PAIR, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "'mcscf_cartesian' with element Z=21", &
+                                  "d shell"], error)
+      if (allocated(error)) return
+      settings%basis_set = "sto-3g"
+      call small_fragment(HI_Z, PAIR, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "'mcscf_cartesian' with element Z=53", &
+                                  "krypton"], error)
    end subroutine mcscf_free_atom_refusals
+
+   subroutine mcscf_free_atom_refuses_an_empty_p_shell(error)
+      !! Lithium in a minimal basis that gives it a 2p its ground state leaves empty
+      !!
+      !! Of the shipped sets only `aambs-x2c` has such a shell, and a deck
+      !! cannot get here with it: the resolution is non-relativistic, and the
+      !! set is refused for its Hamiltonian first. A non-relativistic full
+      !! valence set put beside the shipped ones does get here. The check is
+      !! asked directly, and through the atom's own `solve`, which looks at
+      !! the shells and not at how the set was made.
+      type(error_type), allocatable, intent(out) :: error
+
+      character(len=2), parameter :: LI_SYM(1) = ["Li"]
+      character(len=15), parameter :: FORM(2) = ["mcscf          ", "mcscf_cartesian"]
+      real(dp), parameter :: ORIGIN(3, 1) = 0.0_dp
+      type(czt_molecule_t) :: mol
+      type(mcscf_free_atom_t) :: provider
+      type(free_atom_t) :: atom
+      type(error_t) :: err, solve_err
+      integer :: k
+
+      call build_czt_molecule([3], LI_SYM, ORIGIN, "sto-3g", mol, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check_mcscf_free_atoms(mol, [3], err, "aambs", "mcscf")
+      call check(error,.not. err%has_error(), "lithium has no valence p in the default "// &
+                 "set, and is accepted: "//err%get_message())
+      if (allocated(error)) return
+      do k = 1, 2
+         call err%clear()
+         call check_mcscf_free_atoms(mol, [3], err, "aambs-x2c", trim(FORM(k)))
+         call check(error, index(err%get_message(), "'"//trim(FORM(k))// &
+                                 "' with element Z=3") > 0 .and. &
+                    index(err%get_message(), "leaves empty") > 0, &
+                    "an empty valence p shell should be refused by name: "// &
+                    err%get_message())
+         if (allocated(error)) return
+         call solve_err%clear()
+         provider%minimal_basis = "aambs-x2c"
+         provider%cartesian = k == 2
+         call provider%solve(mol, 3, atom, solve_err)
+         call check(error, solve_err%get_message(), err%get_message(), &
+                    "the atom and the check should refuse alike")
+         if (allocated(error)) return
+      end do
+      call mol%destroy()
+   end subroutine mcscf_free_atom_refuses_an_empty_p_shell
 
    subroutine free_atom_is_the_ground_state(error)
       !! Carbon in STO-3G: the lowest solution, not the first one found

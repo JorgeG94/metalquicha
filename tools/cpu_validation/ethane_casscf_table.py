@@ -19,15 +19,15 @@ minutes on four cores):
   by the fourth and stalls at an orbital gradient of 6e-7; the reference's own
   Newton polish takes that to 1e-9 in two or three steps.
 
-The free atoms are the paper's, the ground-term MCSCF in Cartesian d and f
-functions (`mcscf_free_atom` in the reference), unless `--free-atoms=` names
+The free atoms are the ground-term MCSCF in Cartesian d and f functions
+(`mcscf_free_atom` in the reference), which reproduce the paper's Table 2, unless `--free-atoms=` names
 another: `uhf`, or `mcscf` for the spherical one.
 
 **The paper's division of the first two rows is not the one its text gives.**
 Section 5.2.3 puts the density matrices of the no-sharing wave function on the
 free atom's orbitals "symmetry adapted to the hybridization of the QUAOs",
-which is what the reference and metalquicha do. Table 5 is what comes out with
-the free carbon's 2s and 2p left as they are, the 2s standing for one of the
+which is what the reference and metalquicha do. Inferred from the numbers and not
+from the text: Table 5 is what comes out with the free carbon's 2s and 2p left as they are, the 2s standing for one of the
 three C-H hybrids: `unhybridised` below, printed after the table. The sum of
 the two rows does not depend on it.
 
