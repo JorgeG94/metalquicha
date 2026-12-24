@@ -27,7 +27,8 @@ module mqc_terco_driver
                                SCF_NOT_CONVERGED, STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET, &
                                STATE_SPIN_UNRESTRICTED, STATE_SPIN_SPIN_FLIP
    use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, RAMAN_METHOD_ANALYTIC, &
-                                       DEFAULT_RESPONSE_TOL, DEFAULT_RESPONSE_MAX_ITER
+                                       DEFAULT_RESPONSE_TOL, DEFAULT_RESPONSE_MAX_ITER, &
+                                       COUPLING_FC
    use mqc_elements, only: element_number_to_symbol
    use mqc_xc_spec, only: xc_spec_t, xc_spec_from_name
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
@@ -275,6 +276,14 @@ contains
       end if
       if (.not. error%has_error() .and. settings%spin_spin_coupling) then
          call refuse_spin_coupling(fragment, session, error)
+         ! The request is for all four terms unless it names fewer, and a
+         ! section that holds one must not be read as their sum.
+         if (.not. error%has_error() .and. count(settings%spin_spin_terms) > 1) then
+            call logger%warning("  terco computes the Fermi-contact term of a spin-spin "// &
+                                "coupling alone: the spin-dipole and the two spin-orbit "// &
+                                "terms are not in these couplings. The CPU backend has "// &
+                                'all four; "terms": ["fermi_contact"] asks for this one.')
+         end if
       end if
       if (.not. error%has_error() .and. (session%wants_hessian .or. settings%raman)) then
          call set_hessian(settings, session, error)
@@ -1630,6 +1639,11 @@ contains
          call error%set(ERROR_VALIDATION, "keywords.dft.radial_points/angular_points "// &
                         "have no terco counterpart; terco takes a grid level. Give "// &
                         "keywords.dft.grid_level instead.")
+      else if (settings%spin_spin_coupling .and. &
+               .not. settings%spin_spin_terms(COUPLING_FC)) then
+         call error%set(ERROR_VALIDATION, "properties.spin_spin_coupling.terms leaves out "// &
+                        "the Fermi-contact term, which is the only one terco computes. "// &
+                        "Ask for backend 'libcint' for the others.")
       else if (allocated(settings%guess_steps)) then
          if (size(settings%guess_steps) > 0) then
             call error%set(ERROR_VALIDATION, "a basis-set projection guess runs its "// &

@@ -229,7 +229,10 @@ from the shieldings: a deck may want either without the other.
 `mqc_czt_spin_coupling` computes **all four of Ramsey's terms**, each the
 isotropic part of its tensor, chosen by `properties.spin_spin_coupling.terms`
 and all four by default; `result%spin_spin_coupling` is their sum and
-`spin_spin_terms` each one. The Fermi-contact term is term for
+`spin_spin_terms` each one. **terco has the contact term alone** and fills
+only the sum, which the writer then labels `fermi_contact`; since the default
+request is for four, its driver warns, and refuses a `terms` without the
+contact term. The Fermi-contact term is term for
 term `pyscf.prop.ssc`'s `make_fc`: the right-hand side for nucleus `A` is
 `(4 pi / 3) phi_a(R_A) phi_i(R_A)`, from `eval_ao_block` at the nuclei, and
 the response is a *triplet* one, through `cphf_solve(..., triplet=.true.)`.
@@ -268,7 +271,7 @@ PySCF's own quadrature. Between hydrogens the two orbital terms are a few
 hertz each and nearly cancel; that is physics, and a sign error in one shows
 as their sum, not as either.
 
-**terco's couplings** (`run_spin_coupling`) are the Fermi-contact term too,
+**terco's couplings** (`run_spin_coupling`) are the Fermi-contact term
 and nothing else: never label them the full `J`. `trc_spin_coupling_matrices`
 returns hertz and the reduced coupling in 10^19 T^2/J; the driver stores the
 reduced one in atomic units, through `reduced_to_si`, because the writer
