@@ -77,14 +77,21 @@ Things worth knowing before optimising anything here, all of them measured.
 * **A small space pays for the threads' meetings, not for arithmetic.** There
   are two barriers in every run, and on a machine with other work the unit test
   that applies the product to each determinant of a small space sat in them for
-  minutes. `team_size` starts a thread per 500 determinants.
+  minutes. `ormas_team_size` starts a thread per 500 determinants.
 * **An ORMAS solve is kept even to the bit, by averaging the diagonal.** The
   diagonal was even to rounding only. Close to convergence a correction is the
   small difference of long vectors, that rounding is then a large part of it,
   and the product finds no parity and works on the whole vector. With the
   diagonal averaged, everything the solver does is the same operation on both
-  elements. Nothing imposes a parity: a solve that starts from an open-shell
-  determinant has none and takes the general route.
+  elements, and all 24 products of C2H4 with one lone-pair hole took the half.
+  **The parity has to be exact**, since nothing imposes one: a solve that starts
+  from an open-shell determinant converges on a state even to 1e-13 or so, takes
+  the general route throughout, and hands that vector to the next solve.
+  `ormas_product` used to call it even and drop the odd part, so the image was
+  another vector's and the residual stopped at the energy times what was
+  dropped: 87 of 120 reseeded solves on a small space, and stretched N2 in an
+  ORMAS-SCF, never reached 1e-11. It is the mistake recorded below for the
+  complete space, made a third time.
 * **What limits an ORMAS solve now is the Davidson's memory**, 16 vectors and
   their images and a few more: 5 GB for C2F4 with one hole, 50 GB with two.
 * **Once the product was fast, the Davidson around it was a third of the

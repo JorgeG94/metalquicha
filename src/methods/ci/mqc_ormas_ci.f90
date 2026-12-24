@@ -924,6 +924,7 @@ contains
       end do
 
       deallocate (paired)
+      call plan%destroy()
       call closure%destroy()
       call alpha_table%destroy()
       call beta_table%destroy()
@@ -1147,6 +1148,7 @@ contains
                         "was "//to_char(maxval(residuals))//".")
       end if
 
+      call plan%destroy()
       call closure%destroy()
       call alpha_table%destroy()
       call beta_table%destroy()

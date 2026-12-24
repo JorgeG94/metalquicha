@@ -9,15 +9,21 @@ module mqc_ormas_product
    !! thread out of its own buffers, as `sigma_paired` in `mqc_ci` does for a
    !! complete space.
    !!
-   !! **What a restriction saves is orbital pairs.** `<K|E_pq|c>` vanishes
-   !! unless exciting `K` reaches the space, and a run is a set of beta strings
-   !! that agree on every subspace but the last, so most pairs vanish for a
-   !! whole piece. Only the others are gathered and multiplied. A determinant
-   !! outside the space is reached by the few excitations that repair it and
-   !! costs next to nothing, however many of them there are.
-   !!
-   !! The scatter writes where the gather read, since `E_pq + E_qp` is its own
-   !! adjoint, so the pairs of a piece are found once.
+   !! Occupation-restricted multiple active spaces are Ivanic's, J. Chem. Phys.
+   !! 119, 9364 (2003). The resolution of the Hamiltonian through `E_pq E_rs` is
+   !! Knowles and Handy's, Chem. Phys. Lett. 111, 315 (1984), and the strings of
+   !! a restricted space sorted into classes, with the vector in blocks of them,
+   !! are Olsen, Roos, Jorgensen and Jensen's, J. Chem. Phys. 89, 2185 (1988).
+   !! The implementation is this repository's own.
+   ! What a restriction saves is orbital pairs. `<K|E_pq|c>` vanishes unless
+   ! exciting `K` reaches the space, and a run is a set of beta strings that
+   ! agree on every subspace but the last, so most pairs vanish for a whole
+   ! piece. Only the others are gathered and multiplied. A determinant outside
+   ! the space is reached by the few excitations that repair it and costs next
+   ! to nothing, however many of them there are.
+   !
+   ! The scatter writes where the gather read, since `E_pq + E_qp` is its own
+   ! adjoint, so the pairs of a piece are found once.
    use, intrinsic :: iso_fortran_env, only: int64
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
@@ -35,6 +41,7 @@ module mqc_ormas_product
    public :: ormas_product
    public :: ormas_pair_products
    public :: ormas_exchange_parity
+   public :: ormas_team_size
    public :: average_exchange
 
    integer, parameter :: LONGEST_RUN = 256
@@ -50,10 +57,6 @@ module mqc_ormas_product
       !! next to nothing.
    integer, parameter :: TILE = 64
       !! Edge of the tiles a vector is transposed in
-
-   real(dp), parameter :: PARITY_TOLERANCE = 1.0e-12_dp
-      !! Largest part of a vector, relative to its largest element, that may
-      !! break `c(ia,ib) = +-c(ib,ia)` and be dropped as rounding.
 
    type :: spin_rows_t
       !! One spin's excitations, those reaching one class next to one another
@@ -71,6 +74,8 @@ module mqc_ormas_product
       integer, allocatable :: n_reached(:)  !! Classes a string of each class reaches
       integer, allocatable :: reached(:, :)  !! (slot, class) which class
       integer, allocatable :: first(:, :), last(:, :)   !! (slot, class) its rows
+   contains
+      procedure :: destroy => spin_rows_destroy
    end type spin_rows_t
 
    type :: ormas_plan_t
@@ -86,8 +91,11 @@ module mqc_ormas_product
       integer, allocatable :: run_class(:), run_first(:), run_last(:)
          !! The beta strings cut into runs, each inside one class
       real(dp), allocatable :: symmetric(:, :)
-         !! From `split_by_pair_symmetry`. Unallocated in a plan made for the
+         !! (rs, pq): `g(pq,rs)` from `split_by_pair_symmetry`, transposed, for
+         !! a multiply from the right. Unallocated in a plan made for the
          !! density matrices.
+   contains
+      procedure :: destroy => ormas_plan_destroy
    end type ormas_plan_t
 
    type :: run_entries_t
@@ -121,16 +129,17 @@ contains
       type(error_t), intent(inout) :: error
       real(dp), intent(in), optional :: folded(:, :)   !! From `absorb_one_electron`
 
-      real(dp), allocatable :: antisymmetric(:, :)
+      real(dp), allocatable :: symmetric(:, :), antisymmetric(:, :)
       integer :: anti_kind
       logical :: paired
 
       if (error%has_error()) return
       if (present(folded)) then
-         call split_by_pair_symmetry(folded, space%n_active_orbitals, plan%symmetric, &
+         call split_by_pair_symmetry(folded, space%n_active_orbitals, symmetric, &
                                      antisymmetric, anti_kind, paired)
          plan%usable = paired .and. anti_kind == ANTI_NONE
          if (.not. plan%usable) return
+         plan%symmetric = transpose(symmetric)
       end if
       ! With equal counts the two lists of strings are the same one: see
       ! `ormas_strings`.
@@ -141,6 +150,36 @@ contains
                      space%beta_offset, plan%beta)
       call cut_runs(space, plan)
    end subroutine plan_ormas_product
+
+   pure subroutine ormas_plan_destroy(this)
+      !! Give back everything the plan holds
+      class(ormas_plan_t), intent(inout) :: this
+
+      call this%alpha%destroy()
+      call this%beta%destroy()
+      if (allocated(this%run_class)) deallocate (this%run_class)
+      if (allocated(this%run_first)) deallocate (this%run_first)
+      if (allocated(this%run_last)) deallocate (this%run_last)
+      if (allocated(this%symmetric)) deallocate (this%symmetric)
+      this%n_runs = 0
+      this%usable = .false.
+      this%same_strings = .false.
+   end subroutine ormas_plan_destroy
+
+   pure subroutine spin_rows_destroy(this)
+      !! Give back everything one spin's rows hold
+      class(spin_rows_t), intent(inout) :: this
+
+      if (allocated(this%dest)) deallocate (this%dest)
+      if (allocated(this%pair)) deallocate (this%pair)
+      if (allocated(this%ordered)) deallocate (this%ordered)
+      if (allocated(this%phase)) deallocate (this%phase)
+      if (allocated(this%n_reached)) deallocate (this%n_reached)
+      if (allocated(this%reached)) deallocate (this%reached)
+      if (allocated(this%first)) deallocate (this%first)
+      if (allocated(this%last)) deallocate (this%last)
+      this%n_strings = 0
+   end subroutine spin_rows_destroy
 
    subroutine sort_rows(table, string_class, n_classes, offset, rows)
       !! Reorder every string's excitations by the class they reach
@@ -481,22 +520,23 @@ contains
       end do
    end subroutine weigh_transposes
 
-   function team_size(space) result(n_threads)
-      !! Threads a space of this size is worked by
+   function ormas_team_size(space) result(n_threads)
+      !! Threads a space of this size is worked by: one per
+      !! `LEAST_PER_THREAD` determinants, up to what OpenMP offers
       type(ormas_space_t), intent(in) :: space
       integer :: n_threads
 
       n_threads = int(min(int(omp_get_max_threads(), int64), &
                           space%n_determinants/LEAST_PER_THREAD))
       n_threads = max(1, n_threads)
-   end function team_size
+   end function ormas_team_size
 
    subroutine ormas_product(space, closure, plan, ci, sigma)
       !! `sigma = H c`, for a plan that is `usable`
       !!
       !! The BLAS is called from inside the threads and should be sequential.
       !!
-      !! A vector even or odd under exchanging the two spins' strings is worked
+      !! A vector exactly even or odd under exchanging the two spins' strings is worked
       !! over `ia >= ib` alone, and what the other half scatters added as the
       !! transpose.
       !!
@@ -527,7 +567,7 @@ contains
       parity = 0
       if (plan%same_strings) parity = ormas_exchange_parity(space, ci)
       halved = parity /= 0
-      n_threads = team_size(space)
+      n_threads = ormas_team_size(space)
 
       ! Where each alpha class sits in a thread's buffer, beside each beta
       ! class: only what the space holds is scattered to.
@@ -654,7 +694,7 @@ contains
       parity = 0
       if (plan%same_strings) parity = ormas_exchange_parity(space, ci)
       halved = parity /= 0
-      n_threads = team_size(space)
+      n_threads = ormas_team_size(space)
       allocate (summed(n_pairs, n_pairs, n_threads), traced(n_pairs, n_threads))
 
       !$omp parallel default(shared) num_threads(n_threads) &
@@ -734,9 +774,14 @@ contains
    function ormas_exchange_parity(space, vector) result(parity)
       !! Whether a vector is even or odd under exchanging the two spins' strings
       !!
-      !! +1 for `c(ia,ib) = c(ib,ia)`, -1 for `c(ia,ib) = -c(ib,ia)`, both to
-      !! `PARITY_TOLERANCE` of the largest element, and 0 for neither and for a
-      !! vector of zeros. Only for a space with as many alpha as beta electrons.
+      !! +1 for `c(ia,ib) = c(ib,ia)`, -1 for `c(ia,ib) = -c(ib,ia)`, both to the
+      !! bit, and 0 for neither and for a vector of zeros. Only for a space with
+      !! as many alpha as beta electrons.
+      ! No tolerance. Half of a vector that is even to rounding is another
+      ! vector, and `H` times that one is not the image of the vector the
+      ! Davidson keeps: its residual then has a floor no correction lowers, of
+      ! the energy times what was dropped. A drop of 1e-12 stopped solves at a
+      ! tolerance of 1e-11. Whoever wants the half has to project first.
       type(ormas_space_t), intent(in) :: space
       real(dp), intent(in) :: vector(:)
       integer :: parity
@@ -781,9 +826,9 @@ contains
       !$omp end parallel
 
       if (largest <= 0.0_dp) return
-      if (even_miss <= PARITY_TOLERANCE*largest) then
+      if (even_miss <= 0.0_dp) then
          parity = 1
-      else if (odd_miss <= PARITY_TOLERANCE*largest) then
+      else if (odd_miss <= 0.0_dp) then
          parity = -1
       end if
    end function ormas_exchange_parity

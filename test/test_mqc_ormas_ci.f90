@@ -43,7 +43,7 @@ module test_mqc_ormas_ci
                            ormas_sigma, ormas_sigma_direct, ormas_solve, &
                            ormas_sigma_tiled, ormas_density_matrices, build_ormas_links
    use mqc_ormas_product, only: ormas_plan_t, plan_ormas_product, ormas_product, &
-                                ormas_exchange_parity
+                                ormas_exchange_parity, ormas_team_size
    use omp_lib, only: omp_get_max_threads, omp_set_num_threads
    implicit none
    private
@@ -65,9 +65,12 @@ contains
                   new_unittest("direct_sigma_matches_the_projected_one", test_direct), &
                   new_unittest("product_matches_the_tiled_one", test_product), &
                   new_unittest("product_repeats_to_the_bit", test_repeats), &
+                  new_unittest("product_is_not_transposed", test_one_sided_tensor), &
                   new_unittest("other_tensors_take_the_tiled_route", test_other_tensor), &
                   new_unittest("iterative_solver_finds_the_same_states", test_iterative), &
                   new_unittest("even_solve_stays_even", test_stays_even), &
+                  new_unittest("nearly_even_guess_does_not_stall", test_noisy_parity), &
+                  new_unittest("chained_solves_do_not_stall", test_chained), &
                   new_unittest("densities_rebuild_the_energy", test_densities), &
                   new_unittest("closed_subspaces_are_inactive", test_closed), &
                   new_unittest("contained_rotation_matches_the_complete_one", &
@@ -600,15 +603,19 @@ contains
       end do
    end subroutine scrambled_vector
 
-   subroutine product_matches(first_orbital, norb, na, nb, min_e, max_e, error)
+   subroutine product_matches(first_orbital, norb, na, nb, min_e, max_e, error, team)
       !! One partition: the product and the densities against the tiled route
       !!
       !! On vectors even, odd and neither, which are two code paths and a sign,
-      !! and on one thread and three, since what a thread scatters out of its
-      !! own strings goes through a buffer of its own.
+      !! and with one thread and three on offer, since what a thread scatters
+      !! out of its own strings goes through a buffer of its own. A space takes
+      !! a thread per 500 determinants, so the small ones run on one either
+      !! way; `team` says which must not.
       integer, intent(in) :: first_orbital(:), min_e(:), max_e(:)
       integer, intent(in) :: norb, na, nb
       type(error_type), allocatable, intent(inout) :: error
+      integer, intent(in), optional :: team
+         !! Threads this space has to take when three are on offer
 
       type(ormas_space_t) :: space
       type(ormas_closure_t) :: closure
@@ -648,6 +655,11 @@ contains
          call ormas_density_matrices(space, ci, ref1, ref2, err, max_columns=10000_int64)
          do threads = 1, 3, 2
             call omp_set_num_threads(threads)
+            if (present(team) .and. threads == 3) then
+               call check(error, ormas_team_size(space), team, &
+                          "the space was not worked by the threads it should be")
+               if (allocated(error)) return
+            end if
             call ormas_product(space, closure, plan, ci, sigma)
             call ormas_density_matrices(space, ci, dm1, dm2, err)
             call omp_set_num_threads(before)
@@ -678,17 +690,17 @@ contains
       ! Three closed pairs beside six electrons in six orbitals, and up to
       ! two holes in the pairs. Six orbitals give the last subspace enough
       ! strings to be a run of their own; four give it too few.
-      call product_matches([1, 4], 9, 6, 6, [6, 0], [6, 6], error)
+      call product_matches([1, 4], 9, 6, 6, [6, 0], [6, 6], error, team=1)
       if (allocated(error)) return
-      call product_matches([1, 4], 9, 6, 6, [5, 0], [6, 7], error)
+      call product_matches([1, 4], 9, 6, 6, [5, 0], [6, 7], error, team=3)
       if (allocated(error)) return
-      call product_matches([1, 4], 9, 6, 6, [4, 0], [6, 8], error)
+      call product_matches([1, 4], 9, 6, 6, [4, 0], [6, 8], error, team=3)
       if (allocated(error)) return
       call product_matches([1, 4], 7, 5, 5, [5, 0], [6, 5], error)
       if (allocated(error)) return
 
       ! The same with the bonds first, where a run spans the holes.
-      call product_matches([1, 7], 9, 6, 6, [0, 5], [7, 6], error)
+      call product_matches([1, 7], 9, 6, 6, [0, 5], [7, 6], error, team=3)
       if (allocated(error)) return
 
       ! Unequal counts, one of them leaving a run longer than a piece may be.
@@ -752,6 +764,69 @@ contains
       call omp_set_num_threads(before)
       call check(error, all(again == first), "the product changed between two calls")
    end subroutine test_repeats
+
+   subroutine test_one_sided_tensor(error)
+      !! A tensor with `g(pq,rs) /= g(rs,pq)` is multiplied by, not by its transpose
+      !!
+      !! No Hamiltonian is one. The product takes any tensor symmetric within
+      !! each pair, so for this one it has to agree with the tiled route too.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: NORB = 7, N_EACH = 4
+      type(ormas_space_t) :: space
+      type(ormas_closure_t) :: closure
+      type(ormas_plan_t) :: plan
+      type(error_t) :: err
+      type(link_table_t) :: alpha_links, beta_links
+      integer(int64), allocatable :: alpha(:), beta(:)
+      real(dp), allocatable :: h1e(:, :), eri(:, :, :, :), folded(:, :)
+      real(dp), allocatable :: ci(:), tiled(:), transposed(:), sigma(:)
+      integer :: p, q, r, s, parity
+
+      call model_integrals(NORB, h1e, eri)
+      call absorb_one_electron(h1e, eri, 2*N_EACH, folded, err)
+      do s = 1, NORB
+         do r = 1, NORB
+            do q = 1, NORB
+               do p = 1, NORB
+                  associate (element => folded(p + NORB*(q - 1), r + NORB*(s - 1)))
+                     element = element + 0.01_dp*real((p + q)*r*s, dp)
+                  end associate
+               end do
+            end do
+         end do
+      end do
+      call build_ormas_space([1, 3], NORB, N_EACH, N_EACH, [3, 0], [4, 5], space, err)
+      call build_ormas_closure(space, closure, err)
+      call ormas_strings(space, alpha, beta, err)
+      call build_ormas_links(space, alpha, .true., alpha_links, err)
+      call build_ormas_links(space, beta, .false., beta_links, err)
+      call plan_ormas_product(space, alpha_links, beta_links, plan, err, folded)
+      call check(error,.not. err%has_error(), "preparing the product failed")
+      if (allocated(error)) return
+      call check(error, plan%usable, "a tensor symmetric within each pair was refused")
+      if (allocated(error)) return
+
+      allocate (tiled(space%n_determinants), transposed(space%n_determinants))
+      allocate (sigma(space%n_determinants))
+      do parity = 0, 1
+         call scrambled_vector(space, parity, ci)
+         call ormas_sigma_tiled(space, closure, folded, alpha_links, beta_links, ci, tiled, err)
+         call ormas_sigma_tiled(space, closure, transpose(folded), alpha_links, beta_links, &
+                                ci, transposed, err)
+         call ormas_product(space, closure, plan, ci, sigma)
+         call check(error, maxval(abs(tiled - transposed)) > 1.0e-3_dp*maxval(abs(tiled)), &
+                    "the tensor and its transpose do the same, so this tests nothing")
+         if (allocated(error)) return
+         call check(error, maxval(abs(sigma - tiled)) <= 1.0e-13_dp*maxval(abs(tiled)), &
+                    "the product is that of another tensor")
+         if (allocated(error)) return
+      end do
+      call plan%destroy()
+      call check(error,.not. (plan%usable .or. allocated(plan%symmetric) .or. &
+                              allocated(plan%run_class) .or. allocated(plan%alpha%dest)), &
+                 "a destroyed plan still holds its tables")
+   end subroutine test_one_sided_tensor
 
    subroutine test_other_tensor(error)
       !! A tensor the unordered pairs cannot carry is worked in ordered ones
@@ -913,6 +988,81 @@ contains
       end do
       call check(error, even, "the eigenvector is even only to rounding")
    end subroutine test_stays_even
+
+   subroutine test_noisy_parity(error)
+      !! A guess that is an even eigenvector plus a little odd noise converges
+      !!
+      !! What the previous macro-iteration of an ORMAS-SCF hands over where its
+      !! solve began at an open-shell determinant. A product that takes such a
+      !! vector for an even one multiplies another vector than the one the solver
+      !! keeps, and the residual stops at the energy times the noise.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: LAST = 3
+      real(dp), parameter :: NOISE_SIZE(LAST) = [1.0e-13_dp, 3.0e-13_dp, 9.0e-13_dp]
+      type(ormas_space_t) :: space
+      type(error_t) :: err
+      real(dp), allocatable :: h1e(:, :), eri(:, :, :, :), energies(:), vectors(:, :)
+      real(dp), allocatable :: found(:), again(:, :), guess(:, :), noise(:)
+      integer :: k
+
+      call model_integrals(9, h1e, eri, dominant=.true.)
+      call build_ormas_space([1, 4], 9, 6, 6, [5, 0], [6, 7], space, err)
+      call ormas_solve(space, h1e, eri, 1, energies, vectors, err, tolerance=1.0e-11_dp)
+      call check(error,.not. err%has_error(), "the solve from a determinant failed")
+      if (allocated(error)) return
+      call scrambled_vector(space, -1, noise)
+      guess = vectors
+      do k = 1, LAST
+         guess(:, 1) = vectors(:, 1) + NOISE_SIZE(k)*noise
+         call ormas_solve(space, h1e, eri, 1, found, again, err, tolerance=1.0e-11_dp, &
+                          guess=guess)
+         call check(error,.not. err%has_error(), "a nearly even guess stalled")
+         if (allocated(error)) return
+         call check(error, found(1), energies(1), thr=1.0e-10_dp, &
+                    message="a nearly even guess found another state")
+         if (allocated(error)) return
+      end do
+   end subroutine test_noisy_parity
+
+   subroutine test_chained(error)
+      !! Each solve started from the last one's vector, as an ORMAS-SCF does
+      !!
+      !! The first starts from a vector with no parity and converges on an even
+      !! state, with whatever odd part its tolerance leaves. The Hamiltonian
+      !! then moves a little at a time.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: STARTS = 6, STEPS = 4
+      type(ormas_space_t) :: space
+      type(error_t) :: err
+      real(dp), allocatable :: h1e(:, :), eri(:, :, :, :), energies(:), vectors(:, :)
+      real(dp), allocatable :: guess(:, :), next(:, :), rough(:), moved(:, :)
+      integer :: start, step
+
+      call model_integrals(9, h1e, eri, dominant=.true.)
+      call build_ormas_space([1, 4], 9, 6, 6, [5, 0], [6, 7], space, err)
+      call ormas_solve(space, h1e, eri, 1, energies, vectors, err, tolerance=1.0e-11_dp)
+      call check(error,.not. err%has_error(), "the solve from a determinant failed")
+      if (allocated(error)) return
+      call scrambled_vector(space, 0, rough)
+      do start = 1, STARTS
+         guess = vectors
+         guess(:, 1) = guess(:, 1) + 0.5_dp*10.0_dp**(-start)*rough
+         moved = h1e
+         do step = 1, STEPS
+            call ormas_solve(space, moved, eri, 1, energies, next, err, &
+                             tolerance=1.0e-11_dp, guess=guess)
+            call check(error,.not. err%has_error(), "a solve from the last vector stalled")
+            if (allocated(error)) return
+            guess = next
+            moved(1, 2) = moved(1, 2) + 1.0e-5_dp
+            moved(2, 1) = moved(1, 2)
+            moved(5, 7) = moved(5, 7) + 1.0e-5_dp
+            moved(7, 5) = moved(5, 7)
+         end do
+      end do
+   end subroutine test_chained
 
    subroutine densities_of(first_orbital, norb, na, nb, min_e, max_e, error)
       !! One partition: solve, take densities, rebuild the energy from them
