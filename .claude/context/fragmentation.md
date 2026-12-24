@@ -200,3 +200,18 @@ owes them `stop_workers`, and a refusal has to be broadcast before they enter it
 - `check_periodic_terms` needs all three of: cutoff at most half the smallest width,
   one copy of a pair within the cutoff, and images that close round a trimer
   (`n12 + n23 = n13`). The last fails first in a small cell at level 3.
+
+## Caps or frozen orbitals (measured, small)
+
+Same fragments, HF/STO-3G, level 2, four neutral peptides of 3 to 9 fragments
+cut on the backbone; decks and energies in
+`tools/fragmenter/experiments/afo_vs_caps/`.
+
+- Up to six fragments a hydrogen cap at a C-H distance (`cap_scale` 0.71) was
+  as good as or better than AFO in the exact field, all within 1.3 kcal/mol.
+- At nine fragments caps were off by about 4 kcal/mol at either cap position
+  and AFO in the exact field by 2.6.
+- AFO with `embedding = "none"` overbound every time. The field is what makes
+  it competitive, which the frozen orbital alone does not.
+- This rests on one nine-fragment system in a minimal basis. Do not quote it
+  as a trend before it has been rerun larger.
