@@ -194,6 +194,16 @@ MOLECULES = {
     "teh2": _mol("TeH2", "Te", bent_ah2("Te", "H", 1.6580, 90.25)),
     "hbr": _mol("HBr", "Br", diatomic("Br", "H", 1.4145)),
     "hi": _mol("HI", "I", diatomic("I", "H", 1.6090)),
+    # Cuprous chloride at its experimental bond length: the first molecule of
+    # Schoendorff et al., J. Phys. Chem. A 121, 3588 (2017), whose Figure 1 is
+    # what a full-valence minimal basis on copper is for.
+    "cucl": _mol("CuCl", "Cu", diatomic("Cu", "Cl", 2.051)),
+    # The fluorine 2s lies below the potassium 3p, so the chemical core is not
+    # the lowest occupied orbitals.
+    "kf": _mol("KF", "K", diatomic("K", "F", 2.17)),
+    # Its full valence CI has its lowest root in another symmetry than its
+    # lowest diagonal determinant. For the formation resolution only.
+    "c2": _mol("C2", "C", diatomic("C", "C", 1.243)),
     # Three parallel HBr 3.8 A apart, for a many-body expansion over X2C.
     "hbr3": _mol("(HBr)3", "Br", [atom for k in range(3) for atom in
                                   [("Br", 3.8*k, 0.0, 0.0), ("H", 3.8*k, 0.0, 1.4145)]]),
@@ -231,7 +241,7 @@ ECP_MOLECULES = ["rbh", "agh", "snh4", "teh2", "hi", "i2", "sr", "csh",
                  "auh", "hgcl2", "pbh4", "iatom", "ch3i"]
 
 ALL = [m for m in MOLECULES
-       if m not in ("oh", "o2", "ch3", "w2dimer", "h2pair", "hcn", "h3op")
+       if m not in ("oh", "o2", "ch3", "w2dimer", "h2pair", "hcn", "h3op", "c2")
        and m not in ECP_MOLECULES]
 
 # --------------------------------------------------------------------------
@@ -474,6 +484,16 @@ HAND_MAINTAINED = {
     # determinants of the 11,778,624, recovering 93.6% of the valence
     # correlation energy. Hand-maintained for the same reason as the case above.
     "cpu/mqc/quao/cpu_ethane_6-311++g(3df,3pd)_ormas.json",
+    # The same molecule and basis with the energy of formation resolved
+    # (`adaptation_split`), on a Hartree-Fock deck: the analysis solves the
+    # CAS(14,14) over the Hartree-Fock valence and valence-virtual orbitals,
+    # which is the paper's wave function without its orbital optimisation.
+    # Twenty-seven minutes on one core and four gigabytes, nearly all of it
+    # the CI, so absent from the manifest like the two above. It asks for the
+    # split alone and not `energy_decomposition`, whose dense integral array
+    # is 9.6 GB at 186 functions. Its table is in
+    # mqc_docs/source/bonding_analysis.rst beside the paper's.
+    "cpu/mqc/quao/cpu_ethane_6-311++g(3df,3pd)_quao_formation.json",
     "cpu/mqc/efp/water_dimer_efp_turned.json",
     # The same under driver Gradient. Its reference is made by
     # tools/efp_validation/gradient_by_differences.py.
@@ -5531,6 +5551,237 @@ def x2c_mp2_entries(written, dry_run):
     return entries
 
 
+#: The quasi-atomic bonding analysis against a named free-atom minimal basis
+#: (`properties.bonding_analysis.minimal_basis`), one deck per generated set
+#: under `basis_sets/aambs/`: (molecule, basis, method, aux, frozen core
+#: orbitals, sf-X2C-1e, set). An `ri-mp2` case sets `properties.density` to
+#: `relaxed`, so the analysis runs on the natural orbitals of the relaxed
+#: density and, with a correlated set, assigns what lies outside the
+#: quasi-atomic span to atoms. Both correlated sets have such a case: they
+#: share a core and differ in the valence shells, so the electrons the
+#: correlating orbitals hold differ in the fifth decimal.
+MINIMAL_BASIS_CASES = [
+    ("water", "6-31g", "hf", "", 0, False, "aambs-nr"),
+    ("water", "6-31g", "hf", "", 0, False, "caambs"),
+    ("water", "cc-pvtz", "ri-mp2", "cc-pvtz-rifit", 1, False, "caambs"),
+    ("water", "cc-pvtz", "ri-mp2", "cc-pvtz-rifit", 1, False, "caambs-scf"),
+    ("hbr", "cc-pvdz", "hf", "", 0, True, "aambs-x2c"),
+    ("cucl", "cc-pvtz", "hf", "", 0, True, "aambs-x2c"),
+]
+
+#: This program's own bonding tables for those decks, keyed by deck stem. No
+#: other program builds quasi-atomic orbitals from these sets, so there is no
+#: third party to take them from: the pins are a guard against drift and
+#: against the table going missing from the output, and the physics is held
+#: elsewhere -- the sets by `tools/aambs/` and `basis_sets/aambs/PROVENANCE.md`,
+#: the construction by `test_mqc_quao` against GAMESS and by
+#: `test_mqc_correlating`. Symmetric in the two hydrogens to the digits kept.
+#:
+#: `correlating` is the `bonding_correlating` section of a correlated density
+#: on a set with atomic correlating shells: the electrons in the density
+#: analysed, in the quasi-atomic orbitals, in the correlating ones and in
+#: neither, then per atom the orbital count, the electrons and the weakest
+#: overlap. Hydrogen has no correlating shells in either set, so only the
+#: oxygen holds any.
+MINIMAL_BASIS_PINS = {
+    "cpu_water_6-31g_hf_quao_aambs-nr": {
+        "index": [[0.0, 0.87142408, 0.87142408],
+                  [0.87142408, 0.0, 4.23e-06],
+                  [0.87142408, 4.23e-06, 0.0]],
+        "kinetic": [[0.0, -48.7688, -48.7688],
+                    [-48.7688, 0.0, 0.03371],
+                    [-48.7688, 0.03371, 0.0]],
+    },
+    "cpu_hbr_cc-pvdz_hf_quao_aambs-x2c": {
+        "index": [[0.0, 0.9803275], [0.9803275, 0.0]],
+        "kinetic": [[0.0, -36.32055], [-36.32055, 0.0]],
+    },
+    # 0.994 is the four bonds of the paper's Figure 1B together, in the
+    # atom-pair index; the bond orders themselves are 0.762, 0.400, 0.400 and
+    # 0.307 against the paper's 0.76, 0.40, 0.40 and 0.31, and are printed,
+    # not written to the output.
+    "cpu_cucl_cc-pvtz_hf_quao_aambs-x2c": {
+        "index": [[0.0, 0.99408975], [0.99408975, 0.0]],
+        "kinetic": [[0.0, -38.57065], [-38.57065, 0.0]],
+    },
+    "cpu_water_6-31g_hf_quao_caambs": {
+        "index": [[0.0, 0.87064275, 0.87064275],
+                  [0.87064275, 0.0, 4.24e-06],
+                  [0.87064275, 4.24e-06, 0.0]],
+        "kinetic": [[0.0, -49.25378, -49.25378],
+                    [-49.25378, 0.0, 0.034],
+                    [-49.25378, 0.034, 0.0]],
+    },
+    "cpu_water_cc-pvtz_rimp2_quao_caambs": {
+        "index": [[0.0, 0.81572119, 0.81572119],
+                  [0.81572119, 0.0, 0.00018086],
+                  [0.81572119, 0.00018086, 0.0]],
+        "kinetic": [[0.0, -47.61567, -47.61567],
+                    [-47.61567, 0.0, -0.20635],
+                    [-47.61567, -0.20635, 0.0]],
+        "correlating": {
+            "basis": "caambs-correlating",
+            "electrons": 10.0,
+            "quasi_atomic": 9.91964254,
+            "correlating": 0.06784318,
+            "remainder": 0.01251428,
+            "has_shells": [True, False, False],
+            "orbitals": [9, 0, 0],
+            "atom_electrons": [0.06784318, 0.0, 0.0],
+            "weakest_overlap": [0.54038947, 0.0, 0.0],
+        },
+    },
+    "cpu_water_cc-pvtz_rimp2_quao_caambs-scf": {
+        "index": [[0.0, 0.81651483, 0.81651483],
+                  [0.81651483, 0.0, 0.00018083],
+                  [0.81651483, 0.00018083, 0.0]],
+        "kinetic": [[0.0, -46.60046, -46.60046],
+                    [-46.60046, 0.0, -0.20434],
+                    [-46.60046, -0.20434, 0.0]],
+        "correlating": {
+            "basis": "caambs-scf-correlating",
+            "electrons": 10.0,
+            "quasi_atomic": 9.91958272,
+            "correlating": 0.06787163,
+            "remainder": 0.01254565,
+            "has_shells": [True, False, False],
+            "orbitals": [9, 0, 0],
+            "atom_electrons": [0.06787163, 0.0, 0.0],
+            "weakest_overlap": [0.54177133, 0.0, 0.0],
+        },
+    },
+}
+#: Tolerance on a total energy above a thousand hartree under sf-X2C-1e.
+#: CuCl at -2111.25 hartree, converged to an SCF tolerance of 1e-12, comes out
+#: 1.06e-9 apart on one thread and on four, and 8e-10 from PySCF: the
+#: conditioning of the X2C core Hamiltonian in an uncontracted cc-pVTZ on
+#: copper, not the convergence. The default 1e-9 would make the case flicker
+#: with the thread count; 1e-8 is what the fragmented X2C entry carries for
+#: the same reason.
+MINIMAL_BASIS_HEAVY_X2C_TOLERANCE = 1.0e-8
+MINIMAL_BASIS_HEAVY_X2C = ("cucl",)
+MINIMAL_BASIS_INDEX_TOLERANCE = 1.0e-6
+MINIMAL_BASIS_KINETIC_TOLERANCE = 1.0e-3   # kcal/mol
+#: Electrons, and the overlap an orbital was claimed with. One thread and four
+#: agree to 1e-14 on both water cases; this is the room the relaxed density's
+#: response equations and the eight decimals kept above need.
+MINIMAL_BASIS_CORRELATING_TOLERANCE = 1.0e-6
+
+
+def minimal_basis_entries(written, dry_run):
+    """Write the decks that name a free-atom minimal basis; return their entries."""
+    entries = []
+    for name, basis, method, aux, frozen, x2c, minimal in MINIMAL_BASIS_CASES:
+        mol = MOLECULES[name]
+        if x2c:
+            energy, _ = pyscf_x2c(mol.atoms, basis, method, "", aux, frozen)
+        elif method == "ri-mp2":
+            energy, _ = pyscf_ri_mp2(mol.atoms, basis, aux, frozen)
+        else:
+            energy, _ = pyscf_rhf(mol.atoms, basis)
+        stem = (f"cpu_{name}_{normalize_basis_name(basis)}_"
+                f"{method.replace('-', '')}_quao_{minimal}")
+        deck = deck_for(f"{CPU_MQC}/quao", stem)
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        properties = {"bonding_analysis": {"type": "gms_quao", "minimal_basis": minimal}}
+        correlation = None
+        if method == "ri-mp2":
+            properties["density"] = "relaxed"
+            correlation = {"freeze_core": frozen > 0, "n_frozen_core": frozen}
+        if not dry_run:
+            d = deck_json(xyz_for(mol), basis, method=method, aux=aux,
+                          aux_only=bool(aux), correlation=correlation,
+                          properties=properties,
+                          relativistic="sfx2c1e" if x2c else "")
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        theory = {"hf": "RHF", "ri-mp2": "RI-MP2 (relaxed density)"}[method]
+        if x2c:
+            theory = "sf-X2C-1e " + theory
+        entry = {
+            "name": f"{theory} bonding analysis on {minimal} {mol.label} {basis} (CPU)",
+            "input": deck,
+            "expected_energy": round(energy, 12),
+            "type": "unfragmented",
+            "reference_note": "the energy is PySCF's and the analysis must not move "
+                              "it. The bonding tables in expected_output are this "
+                              "program's own, a guard against drift and absence: "
+                              "no other program builds quasi-atomic orbitals from "
+                              "this minimal basis. What the set was checked against "
+                              "is in basis_sets/aambs/PROVENANCE.md.",
+        }
+        if x2c and name in MINIMAL_BASIS_HEAVY_X2C:
+            entry["tolerance"] = MINIMAL_BASIS_HEAVY_X2C_TOLERANCE
+        pins = MINIMAL_BASIS_PINS.get(stem)
+        if pins:
+            entry["expected_output"] = {
+                "quao_bond_index.matrix": {
+                    "value": pins["index"], "tolerance": MINIMAL_BASIS_INDEX_TOLERANCE},
+                "quao_bond_index.kinetic_bond_order_kcal_mol": {
+                    "value": pins["kinetic"], "tolerance": MINIMAL_BASIS_KINETIC_TOLERANCE},
+            }
+        if pins and "correlating" in pins:
+            held = pins["correlating"]
+            tol = MINIMAL_BASIS_CORRELATING_TOLERANCE
+            section = "bonding_correlating"
+            entry["expected_output"].update({
+                f"{section}.correlating_basis": held["basis"],
+                f"{section}.electrons": {"value": held["electrons"], "tolerance": tol},
+                f"{section}.quasi_atomic_electrons": {
+                    "value": held["quasi_atomic"], "tolerance": tol},
+                f"{section}.correlating_electrons": {
+                    "value": held["correlating"], "tolerance": tol},
+                f"{section}.remainder": {"value": held["remainder"], "tolerance": tol},
+                f"{section}.atoms[*].has_shells": held["has_shells"],
+                f"{section}.atoms[*].orbitals": held["orbitals"],
+                f"{section}.atoms[*].electrons": {
+                    "value": held["atom_electrons"], "tolerance": tol},
+                f"{section}.atoms[*].weakest_overlap": {
+                    "value": held["weakest_overlap"], "tolerance": tol},
+            })
+            entry["reference_note"] += (
+                " The electrons in the quasi-atomic correlating orbitals "
+                "(bonding_correlating) are this program's own as well, held for "
+                "the same reason; test_mqc_correlating holds the construction to "
+                "what is true of any shells.")
+        entries.append(entry)
+        print(f"{mol.label:6s} {basis:12s} {method:7s} quao on {minimal:16s} "
+              f"E={energy:.12f}", flush=True)
+    return entries
+
+
+def splice_entries_in_place(entries):
+    """Put entries into the manifest without rewriting the rest of it.
+
+    Loading the manifest and dumping it again reflows every entry that was
+    written compactly, several hundred lines of diff for two new cases. This
+    edits the text instead: an entry whose `input` is already there is replaced
+    where it stands, and a new one goes at the end of `tests`. It relies on
+    every entry of `tests` opening with a line that is eight spaces and a
+    brace and closing with one that is eight spaces, a brace and perhaps a
+    comma, which is how this file has always been written.
+    """
+    lines = MANIFEST.read_text().split("\n")
+    for entry in entries:
+        block = ["        " + text for text in json.dumps(entry, indent=4).split("\n")]
+        marker = f'"input": "{entry["input"]}"'
+        at = next((i for i, text in enumerate(lines) if marker in text), None)
+        if at is None:
+            # The last entry closes without a comma, two lines above the
+            # brace that ends the file.
+            close = max(i for i, text in enumerate(lines) if text == "    ]")
+            assert lines[close - 1] == "        }", "the manifest does not end as expected"
+            lines[close - 1] = "        },"
+            lines[close:close] = block
+            continue
+        first = max(i for i in range(at + 1) if lines[i] == "        {")
+        last = min(i for i in range(at, len(lines)) if lines[i] in ("        }", "        },"))
+        if lines[last].endswith(","):
+            block[-1] += ","
+        lines[first:last + 1] = block
+    MANIFEST.write_text("\n".join(lines))
+    json.loads(MANIFEST.read_text())   # still a manifest
+
+
 def x2c_entries(written, dry_run):
     """Write the sf-X2C-1e decks and return their manifest entries."""
     entries = []
@@ -5796,6 +6047,129 @@ def nevpt2_entries(written, dry_run):
     return entries
 
 
+#: The energy of formation resolved (`properties.bonding_analysis
+#: .adaptation_split`): one case with a core and one without on a
+#: Hartree-Fock deck, where the analysis solves its own full valence CI, and
+#: one on a full valence CASSCF deck, where it inherits the calculation's.
+#: KF is the case whose core is not its lowest orbitals: counted from the
+#: bottom, a fluorine 2s was taken for core and two rows of this table read
+#: +17.2 and -18.4 hartree. C2 is the case whose CI, started from its lowest
+#: determinant, converged on a triplet 44.7 millihartree above the lowest
+#: singlet: run by both `no_sharing_ci` routes, which are pinned to one table.
+#: (molecule, basis, whether the orbitals are optimised, no_sharing_ci or
+#: None for the default)
+FORMATION_CASES = [
+    ("h2", "6-31g", False, None),
+    ("water", "6-31g", False, None),
+    ("water", "6-31g", True, None),
+    ("kf", "def2-svp", False, None),
+    ("c2", "def2-svp", False, None),
+    ("c2", "def2-svp", False, "resolve"),
+]
+
+#: The orbital gradient the CASSCF deck converges to. The rows are first order
+#: in the orbitals, and the rotation that trades the core's 1s for 2s
+#: character is soft in the energy and steep in the kinetic energy by shell.
+#: Measured on this deck: at the default convergence the rows sit 5e-6 hartree
+#: and the per-shell entries 9e-6 from where they settle, and at this one the
+#: whole table is 4e-8 from the reference.
+FORMATION_ORBITAL_CONVERGENCE = 1.0e-9
+
+#: Hartree. Two SCFs, two full valence CIs and the free atoms, each converged
+#: independently; what the unit test of the same comparison holds to.
+FORMATION_TOLERANCE = 1.0e-6
+
+
+def formation_entries(written, dry_run):
+    """Write the formation-resolution decks and return their manifest entries.
+
+    The pins are `ieda_formation_reference.formation`'s, an implementation of
+    the whole resolution in numpy over PySCF integrals that shares nothing
+    with the Fortran but the paper: its own quasi-atomic orbitals, its own CI
+    and projection, its own free atoms. The energy pinned beside them is the
+    RHF one the deck's method reports; the full valence wave function the
+    resolution is of has its own, under `bonding_formation.energy`.
+    """
+    import ieda_formation_reference
+
+    steps = ("configurational_promotion", "orbital_modification",
+             "antisymmetry_exclusion")
+    entries = []
+    for name, basis, optimised, route in FORMATION_CASES:
+        mol = MOLECULES[name]
+        atoms = [(s, (x, y, z)) for s, x, y, z in mol.atoms]
+        ref = ieda_formation_reference.formation(atoms, basis, verbose=False,
+                                                 unit="Angstrom", casscf=optimised)
+        tag = normalize_basis_name(basis)
+        stem = f"cpu_{name}_{tag}_quao_formation" + ("_casscf" if optimised else "") \
+            + (f"_{route}" if route else "")
+        deck = deck_for(f"{CPU_MQC}/quao", stem)
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            analysis = {"type": "gms_quao", "adaptation_split": True}
+            if route:
+                analysis["no_sharing_ci"] = route
+            d = deck_json(xyz_for(mol), basis,
+                          method="casscf" if optimised else "hf",
+                          properties={"bonding_analysis": analysis})
+            if optimised:
+                d["keywords"]["mcscf"] = {
+                    "full_valence": True,
+                    "orbital_convergence": FORMATION_ORBITAL_CONVERGENCE,
+                    "max_macro_iter": 200,
+                }
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        rows = list(ref["rows"].values())
+        pins = {
+            "bonding_formation.energy": round(float(ref["e_psi"]), 10),
+            "bonding_formation.energy_no_sharing": round(float(ref["e_zero"]), 10),
+            # Only a singlet is resolved, whatever lies below it.
+            "bonding_formation.s2": 0.0,
+            "bonding_formation.neutral_weight": round(float(ref["recovered"]), 10),
+            "bonding_formation.energy_of_formation.energy":
+                round(float(ref["total"][0]), 10),
+            "bonding_formation.energy_of_formation.kinetic":
+                round(float(ref["total"][1]), 10),
+            "bonding_formation.energy_of_formation.potential":
+                round(float(ref["total"][2]), 10),
+            "bonding_formation.rows[*].energy": [round(float(r[0]), 10) for r in rows],
+            "bonding_formation.rows[*].kinetic": [round(float(r[1]), 10) for r in rows],
+            "bonding_formation.rows[*].potential": [round(float(r[2]), 10) for r in rows],
+            "bonding_formation.atoms[*].free_atom":
+                [round(float(e), 10) for e in ref["free_energy"]],
+        }
+        for key, step in zip(steps, ("conf", "orb", "excl")):
+            parts = ref[step]                   # (atoms, part, shell)
+            pins[f"bonding_formation.atoms[*].{key}.energy"] = [
+                round(float(p.sum()), 10) for p in parts]
+            pins[f"bonding_formation.atoms[*].{key}.kinetic"] = [
+                round(float(p[0].sum()), 10) for p in parts]
+            pins[f"bonding_formation.atoms[*].{key}.nuclear_attraction"] = [
+                round(float(p[1].sum()), 10) for p in parts]
+            pins[f"bonding_formation.atoms[*].{key}.electron_repulsion"] = [
+                round(float(p[2].sum()), 10) for p in parts]
+        entries.append({
+            "name": f"Energy of formation resolved {mol.label} {basis}"
+                    f"{' full valence CASSCF' if optimised else ''}"
+                    f"{f' by {route}' if route else ''} (CPU)",
+            "input": deck,
+            # What the deck's own method reports: the RHF energy, or the
+            # CASSCF one, which is then also the wave function resolved.
+            "expected_energy": round(float(ref["e_psi" if optimised else "e_scf"]), 12),
+            "type": "unfragmented",
+            "output_tolerance": FORMATION_TOLERANCE,
+            "expected_output": pins,
+            "reference_note": (
+                "tools/cpu_validation/ieda_formation_reference.py: the "
+                "resolution rebuilt in numpy over PySCF integrals, unrestricted "
+                "Hartree-Fock free atoms. Hartree."),
+        })
+        print(f"{mol.label:6s} {basis:12s} formation "
+              f"{'CASSCF' if optimised else 'HF    '} E(Psi)={ref['e_psi']:.12f} "
+              f"E(formation)={ref['total'][0]:.12f}", file=sys.stderr, flush=True)
+    return entries
+
+
 def rohf_entries(written, dry_run):
     """Write the restricted open-shell decks and return their manifest entries.
 
@@ -6054,6 +6428,10 @@ def main():
                     help="write only the SC-NEVPT2 decks and splice their "
                          "entries into the existing manifest, leaving every "
                          "other entry and deck untouched")
+    ap.add_argument("--only-formation", action="store_true",
+                    help="write only the formation-resolution decks and print "
+                         "their manifest entries, leaving every other entry "
+                         "and deck untouched")
     ap.add_argument("--only-rohf", action="store_true",
                     help="write only the restricted open-shell decks and "
                          "splice their entries into the existing manifest, "
@@ -6078,6 +6456,11 @@ def main():
                     help="write only the spin-orbit TDA decks and print their "
                          "manifest entries, leaving every other entry and deck "
                          "untouched")
+    ap.add_argument("--only-minimal-basis", action="store_true",
+                    help="write only the bonding-analysis decks that name a "
+                         "free-atom minimal basis and splice their entries "
+                         "into the existing manifest, leaving every other "
+                         "entry and deck untouched")
     ap.add_argument("--only-x2c", action="store_true",
                     help="write only the sf-X2C-1e decks and splice their "
                          "entries into the existing manifest, leaving every "
@@ -6286,6 +6669,22 @@ def main():
         print(json.dumps(soc_entries(set(), args.dry_run), indent=4))
         return 0
 
+    if args.only_minimal_basis:
+        for name in {c[0] for c in MINIMAL_BASIS_CASES}:
+            mol = MOLECULES[name]
+            if mol.xyz:
+                mol.atoms = read_xyz(INPUTS / mol.xyz)
+            else:
+                mol.xyz = f"sample_inputs/{name}.xyz"
+                if not args.dry_run:
+                    write_xyz(INPUTS / mol.xyz, mol)
+        entries = minimal_basis_entries(set(), args.dry_run)
+        if args.dry_run:
+            return 0
+        splice_entries_in_place(entries)
+        print(f"\nspliced {len(entries)} entries into {MANIFEST}")
+        return 0
+
     if args.only_x2c:
         for name in {c[0] for c in X2C_CASES + X2C_GRADIENT_CASES + X2C_MBE_CASES
                                    + X2C_HESSIAN_CASES + X2C_MP2_GRADIENT_CASES
@@ -6306,6 +6705,21 @@ def main():
                              if t["input"] not in new_inputs] + entries
         MANIFEST.write_text(json.dumps(manifest, indent=4) + "\n")
         print(f"\nspliced {len(entries)} entries into {MANIFEST}")
+        return 0
+
+    if args.only_formation:
+        for name in {c[0] for c in FORMATION_CASES}:
+            mol = MOLECULES[name]
+            if mol.xyz:
+                mol.atoms = read_xyz(INPUTS / mol.xyz)
+            else:
+                mol.xyz = f"sample_inputs/{name}.xyz"
+                if not args.dry_run:
+                    write_xyz(INPUTS / mol.xyz, mol)
+        # Printed rather than spliced, as the spin-orbit entries are:
+        # rewriting the manifest through `json.dumps` reflows every compact
+        # entry in it.
+        print(json.dumps(formation_entries(set(), args.dry_run), indent=4))
         return 0
 
     if args.only_rohf:
@@ -7549,7 +7963,9 @@ def main():
     tests.extend(ri_ccsd_gradient_entries(written, args.dry_run))
     tests.extend(ecp_gradient_entries(written, args.dry_run))
     tests.extend(x2c_entries(written, args.dry_run))
+    tests.extend(minimal_basis_entries(written, args.dry_run))
     tests.extend(soc_entries(written, args.dry_run))
+    tests.extend(formation_entries(written, args.dry_run))
     tests.extend(f12_entries(written, args.dry_run))
     tests.extend(dlpno_mp2_entries(written, args.dry_run))
 

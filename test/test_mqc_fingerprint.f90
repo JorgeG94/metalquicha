@@ -15,6 +15,7 @@ module test_mqc_fingerprint
    !! rather than in someone's results.
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp, int32
+   use mqc_error, only: error_t
    use mqc_fingerprint, only: calculation_fingerprint
    use mqc_physical_fragment, only: system_geometry_t, bond_t
    use mqc_method_config, only: method_config_t
@@ -61,7 +62,8 @@ contains
                   new_unittest("a_fixed_calculation_keeps_its_hash", test_golden_hash), &
                   new_unittest("counterpoise_scheme_moves_it", test_counterpoise_scheme), &
                   new_unittest("counterpoise_level_moves_it", test_counterpoise_level), &
-                  new_unittest("level_without_counterpoise_does_not", test_level_without_counterpoise) &
+                  new_unittest("level_without_counterpoise_does_not", test_level_without_counterpoise), &
+                  new_unittest("cell_moves_it", test_cell) &
                   ]
    end subroutine collect_mqc_fingerprint
 
@@ -657,6 +659,28 @@ contains
                  calculation_fingerprint(sys, config, CALC_TYPE_ENERGY, COUNTERPOISE_SSFC, 3), &
                  "SSFC at two levels must not share a fingerprint")
    end subroutine test_counterpoise_level
+
+   subroutine test_cell(error)
+      !! The same atoms in a box, and in a larger box, are other calculations
+      !!
+      !! A checkpoint from an 8.0 Angstrom cell was once reused at 8.6, and gave
+      !! a total 1.5 mHartree off.
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: config
+      type(error_t) :: refusal
+      character(len=16) :: vacuum, small, large
+
+      call water_dimer(sys)
+      call gfn2(config)
+      vacuum = calculation_fingerprint(sys, config, CALC_TYPE_ENERGY)
+      call sys%cell%set_from_numbers([15.0_dp, 15.0_dp, 15.0_dp], 1.0_dp, refusal)
+      small = calculation_fingerprint(sys, config, CALC_TYPE_ENERGY)
+      call sys%cell%set_from_numbers([15.0_dp, 15.0_dp, 16.0_dp], 1.0_dp, refusal)
+      large = calculation_fingerprint(sys, config, CALC_TYPE_ENERGY)
+      call check(error, vacuum /= small .and. small /= large .and. vacuum /= large, &
+                 "the cell must change the fingerprint")
+   end subroutine test_cell
 
    subroutine test_level_without_counterpoise(error)
       !! Without counterpoise the arguments change nothing, so stored hashes stay valid

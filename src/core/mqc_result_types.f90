@@ -5,6 +5,8 @@ module mqc_result_types
    use pic_mpi_lib, only: comm_t, isend, irecv, send, recv, wait, request_t, MPI_Status
    use mqc_error, only: error_t
    use mqc_quao_rows, only: quao_rows_t
+   use mqc_ieda_formation_types, only: ieda_formation_t
+   use mqc_quao_correlating_types, only: quao_correlating_t
    use mqc_rigid_gradient, only: rigid_gradient_t
    use mqc_calculation_defaults, only: STATE_SPIN_UNKNOWN, STATE_SPIN_SINGLET, &
                                        STATE_SPIN_TRIPLET, STATE_SPIN_UNRESTRICTED, &
@@ -142,7 +144,8 @@ module mqc_result_types
          !! each, of which `gradient` is then a per-atom spreading. Filled when
          !! `has_fragment_gradient`, on rank zero, and not sent between ranks.
       logical :: has_fragment_gradient = .false.
-      real(dp), allocatable :: sigma(:, :)     !! Stress tensor (3,3) (Hartree/Bohr^3)
+      real(dp), allocatable :: sigma(:, :)
+         !! (3, 3) dE/d(strain), Hartree: minus the virial, and the stress times the volume
       real(dp), allocatable :: hessian(:, :)    !! Energy hessian (future implementation)
       real(dp), allocatable :: dipole(:)        !! Dipole moment vector (3) (Debye)
       real(dp), allocatable :: dipole_derivatives(:, :)  !! Dipole derivatives (3, 3N) in a.u. for IR intensities
@@ -249,6 +252,19 @@ module mqc_result_types
       real(dp) :: ieda_formation = 0.0_dp
          !! The energy of formation: the molecule against its free atoms.
       logical :: has_ieda = .false.
+      type(ieda_formation_t) :: formation_resolution
+         !! The energy of formation resolved into the contributions of Del
+         !! Angel Cruz, Gordon and Ruedenberg's Table 1, when
+         !! `properties.bonding_analysis.adaptation_split` asked for it. Its
+         !! own `available` says whether it ran. Not sent between ranks: the
+         !! resolution is refused in a fragmented run.
+      type(quao_correlating_t) :: quao_correlating
+         !! What a correlated density holds outside the quasi-atomic orbitals,
+         !! assigned to atoms, when `properties.bonding_analysis` ran on one
+         !! with a minimal basis that carries atomic correlating shells. Its
+         !! own `available` says whether it was built. Not sent between
+         !! ranks: nothing assembles it over fragments, and the config
+         !! adapter refuses the fragmented run that would compute it.
       type(quao_rows_t) :: quao_rows
          !! The quasi-atomic bonds and delocalization tables, and atom-pair
          !! sums, in this calculation's own atom numbering, caps included
@@ -424,7 +440,7 @@ module mqc_result_types
          !! component zero. Set on a fragment taken back from a checkpoint,
          !! which records one number per term.
       logical :: has_gradient = .false.  !! Gradient has been computed
-      logical :: has_sigma = .false.     !! Stress tensor has been computed
+      logical :: has_sigma = .false.     !! `sigma` has been computed
       logical :: has_hessian = .false.   !! Hessian has been computed
       logical :: has_dipole = .false.    !! Dipole moment has been computed
       logical :: has_dipole_derivatives = .false.  !! Dipole derivatives have been computed
@@ -458,6 +474,9 @@ module mqc_result_types
 
       real(dp) :: total_energy = 0.0_dp              !! Total MBE energy (Hartree)
       real(dp), allocatable :: gradient(:, :)        !! Total gradient (3, total_atoms) (Hartree/Bohr)
+      real(dp), allocatable :: sigma(:, :)
+         !! (3, 3) dE/d(strain) of a periodic system, Hartree. Allocated by
+         !! `compute_mbe` beside a gradient.
       real(dp), allocatable :: hessian(:, :)         !! Total Hessian (3*natoms, 3*natoms)
       real(dp), allocatable :: dipole(:)             !! Total dipole moment (3) (e*Bohr)
       real(dp), allocatable :: dipole_derivatives(:, :)  !! Dipole derivatives (3, 3*natoms) for IR intensities
@@ -684,6 +703,8 @@ contains
       if (allocated(this%ieda_free_atom)) deallocate (this%ieda_free_atom)
       if (allocated(this%ieda_pair)) deallocate (this%ieda_pair)
       if (allocated(this%ieda_classical)) deallocate (this%ieda_classical)
+      call this%formation_resolution%destroy()
+      call this%quao_correlating%destroy()
       ! `result_recv` destroys precisely so a container can be reused, so an
       ! array left behind here comes back on the next fragment at the previous
       ! fragment's size.

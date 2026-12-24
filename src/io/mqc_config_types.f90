@@ -151,9 +151,9 @@ module mqc_config_types
          !! `properties.polarizability` was given: the static dipole
          !! polarizability tensor, from the coupled-perturbed response.
       character(len=16) :: properties_density = "scf"
-         !! `properties.density`: which one-particle density the charges and
-         !! bond orders partition, "scf" or "relaxed". See
-         !! `properties_config_t`.
+         !! `properties.density`: which one-particle density the charges, the
+         !! bond orders and the bonding analysis are of, "scf" or "relaxed".
+         !! See `properties_config_t`.
       logical :: intrinsic_orbitals = .false.
          !! `properties.intrinsic_orbitals` is present: intrinsic atomic
          !! orbital charges and intrinsic bond orbitals.
@@ -179,12 +179,23 @@ module mqc_config_types
          !! From `properties.bonding_analysis.no_sharing`. Asks for the
          !! no-sharing wave function, which needs a full valence CI over the
          !! quasi-atomic orbitals, so it is off by default.
+      logical :: bonding_adaptation_split = .false.
+         !! From `properties.bonding_analysis.adaptation_split`. Resolve the
+         !! energy of formation into the seven contributions of Del Angel
+         !! Cruz, Gordon and Ruedenberg, J. Am. Chem. Soc. 147, 42262 (2025),
+         !! Table 1, with the three intra-atomic adaptation steps on each atom.
+         !! Implies `no_sharing`. Off by default.
       logical :: bonding_restrict_localization = .false.
          !! From `properties.bonding_analysis.restrict_localization`. Confine
          !! the quasi-atomic localization to the wave function's
          !! occupation-restricted subspaces, so that no rotation mixes two of
          !! them and the wave function stays invariant under the
          !! transformation. Off by default.
+      character(len=:), allocatable :: bonding_minimal_basis
+         !! From `properties.bonding_analysis.minimal_basis`. Which free-atom
+         !! minimal basis the analysis projects on: the stem of a file under
+         !! `basis_sets/aambs/`. Unallocated means `aambs`, the table
+         !! transcribed from GAMESS.
       character(len=:), allocatable :: bonding_no_sharing_ci
          !! From `properties.bonding_analysis.no_sharing_ci`. How the CI
          !! expansion over quasi-atomic orbitals is obtained: `"transform"`
@@ -651,6 +662,20 @@ module mqc_config_types
       character(len=:), allocatable :: aimd_restart                  !! Restart file to continue from
       integer :: aimd_restart_frequency = DEFAULT_AIMD_RESTART_FREQ  !! Write a restart every N steps
       logical :: aimd_freeze_terms = .true.                          !! Keep the first MBE term list
+      integer :: aimd_refresh_terms = 0                              !! Choose the list again every N steps
+      ! Unallocated where the deck says nothing, so that a setting with nothing to
+      ! act on can be refused.
+      real(dp), allocatable :: aimd_final_temperature                !! K. The thermostat's at the last step
+      integer, allocatable :: aimd_chain_length                      !! Nose-Hoover
+      character(len=:), allocatable :: aimd_barostat                 !! As the deck spells it
+      real(dp), allocatable :: aimd_pressure                         !! bar
+      real(dp), allocatable :: aimd_barostat_time                    !! fs
+      real(dp), allocatable :: aimd_compressibility                  !! 1/bar
+      real(dp), allocatable :: aimd_confinement_radius               !! Angstrom
+      real(dp), allocatable :: aimd_confinement_force_constant       !! kcal/mol/Angstrom^2
+      real(dp), allocatable :: cell(:)
+         !! The periodic cell as the deck gives it: 3, 6 or 9 numbers, lengths in
+         !! the deck's own unit. Unallocated: no periodic boundaries.
 
       ! Geometry optimization settings. The spelled ones stay strings here and
       ! are parsed in the adapter, where a misspelling is refused by name.

@@ -1,0 +1,9607 @@
+{
+ "set": "AAMBS-NR-regenerated",
+ "relativistic": "none",
+ "description": "Accurate atomic minimal basis set, non-relativistic, regenerated with PySCF over the primitive exponents of the GAMESS table: the state averages that reproduce that table. AAMBS: Schmidt, Hull, Windus, J. Phys. Chem. A 119, 10408 (2015); Lu, Wang, Schmidt, Bytautas, Ho, Ruedenberg, J. Chem. Phys. 120, 2629 (2004). Primitives: Schmidt, Ruedenberg, J. Chem. Phys. 71, 3951 (1979) for H-Ar; Huzinaga, Klobukowski, Chem. Phys. Lett. 212, 260 (1993) from K on.",
+ "term_weighting": "each L-S term carries the weight given; inside a term every M_L component carries the same weight",
+ "recipe_file": "nr.json",
+ "primitive_source": "aambs.json",
+ "elements": {
+  "1": {
+   "symbol": "H",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 0.0,
+   "primitives": {
+    "source_counts": {
+     "s": 8
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 8
+    }
+   },
+   "total_energy": -0.4999742934,
+   "steps": [
+    {
+     "core": [],
+     "active": [
+      "1s"
+     ],
+     "e_sa": -0.4999742934,
+     "e_sa_pyscf": -0.4999742934,
+     "resymmetrisation_shift": 1.1e-16,
+     "converged": true,
+     "gradient_norm": 2.8e-16,
+     "gradient_history": [
+      1.3e-09,
+      2.8e-16
+     ],
+     "sphericity": {
+      "density": 0.0,
+      "fock": 0.0,
+      "projector": 5.7e-15
+     },
+     "step_drift": 0.0,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -0.4999742934,
+       "weight": 1.0,
+       "shell_occupations": [
+        1.0
+       ],
+       "ls_deviation": 0.0,
+       "space": 0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": 0.4374991515
+     },
+     "occupations": {
+      "1s": 1.0
+     },
+     "canon": "roothaan",
+     "spaces": [
+      {
+       "nelecas": [
+        1,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "ROHF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -0.4999742934,
+       "shell_occupations": [
+        1.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "H",
+    "guess_occupations": {
+     "1s": 1
+    },
+    "steps": [
+     {
+      "method": "ROHF",
+      "core": [],
+      "active": [
+       "1s"
+      ],
+      "nelecas": [
+       1,
+       0
+      ],
+      "terms": [
+       [
+        "2S",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "roothaan"
+     }
+    ],
+    "shell_order": [
+     "1s"
+    ],
+    "n_core_shells": 0
+   }
+  },
+  "2": {
+   "symbol": "He",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 0.0,
+   "primitives": {
+    "source_counts": {
+     "s": 8
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 8
+    }
+   },
+   "total_energy": -2.861507099,
+   "steps": [
+    {
+     "core": [
+      "1s"
+     ],
+     "active": [],
+     "e_sa": -2.861507099,
+     "e_sa_pyscf": -2.861507099,
+     "resymmetrisation_shift": 0.0,
+     "converged": true,
+     "gradient_norm": 8e-13,
+     "sphericity": {
+      "density": 0.0,
+      "fock": 0.0,
+      "projector": 0.0
+     },
+     "step_drift": 0.0,
+     "terms": [
+      {
+       "term": "1S",
+       "k": 0,
+       "energy": -2.861507099,
+       "weight": 1.0,
+       "shell_occupations": [],
+       "ls_deviation": 0.0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -0.9178877473
+     },
+     "occupations": {
+      "1s": 2.0
+     },
+     "canon": "mcscf",
+     "spaces": [],
+     "frozen": [],
+     "step": 1,
+     "method": "RHF",
+     "lowest_terms_in_ci_space": []
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "He",
+    "guess_occupations": {
+     "1s": 2
+    },
+    "steps": [
+     {
+      "method": "RHF",
+      "core": [
+       "1s"
+      ]
+     }
+    ],
+    "shell_order": [
+     "1s"
+    ],
+    "n_core_shells": 0
+   }
+  },
+  "3": {
+   "symbol": "Li",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 0.0,
+   "primitives": {
+    "source_counts": {
+     "s": 14
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 14
+    }
+   },
+   "total_energy": -7.4326894443,
+   "steps": [
+    {
+     "core": [
+      "1s"
+     ],
+     "active": [
+      "2s"
+     ],
+     "e_sa": -7.4326894443,
+     "e_sa_pyscf": -7.4326894443,
+     "resymmetrisation_shift": 3.6e-15,
+     "converged": true,
+     "gradient_norm": 1e-14,
+     "gradient_history": [
+      1.8e-08,
+      1e-14
+     ],
+     "sphericity": {
+      "density": 0.0,
+      "fock": 0.0,
+      "projector": 3.3e-14
+     },
+     "step_drift": 0.0,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -7.4326894443,
+       "weight": 1.0,
+       "shell_occupations": [
+        1.0
+       ],
+       "ls_deviation": 0.0,
+       "space": 0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -2.4634345846,
+      "2s": 0.154672462
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 1.0
+     },
+     "canon": "roothaan",
+     "spaces": [
+      {
+       "nelecas": [
+        1,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "ROHF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -7.4326894443,
+       "shell_occupations": [
+        1.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Li",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 1
+    },
+    "steps": [
+     {
+      "method": "ROHF",
+      "core": [
+       "1s"
+      ],
+      "active": [
+       "2s"
+      ],
+      "nelecas": [
+       1,
+       0
+      ],
+      "terms": [
+       [
+        "2S",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "roothaan"
+     }
+    ],
+    "shell_order": [
+     "1s",
+     "2s"
+    ],
+    "n_core_shells": 1
+   }
+  },
+  "4": {
+   "symbol": "Be",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 0.0,
+   "primitives": {
+    "source_counts": {
+     "s": 14
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 14
+    }
+   },
+   "total_energy": -14.5729514471,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s"
+     ],
+     "active": [],
+     "e_sa": -14.5729514471,
+     "e_sa_pyscf": -14.5729514471,
+     "resymmetrisation_shift": 0.0,
+     "converged": true,
+     "gradient_norm": 2.4e-12,
+     "sphericity": {
+      "density": 0.0,
+      "fock": 0.0,
+      "projector": 0.0
+     },
+     "step_drift": 0.0,
+     "terms": [
+      {
+       "term": "1S",
+       "k": 0,
+       "energy": -14.5729514471,
+       "weight": 1.0,
+       "shell_occupations": [],
+       "ls_deviation": 0.0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -4.7326259255,
+      "2s": -0.3092579422
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0
+     },
+     "canon": "mcscf",
+     "spaces": [],
+     "frozen": [],
+     "step": 1,
+     "method": "RHF",
+     "lowest_terms_in_ci_space": []
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Be",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2
+    },
+    "steps": [
+     {
+      "method": "RHF",
+      "core": [
+       "1s",
+       "2s"
+      ]
+     }
+    ],
+    "shell_order": [
+     "1s",
+     "2s"
+    ],
+    "n_core_shells": 1
+   }
+  },
+  "5": {
+   "symbol": "B",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 7.1e-15,
+   "primitives": {
+    "source_counts": {
+     "s": 14,
+     "p": 7
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 14,
+     "p": 7
+    }
+   },
+   "total_energy": -24.5289020592,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s"
+     ],
+     "active": [
+      "2p"
+     ],
+     "e_sa": -24.5289020592,
+     "e_sa_pyscf": -24.5289020592,
+     "resymmetrisation_shift": 2.8e-14,
+     "converged": true,
+     "gradient_norm": 2.7e-14,
+     "gradient_history": [
+      3.3e-07,
+      2.7e-14
+     ],
+     "sphericity": {
+      "density": 4.3e-19,
+      "fock": 7.1e-15,
+      "projector": 5e-14
+     },
+     "step_drift": 5.4e-20,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -24.5289020592,
+       "weight": 1.0,
+       "shell_occupations": [
+        1.0
+       ],
+       "ls_deviation": 1.1e-15,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -7.6952602098,
+      "2s": -0.4946766591,
+      "2p": 0.0256450686
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "2p": 1.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        1,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -24.5289020592,
+       "shell_occupations": [
+        1.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "B",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 1
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p"
+    ],
+    "n_core_shells": 1,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s"
+      ],
+      "active": [
+       "2p"
+      ],
+      "nelecas": [
+       1,
+       0
+      ],
+      "terms": [
+       [
+        "2P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "6": {
+   "symbol": "C",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.4e-14,
+   "primitives": {
+    "source_counts": {
+     "s": 14,
+     "p": 7
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 14,
+     "p": 7
+    }
+   },
+   "total_energy": -37.688303456,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s"
+     ],
+     "active": [
+      "2p"
+     ],
+     "e_sa": -37.688303456,
+     "e_sa_pyscf": -37.688303456,
+     "resymmetrisation_shift": -2.8e-14,
+     "converged": true,
+     "gradient_norm": 4.3e-14,
+     "gradient_history": [
+      7.6e-08,
+      4.3e-14
+     ],
+     "sphericity": {
+      "density": 1.4e-17,
+      "fock": 1.1e-16,
+      "projector": 5e-14
+     },
+     "step_drift": 1.7e-18,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -37.688303456,
+       "weight": 1.0,
+       "shell_occupations": [
+        2.0
+       ],
+       "ls_deviation": 2.2e-16,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -11.3254517221,
+      "2s": -0.7055933385,
+      "2p": -0.0579351551
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "2p": 2.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        2,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -37.688303456,
+       "shell_occupations": [
+        2.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "C",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 2
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p"
+    ],
+    "n_core_shells": 1,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s"
+      ],
+      "active": [
+       "2p"
+      ],
+      "nelecas": [
+       2,
+       0
+      ],
+      "terms": [
+       [
+        "3P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "7": {
+   "symbol": "N",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.4e-14,
+   "primitives": {
+    "source_counts": {
+     "s": 14,
+     "p": 7
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 14,
+     "p": 7
+    }
+   },
+   "total_energy": -54.400368509,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s"
+     ],
+     "active": [
+      "2p"
+     ],
+     "e_sa": -54.400368509,
+     "e_sa_pyscf": -54.400368509,
+     "resymmetrisation_shift": -7.1e-15,
+     "converged": true,
+     "gradient_norm": 5.4e-14,
+     "gradient_history": [
+      7.1e-08,
+      5.4e-14
+     ],
+     "sphericity": {
+      "density": 8.7e-19,
+      "fock": 2.2e-16,
+      "projector": 9.3e-14
+     },
+     "step_drift": 8.7e-19,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "4S",
+       "k": 0,
+       "energy": -54.400368509,
+       "weight": 1.0,
+       "shell_occupations": [
+        3.0
+       ],
+       "ls_deviation": 0.0,
+       "space": 0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -15.5426738086,
+      "2s": -0.5327787539,
+      "2p": 0.594746805
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "2p": 3.0
+     },
+     "canon": "roothaan",
+     "spaces": [
+      {
+       "nelecas": [
+        3,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "4S",
+       "k": 0,
+       "energy": -54.400368509,
+       "shell_occupations": [
+        3.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "N",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 3
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p"
+    ],
+    "n_core_shells": 1,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s"
+      ],
+      "active": [
+       "2p"
+      ],
+      "nelecas": [
+       3,
+       0
+      ],
+      "terms": [
+       [
+        "4S",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "roothaan"
+     }
+    ]
+   }
+  },
+  "8": {
+   "symbol": "O",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.4e-14,
+   "primitives": {
+    "source_counts": {
+     "s": 14,
+     "p": 7
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 14,
+     "p": 7
+    }
+   },
+   "total_energy": -74.8084211734,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s"
+     ],
+     "active": [
+      "2p"
+     ],
+     "e_sa": -74.8084211734,
+     "e_sa_pyscf": -74.8084211734,
+     "resymmetrisation_shift": -4.3e-14,
+     "converged": true,
+     "gradient_norm": 5.4e-14,
+     "gradient_history": [
+      1.7e-08,
+      5.4e-14
+     ],
+     "sphericity": {
+      "density": 2.8e-17,
+      "fock": 1.1e-16,
+      "projector": 2.9e-14
+     },
+     "step_drift": 1.4e-20,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -74.8084211734,
+       "weight": 1.0,
+       "shell_occupations": [
+        4.0
+       ],
+       "ls_deviation": 2.2e-16,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -20.6682496422,
+      "2s": -1.2439928644,
+      "2p": -0.3686139079
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "2p": 4.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        3,
+        1
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -74.8084211734,
+       "shell_occupations": [
+        4.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "O",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 4
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p"
+    ],
+    "n_core_shells": 1,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s"
+      ],
+      "active": [
+       "2p"
+      ],
+      "nelecas": [
+       3,
+       1
+      ],
+      "terms": [
+       [
+        "3P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "9": {
+   "symbol": "F",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 2.8e-14,
+   "primitives": {
+    "source_counts": {
+     "s": 14,
+     "p": 7
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 14,
+     "p": 7
+    }
+   },
+   "total_energy": -99.4077883999,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s"
+     ],
+     "active": [
+      "2p"
+     ],
+     "e_sa": -99.4077883999,
+     "e_sa_pyscf": -99.4077883999,
+     "resymmetrisation_shift": 4.3e-14,
+     "converged": true,
+     "gradient_norm": 6.7e-14,
+     "gradient_history": [
+      2.8e-07,
+      6.7e-14
+     ],
+     "sphericity": {
+      "density": 4.3e-19,
+      "fock": 4.4e-16,
+      "projector": 3e-14
+     },
+     "step_drift": 8.7e-19,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -99.4077883999,
+       "weight": 1.0,
+       "shell_occupations": [
+        5.0
+       ],
+       "ls_deviation": 2.2e-16,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -26.3822617221,
+      "2s": -1.5720902181,
+      "2p": -0.5911117367
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "2p": 5.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        3,
+        2
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -99.4077883999,
+       "shell_occupations": [
+        5.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "F",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 5
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p"
+    ],
+    "n_core_shells": 1,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s"
+      ],
+      "active": [
+       "2p"
+      ],
+      "nelecas": [
+       3,
+       2
+      ],
+      "terms": [
+       [
+        "2P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "10": {
+   "symbol": "Ne",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.2e-14,
+   "primitives": {
+    "source_counts": {
+     "s": 14,
+     "p": 7
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 14,
+     "p": 7
+    }
+   },
+   "total_energy": -128.5447548872,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p"
+     ],
+     "active": [],
+     "e_sa": -128.5447548872,
+     "e_sa_pyscf": -128.5447548872,
+     "resymmetrisation_shift": 0.0,
+     "converged": true,
+     "gradient_norm": 2e-11,
+     "sphericity": {
+      "density": 0.0,
+      "fock": 1.8e-15,
+      "projector": 0.0
+     },
+     "step_drift": 0.0,
+     "terms": [
+      {
+       "term": "1S",
+       "k": 0,
+       "energy": -128.5447548872,
+       "weight": 1.0,
+       "shell_occupations": [],
+       "ls_deviation": 0.0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -32.7717470082,
+      "2s": -1.9297496103,
+      "2p": -0.8495099219
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "2p": 6.0
+     },
+     "canon": "mcscf",
+     "spaces": [],
+     "frozen": [],
+     "step": 1,
+     "method": "RHF",
+     "lowest_terms_in_ci_space": []
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Ne",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6
+    },
+    "steps": [
+     {
+      "method": "RHF",
+      "core": [
+       "1s",
+       "2s",
+       "2p"
+      ]
+     }
+    ],
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p"
+    ],
+    "n_core_shells": 1
+   }
+  },
+  "11": {
+   "symbol": "Na",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 5.7e-14,
+   "primitives": {
+    "source_counts": {
+     "s": 18,
+     "p": 9
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 18,
+     "p": 9
+    }
+   },
+   "total_energy": -161.8583450857,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p"
+     ],
+     "active": [
+      "3s"
+     ],
+     "e_sa": -161.8583450857,
+     "e_sa_pyscf": -161.8583450857,
+     "resymmetrisation_shift": 1.7e-13,
+     "converged": true,
+     "gradient_norm": 1.9e-13,
+     "gradient_history": [
+      3e-08,
+      1.9e-13
+     ],
+     "sphericity": {
+      "density": 2.8e-17,
+      "fock": 1.4e-14,
+      "projector": 6.1e-14
+     },
+     "step_drift": 2.1e-22,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -161.8583450857,
+       "weight": 1.0,
+       "shell_occupations": [
+        1.0
+       ],
+       "ls_deviation": 0.0,
+       "space": 0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -40.4756796386,
+      "2s": -2.7897729331,
+      "3s": 0.140887466,
+      "2p": -1.5147832428
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "2p": 6.0,
+      "3s": 1.0
+     },
+     "canon": "roothaan",
+     "spaces": [
+      {
+       "nelecas": [
+        1,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "ROHF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -161.8583450857,
+       "shell_occupations": [
+        1.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Na",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 1
+    },
+    "steps": [
+     {
+      "method": "ROHF",
+      "core": [
+       "1s",
+       "2s",
+       "2p"
+      ],
+      "active": [
+       "3s"
+      ],
+      "nelecas": [
+       1,
+       0
+      ],
+      "terms": [
+       [
+        "2S",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "roothaan"
+     }
+    ],
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s"
+    ],
+    "n_core_shells": 3
+   }
+  },
+  "12": {
+   "symbol": "Mg",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 5.7e-14,
+   "primitives": {
+    "source_counts": {
+     "s": 18,
+     "p": 9
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 18,
+     "p": 9
+    }
+   },
+   "total_energy": -199.6139973762,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s"
+     ],
+     "active": [],
+     "e_sa": -199.6139973762,
+     "e_sa_pyscf": -199.6139973762,
+     "resymmetrisation_shift": 0.0,
+     "converged": true,
+     "gradient_norm": 6.6e-11,
+     "sphericity": {
+      "density": 0.0,
+      "fock": 8.9e-16,
+      "projector": 0.0
+     },
+     "step_drift": 0.0,
+     "terms": [
+      {
+       "term": "1S",
+       "k": 0,
+       "energy": -199.6139973762,
+       "weight": 1.0,
+       "shell_occupations": [],
+       "ls_deviation": 0.0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -49.0315071101,
+      "2s": -3.76757959,
+      "3s": -0.2529624262,
+      "2p": -2.2820812188
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "2p": 6.0,
+      "3s": 2.0
+     },
+     "canon": "mcscf",
+     "spaces": [],
+     "frozen": [],
+     "step": 1,
+     "method": "RHF",
+     "lowest_terms_in_ci_space": []
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Mg",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2
+    },
+    "steps": [
+     {
+      "method": "RHF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s"
+      ]
+     }
+    ],
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s"
+    ],
+    "n_core_shells": 3
+   }
+  },
+  "13": {
+   "symbol": "Al",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 2.3e-13,
+   "primitives": {
+    "source_counts": {
+     "s": 18,
+     "p": 12
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 18,
+     "p": 12
+    }
+   },
+   "total_energy": -241.8758111063,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s"
+     ],
+     "active": [
+      "3p"
+     ],
+     "e_sa": -241.8758111063,
+     "e_sa_pyscf": -241.8758111063,
+     "resymmetrisation_shift": 1.1e-13,
+     "converged": true,
+     "gradient_norm": 2.1e-13,
+     "gradient_history": [
+      1.1e-08,
+      2.1e-13
+     ],
+     "sphericity": {
+      "density": 8.7e-19,
+      "fock": 2.3e-13,
+      "projector": 9.5e-14
+     },
+     "step_drift": 1.7e-18,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -241.8758111063,
+       "weight": 1.0,
+       "shell_occupations": [
+        1.0
+       ],
+       "ls_deviation": 2.2e-16,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -58.5009035185,
+      "2s": -4.9105570088,
+      "3s": -0.3933382531,
+      "2p": -3.2181237119,
+      "3p": 0.0016930549
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "2p": 6.0,
+      "3p": 1.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        1,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -241.8758111063,
+       "shell_occupations": [
+        1.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Al",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 1
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p"
+    ],
+    "n_core_shells": 3,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s"
+      ],
+      "active": [
+       "3p"
+      ],
+      "nelecas": [
+       1,
+       0
+      ],
+      "terms": [
+       [
+        "2P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "14": {
+   "symbol": "Si",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.1e-13,
+   "primitives": {
+    "source_counts": {
+     "s": 18,
+     "p": 12
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 18,
+     "p": 12
+    }
+   },
+   "total_energy": -288.8536108276,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s"
+     ],
+     "active": [
+      "3p"
+     ],
+     "e_sa": -288.8536108276,
+     "e_sa_pyscf": -288.8536108276,
+     "resymmetrisation_shift": -5.1e-13,
+     "converged": true,
+     "gradient_norm": 4.3e-13,
+     "gradient_history": [
+      4.3e-07,
+      4.3e-13
+     ],
+     "sphericity": {
+      "density": 2.8e-17,
+      "fock": 1.1e-13,
+      "projector": 1.5e-13
+     },
+     "step_drift": 2.7e-20,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -288.8536108276,
+       "weight": 1.0,
+       "shell_occupations": [
+        2.0
+       ],
+       "ls_deviation": 2.2e-16,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -68.8120042754,
+      "2s": -6.1561384052,
+      "3s": -0.5395871212,
+      "2p": -4.255646472,
+      "3p": -0.0659077124
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "2p": 6.0,
+      "3p": 2.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        2,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -288.8536108276,
+       "shell_occupations": [
+        2.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Si",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 2
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p"
+    ],
+    "n_core_shells": 3,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s"
+      ],
+      "active": [
+       "3p"
+      ],
+      "nelecas": [
+       2,
+       0
+      ],
+      "terms": [
+       [
+        "3P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "15": {
+   "symbol": "P",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.1e-13,
+   "primitives": {
+    "source_counts": {
+     "s": 18,
+     "p": 12
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 18,
+     "p": 12
+    }
+   },
+   "total_energy": -340.7179325784,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s"
+     ],
+     "active": [
+      "3p"
+     ],
+     "e_sa": -340.7179325784,
+     "e_sa_pyscf": -340.7179325784,
+     "resymmetrisation_shift": 5.7e-14,
+     "converged": true,
+     "gradient_norm": 2.4e-13,
+     "gradient_history": [
+      2e-08,
+      2.4e-13
+     ],
+     "sphericity": {
+      "density": 1.4e-17,
+      "fock": 2.8e-14,
+      "projector": 1e-13
+     },
+     "step_drift": 1.4e-20,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "4S",
+       "k": 0,
+       "energy": -340.7179325784,
+       "weight": 1.0,
+       "shell_occupations": [
+        3.0
+       ],
+       "ls_deviation": 0.0,
+       "space": 0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -79.9503241818,
+      "2s": -7.4894448632,
+      "3s": -0.4184075479,
+      "2p": -5.3626473725,
+      "3p": 0.312655082
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "2p": 6.0,
+      "3p": 3.0
+     },
+     "canon": "roothaan",
+     "spaces": [
+      {
+       "nelecas": [
+        3,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "4S",
+       "k": 0,
+       "energy": -340.7179325784,
+       "shell_occupations": [
+        3.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "P",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 3
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p"
+    ],
+    "n_core_shells": 3,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s"
+      ],
+      "active": [
+       "3p"
+      ],
+      "nelecas": [
+       3,
+       0
+      ],
+      "terms": [
+       [
+        "4S",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "roothaan"
+     }
+    ]
+   }
+  },
+  "16": {
+   "symbol": "S",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 4.5e-13,
+   "primitives": {
+    "source_counts": {
+     "s": 18,
+     "p": 12
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 18,
+     "p": 12
+    }
+   },
+   "total_energy": -397.5038627825,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s"
+     ],
+     "active": [
+      "3p"
+     ],
+     "e_sa": -397.5038627825,
+     "e_sa_pyscf": -397.5038627825,
+     "resymmetrisation_shift": 1.1e-13,
+     "converged": true,
+     "gradient_norm": 4.4e-13,
+     "gradient_history": [
+      4.4e-07,
+      4.4e-13
+     ],
+     "sphericity": {
+      "density": 2.8e-17,
+      "fock": 7.1e-15,
+      "projector": 1.8e-13
+     },
+     "step_drift": 1.4e-20,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -397.5038627825,
+       "weight": 1.0,
+       "shell_occupations": [
+        4.0
+       ],
+       "ls_deviation": 8.9e-16,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -92.0038460473,
+      "2s": -9.0037396123,
+      "3s": -0.8791427695,
+      "2p": -6.6819549811,
+      "3p": -0.2826977178
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "2p": 6.0,
+      "3p": 4.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        3,
+        1
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -397.5038627825,
+       "shell_occupations": [
+        4.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "S",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 4
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p"
+    ],
+    "n_core_shells": 3,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s"
+      ],
+      "active": [
+       "3p"
+      ],
+      "nelecas": [
+       3,
+       1
+      ],
+      "terms": [
+       [
+        "3P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "17": {
+   "symbol": "Cl",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 9.1e-13,
+   "primitives": {
+    "source_counts": {
+     "s": 18,
+     "p": 12
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 18,
+     "p": 12
+    }
+   },
+   "total_energy": -459.4808442239,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s"
+     ],
+     "active": [
+      "3p"
+     ],
+     "e_sa": -459.4808442239,
+     "e_sa_pyscf": -459.4808442239,
+     "resymmetrisation_shift": 9.1e-13,
+     "converged": true,
+     "gradient_norm": 5.3e-13,
+     "gradient_history": [
+      2e-07,
+      5.3e-13
+     ],
+     "sphericity": {
+      "density": 1.4e-17,
+      "fock": 5.7e-14,
+      "projector": 1.5e-13
+     },
+     "step_drift": 2.7e-20,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -459.4808442239,
+       "weight": 1.0,
+       "shell_occupations": [
+        5.0
+       ],
+       "ls_deviation": 6.7e-16,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -104.8838733659,
+      "2s": -10.6069789922,
+      "3s": -1.0725460219,
+      "2p": -8.0717171693,
+      "3p": -0.4270699668
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "2p": 6.0,
+      "3p": 5.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        3,
+        2
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -459.4808442239,
+       "shell_occupations": [
+        5.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Cl",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 5
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p"
+    ],
+    "n_core_shells": 3,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s"
+      ],
+      "active": [
+       "3p"
+      ],
+      "nelecas": [
+       3,
+       2
+      ],
+      "terms": [
+       [
+        "2P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "18": {
+   "symbol": "Ar",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 4.5e-13,
+   "primitives": {
+    "source_counts": {
+     "s": 18,
+     "p": 12
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 18,
+     "p": 12
+    }
+   },
+   "total_energy": -526.8160832671,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [],
+     "e_sa": -526.8160832671,
+     "e_sa_pyscf": -526.8160832671,
+     "resymmetrisation_shift": 0.0,
+     "converged": true,
+     "gradient_norm": 9e-11,
+     "sphericity": {
+      "density": 0.0,
+      "fock": 4.5e-13,
+      "projector": 0.0
+     },
+     "step_drift": 0.0,
+     "terms": [
+      {
+       "term": "1S",
+       "k": 0,
+       "energy": -526.8160832671,
+       "weight": 1.0,
+       "shell_occupations": [],
+       "ls_deviation": 0.0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -118.6097489107,
+      "2s": -12.3215983536,
+      "3s": -1.2769401162,
+      "2p": -9.5709018184,
+      "3p": -0.5906010153
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "2p": 6.0,
+      "3s": 2.0,
+      "3p": 6.0
+     },
+     "canon": "mcscf",
+     "spaces": [],
+     "frozen": [],
+     "step": 1,
+     "method": "RHF",
+     "lowest_terms_in_ci_space": []
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Ar",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6
+    },
+    "steps": [
+     {
+      "method": "RHF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p"
+      ]
+     }
+    ],
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p"
+    ],
+    "n_core_shells": 3
+   }
+  },
+  "19": {
+   "symbol": "K",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 9.1e-13,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 16
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 16
+    }
+   },
+   "total_energy": -599.1647582216,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s"
+     ],
+     "e_sa": -599.1647582216,
+     "e_sa_pyscf": -599.1647582216,
+     "resymmetrisation_shift": 1.1e-13,
+     "converged": true,
+     "gradient_norm": 1.2e-12,
+     "gradient_history": [
+      9.7e-07,
+      1.2e-12
+     ],
+     "sphericity": {
+      "density": 2.8e-17,
+      "fock": 9.1e-13,
+      "projector": 3.6e-12
+     },
+     "step_drift": 4.2e-22,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -599.1647582216,
+       "weight": 1.0,
+       "shell_occupations": [
+        1.0
+       ],
+       "ls_deviation": 0.0,
+       "space": 0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -133.5330344895,
+      "2s": -14.4899440252,
+      "3s": -1.7487691958,
+      "4s": -0.0612502479,
+      "2p": -11.5192650955,
+      "3p": -0.9544128889
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4s": 1.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        1,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "ROHF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -599.1647582216,
+       "shell_occupations": [
+        1.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "K",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "4s": 1
+    },
+    "steps": [
+     {
+      "method": "ROHF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p"
+      ],
+      "active": [
+       "4s"
+      ],
+      "nelecas": [
+       1,
+       0
+      ],
+      "terms": [
+       [
+        "2S",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ],
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "4s"
+    ],
+    "n_core_shells": 5
+   }
+  },
+  "20": {
+   "symbol": "Ca",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.8e-12,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 16
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 16
+    }
+   },
+   "total_energy": -676.7581539521,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "4s"
+     ],
+     "active": [],
+     "e_sa": -676.7581539521,
+     "e_sa_pyscf": -676.7581539521,
+     "resymmetrisation_shift": 0.0,
+     "converged": true,
+     "gradient_norm": 3.9e-09,
+     "sphericity": {
+      "density": 0.0,
+      "fock": 9.1e-13,
+      "projector": 0.0
+     },
+     "step_drift": 0.0,
+     "terms": [
+      {
+       "term": "1S",
+       "k": 0,
+       "energy": -676.7581539521,
+       "weight": 1.0,
+       "shell_occupations": [],
+       "ls_deviation": 0.0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -149.3637120332,
+      "2s": -16.8227319044,
+      "3s": -2.2453658641,
+      "4s": -0.1955213175,
+      "2p": -13.6292560792,
+      "3p": -1.3406971789
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "2p": 6.0,
+      "3s": 2.0,
+      "3p": 6.0,
+      "4s": 2.0
+     },
+     "canon": "mcscf",
+     "spaces": [],
+     "frozen": [],
+     "step": 1,
+     "method": "RHF",
+     "lowest_terms_in_ci_space": []
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Ca",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "4s": 2
+    },
+    "steps": [
+     {
+      "method": "RHF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "4s"
+      ]
+     }
+    ],
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "4s"
+    ],
+    "n_core_shells": 5
+   }
+  },
+  "21": {
+   "symbol": "Sc",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.8e-12,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    }
+   },
+   "total_energy": -759.7101483821,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "e_sa": -759.7101483821,
+     "e_sa_pyscf": -759.7101483821,
+     "resymmetrisation_shift": 8e-13,
+     "converged": true,
+     "gradient_norm": 1.5e-11,
+     "gradient_history": [
+      7.7e-08,
+      1.7e-09,
+      1.6e-10,
+      1.5e-11
+     ],
+     "sphericity": {
+      "density": 1.4e-16,
+      "fock": 2.8e-14,
+      "projector": 4.4e-12
+     },
+     "step_drift": 3.5e-18,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2D",
+       "k": 0,
+       "energy": -759.7274112861,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.9634937069,
+        1.0365062931
+       ],
+       "ls_deviation": 1.3e-14,
+       "space": 0
+      },
+      {
+       "term": "4F",
+       "k": 0,
+       "energy": -759.6928854781,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        2.0
+       ],
+       "ls_deviation": 3.2e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 90,
+     "orbital_energies": {
+      "1s": -165.831068865,
+      "2s": -19.0020387647,
+      "3s": -2.4908415096,
+      "4s": -0.1379919724,
+      "2p": -15.5913267012,
+      "3p": -1.5047024623,
+      "3d": 0.1501714047
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4s": 1.4817468534,
+      "3d": 1.5182531466
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        2,
+        1
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2D",
+       "k": 0,
+       "energy": -759.7274112861,
+       "shell_occupations": [
+        1.9634937069,
+        1.0365062931
+       ],
+       "space": 0
+      },
+      {
+       "term": "4F",
+       "k": 0,
+       "energy": -759.6928854781,
+       "shell_occupations": [
+        1.0,
+        2.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "2F",
+       "k": 0,
+       "energy": -759.6586645323,
+       "shell_occupations": [
+        0.9969906033,
+        2.0030093967
+       ],
+       "space": 0
+      },
+      {
+       "term": "4P",
+       "k": 0,
+       "energy": -759.650734531,
+       "shell_occupations": [
+        1.0,
+        2.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "2D",
+       "k": 1,
+       "energy": -759.6455331514,
+       "shell_occupations": [
+        1.0245268466,
+        1.9754731534
+       ],
+       "space": 0
+      },
+      {
+       "term": "2G",
+       "k": 0,
+       "energy": -759.6278916185,
+       "shell_occupations": [
+        0.996306575,
+        2.003693425
+       ],
+       "space": 0
+      },
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -759.6197506638,
+       "shell_occupations": [
+        0.9785853833,
+        2.0214146167
+       ],
+       "space": 0
+      },
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -759.5484758134,
+       "shell_occupations": [
+        1.0,
+        2.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "4F",
+       "k": 1,
+       "energy": -759.4908681068,
+       "shell_occupations": [
+        3.8e-29,
+        3.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "4P",
+       "k": 1,
+       "energy": -759.4487171598,
+       "shell_occupations": [
+        1.1e-28,
+        3.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "2G",
+       "k": 1,
+       "energy": -759.4485738312,
+       "shell_occupations": [
+        0.003693425,
+        2.996306575
+       ],
+       "space": 0
+      },
+      {
+       "term": "2H",
+       "k": 0,
+       "energy": -759.4351858124,
+       "shell_occupations": [
+        1.4e-30,
+        3.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Sc",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "4s",
+     "3d"
+    ],
+    "n_core_shells": 5,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 1,
+     "4s": 2
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p"
+      ],
+      "active": [
+       "4s",
+       "3d"
+      ],
+      "nelecas": [
+       2,
+       1
+      ],
+      "terms": [
+       [
+        "2D",
+        0,
+        1.0
+       ],
+       [
+        "4F",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "22": {
+   "symbol": "Ti",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.8e-12,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    }
+   },
+   "total_energy": -848.3825257286,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "e_sa": -848.3825257286,
+     "e_sa_pyscf": -848.3825257286,
+     "resymmetrisation_shift": -2.3e-13,
+     "converged": true,
+     "gradient_norm": 2.9e-11,
+     "gradient_history": [
+      6.7e-07,
+      9.3e-10,
+      2.9e-11
+     ],
+     "sphericity": {
+      "density": 2.9e-16,
+      "fock": 1.8e-12,
+      "projector": 2.9e-12
+     },
+     "step_drift": 1.7e-18,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "3F",
+       "k": 0,
+       "energy": -848.3904974411,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.993426771,
+        2.006573229
+       ],
+       "ls_deviation": 4.3e-14,
+       "space": 0
+      },
+      {
+       "term": "5F",
+       "k": 0,
+       "energy": -848.374554016,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        3.0
+       ],
+       "ls_deviation": 2.8e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 120,
+     "orbital_energies": {
+      "1s": -183.1913045809,
+      "2s": -21.3310377555,
+      "3s": -2.7843285704,
+      "4s": -0.1446936968,
+      "2p": -17.7010875025,
+      "3p": -1.7132139281,
+      "3d": 0.1184642789
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4s": 1.4967133855,
+      "3d": 2.5032866145
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        3,
+        1
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "3F",
+       "k": 0,
+       "energy": -848.3904974411,
+       "shell_occupations": [
+        1.993426771,
+        2.006573229
+       ],
+       "space": 0
+      },
+      {
+       "term": "5F",
+       "k": 0,
+       "energy": -848.374554016,
+       "shell_occupations": [
+        1.0,
+        3.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -848.3434308187,
+       "shell_occupations": [
+        1.8918716928,
+        2.1081283072
+       ],
+       "space": 0
+      },
+      {
+       "term": "3F",
+       "k": 1,
+       "energy": -848.3367090256,
+       "shell_occupations": [
+        0.9990388218,
+        3.0009611782
+       ],
+       "space": 0
+      },
+      {
+       "term": "5P",
+       "k": 0,
+       "energy": -848.3224583235,
+       "shell_occupations": [
+        1.0,
+        3.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "3G",
+       "k": 0,
+       "energy": -848.31337545,
+       "shell_occupations": [
+        0.9993340691,
+        3.0006659309
+       ],
+       "space": 0
+      },
+      {
+       "term": "3H",
+       "k": 0,
+       "energy": -848.2959189158,
+       "shell_occupations": [
+        0.9996132769,
+        3.0003867231
+       ],
+       "space": 0
+      },
+      {
+       "term": "3P",
+       "k": 1,
+       "energy": -848.2907976973,
+       "shell_occupations": [
+        1.1021713111,
+        2.8978286889
+       ],
+       "space": 0
+      },
+      {
+       "term": "3D",
+       "k": 0,
+       "energy": -848.2901968338,
+       "shell_occupations": [
+        0.9990833762,
+        3.0009166238
+       ],
+       "space": 0
+      },
+      {
+       "term": "3P",
+       "k": 2,
+       "energy": -848.2854726901,
+       "shell_occupations": [
+        0.996013325,
+        3.003986675
+       ],
+       "space": 0
+      },
+      {
+       "term": "3F",
+       "k": 2,
+       "energy": -848.2435853339,
+       "shell_occupations": [
+        1.0018529758,
+        2.9981470242
+       ],
+       "space": 0
+      },
+      {
+       "term": "3D",
+       "k": 1,
+       "energy": -848.174842207,
+       "shell_occupations": [
+        0.9992563042,
+        3.0007436958
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Ti",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "4s",
+     "3d"
+    ],
+    "n_core_shells": 5,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 2,
+     "4s": 2
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p"
+      ],
+      "active": [
+       "4s",
+       "3d"
+      ],
+      "nelecas": [
+       3,
+       1
+      ],
+      "terms": [
+       [
+        "3F",
+        0,
+        1.0
+       ],
+       [
+        "5F",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "23": {
+   "symbol": "V",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 7.3e-12,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    }
+   },
+   "total_energy": -942.8642844228,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "e_sa": -942.8642844228,
+     "e_sa_pyscf": -942.8642844228,
+     "resymmetrisation_shift": -3.4e-13,
+     "converged": true,
+     "gradient_norm": 5.8e-11,
+     "gradient_history": [
+      3.5e-08,
+      5.8e-11
+     ],
+     "sphericity": {
+      "density": 3.8e-16,
+      "fock": 7.3e-12,
+      "projector": 2.5e-12
+     },
+     "step_drift": 3.5e-18,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "4F",
+       "k": 0,
+       "energy": -942.8645635933,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.9945728608,
+        3.0054271392
+       ],
+       "ls_deviation": 3.7e-14,
+       "space": 0
+      },
+      {
+       "term": "6D",
+       "k": 0,
+       "energy": -942.8640052523,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        4.0
+       ],
+       "ls_deviation": 1.6e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 90,
+     "orbital_energies": {
+      "1s": -201.4112882174,
+      "2s": -23.7723838845,
+      "3s": -3.084141467,
+      "4s": -0.1498247919,
+      "2p": -19.922057416,
+      "3p": -1.9276224188,
+      "3d": 0.0640250035
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4s": 1.4972864304,
+      "3d": 3.5027135696
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        4,
+        1
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "4F",
+       "k": 0,
+       "energy": -942.8645635933,
+       "shell_occupations": [
+        1.9945728608,
+        3.0054271392
+       ],
+       "space": 0
+      },
+      {
+       "term": "6D",
+       "k": 0,
+       "energy": -942.8640052523,
+       "shell_occupations": [
+        1.0,
+        4.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "4D",
+       "k": 0,
+       "energy": -942.8210161779,
+       "shell_occupations": [
+        0.9995466482,
+        4.0004533518
+       ],
+       "space": 0
+      },
+      {
+       "term": "4P",
+       "k": 0,
+       "energy": -942.8081062063,
+       "shell_occupations": [
+        1.924091556,
+        3.075908444
+       ],
+       "space": 0
+      },
+      {
+       "term": "4H",
+       "k": 0,
+       "energy": -942.7819447114,
+       "shell_occupations": [
+        1.0,
+        4.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "4P",
+       "k": 1,
+       "energy": -942.7711259574,
+       "shell_occupations": [
+        1.0703403801,
+        3.9296596199
+       ],
+       "space": 0
+      },
+      {
+       "term": "4F",
+       "k": 1,
+       "energy": -942.7706463549,
+       "shell_occupations": [
+        1.0036496718,
+        3.9963503282
+       ],
+       "space": 0
+      },
+      {
+       "term": "4G",
+       "k": 0,
+       "energy": -942.7623469602,
+       "shell_occupations": [
+        0.9995515425,
+        4.0004484575
+       ],
+       "space": 0
+      },
+      {
+       "term": "4D",
+       "k": 1,
+       "energy": -942.7347817093,
+       "shell_occupations": [
+        0.9993978539,
+        4.0006021461
+       ],
+       "space": 0
+      },
+      {
+       "term": "4F",
+       "k": 2,
+       "energy": -942.6550154675,
+       "shell_occupations": [
+        1.0001448793,
+        3.9998551207
+       ],
+       "space": 0
+      },
+      {
+       "term": "4P",
+       "k": 2,
+       "energy": -942.6521580846,
+       "shell_occupations": [
+        1.0018612725,
+        3.9981387275
+       ],
+       "space": 0
+      },
+      {
+       "term": "6S",
+       "k": 0,
+       "energy": -942.6022150089,
+       "shell_occupations": [
+        2.4e-27,
+        5.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "V",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "4s",
+     "3d"
+    ],
+    "n_core_shells": 5,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 3,
+     "4s": 2
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p"
+      ],
+      "active": [
+       "4s",
+       "3d"
+      ],
+      "nelecas": [
+       4,
+       1
+      ],
+      "terms": [
+       [
+        "4F",
+        0,
+        1.0
+       ],
+       [
+        "6D",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "24": {
+   "symbol": "Cr",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 7.3e-12,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    }
+   },
+   "total_energy": -1043.312671029,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "e_sa": -1043.312671029,
+     "e_sa_pyscf": -1043.312671029,
+     "resymmetrisation_shift": 2.3e-13,
+     "converged": true,
+     "gradient_norm": 2.4e-11,
+     "gradient_history": [
+      1.9e-07,
+      7.1e-10,
+      2.4e-11
+     ],
+     "sphericity": {
+      "density": 9e-16,
+      "fock": 4.5e-13,
+      "projector": 1.8e-12
+     },
+     "step_drift": 3.5e-18,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "7S",
+       "k": 0,
+       "energy": -1043.3377059236,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        5.0
+       ],
+       "ls_deviation": 1.8e-15,
+       "space": 0
+      },
+      {
+       "term": "5D",
+       "k": 0,
+       "energy": -1043.2876361344,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.9970888985,
+        4.0029111015
+       ],
+       "ls_deviation": 1.8e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 36,
+     "orbital_energies": {
+      "1s": -220.4873224177,
+      "2s": -26.3228780131,
+      "3s": -3.3877797923,
+      "4s": -0.1546153236,
+      "2p": -22.2509463687,
+      "3p": -2.1454307818,
+      "3d": -0.0015588638
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4s": 1.4985444493,
+      "3d": 4.5014555507
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        5,
+        1
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "7S",
+       "k": 0,
+       "energy": -1043.3377059236,
+       "shell_occupations": [
+        1.0,
+        5.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "5S",
+       "k": 0,
+       "energy": -1043.2896184657,
+       "shell_occupations": [
+        1.0,
+        5.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "5D",
+       "k": 0,
+       "energy": -1043.2876361344,
+       "shell_occupations": [
+        1.9970888985,
+        4.0029111015
+       ],
+       "space": 0
+      },
+      {
+       "term": "5G",
+       "k": 0,
+       "energy": -1043.2060387571,
+       "shell_occupations": [
+        1.0,
+        5.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "5P",
+       "k": 0,
+       "energy": -1043.1871456314,
+       "shell_occupations": [
+        1.0,
+        5.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "5D",
+       "k": 1,
+       "energy": -1043.1753135733,
+       "shell_occupations": [
+        1.0019150471,
+        4.9980849529
+       ],
+       "space": 0
+      },
+      {
+       "term": "5F",
+       "k": 0,
+       "energy": -1043.1216429663,
+       "shell_occupations": [
+        1.0,
+        5.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "5D",
+       "k": 2,
+       "energy": -1042.8715534383,
+       "shell_occupations": [
+        0.001,
+        5.9990039457
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Cr",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "4s",
+     "3d"
+    ],
+    "n_core_shells": 5,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 5,
+     "4s": 1
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p"
+      ],
+      "active": [
+       "4s",
+       "3d"
+      ],
+      "nelecas": [
+       5,
+       1
+      ],
+      "terms": [
+       [
+        "7S",
+        0,
+        1.0
+       ],
+       [
+        "5D",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "25": {
+   "symbol": "Mn",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 3.6e-12,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    }
+   },
+   "total_energy": -1149.7755913406,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "e_sa": -1149.7755913406,
+     "e_sa_pyscf": -1149.7755913406,
+     "resymmetrisation_shift": -1.6e-12,
+     "converged": true,
+     "gradient_norm": 3.8e-12,
+     "gradient_history": [
+      2.8e-07,
+      3.8e-12
+     ],
+     "sphericity": {
+      "density": 2.8e-17,
+      "fock": 1.1e-13,
+      "projector": 5.2e-12
+     },
+     "step_drift": 3.5e-18,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "6S",
+       "k": 0,
+       "energy": -1149.8347284455,
+       "weight": 0.5,
+       "shell_occupations": [
+        2.0,
+        5.0
+       ],
+       "ls_deviation": 0.0,
+       "space": 0
+      },
+      {
+       "term": "6D",
+       "k": 0,
+       "energy": -1149.7164542358,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        6.0
+       ],
+       "ls_deviation": 1.4e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 6,
+     "orbital_energies": {
+      "1s": -240.4405647957,
+      "2s": -29.0060222356,
+      "3s": -3.7125186443,
+      "4s": -0.1612798501,
+      "2p": -24.7109686916,
+      "3p": -2.3825959692,
+      "3d": -0.0893732069
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4s": 1.5,
+      "3d": 5.5
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        6,
+        1
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "6S",
+       "k": 0,
+       "energy": -1149.8347284455,
+       "shell_occupations": [
+        2.0,
+        5.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "6D",
+       "k": 0,
+       "energy": -1149.7164542358,
+       "shell_occupations": [
+        1.0,
+        6.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Mn",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "4s",
+     "3d"
+    ],
+    "n_core_shells": 5,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 5,
+     "4s": 2
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p"
+      ],
+      "active": [
+       "4s",
+       "3d"
+      ],
+      "nelecas": [
+       6,
+       1
+      ],
+      "terms": [
+       [
+        "6S",
+        0,
+        1.0
+       ],
+       [
+        "6D",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "26": {
+   "symbol": "Fe",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.8e-12,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    }
+   },
+   "total_energy": -1262.3800875025,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "e_sa": -1262.3800875025,
+     "e_sa_pyscf": -1262.3800875025,
+     "resymmetrisation_shift": 2.3e-13,
+     "converged": true,
+     "gradient_norm": 2.6e-12,
+     "gradient_history": [
+      4.6e-07,
+      2.6e-12
+     ],
+     "sphericity": {
+      "density": 8e-16,
+      "fock": 9.1e-13,
+      "projector": 2.5e-12
+     },
+     "step_drift": 1.7e-18,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "5D",
+       "k": 0,
+       "energy": -1262.4116960355,
+       "weight": 0.5,
+       "shell_occupations": [
+        2.0,
+        6.0
+       ],
+       "ls_deviation": 3.2e-14,
+       "space": 0
+      },
+      {
+       "term": "5F",
+       "k": 0,
+       "energy": -1262.3484789695,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        7.0
+       ],
+       "ls_deviation": 1.8e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 15,
+     "orbital_energies": {
+      "1s": -261.2697905434,
+      "2s": -31.8211443502,
+      "3s": -4.056918642,
+      "4s": -0.1682973313,
+      "2p": -27.3013107991,
+      "3p": -2.6373105403,
+      "3d": -0.1955408511
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4s": 1.5,
+      "3d": 6.5
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        6,
+        2
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "5D",
+       "k": 0,
+       "energy": -1262.4116960355,
+       "shell_occupations": [
+        2.0,
+        6.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "5F",
+       "k": 0,
+       "energy": -1262.3484789695,
+       "shell_occupations": [
+        1.0,
+        7.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "5P",
+       "k": 0,
+       "energy": -1262.2731486275,
+       "shell_occupations": [
+        1.0,
+        7.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Fe",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "4s",
+     "3d"
+    ],
+    "n_core_shells": 5,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 6,
+     "4s": 2
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p"
+      ],
+      "active": [
+       "4s",
+       "3d"
+      ],
+      "nelecas": [
+       6,
+       2
+      ],
+      "terms": [
+       [
+        "5D",
+        0,
+        1.0
+       ],
+       [
+        "5F",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "27": {
+   "symbol": "Co",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.5e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    }
+   },
+   "total_energy": -1381.3530785414,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "e_sa": -1381.3530785414,
+     "e_sa_pyscf": -1381.3530785413,
+     "resymmetrisation_shift": -2.3e-13,
+     "converged": true,
+     "gradient_norm": 2.6e-12,
+     "gradient_history": [
+      5.3e-08,
+      2.6e-12
+     ],
+     "sphericity": {
+      "density": 9.9e-15,
+      "fock": 9.1e-13,
+      "projector": 3.5e-12
+     },
+     "step_drift": 4.3e-19,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "4F",
+       "k": 0,
+       "energy": -1381.3801505683,
+       "weight": 0.5,
+       "shell_occupations": [
+        2.0,
+        7.0
+       ],
+       "ls_deviation": 2.5e-14,
+       "space": 0
+      },
+      {
+       "term": "4F",
+       "k": 1,
+       "energy": -1381.3260065144,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        8.0
+       ],
+       "ls_deviation": 5.3e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 20,
+     "orbital_energies": {
+      "1s": -282.9555971284,
+      "2s": -34.7473432998,
+      "3s": -4.4059645594,
+      "4s": -0.1745686951,
+      "2p": -30.0012528691,
+      "3p": -2.8957472725,
+      "3d": -0.3078811711
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4s": 1.5,
+      "3d": 7.5
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        6,
+        3
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "4F",
+       "k": 0,
+       "energy": -1381.3801505683,
+       "shell_occupations": [
+        2.0,
+        7.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "4F",
+       "k": 1,
+       "energy": -1381.3260065144,
+       "shell_occupations": [
+        1.0,
+        8.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "4P",
+       "k": 0,
+       "energy": -1381.3000878666,
+       "shell_occupations": [
+        2.0,
+        7.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "4P",
+       "k": 1,
+       "energy": -1381.2459438127,
+       "shell_occupations": [
+        1.0,
+        8.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Co",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "4s",
+     "3d"
+    ],
+    "n_core_shells": 5,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 7,
+     "4s": 2
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p"
+      ],
+      "active": [
+       "4s",
+       "3d"
+      ],
+      "nelecas": [
+       6,
+       3
+      ],
+      "terms": [
+       [
+        "4F",
+        0,
+        1.0
+       ],
+       [
+        "4F",
+        1,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "28": {
+   "symbol": "Ni",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 3.6e-12,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 13
+    }
+   },
+   "total_energy": -1506.8110614321,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "e_sa": -1506.8110614321,
+     "e_sa_pyscf": -1506.8110614321,
+     "resymmetrisation_shift": -2e-12,
+     "converged": true,
+     "gradient_norm": 2.5e-12,
+     "gradient_history": [
+      9.7e-08,
+      2.5e-12
+     ],
+     "sphericity": {
+      "density": 8.8e-15,
+      "fock": 3.6e-12,
+      "projector": 1.3e-12
+     },
+     "step_drift": 4.3e-19,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "3F",
+       "k": 0,
+       "energy": -1506.8338746084,
+       "weight": 0.5,
+       "shell_occupations": [
+        2.0,
+        8.0
+       ],
+       "ls_deviation": 6.4e-14,
+       "space": 0
+      },
+      {
+       "term": "3D",
+       "k": 0,
+       "energy": -1506.7882482558,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        9.0
+       ],
+       "ls_deviation": 3.6e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 15,
+     "orbital_energies": {
+      "1s": -305.5030230465,
+      "2s": -37.7904407437,
+      "3s": -4.7638100678,
+      "4s": -0.1805102692,
+      "2p": -32.8165003946,
+      "3p": -3.1616439867,
+      "3d": -0.4291919532
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4s": 1.5,
+      "3d": 8.5
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        6,
+        4
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "3F",
+       "k": 0,
+       "energy": -1506.8338746084,
+       "shell_occupations": [
+        2.0,
+        8.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "3D",
+       "k": 0,
+       "energy": -1506.7882482558,
+       "shell_occupations": [
+        1.0,
+        9.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -1506.7491071301,
+       "shell_occupations": [
+        2.0,
+        8.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Ni",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "4s",
+     "3d"
+    ],
+    "n_core_shells": 5,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 8,
+     "4s": 2
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p"
+      ],
+      "active": [
+       "4s",
+       "3d"
+      ],
+      "nelecas": [
+       6,
+       4
+      ],
+      "terms": [
+       [
+        "3F",
+        0,
+        1.0
+       ],
+       [
+        "3D",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "29": {
+   "symbol": "Cu",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.8e-12,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 14
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 14
+    }
+   },
+   "total_energy": -1638.9183902429,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p"
+     ],
+     "active": [
+      "4s",
+      "3d"
+     ],
+     "e_sa": -1638.9183902429,
+     "e_sa_pyscf": -1638.9183902429,
+     "resymmetrisation_shift": -4.5e-13,
+     "converged": true,
+     "gradient_norm": 3.4e-12,
+     "gradient_history": [
+      3.1e-07,
+      3.4e-12
+     ],
+     "sphericity": {
+      "density": 3.8e-15,
+      "fock": 1.8e-12,
+      "projector": 1.7e-12
+     },
+     "step_drift": 2.2e-19,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -1638.9254149797,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        10.0
+       ],
+       "ls_deviation": 4.4e-16,
+       "space": 0
+      },
+      {
+       "term": "2D",
+       "k": 0,
+       "energy": -1638.9113655061,
+       "weight": 0.5,
+       "shell_occupations": [
+        2.0,
+        9.0
+       ],
+       "ls_deviation": 2.8e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 6,
+     "orbital_energies": {
+      "1s": -328.9086399501,
+      "2s": -40.9470677785,
+      "3s": -5.1282305953,
+      "4s": -0.1860013687,
+      "2p": -35.7436594744,
+      "3p": -3.4328388367,
+      "3d": -0.5576084978
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4s": 1.5,
+      "3d": 9.5
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        6,
+        5
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -1638.9254149797,
+       "shell_occupations": [
+        1.0,
+        10.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "2D",
+       "k": 0,
+       "energy": -1638.9113655061,
+       "shell_occupations": [
+        2.0,
+        9.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Cu",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "4s",
+     "3d"
+    ],
+    "n_core_shells": 5,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 1
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p"
+      ],
+      "active": [
+       "4s",
+       "3d"
+      ],
+      "nelecas": [
+       6,
+       5
+      ],
+      "terms": [
+       [
+        "2S",
+        0,
+        1.0
+       ],
+       [
+        "2D",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "30": {
+   "symbol": "Zn",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 3.6e-12,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 14
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 17,
+     "d": 14
+    }
+   },
+   "total_energy": -1777.8480681832,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "4s",
+      "3d"
+     ],
+     "active": [],
+     "e_sa": -1777.8480681832,
+     "e_sa_pyscf": -1777.8480681832,
+     "resymmetrisation_shift": 0.0,
+     "converged": true,
+     "gradient_norm": 4.2e-10,
+     "sphericity": {
+      "density": 0.0,
+      "fock": 3.6e-12,
+      "projector": 0.0
+     },
+     "step_drift": 0.0,
+     "terms": [
+      {
+       "term": "1S",
+       "k": 0,
+       "energy": -1777.8480681832,
+       "weight": 1.0,
+       "shell_occupations": [],
+       "ls_deviation": 0.0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -353.3045021404,
+      "2s": -44.3616834957,
+      "3s": -5.6377791546,
+      "4s": -0.2924907139,
+      "2p": -38.9248023493,
+      "3p": -3.8393369383,
+      "3d": -0.7825029929
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "2p": 6.0,
+      "3s": 2.0,
+      "3p": 6.0,
+      "4s": 2.0,
+      "3d": 10.0
+     },
+     "canon": "mcscf",
+     "spaces": [],
+     "frozen": [],
+     "step": 1,
+     "method": "RHF",
+     "lowest_terms_in_ci_space": []
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Zn",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "4s",
+     "3d"
+    ],
+    "n_core_shells": 5,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2
+    },
+    "steps": [
+     {
+      "method": "RHF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "4s",
+       "3d"
+      ]
+     }
+    ]
+   }
+  },
+  "31": {
+   "symbol": "Ga",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.5e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 20,
+     "d": 14
+    },
+    "overridden": {
+     "s": [
+      0,
+      1,
+      2
+     ]
+    },
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 20,
+     "d": 14
+    }
+   },
+   "total_energy": -1923.2609473571,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s"
+     ],
+     "active": [
+      "4p"
+     ],
+     "e_sa": -1923.2609473571,
+     "e_sa_pyscf": -1923.2609473571,
+     "resymmetrisation_shift": -1.8e-12,
+     "converged": true,
+     "gradient_norm": 6.1e-12,
+     "gradient_history": [
+      3.4e-07,
+      6.1e-12
+     ],
+     "sphericity": {
+      "density": 2.8e-17,
+      "fock": 3.6e-12,
+      "projector": 2.9e-12
+     },
+     "step_drift": 8.7e-19,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -1923.2609473571,
+       "weight": 1.0,
+       "shell_occupations": [
+        1.0
+       ],
+       "ls_deviation": 8.9e-16,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -378.8183422815,
+      "2s": -48.1683450097,
+      "3s": -6.3945759125,
+      "4s": -0.4245287813,
+      "2p": -42.4939504621,
+      "3p": -4.4822878238,
+      "4p": 0.0038259928,
+      "3d": -1.1932910029
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "3d": 10.0,
+      "4p": 1.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        1,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -1923.2609473571,
+       "shell_occupations": [
+        1.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Ga",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 1
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p"
+    ],
+    "n_core_shells": 6,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s"
+      ],
+      "active": [
+       "4p"
+      ],
+      "nelecas": [
+       1,
+       0
+      ],
+      "terms": [
+       [
+        "2P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ],
+    "exponent_overrides": {
+     "s": {
+      "0": 73580197.0,
+      "1": 14657018.0,
+      "2": 3366679.4
+     }
+    }
+   }
+  },
+  "32": {
+   "symbol": "Ge",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.8e-12,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 20,
+     "d": 14
+    },
+    "overridden": {
+     "s": [
+      0,
+      1,
+      2
+     ]
+    },
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 20,
+     "d": 14
+    }
+   },
+   "total_energy": -2075.359681217,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s"
+     ],
+     "active": [
+      "4p"
+     ],
+     "e_sa": -2075.359681217,
+     "e_sa_pyscf": -2075.359681217,
+     "resymmetrisation_shift": -4.5e-13,
+     "converged": true,
+     "gradient_norm": 4.2e-12,
+     "gradient_history": [
+      1.8e-08,
+      4.2e-12
+     ],
+     "sphericity": {
+      "density": 1.4e-17,
+      "fock": 4.5e-13,
+      "projector": 2.5e-12
+     },
+     "step_drift": 5.4e-20,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -2075.359681217,
+       "weight": 1.0,
+       "shell_occupations": [
+        2.0
+       ],
+       "ls_deviation": 8.9e-16,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -405.244390784,
+      "2s": -52.1502788355,
+      "3s": -7.1909389525,
+      "4s": -0.5533183293,
+      "2p": -46.2361036513,
+      "3p": -5.1615409157,
+      "4p": -0.0654461196,
+      "3d": -1.6348390837
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "3d": 10.0,
+      "4p": 2.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        2,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -2075.359681217,
+       "shell_occupations": [
+        2.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Ge",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 2
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p"
+    ],
+    "n_core_shells": 6,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s"
+      ],
+      "active": [
+       "4p"
+      ],
+      "nelecas": [
+       2,
+       0
+      ],
+      "terms": [
+       [
+        "3P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ],
+    "exponent_overrides": {
+     "s": {
+      "0": 83575245.0,
+      "1": 16849738.0,
+      "2": 3896374.3
+     }
+    }
+   }
+  },
+  "33": {
+   "symbol": "As",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.5e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 20,
+     "d": 14
+    },
+    "overridden": {
+     "s": [
+      0,
+      1,
+      2
+     ]
+    },
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 20,
+     "d": 14
+    }
+   },
+   "total_energy": -2234.2386067056,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s"
+     ],
+     "active": [
+      "4p"
+     ],
+     "e_sa": -2234.2386067056,
+     "e_sa_pyscf": -2234.2386067056,
+     "resymmetrisation_shift": 9.1e-13,
+     "converged": true,
+     "gradient_norm": 5.3e-12,
+     "gradient_history": [
+      1.7e-07,
+      5.3e-12
+     ],
+     "sphericity": {
+      "density": 2.8e-17,
+      "fock": 1.8e-12,
+      "projector": 2e-12
+     },
+     "step_drift": 4.3e-19,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "4S",
+       "k": 0,
+       "energy": -2234.2386067056,
+       "weight": 1.0,
+       "shell_occupations": [
+        3.0
+       ],
+       "ls_deviation": 0.0,
+       "space": 0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -432.586158241,
+      "2s": -56.3097855142,
+      "3s": -8.029579493,
+      "4s": -0.6858635274,
+      "2p": -50.1537026287,
+      "3p": -5.8806511397,
+      "4p": -0.1516369259,
+      "3d": -2.1126148425
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "3d": 10.0,
+      "4p": 3.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        3,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "4S",
+       "k": 0,
+       "energy": -2234.2386067056,
+       "shell_occupations": [
+        3.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "As",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 3
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p"
+    ],
+    "n_core_shells": 6,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s"
+      ],
+      "active": [
+       "4p"
+      ],
+      "nelecas": [
+       3,
+       0
+      ],
+      "terms": [
+       [
+        "4S",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ],
+    "exponent_overrides": {
+     "s": {
+      "0": 92628131.0,
+      "1": 18914773.0,
+      "2": 4410892.9
+     }
+    }
+   }
+  },
+  "34": {
+   "symbol": "Se",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.5e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 20,
+     "d": 14
+    },
+    "overridden": {
+     "s": [
+      0,
+      1,
+      2
+     ]
+    },
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 20,
+     "d": 14
+    }
+   },
+   "total_energy": -2399.8675616832,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s"
+     ],
+     "active": [
+      "4p"
+     ],
+     "e_sa": -2399.8675616832,
+     "e_sa_pyscf": -2399.8675616832,
+     "resymmetrisation_shift": -2.7e-12,
+     "converged": true,
+     "gradient_norm": 5.7e-12,
+     "gradient_history": [
+      2e-07,
+      5.7e-12
+     ],
+     "sphericity": {
+      "density": 2.8e-17,
+      "fock": 1.8e-12,
+      "projector": 3.4e-12
+     },
+     "step_drift": 6.8e-21,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -2399.8675616832,
+       "weight": 1.0,
+       "shell_occupations": [
+        4.0
+       ],
+       "ls_deviation": 1.1e-15,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -460.8673687951,
+      "2s": -60.6688393912,
+      "3s": -8.9320678613,
+      "4s": -0.837354891,
+      "2p": -54.2688666129,
+      "3p": -6.6614885533,
+      "4p": -0.2646006181,
+      "3d": -2.6495924181
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "3d": 10.0,
+      "4p": 4.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        3,
+        1
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -2399.8675616832,
+       "shell_occupations": [
+        4.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Se",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 4
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p"
+    ],
+    "n_core_shells": 6,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s"
+      ],
+      "active": [
+       "4p"
+      ],
+      "nelecas": [
+       3,
+       1
+      ],
+      "terms": [
+       [
+        "3P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ],
+    "exponent_overrides": {
+     "s": {
+      "0": 97160301.0,
+      "1": 20098751.0,
+      "2": 4734337.5
+     }
+    }
+   }
+  },
+  "35": {
+   "symbol": "Br",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 7.3e-12,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 20,
+     "d": 14
+    },
+    "overridden": {
+     "s": [
+      0,
+      1,
+      2
+     ]
+    },
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 20,
+     "d": 14
+    }
+   },
+   "total_energy": -2572.4412824836,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s"
+     ],
+     "active": [
+      "4p"
+     ],
+     "e_sa": -2572.4412824836,
+     "e_sa_pyscf": -2572.4412824836,
+     "resymmetrisation_shift": -4.5e-13,
+     "converged": true,
+     "gradient_norm": 5.8e-12,
+     "gradient_history": [
+      4.8e-07,
+      5.8e-12
+     ],
+     "sphericity": {
+      "density": 2.8e-17,
+      "fock": 7.3e-12,
+      "projector": 4.8e-12
+     },
+     "step_drift": 5.4e-20,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -2572.4412824836,
+       "weight": 1.0,
+       "shell_occupations": [
+        5.0
+       ],
+       "ls_deviation": 8.9e-16,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -490.0603061076,
+      "2s": -65.199929204,
+      "3s": -9.8718618047,
+      "4s": -0.9926559238,
+      "2p": -58.5541925604,
+      "3p": -7.4781778932,
+      "4p": -0.3884720357,
+      "3d": -3.2201437189
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "3d": 10.0,
+      "4p": 5.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        3,
+        2
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -2572.4412824836,
+       "shell_occupations": [
+        5.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Br",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 5
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p"
+    ],
+    "n_core_shells": 6,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s"
+      ],
+      "active": [
+       "4p"
+      ],
+      "nelecas": [
+       3,
+       2
+      ],
+      "terms": [
+       [
+        "2P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ],
+    "exponent_overrides": {
+     "s": {
+      "0": 104204020.0,
+      "1": 21720406.0,
+      "2": 5142183.4
+     }
+    }
+   }
+  },
+  "36": {
+   "symbol": "Kr",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.5e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 26,
+     "p": 20,
+     "d": 14
+    },
+    "overridden": {
+     "s": [
+      0,
+      1,
+      2
+     ]
+    },
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 26,
+     "p": 20,
+     "d": 14
+    }
+   },
+   "total_energy": -2752.0549265473,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [],
+     "e_sa": -2752.0549265473,
+     "e_sa_pyscf": -2752.0549265473,
+     "resymmetrisation_shift": 0.0,
+     "converged": true,
+     "gradient_norm": 5.4e-10,
+     "sphericity": {
+      "density": 0.0,
+      "fock": 1.8e-12,
+      "projector": 0.0
+     },
+     "step_drift": 0.0,
+     "terms": [
+      {
+       "term": "1S",
+       "k": 0,
+       "energy": -2752.0549265473,
+       "weight": 1.0,
+       "shell_occupations": [],
+       "ls_deviation": 0.0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -520.1654371544,
+      "2s": -69.9030549993,
+      "3s": -10.8494381834,
+      "4s": -1.1529135029,
+      "2p": -63.0097574227,
+      "3p": -8.3314734609,
+      "4p": -0.5241681443,
+      "3d": -3.8252067313
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "2p": 6.0,
+      "3s": 2.0,
+      "3p": 6.0,
+      "3d": 10.0,
+      "4s": 2.0,
+      "4p": 6.0
+     },
+     "canon": "mcscf",
+     "spaces": [],
+     "frozen": [],
+     "step": 1,
+     "method": "RHF",
+     "lowest_terms_in_ci_space": []
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Kr",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6
+    },
+    "steps": [
+     {
+      "method": "RHF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p"
+      ]
+     }
+    ],
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p"
+    ],
+    "n_core_shells": 6,
+    "exponent_overrides": {
+     "s": {
+      "0": 111199310.0,
+      "1": 23409280.0,
+      "2": 5579605.1
+     }
+    }
+   }
+  },
+  "37": {
+   "symbol": "Rb",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.5e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 28,
+     "p": 20,
+     "d": 14
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 28,
+     "p": 20,
+     "d": 14
+    }
+   },
+   "total_energy": -2938.3573572884,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s"
+     ],
+     "e_sa": -2938.3573572884,
+     "e_sa_pyscf": -2938.3573572884,
+     "resymmetrisation_shift": -5.5e-12,
+     "converged": true,
+     "gradient_norm": 1.1e-11,
+     "gradient_history": [
+      1.9e-07,
+      1.1e-11
+     ],
+     "sphericity": {
+      "density": 5.6e-17,
+      "fock": 9.1e-13,
+      "projector": 2.1e-12
+     },
+     "step_drift": 1.4e-20,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -2938.3573572884,
+       "weight": 1.0,
+       "shell_occupations": [
+        1.0
+       ],
+       "ls_deviation": 0.0,
+       "space": 0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -551.4572919656,
+      "2s": -75.0493182216,
+      "3s": -12.1331704842,
+      "4s": -1.5235280824,
+      "5s": -0.0576088822,
+      "2p": -67.9062056372,
+      "3p": -9.4876676545,
+      "4p": -0.8100520658,
+      "3d": -4.7322662285
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4p": 6.0,
+      "3d": 10.0,
+      "5s": 1.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        1,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "ROHF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -2938.3573572884,
+       "shell_occupations": [
+        1.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Rb",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "5s": 1
+    },
+    "steps": [
+     {
+      "method": "ROHF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p"
+      ],
+      "active": [
+       "5s"
+      ],
+      "nelecas": [
+       1,
+       0
+      ],
+      "terms": [
+       [
+        "2S",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ],
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "5s"
+    ],
+    "n_core_shells": 8
+   }
+  },
+  "38": {
+   "symbol": "Sr",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.5e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 28,
+     "p": 20,
+     "d": 14
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 28,
+     "p": 20,
+     "d": 14
+    }
+   },
+   "total_energy": -3131.5455833692,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "5s"
+     ],
+     "active": [],
+     "e_sa": -3131.5455833692,
+     "e_sa_pyscf": -3131.5455833692,
+     "resymmetrisation_shift": 0.0,
+     "converged": true,
+     "gradient_norm": 2e-10,
+     "sphericity": {
+      "density": 0.0,
+      "fock": 2.9e-11,
+      "projector": 0.0
+     },
+     "step_drift": 0.0,
+     "terms": [
+      {
+       "term": "1S",
+       "k": 0,
+       "energy": -3131.5455833692,
+       "weight": 1.0,
+       "shell_occupations": [],
+       "ls_deviation": 0.0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -583.6878503469,
+      "2s": -80.3907816727,
+      "3s": -13.4750146764,
+      "4s": -1.8968006694,
+      "5s": -0.1784475585,
+      "2p": -72.9960265851,
+      "3p": -10.6999631948,
+      "4p": -1.0981520293,
+      "3d": -5.6943842492
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "2p": 6.0,
+      "3s": 2.0,
+      "3p": 6.0,
+      "3d": 10.0,
+      "4s": 2.0,
+      "4p": 6.0,
+      "5s": 2.0
+     },
+     "canon": "mcscf",
+     "spaces": [],
+     "frozen": [],
+     "step": 1,
+     "method": "RHF",
+     "lowest_terms_in_ci_space": []
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Sr",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "5s": 2
+    },
+    "steps": [
+     {
+      "method": "RHF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p",
+       "5s"
+      ]
+     }
+    ],
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "5s"
+    ],
+    "n_core_shells": 8
+   }
+  },
+  "39": {
+   "symbol": "Y",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 5.8e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 27,
+     "p": 20,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 27,
+     "p": 20,
+     "d": 17
+    }
+   },
+   "total_energy": -3331.6788373322,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "e_sa": -3331.6788373322,
+     "e_sa_pyscf": -3331.6788373322,
+     "resymmetrisation_shift": 3.2e-12,
+     "converged": true,
+     "gradient_norm": 2.6e-07,
+     "sphericity": {
+      "density": 1.6e-15,
+      "fock": 4.5e-13,
+      "projector": 3.5e-12
+     },
+     "step_drift": 2.9e-13,
+     "terms": [
+      {
+       "term": "2D",
+       "k": 0,
+       "energy": -3331.6905957571,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.8476279689,
+        1.1523720311
+       ],
+       "ls_deviation": 2.1e-14,
+       "space": 0
+      },
+      {
+       "term": "4F",
+       "k": 0,
+       "energy": -3331.6670789073,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        2.0
+       ],
+       "ls_deviation": 4.3e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 90,
+     "orbital_energies": {
+      "1s": -616.6998859608,
+      "2s": -85.7588252135,
+      "3s": -14.706328193,
+      "4s": -2.1166961312,
+      "5s": -0.1264144569,
+      "2p": -78.1128700898,
+      "3p": -11.8020758457,
+      "4p": -1.2543702222,
+      "3d": -6.5479812012,
+      "4d": 0.0830660896
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4p": 6.0,
+      "3d": 10.0,
+      "5s": 1.4238139845,
+      "4d": 1.5761860155
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        2,
+        1
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2D",
+       "k": 0,
+       "energy": -3331.6905957571,
+       "shell_occupations": [
+        1.8476279689,
+        1.1523720311
+       ],
+       "space": 0
+      },
+      {
+       "term": "4F",
+       "k": 0,
+       "energy": -3331.6670789073,
+       "shell_occupations": [
+        1.0,
+        2.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "4P",
+       "k": 0,
+       "energy": -3331.6351477734,
+       "shell_occupations": [
+        1.0,
+        2.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "2F",
+       "k": 0,
+       "energy": -3331.6258781118,
+       "shell_occupations": [
+        0.973628059,
+        2.026371941
+       ],
+       "space": 0
+      },
+      {
+       "term": "2D",
+       "k": 1,
+       "energy": -3331.6216171149,
+       "shell_occupations": [
+        1.0880358674,
+        1.9119641326
+       ],
+       "space": 0
+      },
+      {
+       "term": "2G",
+       "k": 0,
+       "energy": -3331.6138409227,
+       "shell_occupations": [
+        0.9604586338,
+        2.0395413662
+       ],
+       "space": 0
+      },
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -3331.6101893656,
+       "shell_occupations": [
+        0.8191130467,
+        2.1808869533
+       ],
+       "space": 0
+      },
+      {
+       "term": "4F",
+       "k": 1,
+       "energy": -3331.5630825719,
+       "shell_occupations": [
+        2.8e-28,
+        3.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -3331.5487407256,
+       "shell_occupations": [
+        1.0,
+        2.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "4P",
+       "k": 1,
+       "energy": -3331.531151438,
+       "shell_occupations": [
+        1.4e-26,
+        3.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "2G",
+       "k": 1,
+       "energy": -3331.5269049107,
+       "shell_occupations": [
+        0.0395413662,
+        2.9604586338
+       ],
+       "space": 0
+      },
+      {
+       "term": "2H",
+       "k": 0,
+       "energy": -3331.5196987681,
+       "shell_occupations": [
+        9.1e-31,
+        3.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Y",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s"
+    ],
+    "n_core_shells": 8,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 1,
+     "5s": 2
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p"
+      ],
+      "active": [
+       "5s",
+       "4d"
+      ],
+      "nelecas": [
+       2,
+       1
+      ],
+      "terms": [
+       [
+        "2D",
+        0,
+        1.0
+       ],
+       [
+        "4F",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "40": {
+   "symbol": "Zr",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 3.6e-12,
+   "primitives": {
+    "source_counts": {
+     "s": 27,
+     "p": 20,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 27,
+     "p": 20,
+     "d": 17
+    }
+   },
+   "total_energy": -3538.9998369663,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "e_sa": -3538.9998369663,
+     "e_sa_pyscf": -3538.9998369663,
+     "resymmetrisation_shift": 3.6e-12,
+     "converged": true,
+     "gradient_norm": 2.2e-07,
+     "sphericity": {
+      "density": 1.1e-15,
+      "fock": 2.9e-11,
+      "projector": 7e-12
+     },
+     "step_drift": 5.3e-14,
+     "terms": [
+      {
+       "term": "3F",
+       "k": 0,
+       "energy": -3538.9935292542,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.933735001,
+        2.066264999
+       ],
+       "ls_deviation": 2.3e-14,
+       "space": 0
+      },
+      {
+       "term": "5F",
+       "k": 0,
+       "energy": -3539.0061446783,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        3.0
+       ],
+       "ls_deviation": 1.8e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 120,
+     "orbital_energies": {
+      "1s": -650.6471493095,
+      "2s": -91.317066788,
+      "3s": -15.993966161,
+      "4s": -2.3595663793,
+      "5s": -0.136625288,
+      "2p": -83.4184494344,
+      "3p": -12.9591654742,
+      "4p": -1.4335648431,
+      "3d": -7.4558930303,
+      "4d": 0.0423758232
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4p": 6.0,
+      "3d": 10.0,
+      "5s": 1.4668675005,
+      "4d": 2.5331324995
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        3,
+        1
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "5F",
+       "k": 0,
+       "energy": -3539.0061446783,
+       "shell_occupations": [
+        1.0,
+        3.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "3F",
+       "k": 0,
+       "energy": -3538.9935292542,
+       "shell_occupations": [
+        1.933735001,
+        2.066264999
+       ],
+       "space": 0
+      },
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -3538.9811751965,
+       "shell_occupations": [
+        1.5131340986,
+        2.4868659014
+       ],
+       "space": 0
+      },
+      {
+       "term": "5P",
+       "k": 0,
+       "energy": -3538.9673340903,
+       "shell_occupations": [
+        1.0,
+        3.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "3F",
+       "k": 1,
+       "energy": -3538.9569649457,
+       "shell_occupations": [
+        0.9796048546,
+        3.0203951454
+       ],
+       "space": 0
+      },
+      {
+       "term": "3G",
+       "k": 0,
+       "energy": -3538.9545001759,
+       "shell_occupations": [
+        0.9870869472,
+        3.0129130528
+       ],
+       "space": 0
+      },
+      {
+       "term": "3H",
+       "k": 0,
+       "energy": -3538.9408381962,
+       "shell_occupations": [
+        0.9907715033,
+        3.0092284967
+       ],
+       "space": 0
+      },
+      {
+       "term": "3D",
+       "k": 0,
+       "energy": -3538.9373590857,
+       "shell_occupations": [
+        0.9820179688,
+        3.0179820312
+       ],
+       "space": 0
+      },
+      {
+       "term": "3P",
+       "k": 1,
+       "energy": -3538.9269762621,
+       "shell_occupations": [
+        0.9290882723,
+        3.0709117277
+       ],
+       "space": 0
+      },
+      {
+       "term": "3P",
+       "k": 2,
+       "energy": -3538.9128101348,
+       "shell_occupations": [
+        1.4174205969,
+        2.5825794031
+       ],
+       "space": 0
+      },
+      {
+       "term": "3F",
+       "k": 2,
+       "energy": -3538.901027079,
+       "shell_occupations": [
+        1.0035476951,
+        2.9964523049
+       ],
+       "space": 0
+      },
+      {
+       "term": "5D",
+       "k": 0,
+       "energy": -3538.8910135438,
+       "shell_occupations": [
+        5.8e-28,
+        4.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Zr",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s"
+    ],
+    "n_core_shells": 8,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 2,
+     "5s": 2
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p"
+      ],
+      "active": [
+       "5s",
+       "4d"
+      ],
+      "nelecas": [
+       3,
+       1
+      ],
+      "terms": [
+       [
+        "3F",
+        0,
+        1.0
+       ],
+       [
+        "5F",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "41": {
+   "symbol": "Nb",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 2.9e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 27,
+     "p": 20,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 27,
+     "p": 20,
+     "d": 17
+    }
+   },
+   "total_energy": -3753.5717209072,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "e_sa": -3753.5717209072,
+     "e_sa_pyscf": -3753.5717209072,
+     "resymmetrisation_shift": 0.0,
+     "converged": true,
+     "gradient_norm": 2.8e-07,
+     "sphericity": {
+      "density": 6.8e-16,
+      "fock": 1.8e-12,
+      "projector": 3.8e-12
+     },
+     "step_drift": 3.5e-18,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "6D",
+       "k": 0,
+       "energy": -3753.5943287122,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        4.0
+       ],
+       "ls_deviation": 2.1e-14,
+       "space": 0
+      },
+      {
+       "term": "4F",
+       "k": 0,
+       "energy": -3753.5491131022,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.7936410051,
+        3.2063589949
+       ],
+       "ls_deviation": 2.5e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 90,
+     "orbital_energies": {
+      "1s": -685.4960730782,
+      "2s": -97.0299192422,
+      "3s": -17.3019538488,
+      "4s": -2.5883498488,
+      "5s": -0.1312351453,
+      "2p": -88.8776368196,
+      "3p": -14.1357668515,
+      "4p": -1.6020557255,
+      "3d": -8.3829470018,
+      "4d": -0.0112389025
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4p": 6.0,
+      "3d": 10.0,
+      "5s": 1.3968205025,
+      "4d": 3.6031794975
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        4,
+        1
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "6D",
+       "k": 0,
+       "energy": -3753.5943287122,
+       "shell_occupations": [
+        1.0,
+        4.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "4F",
+       "k": 0,
+       "energy": -3753.5491131022,
+       "shell_occupations": [
+        1.7936410051,
+        3.2063589949
+       ],
+       "space": 0
+      },
+      {
+       "term": "4P",
+       "k": 0,
+       "energy": -3753.5386837248,
+       "shell_occupations": [
+        1.2808204476,
+        3.7191795524
+       ],
+       "space": 0
+      },
+      {
+       "term": "4D",
+       "k": 0,
+       "energy": -3753.5368273912,
+       "shell_occupations": [
+        0.9788563115,
+        4.0211436885
+       ],
+       "space": 0
+      },
+      {
+       "term": "4H",
+       "k": 0,
+       "energy": -3753.5255025994,
+       "shell_occupations": [
+        1.0,
+        4.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "4G",
+       "k": 0,
+       "energy": -3753.5132444665,
+       "shell_occupations": [
+        0.9757298647,
+        4.0242701353
+       ],
+       "space": 0
+      },
+      {
+       "term": "4F",
+       "k": 1,
+       "energy": -3753.5105041688,
+       "shell_occupations": [
+        1.1814087002,
+        3.8185912998
+       ],
+       "space": 0
+      },
+      {
+       "term": "6S",
+       "k": 0,
+       "energy": -3753.5079361067,
+       "shell_occupations": [
+        6.1e-26,
+        5.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "4D",
+       "k": 1,
+       "energy": -3753.4934276252,
+       "shell_occupations": [
+        0.9732906921,
+        4.0267093079
+       ],
+       "space": 0
+      },
+      {
+       "term": "4P",
+       "k": 1,
+       "energy": -3753.486400985,
+       "shell_occupations": [
+        1.5712317812,
+        3.4287682188
+       ],
+       "space": 0
+      },
+      {
+       "term": "4F",
+       "k": 2,
+       "energy": -3753.4302373376,
+       "shell_occupations": [
+        1.0021034841,
+        3.9978965159
+       ],
+       "space": 0
+      },
+      {
+       "term": "4P",
+       "k": 2,
+       "energy": -3753.4271719202,
+       "shell_occupations": [
+        0.9911930321,
+        4.0088069679
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Nb",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s"
+    ],
+    "n_core_shells": 8,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 4,
+     "5s": 1
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p"
+      ],
+      "active": [
+       "5s",
+       "4d"
+      ],
+      "nelecas": [
+       4,
+       1
+      ],
+      "terms": [
+       [
+        "6D",
+        0,
+        1.0
+       ],
+       [
+        "4F",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "42": {
+   "symbol": "Mo",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.5e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 27,
+     "p": 20,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 27,
+     "p": 20,
+     "d": 17
+    }
+   },
+   "total_energy": -3975.5493672634,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "e_sa": -3975.5493672634,
+     "e_sa_pyscf": -3975.5493672635,
+     "resymmetrisation_shift": 4.1e-12,
+     "converged": true,
+     "gradient_norm": 8.5e-08,
+     "sphericity": {
+      "density": 5.6e-17,
+      "fock": 9.1e-13,
+      "projector": 3.9e-12
+     },
+     "step_drift": 3.5e-18,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "7S",
+       "k": 0,
+       "energy": -3975.5493672634,
+       "weight": 1.0,
+       "shell_occupations": [
+        1.0,
+        5.0
+       ],
+       "ls_deviation": 0.0,
+       "space": 0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -721.2021222537,
+      "2s": -102.8505507164,
+      "3s": -18.5844876015,
+      "4s": -2.7628687085,
+      "5s": -0.0775572353,
+      "2p": -94.4440442327,
+      "3p": -15.2865176104,
+      "4p": -1.7235895941,
+      "3d": -9.284179214,
+      "4d": -0.0521836389
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4p": 6.0,
+      "3d": 10.0,
+      "5s": 1.0,
+      "4d": 5.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        6,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "7S",
+       "k": 0,
+       "energy": -3975.5493672634,
+       "shell_occupations": [
+        1.0,
+        5.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Mo",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s"
+    ],
+    "n_core_shells": 8,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 5,
+     "5s": 1
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p"
+      ],
+      "active": [
+       "5s",
+       "4d"
+      ],
+      "nelecas": [
+       6,
+       0
+      ],
+      "terms": [
+       [
+        "7S",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "43": {
+   "symbol": "Tc",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 5.8e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 27,
+     "p": 20,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 27,
+     "p": 20,
+     "d": 17
+    }
+   },
+   "total_energy": -4204.772537812,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "e_sa": -4204.772537812,
+     "e_sa_pyscf": -4204.772537812,
+     "resymmetrisation_shift": 5.5e-12,
+     "converged": true,
+     "gradient_norm": 5.1e-07,
+     "sphericity": {
+      "density": 5.6e-17,
+      "fock": 1.1e-13,
+      "projector": 6.9e-12
+     },
+     "step_drift": 3.5e-18,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "6S",
+       "k": 0,
+       "energy": -4204.7753608549,
+       "weight": 0.5,
+       "shell_occupations": [
+        2.0,
+        5.0
+       ],
+       "ls_deviation": 0.0,
+       "space": 0
+      },
+      {
+       "term": "6D",
+       "k": 0,
+       "energy": -4204.7697147691,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        6.0
+       ],
+       "ls_deviation": 5.3e-15,
+       "space": 0
+      }
+     ],
+     "ndet": 6,
+     "orbital_energies": {
+      "1s": -757.9705256112,
+      "2s": -108.9941078808,
+      "3s": -20.0553945765,
+      "4s": -3.0784689616,
+      "5s": -0.1544679356,
+      "2p": -100.3310213988,
+      "3p": -16.6236591874,
+      "4p": -1.973691096,
+      "3d": -10.3694410147,
+      "4d": -0.1639539732
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4p": 6.0,
+      "3d": 10.0,
+      "5s": 1.5,
+      "4d": 5.5
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        6,
+        1
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "6S",
+       "k": 0,
+       "energy": -4204.7753608549,
+       "shell_occupations": [
+        2.0,
+        5.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "6D",
+       "k": 0,
+       "energy": -4204.7697147691,
+       "shell_occupations": [
+        1.0,
+        6.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Tc",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s"
+    ],
+    "n_core_shells": 8,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 5,
+     "5s": 2
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p"
+      ],
+      "active": [
+       "5s",
+       "4d"
+      ],
+      "nelecas": [
+       6,
+       1
+      ],
+      "terms": [
+       [
+        "6S",
+        0,
+        1.0
+       ],
+       [
+        "6D",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "44": {
+   "symbol": "Ru",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 2.9e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 28,
+     "p": 20,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 28,
+     "p": 20,
+     "d": 17
+    }
+   },
+   "total_energy": -4441.539362332,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "e_sa": -4441.539362332,
+     "e_sa_pyscf": -4441.539362332,
+     "resymmetrisation_shift": 0.0,
+     "converged": true,
+     "gradient_norm": 8.5e-08,
+     "sphericity": {
+      "density": 2.9e-15,
+      "fock": 2.9e-11,
+      "projector": 2.3e-12
+     },
+     "step_drift": 8.7e-19,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "5F",
+       "k": 0,
+       "energy": -4441.539362332,
+       "weight": 1.0,
+       "shell_occupations": [
+        1.0,
+        7.0
+       ],
+       "ls_deviation": 1.4e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 15,
+     "orbital_energies": {
+      "1s": -795.5134140212,
+      "2s": -115.1587507006,
+      "3s": -21.4138419544,
+      "4s": -3.2570893909,
+      "5s": -0.087247083,
+      "2p": -106.2393526485,
+      "3p": -17.8487088876,
+      "4p": -2.1012096759,
+      "3d": -11.343300088,
+      "4d": -0.2265795143
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4p": 6.0,
+      "3d": 10.0,
+      "5s": 1.0,
+      "4d": 7.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        6,
+        2
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "5F",
+       "k": 0,
+       "energy": -4441.539362332,
+       "shell_occupations": [
+        1.0,
+        7.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "5P",
+       "k": 0,
+       "energy": -4441.4852962797,
+       "shell_occupations": [
+        1.0,
+        7.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "5D",
+       "k": 0,
+       "energy": -4441.43702204,
+       "shell_occupations": [
+        2.0,
+        6.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Ru",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s"
+    ],
+    "n_core_shells": 8,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 7,
+     "5s": 1
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p"
+      ],
+      "active": [
+       "5s",
+       "4d"
+      ],
+      "nelecas": [
+       6,
+       2
+      ],
+      "terms": [
+       [
+        "5F",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "45": {
+   "symbol": "Rh",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 2.9e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 28,
+     "p": 20,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 28,
+     "p": 20,
+     "d": 17
+    }
+   },
+   "total_energy": -4685.8552389436,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "e_sa": -4685.8552389436,
+     "e_sa_pyscf": -4685.8552389436,
+     "resymmetrisation_shift": 5.5e-12,
+     "converged": true,
+     "gradient_norm": 1.9e-07,
+     "sphericity": {
+      "density": 1.3e-15,
+      "fock": 3.6e-12,
+      "projector": 1.1e-11
+     },
+     "step_drift": 2.2e-19,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "4F",
+       "k": 0,
+       "energy": -4685.8810779028,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        8.0
+       ],
+       "ls_deviation": 5.7e-14,
+       "space": 0
+      },
+      {
+       "term": "2D",
+       "k": 0,
+       "energy": -4685.8293999844,
+       "weight": 0.5,
+       "shell_occupations": [
+        0.8705986519,
+        8.1294013481
+       ],
+       "ls_deviation": 6e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 90,
+     "orbital_energies": {
+      "1s": -834.0331317756,
+      "2s": -121.5571895312,
+      "3s": -22.8727146891,
+      "4s": -3.4962796713,
+      "5s": -0.0804871175,
+      "2p": -112.3797497988,
+      "3p": -19.1727058553,
+      "4p": -2.2837664251,
+      "3d": -12.4144390653,
+      "4d": -0.3193529306
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4p": 6.0,
+      "3d": 10.0,
+      "5s": 0.935299326,
+      "4d": 8.064700674
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        5,
+        4
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "4F",
+       "k": 0,
+       "energy": -4685.8810779028,
+       "shell_occupations": [
+        1.0,
+        8.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "2F",
+       "k": 0,
+       "energy": -4685.8552377168,
+       "shell_occupations": [
+        1.0029218917,
+        7.9970781083
+       ],
+       "space": 0
+      },
+      {
+       "term": "2D",
+       "k": 0,
+       "energy": -4685.8293999844,
+       "shell_occupations": [
+        0.8705986519,
+        8.1294013481
+       ],
+       "space": 0
+      },
+      {
+       "term": "4P",
+       "k": 0,
+       "energy": -4685.8239333862,
+       "shell_occupations": [
+        1.0,
+        8.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -4685.8019599274,
+       "shell_occupations": [
+        1.0307891234,
+        7.9692108766
+       ],
+       "space": 0
+      },
+      {
+       "term": "2G",
+       "k": 0,
+       "energy": -4685.7974723702,
+       "shell_occupations": [
+        1.007128687,
+        7.992871313
+       ],
+       "space": 0
+      },
+      {
+       "term": "2D",
+       "k": 1,
+       "energy": -4685.7923762172,
+       "shell_occupations": [
+        0.1458284491,
+        8.8541715509
+       ],
+       "space": 0
+      },
+      {
+       "term": "4F",
+       "k": 1,
+       "energy": -4685.7357866243,
+       "shell_occupations": [
+        2.0,
+        7.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -4685.6837490573,
+       "shell_occupations": [
+        1.0,
+        8.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "4P",
+       "k": 1,
+       "energy": -4685.6786421078,
+       "shell_occupations": [
+        2.0,
+        7.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "2G",
+       "k": 1,
+       "energy": -4685.6748221715,
+       "shell_occupations": [
+        1.992871313,
+        7.007128687
+       ],
+       "space": 0
+      },
+      {
+       "term": "2H",
+       "k": 0,
+       "energy": -4685.6566483342,
+       "shell_occupations": [
+        2.0,
+        7.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Rh",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s"
+    ],
+    "n_core_shells": 8,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 8,
+     "5s": 1
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p"
+      ],
+      "active": [
+       "5s",
+       "4d"
+      ],
+      "nelecas": [
+       5,
+       4
+      ],
+      "terms": [
+       [
+        "4F",
+        0,
+        1.0
+       ],
+       [
+        "2D",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "46": {
+   "symbol": "Pd",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 5.8e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 28,
+     "p": 20,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 28,
+     "p": 20,
+     "d": 17
+    }
+   },
+   "total_energy": -4937.8923265746,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "e_sa": -4937.8923265746,
+     "e_sa_pyscf": -4937.8923265746,
+     "resymmetrisation_shift": 4.5e-12,
+     "converged": true,
+     "gradient_norm": 1.9e-07,
+     "sphericity": {
+      "density": 6.4e-15,
+      "fock": 3.6e-12,
+      "projector": 5.8e-12
+     },
+     "step_drift": 2.2e-19,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "1S",
+       "k": 0,
+       "energy": -4937.9078672705,
+       "weight": 0.5,
+       "shell_occupations": [
+        0.0045613273,
+        9.9954386727
+       ],
+       "ls_deviation": 0.0,
+       "space": 0
+      },
+      {
+       "term": "3D",
+       "k": 0,
+       "energy": -4937.8767858787,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        9.0
+       ],
+       "ls_deviation": 2.1e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 36,
+     "orbital_energies": {
+      "1s": -873.3951656946,
+      "2s": -128.0490742819,
+      "3s": -24.2919452974,
+      "4s": -3.6652618344,
+      "5s": -0.0069875216,
+      "2p": -118.6129813353,
+      "3p": -20.4565794763,
+      "4p": -2.4018010407,
+      "3d": -13.4450190763,
+      "4d": -0.3764524477
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4p": 6.0,
+      "3d": 10.0,
+      "5s": 0.5022806636,
+      "4d": 9.4977193364
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        5,
+        5
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "1S",
+       "k": 0,
+       "energy": -4937.9078672705,
+       "shell_occupations": [
+        0.0045613273,
+        9.9954386727
+       ],
+       "space": 0
+      },
+      {
+       "term": "3D",
+       "k": 0,
+       "energy": -4937.8767858787,
+       "shell_occupations": [
+        1.0,
+        9.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "1D",
+       "k": 0,
+       "energy": -4937.8589210154,
+       "shell_occupations": [
+        1.0045588089,
+        8.9954411911
+       ],
+       "space": 0
+      },
+      {
+       "term": "3F",
+       "k": 0,
+       "energy": -4937.6571432365,
+       "shell_occupations": [
+        2.0,
+        8.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "1D",
+       "k": 1,
+       "energy": -4937.6055978092,
+       "shell_occupations": [
+        1.9954411911,
+        8.0045588089
+       ],
+       "space": 0
+      },
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -4937.5982232596,
+       "shell_occupations": [
+        2.0,
+        8.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "1G",
+       "k": 0,
+       "energy": -4937.5792566721,
+       "shell_occupations": [
+        2.0,
+        8.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "1S",
+       "k": 1,
+       "energy": -4937.4620835477,
+       "shell_occupations": [
+        1.9954386727,
+        8.0045613273
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Pd",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s"
+    ],
+    "n_core_shells": 8,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 10,
+     "5s": 0
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p"
+      ],
+      "active": [
+       "5s",
+       "4d"
+      ],
+      "nelecas": [
+       5,
+       5
+      ],
+      "terms": [
+       [
+        "1S",
+        0,
+        1.0
+       ],
+       [
+        "3D",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "47": {
+   "symbol": "Ag",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 5.8e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 28,
+     "p": 20,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 28,
+     "p": 20,
+     "d": 17
+    }
+   },
+   "total_energy": -5197.5914454048,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p"
+     ],
+     "active": [
+      "5s",
+      "4d"
+     ],
+     "e_sa": -5197.5914454048,
+     "e_sa_pyscf": -5197.5914454048,
+     "resymmetrisation_shift": -2.7e-12,
+     "converged": true,
+     "gradient_norm": 2.9e-07,
+     "sphericity": {
+      "density": 2.6e-15,
+      "fock": 7.3e-12,
+      "projector": 2.5e-12
+     },
+     "step_drift": 4.3e-19,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -5197.6812925323,
+       "weight": 0.5,
+       "shell_occupations": [
+        1.0,
+        10.0
+       ],
+       "ls_deviation": 0.0,
+       "space": 0
+      },
+      {
+       "term": "2D",
+       "k": 0,
+       "energy": -5197.5015982773,
+       "weight": 0.5,
+       "shell_occupations": [
+        2.0,
+        9.0
+       ],
+       "ls_deviation": 4.3e-14,
+       "space": 0
+      }
+     ],
+     "ndet": 6,
+     "orbital_energies": {
+      "1s": -913.9306527627,
+      "2s": -134.9779291694,
+      "3s": -26.0168007072,
+      "4s": -4.0902320018,
+      "5s": -0.1724723894,
+      "2p": -125.2802463088,
+      "3p": -22.0436267219,
+      "4p": -2.7572397017,
+      "3d": -14.7754785208,
+      "4d": -0.5826867369
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4p": 6.0,
+      "3d": 10.0,
+      "5s": 1.5,
+      "4d": 9.5
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        6,
+        5
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "SA-MCSCF, complete active space",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2S",
+       "k": 0,
+       "energy": -5197.6812925323,
+       "shell_occupations": [
+        1.0,
+        10.0
+       ],
+       "space": 0
+      },
+      {
+       "term": "2D",
+       "k": 0,
+       "energy": -5197.5015982773,
+       "shell_occupations": [
+        2.0,
+        9.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Ag",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s"
+    ],
+    "n_core_shells": 8,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 10,
+     "5s": 1
+    },
+    "steps": [
+     {
+      "method": "SA-MCSCF, complete active space",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p"
+      ],
+      "active": [
+       "5s",
+       "4d"
+      ],
+      "nelecas": [
+       6,
+       5
+      ],
+      "terms": [
+       [
+        "2S",
+        0,
+        1.0
+       ],
+       [
+        "2D",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "48": {
+   "symbol": "Cd",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 5.8e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 28,
+     "p": 20,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 28,
+     "p": 20,
+     "d": 17
+    }
+   },
+   "total_energy": -5465.1329958781,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "5s",
+      "4d"
+     ],
+     "active": [],
+     "e_sa": -5465.1329958781,
+     "e_sa_pyscf": -5465.1329958781,
+     "resymmetrisation_shift": 0.0,
+     "converged": true,
+     "gradient_norm": 2.9e-10,
+     "sphericity": {
+      "density": 0.0,
+      "fock": 5.8e-11,
+      "projector": 0.0
+     },
+     "step_drift": 0.0,
+     "terms": [
+      {
+       "term": "1S",
+       "k": 0,
+       "energy": -5465.1329958781,
+       "weight": 1.0,
+       "shell_occupations": [],
+       "ls_deviation": 0.0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -955.3152992303,
+      "2s": -142.0067995678,
+      "3s": -27.7085959647,
+      "4s": -4.4505101674,
+      "5s": -0.2648418516,
+      "2p": -132.0469955614,
+      "3p": -23.5972095383,
+      "4p": -3.0534804546,
+      "3d": -16.0719486852,
+      "4d": -0.763637824
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "2p": 6.0,
+      "3s": 2.0,
+      "3p": 6.0,
+      "3d": 10.0,
+      "4s": 2.0,
+      "4p": 6.0,
+      "5s": 2.0,
+      "4d": 10.0
+     },
+     "canon": "mcscf",
+     "spaces": [],
+     "frozen": [],
+     "step": 1,
+     "method": "RHF",
+     "lowest_terms_in_ci_space": []
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Cd",
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s"
+    ],
+    "n_core_shells": 8,
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 10,
+     "5s": 2
+    },
+    "steps": [
+     {
+      "method": "RHF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p",
+       "5s",
+       "4d"
+      ]
+     }
+    ]
+   }
+  },
+  "49": {
+   "symbol": "In",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 5.8e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 28,
+     "p": 23,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 28,
+     "p": 23,
+     "d": 17
+    }
+   },
+   "total_energy": -5740.1690181919,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "4d",
+      "5s"
+     ],
+     "active": [
+      "5p"
+     ],
+     "e_sa": -5740.1690181919,
+     "e_sa_pyscf": -5740.1690181919,
+     "resymmetrisation_shift": 2.7e-12,
+     "converged": true,
+     "gradient_norm": 7.1e-07,
+     "sphericity": {
+      "density": 5.6e-17,
+      "fock": 1.5e-11,
+      "projector": 8.9e-12
+     },
+     "step_drift": 4.3e-19,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -5740.1690181919,
+       "weight": 1.0,
+       "shell_occupations": [
+        1.0
+       ],
+       "ls_deviation": 1.1e-15,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -997.80036596,
+      "2s": -149.3953701743,
+      "3s": -29.6245907164,
+      "4s": -4.9766272206,
+      "5s": -0.3726215268,
+      "2p": -139.1718532962,
+      "3p": -25.3742074636,
+      "4p": -3.507143755,
+      "5p": -0.0055383914,
+      "3d": -17.5894909283,
+      "4d": -1.063073184
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "5s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4p": 6.0,
+      "3d": 10.0,
+      "4d": 10.0,
+      "5p": 1.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        1,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -5740.1690181919,
+       "shell_occupations": [
+        1.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "In",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 10,
+     "5s": 2,
+     "5p": 1
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s",
+     "5p"
+    ],
+    "n_core_shells": 9,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p",
+       "4d",
+       "5s"
+      ],
+      "active": [
+       "5p"
+      ],
+      "nelecas": [
+       1,
+       0
+      ],
+      "terms": [
+       [
+        "2P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "50": {
+   "symbol": "Sn",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 5.8e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 28,
+     "p": 23,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 28,
+     "p": 23,
+     "d": 17
+    }
+   },
+   "total_energy": -6022.931571653,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "4d",
+      "5s"
+     ],
+     "active": [
+      "5p"
+     ],
+     "e_sa": -6022.931571653,
+     "e_sa_pyscf": -6022.931571653,
+     "resymmetrisation_shift": 1.8e-12,
+     "converged": true,
+     "gradient_norm": 4.2e-09,
+     "sphericity": {
+      "density": 1.1e-16,
+      "fock": 1.8e-12,
+      "projector": 7.4e-12
+     },
+     "step_drift": 4.3e-19,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -6022.931571653,
+       "weight": 1.0,
+       "shell_occupations": [
+        2.0
+       ],
+       "ls_deviation": 6.7e-16,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -1041.2232827312,
+      "2s": -156.9775338277,
+      "3s": -31.598931955,
+      "4s": -5.5124527772,
+      "5s": -0.4764089827,
+      "2p": -146.4892200093,
+      "3p": -27.2089945206,
+      "4p": -3.9690096245,
+      "5p": -0.0693617758,
+      "3d": -19.1633102233,
+      "4d": -1.3690041139
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "5s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4p": 6.0,
+      "3d": 10.0,
+      "4d": 10.0,
+      "5p": 2.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        2,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -6022.931571653,
+       "shell_occupations": [
+        2.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Sn",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 10,
+     "5s": 2,
+     "5p": 2
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s",
+     "5p"
+    ],
+    "n_core_shells": 9,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p",
+       "4d",
+       "5s"
+      ],
+      "active": [
+       "5p"
+      ],
+      "nelecas": [
+       2,
+       0
+      ],
+      "terms": [
+       [
+        "3P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "51": {
+   "symbol": "Sb",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 1.5e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 28,
+     "p": 23,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 28,
+     "p": 23,
+     "d": 17
+    }
+   },
+   "total_energy": -6313.4852054936,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "4d",
+      "5s"
+     ],
+     "active": [
+      "5p"
+     ],
+     "e_sa": -6313.4852054936,
+     "e_sa_pyscf": -6313.4852054936,
+     "resymmetrisation_shift": -2.7e-12,
+     "converged": true,
+     "gradient_norm": 5.3e-07,
+     "sphericity": {
+      "density": 5.6e-17,
+      "fock": 1.5e-11,
+      "projector": 4.6e-12
+     },
+     "step_drift": 3.5e-18,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "4S",
+       "k": 0,
+       "energy": -6313.4852054936,
+       "weight": 1.0,
+       "shell_occupations": [
+        3.0
+       ],
+       "ls_deviation": 0.0,
+       "space": 0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -1085.5889924133,
+      "2s": -164.7579249224,
+      "3s": -33.6361848396,
+      "4s": -6.0631506833,
+      "5s": -0.5817557223,
+      "2p": -154.003756449,
+      "3p": -29.1061123047,
+      "4p": -4.444686361,
+      "5p": -0.1455631934,
+      "3d": -20.798042451,
+      "4d": -1.6878366739
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "5s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4p": 6.0,
+      "3d": 10.0,
+      "4d": 10.0,
+      "5p": 3.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        3,
+        0
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "4S",
+       "k": 0,
+       "energy": -6313.4852054936,
+       "shell_occupations": [
+        3.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Sb",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 10,
+     "5s": 2,
+     "5p": 3
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s",
+     "5p"
+    ],
+    "n_core_shells": 9,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p",
+       "4d",
+       "5s"
+      ],
+      "active": [
+       "5p"
+      ],
+      "nelecas": [
+       3,
+       0
+      ],
+      "terms": [
+       [
+        "4S",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "52": {
+   "symbol": "Te",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 5.8e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 28,
+     "p": 23,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 28,
+     "p": 23,
+     "d": 17
+    }
+   },
+   "total_energy": -6611.7839478486,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "4d",
+      "5s"
+     ],
+     "active": [
+      "5p"
+     ],
+     "e_sa": -6611.7839478486,
+     "e_sa_pyscf": -6611.7839478486,
+     "resymmetrisation_shift": -4.5e-12,
+     "converged": true,
+     "gradient_norm": 6.3e-07,
+     "sphericity": {
+      "density": 5.6e-17,
+      "fock": 1.5e-11,
+      "projector": 9.1e-12
+     },
+     "step_drift": 3.5e-18,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -6611.7839478486,
+       "weight": 1.0,
+       "shell_occupations": [
+        4.0
+       ],
+       "ls_deviation": 2.2e-16,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -1130.9169572289,
+      "2s": -172.7553793691,
+      "3s": -35.7548631485,
+      "4s": -6.6469904197,
+      "5s": -0.700545221,
+      "2p": -161.7343494893,
+      "3p": -31.08402018,
+      "4p": -4.9525422436,
+      "5p": -0.2418164397,
+      "3d": -22.5123235259,
+      "4d": -2.0382635247
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "5s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4p": 6.0,
+      "3d": 10.0,
+      "4d": 10.0,
+      "5p": 4.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        3,
+        1
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "3P",
+       "k": 0,
+       "energy": -6611.7839478486,
+       "shell_occupations": [
+        4.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Te",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 10,
+     "5s": 2,
+     "5p": 4
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s",
+     "5p"
+    ],
+    "n_core_shells": 9,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p",
+       "4d",
+       "5s"
+      ],
+      "active": [
+       "5p"
+      ],
+      "nelecas": [
+       3,
+       1
+      ],
+      "terms": [
+       [
+        "3P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "53": {
+   "symbol": "I",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 7.3e-12,
+   "primitives": {
+    "source_counts": {
+     "s": 28,
+     "p": 23,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 28,
+     "p": 23,
+     "d": 17
+    }
+   },
+   "total_energy": -6917.9807871768,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "4d",
+      "5s"
+     ],
+     "active": [
+      "5p"
+     ],
+     "e_sa": -6917.9807871768,
+     "e_sa_pyscf": -6917.9807871768,
+     "resymmetrisation_shift": -1.8e-12,
+     "converged": true,
+     "gradient_norm": 2.3e-07,
+     "sphericity": {
+      "density": 1.1e-16,
+      "fock": 7.3e-12,
+      "projector": 1.5e-11
+     },
+     "step_drift": 2.2e-19,
+     "nonspherical_jk_calls": 0,
+     "terms": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -6917.9807871768,
+       "weight": 1.0,
+       "shell_occupations": [
+        5.0
+       ],
+       "ls_deviation": 8.9e-16,
+       "space": 0
+      }
+     ],
+     "ndet": 3,
+     "orbital_energies": {
+      "1s": -1177.1862511812,
+      "2s": -180.9491953268,
+      "3s": -37.9344408234,
+      "4s": -7.2443346836,
+      "5s": -0.8211021563,
+      "2p": -169.660322191,
+      "3p": -33.1222844237,
+      "4p": -5.4733335487,
+      "5p": -0.3454813158,
+      "3d": -24.2856672216,
+      "4d": -2.4011824798
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "3s": 2.0,
+      "4s": 2.0,
+      "5s": 2.0,
+      "2p": 6.0,
+      "3p": 6.0,
+      "4p": 6.0,
+      "3d": 10.0,
+      "4d": 10.0,
+      "5p": 5.0
+     },
+     "canon": "mcscf",
+     "spaces": [
+      {
+       "nelecas": [
+        3,
+        2
+       ],
+       "weight": 1.0,
+       "limits": {}
+      }
+     ],
+     "frozen": [],
+     "step": 1,
+     "method": "term-averaged open-shell SCF",
+     "lowest_terms_in_ci_space": [
+      {
+       "term": "2P",
+       "k": 0,
+       "energy": -6917.9807871768,
+       "shell_occupations": [
+        5.0
+       ],
+       "space": 0
+      }
+     ]
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "I",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 10,
+     "5s": 2,
+     "5p": 5
+    },
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s",
+     "5p"
+    ],
+    "n_core_shells": 9,
+    "steps": [
+     {
+      "method": "term-averaged open-shell SCF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p",
+       "4d",
+       "5s"
+      ],
+      "active": [
+       "5p"
+      ],
+      "nelecas": [
+       3,
+       2
+      ],
+      "terms": [
+       [
+        "2P",
+        0,
+        1.0
+       ]
+      ],
+      "canon": "mcscf"
+     }
+    ]
+   }
+  },
+  "54": {
+   "symbol": "Xe",
+   "hamiltonian": "none",
+   "notes": [],
+   "hcore_asphericity_removed": 2.9e-11,
+   "primitives": {
+    "source_counts": {
+     "s": 28,
+     "p": 23,
+     "d": 17
+    },
+    "overridden": {},
+    "added": {},
+    "saturation": {},
+    "final_counts": {
+     "s": 28,
+     "p": 23,
+     "d": 17
+    }
+   },
+   "total_energy": -7232.1382564654,
+   "steps": [
+    {
+     "core": [
+      "1s",
+      "2s",
+      "2p",
+      "3s",
+      "3p",
+      "3d",
+      "4s",
+      "4p",
+      "4d",
+      "5s",
+      "5p"
+     ],
+     "active": [],
+     "e_sa": -7232.1382564654,
+     "e_sa_pyscf": -7232.1382564654,
+     "resymmetrisation_shift": 0.0,
+     "converged": true,
+     "gradient_norm": 3.2e-10,
+     "sphericity": {
+      "density": 0.0,
+      "fock": 7.3e-12,
+      "projector": 0.0
+     },
+     "step_drift": 0.0,
+     "terms": [
+      {
+       "term": "1S",
+       "k": 0,
+       "energy": -7232.1382564654,
+       "weight": 1.0,
+       "shell_occupations": [],
+       "ls_deviation": 0.0
+      }
+     ],
+     "ndet": 1,
+     "orbital_energies": {
+      "1s": -1224.3977356388,
+      "2s": -189.3400995807,
+      "3s": -40.1756413312,
+      "4s": -7.8562799122,
+      "5s": -0.9444021816,
+      "2p": -177.7824264442,
+      "3p": -35.2216399448,
+      "4p": -6.0083180146,
+      "5p": -0.4572775023,
+      "3d": -26.118848209,
+      "4d": -2.7778615264
+     },
+     "occupations": {
+      "1s": 2.0,
+      "2s": 2.0,
+      "2p": 6.0,
+      "3s": 2.0,
+      "3p": 6.0,
+      "3d": 10.0,
+      "4s": 2.0,
+      "4p": 6.0,
+      "4d": 10.0,
+      "5s": 2.0,
+      "5p": 6.0
+     },
+     "canon": "mcscf",
+     "spaces": [],
+     "frozen": [],
+     "step": 1,
+     "method": "RHF",
+     "lowest_terms_in_ci_space": []
+    }
+   ],
+   "pyscf_version": "2.15.1",
+   "numpy_version": "2.5.5",
+   "recipe": {
+    "symbol": "Xe",
+    "guess_occupations": {
+     "1s": 2,
+     "2s": 2,
+     "2p": 6,
+     "3s": 2,
+     "3p": 6,
+     "3d": 10,
+     "4s": 2,
+     "4p": 6,
+     "4d": 10,
+     "5s": 2,
+     "5p": 6
+    },
+    "steps": [
+     {
+      "method": "RHF",
+      "core": [
+       "1s",
+       "2s",
+       "2p",
+       "3s",
+       "3p",
+       "3d",
+       "4s",
+       "4p",
+       "4d",
+       "5s",
+       "5p"
+      ]
+     }
+    ],
+    "shell_order": [
+     "1s",
+     "2s",
+     "2p",
+     "3s",
+     "3p",
+     "3d",
+     "4s",
+     "4p",
+     "4d",
+     "5s",
+     "5p"
+    ],
+    "n_core_shells": 9
+   }
+  }
+ },
+ "left_out": {}
+}

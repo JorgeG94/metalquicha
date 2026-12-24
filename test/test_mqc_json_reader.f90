@@ -911,6 +911,40 @@ contains
       call check(error,.not. config%aimd_freeze_terms, "freeze_terms should be read")
       if (allocated(error)) return
 
+      call write_deck('"method": "XTB-GFN2"', "Energy", &
+                      '"aimd": {"steps": 5, "thermostat": "nose-hoover", "chain_length": 4, '// &
+                      '"thermostat_final_temperature": 500.0, "barostat": "mttk", '// &
+                      '"pressure": 100.0, "barostat_time": 700.0, "compressibility": 1e-4, '// &
+                      '"refresh_terms": 25, "confinement_radius": 9.0, '// &
+                      '"confinement_force_constant": 2.5}', "", &
+                      '"cell": [9.0, 10.0, 11.0], '//two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%aimd_barostat == "mttk" .and. config%aimd_chain_length == 4 .and. &
+                 config%aimd_refresh_terms == 25, "the barostat, the chain and the refresh")
+      if (allocated(error)) return
+      call check(error, close_enough(config%aimd_final_temperature, 500.0_dp) .and. &
+                 close_enough(config%aimd_pressure, 100.0_dp) .and. &
+                 close_enough(config%aimd_barostat_time, 700.0_dp) .and. &
+                 close_enough(config%aimd_compressibility, 1.0e-4_dp) .and. &
+                 close_enough(config%aimd_confinement_radius, 9.0_dp) .and. &
+                 close_enough(config%aimd_confinement_force_constant, 2.5_dp), "their numbers")
+      if (allocated(error)) return
+      call check(error, size(config%cell) == 3 .and. close_enough(config%cell(2), 10.0_dp), "cell")
+      if (allocated(error)) return
+
+      ! Not a list, and more than one system to put in the box
+      call write_deck('"method": "XTB-GFN2"', "Energy", "", "", '"cell": "cubic", '//two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "a cell that is not numbers must be refused")
+      if (allocated(error)) return
+      call write_deck('"method": "XTB-GFN2"', "Energy", "", "", &
+                      '"cell": [9.0, 10.0, 11.0], '//two_atoms()//'}, {'//two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "a cell with two molecules must be refused")
+      if (allocated(error)) return
+
       call write_deck('"method": "XTB-GFN2"', "Energy", '"aimd": {"steps": 5}', "", two_atoms())
       call read_deck(config, parse_error)
       call check(error,.not. (parse_error%has_error() .or. &
@@ -3892,6 +3926,65 @@ contains
                  "the CI route did not survive the parse")
       if (allocated(error)) return
 
+      ! Which free-atom minimal basis the analysis projects on is a file stem,
+      ! left unallocated when the deck does not say so that the default -- the
+      ! table transcribed from GAMESS -- stays in one place.
+      call check(error,.not. allocated(config%bonding_minimal_basis), &
+                 "an unmentioned minimal basis should be left for the default to fill")
+      if (allocated(error)) return
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "minimal_basis": "AAMBS-X2C"}}')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, allocated(config%bonding_minimal_basis), &
+                 "the deck named a minimal basis")
+      if (allocated(error)) return
+      call check(error, trim(config%bonding_minimal_basis), "aambs-x2c", &
+                 "the minimal basis should come back lower-cased")
+      if (allocated(error)) return
+
+      ! A name that could not be a file stem is refused by the schema, before
+      ! anything looks for the file.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "minimal_basis": "../sto-3g"}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a minimal basis that is a path should be refused")
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), "minimal_basis") > 0, &
+                 "the refusal should name the key: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+
+      ! And so is a value that is not a string. A number and a null used to be
+      ! read as the names "5" and "null", which then looked like sets that had
+      ! gone missing from basis_sets/aambs/.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "minimal_basis": 5}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a minimal basis that is a number should be refused")
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), "minimal_basis is a string") > 0, &
+                 "the refusal should say it takes a string: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "minimal_basis": null}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a minimal basis that is null should be refused")
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), "minimal_basis is a string") > 0, &
+                 "the refusal should say it takes a string: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+
       ! Constraining the localization is a separate opt-in, and off by default,
       ! because it changes the orbitals rather than only how they are reached.
       call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
@@ -3903,6 +3996,25 @@ contains
       if (allocated(error)) return
       call check(error, config%bonding_restrict_localization, &
                  "the deck asked to constrain the localization")
+      if (allocated(error)) return
+
+      ! The adaptation split is its own opt-in: off unless asked for, and the
+      ! reader records what the deck said and nothing it implies -- that the
+      ! split needs the no-sharing analysis is the adapter's to act on.
+      call check(error, config%bonding_adaptation_split .eqv. .false., &
+                 "the adaptation split should be off unless asked for")
+      if (allocated(error)) return
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "adaptation_split": true}}')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%bonding_adaptation_split, &
+                 "the deck asked for the adaptation split")
+      if (allocated(error)) return
+      call check(error, config%bonding_no_sharing .eqv. .false., &
+                 "the reader should not switch on what the split implies")
       if (allocated(error)) return
 
       ! A route nobody implements is refused with both spellings named, rather

@@ -61,7 +61,8 @@ contains
                   new_unittest("general_contraction", test_general_contraction), &
                   new_unittest("unnormalised_contractions", test_unnormalised), &
                   new_unittest("above_g_is_refused", test_above_g), &
-                  new_unittest("quao_file_labels_and_order", test_quao_file) &
+                  new_unittest("quao_file_labels_and_order", test_quao_file), &
+                  new_unittest("quao_file_core_is_the_selected_core", test_quao_core) &
                   ]
    end subroutine collect_mqc_czt_molden_tests
 
@@ -302,6 +303,127 @@ contains
       end do
       call mol%destroy()
    end subroutine test_quao_file
+
+   subroutine test_quao_core(error)
+      !! In KF an occupied orbital beyond the first `n_core` is core and one
+      !! within them is valence: the file's core orbitals must be the chosen
+      !! ones, and carry what the density puts in them
+      type(error_type), allocatable, intent(out) :: error
+
+      character(len=*), parameter :: STEM = "test_mqc_czt_molden_kf"
+      integer, parameter :: KF_Z(2) = [19, 9]
+      character(len=2), parameter :: KF_SYM(2) = ["K ", "F "]
+      real(dp), parameter :: ANGSTROM = 1.8897261254578281_dp
+      real(dp), parameter :: KF(3, 2) = reshape( &
+                             [0.0_dp, 0.0_dp, 0.0_dp, &
+                              0.0_dp, 0.0_dp, 2.17_dp*ANGSTROM], [3, 2])
+      integer, parameter :: N_CORE = 10, N_OCC = 14
+      integer, parameter :: CORE(N_CORE) = [1, 2, 3, 4, 5, 6, 7, 9, 10, 11]
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      type(molden_t) :: parsed
+      real(dp), allocatable :: occupations(:), overlap(:, :)
+      integer :: i
+
+      call build_czt_molecule(KF_Z, KF_SYM, KF, "def2-svp", mol, err)
+      call run_czt_rhf(mol, 2*N_OCC, 200, 1.0e-10_dp, 1.0e-8_dp, .false., scf, err)
+      call check(error,.not. err%has_error() .and. scf%converged, "KF should converge")
+      if (allocated(error)) return
+
+      call run_quao_analysis(mol, KF_Z, KF_SYM, KF, scf%orbitals, 2*N_OCC, err, &
+                             verbose=.false., molden=.true., cube_stem=STEM)
+      call check(error,.not. err%has_error(), "the analysis should run")
+      if (allocated(error)) return
+      call parse_molden(STEM//".molden", parsed, error)
+      call remove_file(STEM//".molden")
+      if (allocated(error)) return
+      call check(error, count(parsed%labels == "core") == N_CORE .and. &
+                 all(parsed%labels(1:N_CORE) == "core"), "ten core orbitals, first")
+      if (allocated(error)) return
+
+      call file_overlap(KF_Z, KF_SYM, KF, "def2-svp", parsed, overlap, error)
+      if (allocated(error)) return
+      call check(error, maxval(abs(overlap(1:N_CORE, N_CORE + 1:))) < 1.0e-6_dp, &
+                 "a core orbital overlaps a quasi-atomic one by "// &
+                 to_char(maxval(abs(overlap(1:N_CORE, N_CORE + 1:)))))
+      if (allocated(error)) return
+
+      ! A different occupation for each orbital says which ones reached the file.
+      allocate (occupations(size(scf%orbitals, 2)))
+      occupations = 0.0_dp
+      do i = 1, N_OCC
+         occupations(i) = 2.0_dp - 1.0e-3_dp*i
+      end do
+      call run_quao_analysis(mol, KF_Z, KF_SYM, KF, scf%orbitals, 2*N_OCC, err, &
+                             verbose=.false., molden=.true., cube_stem=STEM, &
+                             occupations=occupations)
+      call check(error,.not. err%has_error(), "the analysis should run with occupations")
+      if (allocated(error)) return
+      call parse_molden(STEM//".molden", parsed, error)
+      call remove_file(STEM//".molden")
+      if (allocated(error)) return
+      call check(error, maxval(abs(parsed%occupations(1:N_CORE) - occupations(CORE))) &
+                 < 1.0e-8_dp, "a core orbital's occupation is not the density's")
+      call mol%destroy()
+   end subroutine test_quao_core
+
+   subroutine file_overlap(atomic_numbers, symbols, coordinates, basis, parsed, &
+                           overlap, error)
+      !! The overlaps among a file's orbitals, over the same basis made Cartesian
+      integer, intent(in) :: atomic_numbers(:)
+      character(len=*), intent(in) :: symbols(:)
+      real(dp), intent(in) :: coordinates(:, :)
+      character(len=*), intent(in) :: basis
+      type(molden_t), intent(in) :: parsed
+      real(dp), allocatable, intent(out) :: overlap(:, :)
+      type(error_type), allocatable, intent(out) :: error
+
+      character(len=*), parameter :: PATH = "test_mqc_czt_molden_cart.molden"
+      type(czt_molecule_t) :: cart
+      type(molden_t) :: units
+      type(error_t) :: err
+      real(dp), allocatable :: identity(:, :), zeros(:), s(:, :), coefficients(:, :)
+      character(len=16), allocatable :: labels(:)
+      integer :: i
+
+      call build_czt_molecule(atomic_numbers, symbols, coordinates, basis, cart, err, &
+                              force_cartesian=.true.)
+      call check(error,.not. err%has_error(), "the Cartesian molecule should build")
+      if (allocated(error)) return
+
+      ! The file of the basis functions themselves gives each one's place and
+      ! scale in the file's convention: one non-zero per column.
+      allocate (identity(cart%nao, cart%nao), zeros(cart%nao), labels(cart%nao))
+      identity = 0.0_dp
+      zeros = 0.0_dp
+      do i = 1, cart%nao
+         identity(i, i) = 1.0_dp
+         labels(i) = "f"//to_char(i)
+      end do
+      call write_molden(PATH, cart, identity, labels, zeros, zeros, "basis", err)
+      call check(error,.not. err%has_error(), "the basis file should be written")
+      if (allocated(error)) return
+      call parse_molden(PATH, units, error)
+      call remove_file(PATH)
+      if (allocated(error)) return
+
+      coefficients = matmul(transpose(units%coefficients), parsed%coefficients)
+      do i = 1, cart%nao
+         coefficients(i, :) = coefficients(i, :) &
+                              /dot_product(units%coefficients(:, i), units%coefficients(:, i))
+      end do
+      call cart%overlap(s)
+      overlap = matmul(transpose(coefficients), matmul(s, coefficients))
+
+      ! Every orbital of the file is normalised, or this measures nothing.
+      do i = 1, size(overlap, 1)
+         call check(error, abs(overlap(i, i) - 1.0_dp) < 1.0e-6_dp, &
+                    "orbital "//to_char(i)//" of the file is not normalised")
+         if (allocated(error)) return
+      end do
+      call cart%destroy()
+   end subroutine file_overlap
 
    subroutine parse_molden(path, parsed, error)
       !! Read back what the writer wrote

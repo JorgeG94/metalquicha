@@ -399,18 +399,24 @@ module mqc_method_config
       integer :: intrinsic_exponent = 4
          !! The localisation exponent for the bond orbitals, 2 or 4
       character(len=16) :: density = "scf"
-         !! Which density `charges` and `bond_orders` partition. "scf" is the
-         !! reference's, whatever method runs on top of it. "relaxed" is the
-         !! correlated method's relaxed density, which exists for closed-shell
-         !! `ri-mp2` only.
+         !! Which density `charges`, `bond_orders` and `bonding_analysis` are
+         !! of. "scf" is the reference's, whatever method runs on top of it.
+         !! "relaxed" is the correlated method's relaxed density, which exists
+         !! for closed-shell `ri-mp2` only; the bonding analysis then runs on
+         !! that density's natural orbitals.
       character(len=:), allocatable :: bond_order_scheme
          !! Allocated when `properties.bond_orders` asked for bond orders over
          !! the converged density; "mayer". Unallocated means none, for the
          !! same reason `charges_scheme` is allocatable.
       logical :: bonding_energy = .false.
       logical :: bonding_no_sharing = .false.
+      logical :: bonding_adaptation_split = .false.
+         !! `properties.bonding_analysis.adaptation_split`
       logical :: bonding_restrict_localization = .false.
       character(len=32) :: bonding_no_sharing_ci = "transform"
+      character(len=64) :: bonding_minimal_basis = "aambs"
+         !! The free-atom minimal basis the bonding analysis projects on, a
+         !! file stem under `basis_sets/aambs/`.
       real(dp) :: bonding_threshold = 1.0_dp
       integer :: bonding_max_sweeps = 2000
       type(cube_config_t) :: bonding_cube

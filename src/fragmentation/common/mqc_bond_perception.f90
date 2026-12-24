@@ -68,6 +68,7 @@ contains
       logical :: is_bonded
 
       real(dp) :: r_i, r_j, distance
+      real(dp) :: separation(3)
 
       is_bonded = .false.
       r_i = element_covalent_radius(sys_geom%element_numbers(iatom))
@@ -75,8 +76,11 @@ contains
       ! No radius, no opinion.
       if (r_i <= 0.0_dp .or. r_j <= 0.0_dp) return
 
-      distance = to_angstrom(norm2(sys_geom%coordinates(:, iatom) - &
-                                   sys_geom%coordinates(:, jatom)))
+      separation = sys_geom%coordinates(:, iatom) - sys_geom%coordinates(:, jatom)
+      if (sys_geom%cell%active) then
+         separation = separation + sys_geom%cell%shift(sys_geom%cell%nearest_image(separation))
+      end if
+      distance = to_angstrom(norm2(separation))
       is_bonded = (distance < tolerance*(r_i + r_j))
    end function bonded
 

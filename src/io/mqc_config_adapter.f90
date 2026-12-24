@@ -3,7 +3,8 @@ module mqc_config_adapter
    !! Converts a parsed input deck into the structures the driver and the
    !! methods read: `driver_config_t` and `system_geometry_t`.
    use pic_types, only: dp, int32
-   use mqc_config_types, only: mqc_config_t
+   use mqc_config_types, only: mqc_config_t, bond_t
+   use mqc_physical_constants, only: ANGSTROM_TO_BOHR
    use mqc_physical_fragment, only: system_geometry_t, to_bohr
    use mqc_elements, only: element_symbol_to_number
    use mqc_error, only: error_t, ERROR_VALIDATION
@@ -13,7 +14,11 @@ module mqc_config_adapter
                              CALC_TYPE_INTERACTION_ENERGY, calc_type_to_string
    use mqc_calculation_keywords, only: hessian_keywords_t, aimd_keywords_t, scf_keywords_t, &
                                        MD_THERMOSTAT_NONE, MD_THERMOSTAT_UNKNOWN, &
-                                       md_thermostat_from_string
+                                       MD_THERMOSTAT_NOSE_HOOVER, MD_THERMOSTAT_NAMES, &
+                                       md_thermostat_from_string, &
+                                       MD_BAROSTAT_NONE, MD_BAROSTAT_UNKNOWN, &
+                                       MD_BAROSTAT_MTTK, MD_BAROSTAT_NAMES, &
+                                       md_barostat_from_string
    use mqc_optimizer_types, only: optimizer_settings_t, &
                                   coordinates_from_string, algorithm_from_string, &
                                   hessian_update_from_string, target_from_string, &
@@ -49,11 +54,17 @@ module mqc_config_adapter
    public :: check_pieda_support  !! Refuse a PIEDA request this expansion or driver cannot honour
    public :: check_interaction_energy_support, check_local_correlation_support
    public :: check_efp_support
+   public :: check_periodic_support
+      !! Refuse a periodic cell where nothing would honour it
    public :: check_property_support
    public :: check_raman_support
       !! Refuse an interaction-energy run the reduced expansion cannot honour
    public :: check_bond_order_support
       !! Refuse bond orders where the fragmentation does not assemble them
+   public :: check_adaptation_split_support
+      !! Refuse the resolution of the energy of formation in a fragmented run
+   public :: check_bonding_analysis_support
+      !! Refuse a bonding analysis request the run would drop or get wrong
 
    type :: driver_config_t
       !! Runtime configuration for the driver (internal use only)
@@ -342,10 +353,13 @@ contains
       driver_config%aimd%seed = mqc_config%aimd_seed
       driver_config%aimd%restart_frequency = mqc_config%aimd_restart_frequency
       driver_config%aimd%freeze_terms = mqc_config%aimd_freeze_terms
+      driver_config%aimd%refresh_terms = mqc_config%aimd_refresh_terms
       if (allocated(mqc_config%aimd_restart)) then
          driver_config%aimd%restart = mqc_config%aimd_restart
       end if
+      call set_barostat(mqc_config, driver_config, error)
       call set_thermostat(mqc_config, driver_config, error)
+      call set_confinement(mqc_config, driver_config, error)
       driver_config%optimization%max_steps = mqc_config%opt_max_steps
       driver_config%optimization%gradient_tolerance = mqc_config%opt_gradient_tolerance
       driver_config%optimization%energy_tolerance = mqc_config%opt_energy_tolerance
@@ -499,6 +513,8 @@ contains
       driver_config%method_config%properties%fukui_scf = mqc_config%fukui_scf
       driver_config%method_config%properties%bonding_no_sharing = &
          mqc_config%bonding_no_sharing
+      driver_config%method_config%properties%bonding_adaptation_split = &
+         mqc_config%bonding_adaptation_split
       driver_config%method_config%properties%bonding_restrict_localization = &
          mqc_config%bonding_restrict_localization
       driver_config%method_config%properties%bonding_max_sweeps = &
@@ -508,6 +524,10 @@ contains
       if (allocated(mqc_config%bonding_no_sharing_ci)) then
          driver_config%method_config%properties%bonding_no_sharing_ci = &
             mqc_config%bonding_no_sharing_ci
+      end if
+      if (allocated(mqc_config%bonding_minimal_basis)) then
+         driver_config%method_config%properties%bonding_minimal_basis = &
+            mqc_config%bonding_minimal_basis
       end if
 
       driver_config%method_config%pcm%enabled = mqc_config%pcm_enabled
@@ -612,6 +632,8 @@ contains
          if (.not. error%has_error()) call check_property_support(driver_config, error)
          if (.not. error%has_error()) call check_raman_support(driver_config, error)
          if (.not. error%has_error()) call check_bond_order_support(driver_config, error)
+         if (.not. error%has_error()) call check_adaptation_split_support(driver_config, error)
+         if (.not. error%has_error()) call check_bonding_analysis_support(driver_config, error)
          if (.not. error%has_error()) call check_local_correlation_support(driver_config, error)
       end if
 
@@ -682,29 +704,103 @@ contains
          if (allocated(mqc_config%aimd_relaxation_time)) then
             md%relaxation_time = mqc_config%aimd_relaxation_time
          end if
+         md%final_temperature = md%thermostat_temperature
+         if (allocated(mqc_config%aimd_final_temperature)) then
+            md%final_temperature = mqc_config%aimd_final_temperature
+         end if
+         if (allocated(mqc_config%aimd_chain_length)) md%chain_length = mqc_config%aimd_chain_length
 
          if (.not. present(error)) return
          if (error%has_error()) return
          if (md%thermostat == MD_THERMOSTAT_UNKNOWN) then
             call error%set(ERROR_VALIDATION, "Unknown keywords.aimd.thermostat: '"// &
-                           trim(mqc_config%aimd_thermostat)//"'. Use none, langevin or bussi.")
+                           trim(mqc_config%aimd_thermostat)//"'. Use "//MD_THERMOSTAT_NAMES//".")
          else if (md%thermostat == MD_THERMOSTAT_NONE .and. &
                   (allocated(mqc_config%aimd_thermostat_temperature) .or. &
-                   allocated(mqc_config%aimd_relaxation_time))) then
+                   allocated(mqc_config%aimd_final_temperature) .or. &
+                   allocated(mqc_config%aimd_relaxation_time)) .and. &
+                  .not. (md%barostat == MD_BAROSTAT_MTTK .and. &
+                         .not. allocated(mqc_config%aimd_final_temperature) .and. &
+                         .not. allocated(mqc_config%aimd_relaxation_time))) then
             ! Dropped silently, the run would be at constant energy with a
             ! deck that reads as constant temperature.
-            call error%set(ERROR_VALIDATION, "keywords.aimd sets thermostat_temperature or "// &
-                           "relaxation_time and names no thermostat, so neither would be "// &
-                           "used. Set keywords.aimd.thermostat to langevin or bussi.")
+            call error%set(ERROR_VALIDATION, "keywords.aimd sets thermostat_temperature, "// &
+                           "thermostat_final_temperature or relaxation_time and names no "// &
+                           "thermostat, so it would not be used. Set keywords.aimd.thermostat "// &
+                           "to one of "//MD_THERMOSTAT_NAMES(7:)//".")
          else if (allocated(mqc_config%aimd_thermostat_temperature) .and. &
                   md%thermostat_temperature < 0.0_dp) then
             call error%set(ERROR_VALIDATION, "keywords.aimd.thermostat_temperature cannot be "// &
                            "negative.")
+         else if (allocated(mqc_config%aimd_final_temperature) .and. &
+                  md%final_temperature < 0.0_dp) then
+            call error%set(ERROR_VALIDATION, "keywords.aimd.thermostat_final_temperature cannot "// &
+                           "be negative.")
+         else if (allocated(mqc_config%aimd_chain_length) .and. &
+                  md%thermostat /= MD_THERMOSTAT_NOSE_HOOVER) then
+            call error%set(ERROR_VALIDATION, "keywords.aimd.chain_length is the nose-hoover "// &
+                           "thermostat's, and this deck does not name it.")
          else if (md%thermostat /= MD_THERMOSTAT_NONE .and. md%relaxation_time <= 0.0_dp) then
             call error%set(ERROR_VALIDATION, "keywords.aimd.relaxation_time has to be positive.")
          end if
       end associate
    end subroutine set_thermostat
+
+   subroutine set_barostat(mqc_config, driver_config, error)
+      !! Resolve the barostat's name, and the settings that go with it
+      type(mqc_config_t), intent(in) :: mqc_config
+      type(driver_config_t), intent(inout) :: driver_config
+      type(error_t), intent(inout), optional :: error
+
+      associate (md => driver_config%aimd)
+         if (allocated(mqc_config%aimd_barostat)) then
+            md%barostat = md_barostat_from_string(mqc_config%aimd_barostat)
+         end if
+         if (allocated(mqc_config%aimd_pressure)) md%pressure = mqc_config%aimd_pressure
+         if (allocated(mqc_config%aimd_barostat_time)) then
+            md%barostat_time = mqc_config%aimd_barostat_time
+         end if
+         if (allocated(mqc_config%aimd_compressibility)) then
+            md%compressibility = mqc_config%aimd_compressibility
+         end if
+
+         if (.not. present(error)) return
+         if (error%has_error()) return
+         if (md%barostat == MD_BAROSTAT_UNKNOWN) then
+            call error%set(ERROR_VALIDATION, "Unknown keywords.aimd.barostat: '"// &
+                           trim(mqc_config%aimd_barostat)//"'. Use "//MD_BAROSTAT_NAMES//".")
+         else if (md%barostat == MD_BAROSTAT_NONE .and. &
+                  (allocated(mqc_config%aimd_pressure) .or. &
+                   allocated(mqc_config%aimd_barostat_time) .or. &
+                   allocated(mqc_config%aimd_compressibility))) then
+            call error%set(ERROR_VALIDATION, "keywords.aimd sets pressure, barostat_time or "// &
+                           "compressibility and names no barostat, so the volume would not "// &
+                           "change. Set keywords.aimd.barostat to one of "// &
+                           MD_BAROSTAT_NAMES(7:)//".")
+         else if (md%barostat == MD_BAROSTAT_MTTK .and. &
+                  allocated(mqc_config%aimd_compressibility)) then
+            call error%set(ERROR_VALIDATION, "keywords.aimd.compressibility is not used by the "// &
+                           "mttk barostat, whose speed is barostat_time alone.")
+         end if
+      end associate
+   end subroutine set_barostat
+
+   subroutine set_confinement(mqc_config, driver_config, error)
+      !! The wall around a cluster, if the deck asks for one
+      type(mqc_config_t), intent(in) :: mqc_config
+      type(driver_config_t), intent(inout) :: driver_config
+      type(error_t), intent(inout), optional :: error
+
+      if (allocated(mqc_config%aimd_confinement_radius)) then
+         driver_config%aimd%confinement_radius = mqc_config%aimd_confinement_radius
+      end if
+      if (.not. allocated(mqc_config%aimd_confinement_force_constant)) return
+      driver_config%aimd%confinement_force_constant = mqc_config%aimd_confinement_force_constant
+      if (allocated(mqc_config%aimd_confinement_radius) .or. .not. present(error)) return
+      if (error%has_error()) return
+      call error%set(ERROR_VALIDATION, "keywords.aimd.confinement_force_constant needs a "// &
+                     "confinement_radius to start from.")
+   end subroutine set_confinement
 
    subroutine set_optimization_vocabulary(mqc_config, driver_config, error)
       !! Turn the two spelled optimization settings into constants
@@ -1395,6 +1491,90 @@ contains
       end if
    end subroutine check_pieda_support
 
+   subroutine check_periodic_support(driver_config, sys_geom, bonds, error)
+      !! Refuse a periodic cell the chosen calculation would ignore
+      !!
+      !! Two routes honour one. A plain many-body expansion builds each term from
+      !! the nearest copies of its monomers, with any method; an unfragmented xTB
+      !! run hands the cell to tblite, when that is recent enough.
+      use mqc_method_types, only: METHOD_TYPE_SAPT0, METHOD_TYPE_SAPT2
+      use mqc_method_factory, only: check_periodic_xtb
+      type(driver_config_t), intent(in) :: driver_config
+      type(system_geometry_t), intent(in) :: sys_geom
+      type(bond_t), intent(in), optional :: bonds(:)
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: WHO = "a periodic cell (molecules[0].cell) "
+      logical :: xtb, has_cutoff
+
+      if (.not. sys_geom%cell%active) return
+      associate (method => driver_config%method_config)
+         xtb = method%method_type == METHOD_TYPE_GFN1 .or. method%method_type == METHOD_TYPE_GFN2
+
+         select case (driver_config%calc_type)
+         case (CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_DYNAMICS)
+         case default
+            call error%set(ERROR_VALIDATION, WHO//"is not available with driver '"// &
+                           trim(calc_type_to_string(driver_config%calc_type))//"'. Use Energy, "// &
+                           "Gradient or Dynamics.")
+            return
+         end select
+
+         if (method%method_type == METHOD_TYPE_EFP2 .or. method%method_type == METHOD_TYPE_SAPT0 &
+             .or. method%method_type == METHOD_TYPE_SAPT2 .or. method%neo%active) then
+            call error%set(ERROR_VALIDATION, WHO//"is not implemented for this method, which "// &
+                           "would compute an isolated cluster.")
+            return
+         end if
+
+         if (method%pcm%enabled .or. (xtb .and. (len_trim(method%xtb%solvent) > 0 .or. &
+                                                 method%xtb%dielectric > 0.0_dp))) then
+            call error%set(ERROR_VALIDATION, WHO//"cannot be combined with an implicit "// &
+                           "solvent: there is no surface for it to start at.")
+            return
+         end if
+
+         if (driver_config%nlevel <= 0) then
+            if (.not. xtb) then
+               call error%set(ERROR_VALIDATION, WHO//"is available without fragmentation for "// &
+                              "gfn1 and gfn2 only. For any other method give the system as "// &
+                              "fragments and use keywords.fragmentation.")
+            else
+               call check_periodic_xtb(error)
+            end if
+            return
+         end if
+      end associate
+
+      if (trim(driver_config%expansion_kind) /= "mbe" .or. &
+          driver_config%allow_overlapping_fragments) then
+         call error%set(ERROR_VALIDATION, WHO//"needs keywords.fragmentation.method MBE. The "// &
+                        "other expansions do not know of periodic copies.")
+         return
+      end if
+      if (len_trim(driver_config%counterpoise) > 0 .and. &
+          trim(driver_config%counterpoise) /= "none") then
+         call error%set(ERROR_VALIDATION, WHO//"is not implemented with counterpoise.")
+         return
+      end if
+      if (present(bonds)) then
+         if (any(bonds%is_broken)) then
+            call error%set(ERROR_VALIDATION, WHO//"needs whole molecules as fragments, and this "// &
+                           "partition cuts a bond.")
+            return
+         end if
+      end if
+      if (driver_config%nlevel >= 2) then
+         has_cutoff = allocated(driver_config%fragment_cutoffs)
+         if (has_cutoff) has_cutoff = size(driver_config%fragment_cutoffs) >= 2
+         if (has_cutoff) has_cutoff = driver_config%fragment_cutoffs(2) > 0.0_dp
+         if (.not. has_cutoff) then
+            call error%set(ERROR_VALIDATION, WHO//"needs keywords.fragmentation.cutoffs.dimer: "// &
+                           "without one every fragment interacts with all the copies of the rest.")
+         end if
+      end if
+   end subroutine check_periodic_support
+
    subroutine check_property_support(driver_config, error)
       !! Refuse a response property the chosen fragmentation does not assemble
       !!
@@ -1466,6 +1646,136 @@ contains
                      "'mbe'). Overlapping fragments and the embedded schemes compute "// &
                      "each term's and do not carry them into the whole system's.")
    end subroutine check_bond_order_support
+
+   subroutine check_adaptation_split_support(driver_config, error)
+      !! Refuse `properties.bonding_analysis.adaptation_split` in a fragmented run
+      !!
+      !! The resolution measures a molecule against its free atoms. A fragment
+      !! is not the molecule, a hydrogen cap has no free atom it stands for,
+      !! and nothing assembles the terms' tables into the whole system's.
+      type(driver_config_t), intent(in) :: driver_config
+      type(error_t), intent(inout) :: error
+
+      if (.not. driver_config%method_config%properties%bonding_adaptation_split) return
+      if (driver_config%nlevel <= 0) return
+      call error%set(ERROR_VALIDATION, "properties.bonding_analysis.adaptation_split "// &
+                     "resolves a whole molecule's energy of formation from its free "// &
+                     "atoms and is not assembled over fragments. Run it without "// &
+                     "keywords.fragmentation.")
+   end subroutine check_adaptation_split_support
+
+   subroutine check_bonding_analysis_support(driver_config, error)
+      !! Refuse a `properties.bonding_analysis` request the run would drop or get wrong
+      !!
+      !! Four things no backend is in a position to refuse for itself. An
+      !! energy table asked for beside `"type": "none"` reaches no analysis at
+      !! all. cuEST never looks at the bonding keywords, so it would converge,
+      !! say nothing and write no table. terco converges its own orbitals and
+      !! hands them to the CPU analysis, which under `keywords.pcm` would
+      !! rebuild the atom energies from gas-phase operators; the CPU bridge
+      !! refuses that for its own SCF, before it, and terco has no counterpart.
+      !! And a fragmented run on a correlated density with a minimal basis
+      !! that carries correlating shells would have every term build its
+      !! quasi-atomic correlating orbitals, which nothing assembles or sends
+      !! between ranks, and finish with none in the output.
+      !!
+      !! Here rather than in the two GPU drivers so that the refusals are
+      !! compiled and tested on a build without either.
+      use mqc_cuest_iface, only: parse_backend_name, BACKEND_AUTO, BACKEND_CUEST, &
+                                 BACKEND_TERCO
+      use mqc_aambs, only: aambs_correlating_set, aambs_set_name
+      use mqc_method_types, only: METHOD_TYPE_MCSCF
+      type(driver_config_t), intent(in) :: driver_config
+      type(error_t), intent(inout) :: error
+
+      type(error_t) :: parse_error, set_error
+      character(len=:), allocatable :: asked, companion
+      integer :: backend_kind
+      logical :: on_cuest
+
+      associate (method => driver_config%method_config, &
+                 properties => driver_config%method_config%properties)
+         ! The first of the three energy tables the deck asks for, if any.
+         asked = ""
+         if (properties%bonding_energy) then
+            asked = "energy_decomposition"
+         else if (properties%bonding_no_sharing) then
+            asked = "no_sharing"
+         else if (properties%bonding_adaptation_split) then
+            asked = "adaptation_split"
+         end if
+
+         if (len_trim(properties%bonding_analysis) == 0 &
+             .or. trim(adjustl(properties%bonding_analysis)) == "none") then
+            if (len(asked) > 0) then
+               call error%set(ERROR_VALIDATION, "properties.bonding_analysis."//asked// &
+                              " is true and properties.bonding_analysis.type is "// &
+                              "'none', so no analysis runs and the table would be "// &
+                              "missing without a word. Set type to 'gms_quao', or "// &
+                              "drop "//asked//".")
+            end if
+            return
+         end if
+
+         call parse_backend_name(method%backend, backend_kind, parse_error)
+         ! An unknown name is the reader's to refuse, not this check's.
+         if (parse_error%has_error()) return
+
+         on_cuest = backend_kind == BACKEND_CUEST
+         if (backend_kind == BACKEND_AUTO) then
+            ! `auto` is cuEST where the build has it and the method runs there,
+            ! unless the deck needs what only the CPU backend carries.
+            on_cuest = counterpoise_reaches_cuest(method) &
+                       .and. trim(method%relativistic) == "none" &
+                       .and. .not. method%corr%local%enabled
+         end if
+         if (on_cuest) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis is not "// &
+                           "available on the cuEST backend: it does not hand its "// &
+                           "orbitals to the quasi-atomic analysis, so the request -- "// &
+                           "minimal_basis, energy_decomposition, no_sharing and "// &
+                           "adaptation_split with it -- would be dropped and the run "// &
+                           "would finish without a table. Ask for backend 'libcint' "// &
+                           "or 'terco'.")
+            return
+         end if
+
+         if (backend_kind == BACKEND_TERCO .and. method%pcm%enabled &
+             .and. len(asked) > 0) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis."//asked// &
+                           " under keywords.pcm on the terco backend: the energy "// &
+                           "resolution rebuilds its atom energies from gas-phase "// &
+                           "operators and would drop the dielectric term without "// &
+                           "saying so. Not wired up on any backend; run it without "// &
+                           "keywords.pcm.")
+            return
+         end if
+
+         ! The two routes that hand the analysis a correlated density. A set
+         ! that cannot be read is the backend's to refuse, with the molecule.
+         if (driver_config%nlevel > 0 &
+             .and. (trim(properties%density) == "relaxed" &
+                    .or. method%method_type == METHOD_TYPE_MCSCF)) then
+            call aambs_correlating_set(companion, set_error, &
+                                       trim(properties%bonding_minimal_basis))
+            if (.not. set_error%has_error()) then
+               if (len(companion) > 0) then
+                  call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                                 "minimal_basis '"// &
+                                 aambs_set_name(trim(properties%bonding_minimal_basis))// &
+                                 "' carries atomic correlating shells ('"//companion// &
+                                 "'), and the quasi-atomic correlating orbitals they "// &
+                                 "give a correlated density are not assembled over "// &
+                                 "fragments: every term would build its own and the "// &
+                                 "output would hold none. Run it without "// &
+                                 "keywords.fragmentation, or name a minimal basis "// &
+                                 "without correlating shells, such as 'aambs'.")
+                  return
+               end if
+            end if
+         end if
+      end associate
+   end subroutine check_bonding_analysis_support
 
    subroutine check_local_correlation_support(driver_config, error)
       !! Refuse what DLPNO-MP2 has not been built for, by the name the deck used
@@ -1865,6 +2175,11 @@ contains
       ! a monomer and in the dimer containing it, so the cap contributions
       ! cancel through the expansion.
       sys_geom%cap_scale = mqc_config%cap_scale
+
+      if (allocated(mqc_config%cell)) then
+         call sys_geom%cell%set_from_numbers(mqc_config%cell, &
+                                             merge(ANGSTROM_TO_BOHR, 1.0_dp, use_angstrom), error)
+      end if
 
    end subroutine config_to_system_geometry
 
