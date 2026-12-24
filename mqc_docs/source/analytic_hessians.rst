@@ -474,6 +474,12 @@ tell from the outside.
 ``"analytic"``, is the behaviour described above. There is no way to force the
 analytic route where the table declines a method.
 
+On ``"backend": "terco"`` the analytic Hessian asked for is terco's own, for
+Hartree-Fock and Kohn-Sham, and the table above does not apply: terco says
+what it covers, after the SCF, and what it declines is differenced from
+gradients with its reason in the log. Infrared intensities come from terco's
+analytic dipole derivatives where it has them. See :doc:`installation`.
+
 The analytic route is a single-rank route. An unfragmented Hessian launched on
 several MPI ranks distributes its displacements across them instead (gradients,
 or energies for ``"numerical"``), and the log says so. A fragmented run on

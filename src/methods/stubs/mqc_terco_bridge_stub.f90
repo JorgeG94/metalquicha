@@ -29,12 +29,13 @@ contains
       available = .false.
    end function terco_backend_available
 
-   subroutine run_terco_scf(settings, fragment, result, want_gradient)
+   subroutine run_terco_scf(settings, fragment, result, want_gradient, want_hessian)
       !! No-op stand-in: report the missing backend, compute nothing
       type(cuest_scf_settings_t), intent(in) :: settings
       type(physical_fragment_t), intent(in) :: fragment
       type(calculation_result_t), intent(inout) :: result
       logical, intent(in), optional :: want_gradient
+      logical, intent(in), optional :: want_hessian
 
       call result%error%set(ERROR_VALIDATION, &
                             "This calculation needs the terco integral backend; "// &

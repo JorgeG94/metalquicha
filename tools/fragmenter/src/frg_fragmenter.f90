@@ -1,7 +1,8 @@
 !! The fragmentation pipeline: molecules, cuts, groups, charges.
 module frg_fragmenter
    !! Turns a bond graph and its chemistry into a list of fragments.
-   use pic_types, only: dp, default_int, int64
+   use pic_types, only: dp, default_int, int64, int_index
+   use pic_sorting, only: sort_index
    use pic_error, only: error_t, ERROR_VALIDATION
    use pic_csr, only: csr_t
    use pic_strings, only: to_string
@@ -30,6 +31,8 @@ module frg_fragmenter
          !! Whether `total_charge` was given and not merely defaulted; a charge taken by difference needs it
       real(dp) :: contact_cutoff = 4.0_dp
          !! Distance in Angstrom under which two molecules count as neighbours
+      logical :: frozen_orbitals = .false.
+         !! Partition for adjusted frozen orbitals: two fragments may share one cut bond at most
       logical :: allow_open_shell = .false.
          !! Accept a fragment with an odd electron count as a doublet
       integer(default_int), allocatable :: charge_atoms(:)
@@ -70,6 +73,8 @@ module frg_fragmenter
          !! Of those, how many were cut provably at the lowest cost
       integer(default_int) :: n_oversized = 0
          !! Fragments above the bound
+      integer(default_int), allocatable :: detached_atoms(:)
+         !! For adjusted frozen orbitals, the detached end of each cut bond, 1-based, parallel to `cut_bonds`
       integer(default_int) :: n_shared_caps = 0
          !! Atoms left carrying more than one cut bond, which no move could resolve
       integer(default_int) :: n_wanted = 0
@@ -271,7 +276,8 @@ contains
          end do
 
          if (max_atoms > 0) then
-            call limit_cuts_per_atom(graph, unit_of, max_atoms, frag%fragment, frag%n_shared_caps, k)
+            call limit_cuts_per_atom(graph, unit_of, max_atoms, frag%fragment, frag%n_shared_caps, k, &
+                                     apart=options%frozen_orbitals)
             ! A unit moved afterwards means the cut is no longer the one proved cheapest.
             if (k > 0) frag%n_molecules_exact = 0
          end if
@@ -398,7 +404,7 @@ contains
       if (local%has_error()) err = local
    end subroutine build_unit_graph
 
-   subroutine limit_cuts_per_atom(graph, unit_of, max_atoms, fragment, n_left, n_changed)
+   subroutine limit_cuts_per_atom(graph, unit_of, max_atoms, fragment, n_left, n_changed, apart)
       !! Move units between fragments until no atom carries more than one cut bond.
       !!
       !! An atom with two cut bonds is replaced by two caps, a fraction of a
@@ -416,11 +422,17 @@ contains
          !! Atoms still carrying more than one cut bond when no move helps
       integer(default_int), intent(out) :: n_changed
          !! Atoms that ended in a different fragment
+      logical, intent(in), optional :: apart
+         !! Also keep cuts off bonded atoms: two atoms bonded inside a
+         !! fragment may not both carry a cut. A frozen orbital needs that;
+         !! with two cuts that close, a two-body expansion is wrong by hartrees.
 
       integer(default_int), parameter :: MAX_PASSES = 50
       integer(default_int), parameter :: TABU_PASSES = 5
       integer(default_int), allocatable :: size_of(:), start(:), members(:), fill(:)
-      integer(default_int), allocatable :: last_moved(:), best_fragment(:), original(:)
+      integer(default_int), allocatable :: last_moved(:), best_fragment(:), original(:), stamp(:)
+      integer(default_int) :: stamp_clock
+      logical :: keep_apart
       integer(default_int) :: pass, x, n_units, n_moved, u, stage, bound, clock, best_total
 
       n_units = maxval(unit_of)
@@ -445,6 +457,11 @@ contains
          size_of(fragment(x)) = size_of(fragment(x)) + 1
       end do
 
+      keep_apart = .false.
+      if (present(apart)) keep_apart = apart
+      allocate (stamp(graph%n_atoms))
+      stamp = 0
+      stamp_clock = 0
       allocate (last_moved(n_units))
       last_moved = -TABU_PASSES
       clock = 0
@@ -526,36 +543,68 @@ contains
          n_moved = n_moved + 1
       end subroutine improve
 
-      pure function excess(atom) result(n)
-         !! Cut bonds at `atom` beyond the one allowed.
+      pure function n_cuts(atom) result(n)
+         !! Bonds of `atom` that lead out of its fragment.
          integer(default_int), intent(in) :: atom
          integer(default_int) :: n
          integer(default_int) :: r
 
-         n = -1
+         n = 0
          do r = graph%adjacency%row_ptr(atom), graph%adjacency%row_ptr(atom + 1) - 1
             if (fragment(graph%adjacency%col_idx(r)) /= fragment(atom)) n = n + 1
          end do
-         n = max(n, 0_default_int)
+      end function n_cuts
+
+      pure function excess(atom) result(n)
+         !! How far `atom` breaks the rules: cut bonds beyond one, and, where
+         !! cuts must be apart, each neighbour in its own fragment that also carries a cut.
+         integer(default_int), intent(in) :: atom
+         integer(default_int) :: n
+         integer(default_int) :: r, other, own
+
+         own = n_cuts(atom)
+         n = max(own - 1, 0_default_int)
+         if (.not. keep_apart .or. own == 0) return
+         do r = graph%adjacency%row_ptr(atom), graph%adjacency%row_ptr(atom + 1) - 1
+            other = graph%adjacency%col_idx(r)
+            if (fragment(other) /= fragment(atom)) cycle
+            if (n_cuts(other) > 0) n = n + 1
+         end do
       end function excess
 
       function local_excess(moved) result(total)
-         !! Summed excess over the atoms of unit `moved` and their neighbours.
+         !! Summed excess over every atom a move of unit `moved` can change:
+         !! its atoms and their neighbours, and one bond further where cuts must be apart.
          integer(default_int), intent(in) :: moved
          integer(default_int) :: total
-         integer(default_int) :: k, r, atom, other
+         integer(default_int) :: k, r, q, atom, other, third
 
+         stamp_clock = stamp_clock + 1
          total = 0
          do k = start(moved), start(moved + 1) - 1
             atom = members(k)
-            total = total + excess(atom)
+            call count_once(atom, total)
             do r = graph%adjacency%row_ptr(atom), graph%adjacency%row_ptr(atom + 1) - 1
                other = graph%adjacency%col_idx(r)
-               ! A neighbour inside the unit is counted in its own turn.
-               if (unit_of(other) /= moved) total = total + excess(other)
+               call count_once(other, total)
+               if (.not. keep_apart) cycle
+               do q = graph%adjacency%row_ptr(other), graph%adjacency%row_ptr(other + 1) - 1
+                  third = graph%adjacency%col_idx(q)
+                  call count_once(third, total)
+               end do
             end do
          end do
       end function local_excess
+
+      subroutine count_once(which, total)
+         !! Add the excess of atom `which` to `total`, unless the current count already has.
+         integer(default_int), intent(in) :: which
+         integer(default_int), intent(inout) :: total
+
+         if (stamp(which) == stamp_clock) return
+         stamp(which) = stamp_clock
+         total = total + excess(which)
+      end subroutine count_once
 
       function may_move(moved, destination) result(ok)
          !! Whether unit `moved` fits in `destination` and leaves its own fragment in one piece.
@@ -701,6 +750,18 @@ contains
       end do
       frag%cut_bonds = cuts(1:n_cut)
 
+      ! The detached end of a cut is its four-coordinate atom, and where both
+      ! are, the lower-numbered one: metalquicha's own default, written out so
+      ! that the two programs cannot disagree about a neighbour.
+      if (options%frozen_orbitals) then
+         allocate (frag%detached_atoms(n_cut))
+         do k = 1, n_cut
+            i = graph%bond(1, cuts(k))
+            f = graph%bond(2, cuts(k))
+            frag%detached_atoms(k) = merge(f, i, graph%degree(f) == 4 .and. graph%degree(i) /= 4)
+         end do
+      end if
+
       ! A fragment of several whole molecules is a group, and answers to the
       ! group bound; any other answers to the size bound. Where a
       ! fragment count was asked for, the bound was the search's own and nobody's limit.
@@ -775,9 +836,14 @@ contains
          return
       end if
 
+      if (options%frozen_orbitals .and. frag%n_fragments < 2) then
+         call err%set(ERROR_VALIDATION, "the structure ends as one fragment, and a fragment molecular orbital "// &
+                      "expansion needs two; lower the size bound or run it unfragmented")
+         return
+      end if
       if (frag%n_shared_caps > 0) then
-         call err%set(ERROR_VALIDATION, to_string(frag%n_shared_caps)//" atoms are left with more than one cut "// &
-                      "bond, whose caps would coincide; raise the size bound")
+         call err%set(ERROR_VALIDATION, to_string(frag%n_shared_caps)//" atoms are left with a cut too many or "// &
+                      "too close to another; raise the size bound")
          return
       end if
 

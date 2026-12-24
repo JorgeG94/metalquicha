@@ -33,7 +33,7 @@ module mqc_czt_integrals
    use mqc_basis_utils, only: find_basis_file
    use mqc_elements, only: element_number_to_symbol
    use mqc_physical_constants, only: PI
-   use mqc_json_basis_reader, only: build_molecular_basis_json
+   use mqc_json_basis_reader, only: build_molecular_basis_json, check_basis_has_its_ecp
    use pic_lapack_interfaces, only: pic_syevd, pic_potrf
    use libcint_fortran, only: libcint_1e_ovlp_sph, libcint_1e_kin_sph, &
                               libcint_3c2e_sph, libcint_2c2e_sph, &
@@ -971,6 +971,17 @@ contains
             end if
             have_ecp = .true.
          end if
+      end if
+
+      if (have_ecp) then
+         call check_basis_has_its_ecp(basis_name, basis, error, ecp=ecp, ghost=ghost)
+      else
+         call check_basis_has_its_ecp(basis_name, basis, error, ghost=ghost)
+      end if
+      if (error%has_error()) then
+         call basis%destroy()
+         if (have_ecp) call ecp%destroy()
+         return
       end if
 
       ! `ghost` and `nuclear_charge` are optional dummies here and optional

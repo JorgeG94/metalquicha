@@ -320,7 +320,8 @@ What to keep in mind:
   of a multiplet is reliable and its width good to ten or twenty per cent;
   ``pcJ-1`` or ``pcJ-2`` does better (:doc:`spin_spin_coupling`). All four
   terms of a coupling are in ``j_hz`` unless the run was told to leave some
-  out; ``terms`` in the output says which.
+  out or ran on terco, which has the Fermi-contact term alone; ``terms`` in
+  the output says which.
 - **The shieldings are closed-shell Hartree-Fock or Kohn-Sham**, which is
   all ``properties.nmr`` computes. A hydroxyl or amine hydrogen is also moved
   by ppm by hydrogen bonding in solution, which a gas-phase molecule knows
