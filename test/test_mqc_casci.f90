@@ -168,9 +168,10 @@ contains
       !! With as many alpha as beta electrons the state is the lowest singlet
       !!
       !! B2 in 6-31G, six electrons in the eight valence orbitals. On these
-      !! orbitals the space has a quintet at -49.147709 hartree, a triplet at
-      !! -49.126331 and its first singlet at -49.121371, and the determinant of
-      !! lowest energy is an open-shell one. A solve begun on that determinant
+      !! orbitals the space has its lowest triplet at -49.147788 hartree, a
+      !! quintet at -49.147709, a second triplet at -49.126336 and its first
+      !! singlet at -49.121371, and the determinant of lowest energy is an
+      !! open-shell one. A solve begun on that determinant
       !! alone settles on a triplet, the quintet or a higher singlet by how the
       !! degenerate pi orbitals happen to be rotated.
       !!

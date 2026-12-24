@@ -379,8 +379,14 @@ the penalty for the rest of the CASSCF, continuing from the last vector.
   the default: N2 cc-pVDZ, 3 threads, CAS(10,10) 0.12-0.14 s and 20 products
   against 0.24-0.28 s and 28; CAS(12,12) warm-started 2.8-3.3 s and 20 against
   5.0-5.3 s and 26. The product is slower (it loses a symmetry of the tensor)
-  and the preconditioner worse. The full `davidson_lowest_of_spin`, with guard
-  roots, is ten times a plain solve.
+  and the preconditioner worse. **That "twice" is with a guess.** The first
+  penalised solve has none and follows guard roots: B2's singlet in CAS(6,8)
+  takes 26 products plain and 208 in all. It was 277 with seven guard roots.
+  Three, on the same sixteen starting vectors, gave the same energy on 227
+  small diatomics and atoms with the penalty forced on every one, for 21413
+  products against 34797; so did one, and none. The transition-metal oxides
+  are where it is close: singlet FeO with none ran out of iterations, and with
+  one or three did not.
 - **The penalty alone does not find the state.** From one determinant B2's
   penalised solve stopped at -49.08442, a higher singlet of that determinant's
   symmetry, with the lowest at -49.12137.
@@ -401,7 +407,40 @@ the penalty for the rest of the CASSCF, continuing from the last vector.
   from determinant and mixture as two vectors is not the way round it: a
   determinant alone in its symmetry is an eigenvector, has no residual, and
   the solve stops on it at once.
-- `ormas_solve` cannot be asked for a spin. Its root is checked and refused.
+- **A restricted space goes the same way without a change to `ormas_solve`**:
+  `S^2` is a constant less the two-electron operator with one at `(pq|qp)`, so
+  the penalty goes into the integrals (`ormas_solve_of_spin`), and the start is
+  the same determinant and mixture. The tensor is then not symmetric under
+  `p <-> q`; a product that comes to rely on that has to know. Before, the
+  start was the lowest determinant alone, and a root of another spin was
+  refused. Against a dense CI over the same determinants, 6-31G: C2 CAS(8,8)
+  found a triplet at -75.456374 for a singlet at -75.520319 that is the lowest
+  state of the space, O2 a triplet at -149.579657 for the singlet at
+  -149.553999, and B2 as a *triplet* a triplet 25 millihartree above the
+  lowest one, which nothing noticed.
+- **An unconverged CI is a flag from `run_czt_casci` and not an error**, with
+  the penalty or without it. Whoever reports a number looks: the bridge for a
+  CASCI, `run_czt_casscf` for its last CI, `check_valence_ci`, NEVPT2.
+- **The right spin is not the lowest CASSCF solution either**, and near
+  dissociation it often is not. Full valence 6-31G at 8 bohr: C2 ends at
+  -75.389729997 after four macro-iterations with a singlet solution at
+  -75.391518789 (PySCF from Hartree-Fock orbitals finds a third, -75.391347574)
+  and B2 at -49.105758740 with one at -49.106168915; the lower ones were
+  reached from a CI state that lay higher at the starting orbitals. At both
+  the final CI vector *is* the lowest singlet of the final orbitals, so solving
+  the CI from nothing again at the end finds nothing. B2's is a minimum, down
+  to a gradient of 3e-11. C2's is a saddle: asked for 1e-8, its gradient falls
+  to 2e-8, then grows a factor of seven an iteration, and the run goes down to
+  the lower solution, slowly (-75.391517705 after 400). The curvature test
+  misses it because the Hessian it diagonalises is the orbitals' own, at a
+  fixed CI vector, and the coupling to the CI only lowers it.
+  The test that would see it is the lowest eigenvalue of the coupled
+  Hessian, a dozen or more CI solves at every convergence.
+- **A singlet pulled far apart can crawl.** N-H at 10 bohr sits at a gradient of
+  1.2e-6 against 1e-6 on a rotation of curvature 1.3e-7, and takes 1517
+  macro-iterations; O2's triplet at 8 bohr takes 691. The energies they gain
+  after the 300th are 2e-9 and 4e-9. Neither is stuck: raise `max_macro_iter`
+  or loosen `orbital_convergence`.
 - A state average keeps whatever roots it finds and warns about a spin that is
   not `S`. Symmetrisation excludes triplets and lets quintets in.
 - PySCF needs `fix_spin_` for all of this, over `direct_spin1`; `direct_spin0`

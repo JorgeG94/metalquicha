@@ -1723,14 +1723,23 @@ and one of those can lie lower: a nitrogen atom's doublet has the quartet below
 it, and B\ :sub:`2`'s first singlet a quintet. The CI is solved without regard to
 that, its :math:`\langle S^2 \rangle` is computed, and a state of another spin is
 solved for again with a penalty on spin, which a CASSCF then keeps for the rest
-of its iterations. The value is printed with the energy, as
+of its iterations. That second CI is the expensive part, several times the
+matrix-vector products of the first (B\ :sub:`2` in six electrons and eight
+orbitals takes 208 in all where a plain solve takes 26); each later one of a
+CASSCF starts from the last and costs about twice an ordinary CI. An ``ormas``
+space is treated the same way. The value is printed with the energy, as
 ``<S^2> of the CI state``. A CI that cannot be brought to the spin asked for is
-an error and not another state's energy. Three limits:
+an error and not another state's energy. Two limits:
 
 - a CASSCF picks its state at the starting orbitals and follows it, so a state of
-  the same spin that only drops below it as the orbitals move is not found;
-- an ``ormas`` space has the check without the second solve. A deck whose lowest
-  state there has another spin is refused;
+  the same spin that only drops below it as the orbitals move is not found.
+  Near dissociation, where many states lie within a few millihartree, the
+  orbitals then settle on one of several solutions of the right spin and it need
+  not be the lowest: full valence C\ :sub:`2` at 8 bohr in 6-31G stops at
+  -75.389730 hartree with a singlet at -75.391519 below it, and B\ :sub:`2` at
+  -49.105759 with one at -49.106169. Tightening
+  ``orbital_convergence`` can help: some of those points are saddles that an optimisation
+  leaves only when it is asked to go on;
 - a state average takes the lowest roots it finds, with triplets excluded and
   quintets not. A root of another spin is reported in a warning, with its
   :math:`\langle S^2 \rangle`.
