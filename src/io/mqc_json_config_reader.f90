@@ -42,10 +42,10 @@ module mqc_json_config_reader
                                        HESSIAN_METHOD_NUMERICAL, RAMAN_METHOD_ANALYTIC, &
                                        RAMAN_METHOD_FIELD, RAMAN_METHOD_DISPLACEMENTS
    use mqc_method_types, only: parse_method_string, method_spin_scaling, &
-                               method_wants_density_fitting, method_type_to_string, &
+                               method_wants_density_fitting, method_is_local, method_type_to_string, &
                                method_is_casci, METHOD_TYPE_UNKNOWN, &
                                METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_F12, &
-                               METHOD_TYPE_HF, METHOD_TYPE_DFT, &
+                               METHOD_TYPE_HF, METHOD_TYPE_DFT, METHOD_TYPE_MP2, &
                                METHOD_TYPE_CCSD_T_F12
    use mqc_cuest_iface, only: parse_backend_name, method_runs_on_cuest, BACKEND_CUEST, &
                               BACKEND_TERCO
@@ -152,6 +152,7 @@ contains
       logical, intent(in), optional :: settings_only  !! Stop before molecules
 
       character(len=:), allocatable :: text
+      character(len=:), allocatable :: method_name   !! `model.method`, as written
       integer :: n_mol, imol
       logical :: found, settings, found_fukui, found_charges, found_bond_orders
       logical :: backend_named
@@ -172,6 +173,7 @@ contains
       ! ---- model -----------------------------------------------------------
       call require_string(json, "model.method", text, error)
       if (error%has_error()) return
+      method_name = text
       config%method = parse_method_string(text)
       ! Refused here rather than by the factory, which can only `ERROR STOP` --
       ! survivable for a deck, and not for a driven run, where it takes the
@@ -186,6 +188,7 @@ contains
       ! Likewise "ri-mp2" and "df-mp2", which the method type cannot distinguish
       ! from "mp2". A later keyword can still turn it off.
       config%corr_density_fitting = method_wants_density_fitting(text)
+      config%corr_local%enabled = method_is_local(text)
       ! And likewise "casci", which the method type cannot distinguish from
       ! "casscf" -- both are METHOD_TYPE_MCSCF, differing only in whether the
       ! orbitals are allowed to move. `keywords.mcscf.optimize_orbitals` below
@@ -292,6 +295,13 @@ contains
       if (allocated(config%bonding_no_sharing_ci)) then
          config%bonding_no_sharing_ci = to_lower(trim(adjustl(config%bonding_no_sharing_ci)))
       end if
+      call optional_string(json, "properties.bonding_analysis.minimal_basis", &
+                           config%bonding_minimal_basis)
+      if (allocated(config%bonding_minimal_basis)) then
+         config%bonding_minimal_basis = to_lower(trim(adjustl(config%bonding_minimal_basis)))
+      end if
+      call optional_logical(json, "properties.bonding_analysis.adaptation_split", &
+                            config%bonding_adaptation_split)
       call optional_logical(json, "properties.bonding_analysis.restrict_localization", &
                             config%bonding_restrict_localization)
       call optional_int(json, "properties.bonding_analysis.orientation_max_sweeps", &
@@ -303,6 +313,8 @@ contains
       end if
       call read_bonding_cube(json, config, error)
       if (error%has_error()) return
+      call read_bonding_molden(json, config, error)
+      if (error%has_error()) return
 
       ! ---- driver ----------------------------------------------------------
       call require_string(json, "driver", text, error)
@@ -311,7 +323,7 @@ contains
       if (config%calc_type == CALC_TYPE_UNKNOWN) then
          call error%set(ERROR_VALIDATION, "unknown driver '"//trim(text)// &
                         "'. Accepted: energy, gradient, hessian, optimize, "// &
-                        "makefp, conformers, interactionenergy")
+                        "dynamics, makefp, conformers, interactionenergy")
          return
       end if
       ! Raman activities are a column beside the frequencies: without a
@@ -419,9 +431,15 @@ contains
          return
       end if
 
-      call optional_logical(json, "keywords.correlation.scs", config%corr_scs)
-      call optional_real(json, "keywords.correlation.scs_ss", config%corr_scs_ss)
-      call optional_real(json, "keywords.correlation.scs_os", config%corr_scs_os)
+      call read_spin_scaling(json, config)
+      call read_correlation_basis(json, config, error)
+      if (error%has_error()) return
+      call read_local_correlation(json, config, error)
+      if (error%has_error()) return
+      call read_f12(json, method_name, config, error)
+      if (error%has_error()) return
+      call read_f12_variant(json, method_name, config, error)
+      if (error%has_error()) return
       call optional_int(json, "keywords.cc.maxiter", config%cc_maxiter)
       call optional_real(json, "keywords.cc.tolerance", config%cc_tolerance)
       call optional_logical(json, "keywords.cc.diis", config%cc_diis)
@@ -545,6 +563,28 @@ contains
       call optional_real(json, "keywords.aimd.temperature", config%aimd_initial_temperature)
       call optional_int(json, "keywords.aimd.output_frequency", config%aimd_output_frequency)
       call optional_int(json, "keywords.aimd.output_freq", config%aimd_output_frequency)
+      call optional_string(json, "keywords.aimd.thermostat", config%aimd_thermostat)
+      call optional_real_or_absent(json, "keywords.aimd.thermostat_temperature", &
+                                   config%aimd_thermostat_temperature)
+      call optional_real_or_absent(json, "keywords.aimd.relaxation_time", &
+                                   config%aimd_relaxation_time)
+      call optional_int(json, "keywords.aimd.seed", config%aimd_seed)
+      call optional_string(json, "keywords.aimd.restart", config%aimd_restart)
+      call optional_int(json, "keywords.aimd.restart_frequency", config%aimd_restart_frequency)
+      call optional_logical(json, "keywords.aimd.freeze_terms", config%aimd_freeze_terms)
+      call optional_int(json, "keywords.aimd.refresh_terms", config%aimd_refresh_terms)
+      call optional_real_or_absent(json, "keywords.aimd.thermostat_final_temperature", &
+                                   config%aimd_final_temperature)
+      call optional_int_or_absent(json, "keywords.aimd.chain_length", config%aimd_chain_length)
+      call optional_string(json, "keywords.aimd.barostat", config%aimd_barostat)
+      call optional_real_or_absent(json, "keywords.aimd.pressure", config%aimd_pressure)
+      call optional_real_or_absent(json, "keywords.aimd.barostat_time", config%aimd_barostat_time)
+      call optional_real_or_absent(json, "keywords.aimd.compressibility", &
+                                   config%aimd_compressibility)
+      call optional_real_or_absent(json, "keywords.aimd.confinement_radius", &
+                                   config%aimd_confinement_radius)
+      call optional_real_or_absent(json, "keywords.aimd.confinement_force_constant", &
+                                   config%aimd_confinement_force_constant)
 
       ! Geometry optimization. Both spellings of the two that have an obvious
       ! synonym, the way the hessian and aimd blocks above accept theirs.
@@ -628,7 +668,7 @@ contains
          if (error%has_error()) return
          call check_interaction_energy_run(config, error)
          if (error%has_error()) return
-         call check_bonding_cube_run(config, error)
+         call check_bonding_files_run(config, error)
          return
       end if
       if (.not. found .or. n_mol <= 0) then
@@ -645,10 +685,17 @@ contains
                             config%fragments, config%uniform_system, config%nbonds, &
                             config%nbroken, config%bonds, error)
          if (error%has_error()) return
+         call read_cell(json, config, error)
+         if (error%has_error()) return
       else
          config%nmol = n_mol
          allocate (config%molecules(n_mol))
          do imol = 1, n_mol
+            call json%info("molecules("//int_to_key(imol)//").cell", found=found)
+            if (found) then
+               call error%set(ERROR_VALIDATION, "a periodic cell needs a deck with one molecule")
+               return
+            end if
             call read_molecule(json, "molecules("//int_to_key(imol)//")", base_dir, &
                                config%molecules(imol)%charge, &
                                config%molecules(imol)%multiplicity, &
@@ -673,8 +720,25 @@ contains
       if (error%has_error()) return
       call check_interaction_energy_run(config, error)
       if (error%has_error()) return
-      call check_bonding_cube_run(config, error)
+      call check_bonding_files_run(config, error)
    end subroutine populate_config
+
+   subroutine read_cell(json, config, error)
+      !! `molecules[0].cell`, kept as the numbers the deck gives
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      logical :: found
+
+      call json%info("molecules(1).cell", found=found)
+      if (.not. found) return
+      call json%get("molecules(1).cell", config%cell, found)
+      if (.not. found .or. .not. allocated(config%cell)) then
+         call error%set(ERROR_VALIDATION, "molecules[0].cell has to be a flat list of 3, 6 or 9 "// &
+                        "numbers")
+      end if
+   end subroutine read_cell
 
    subroutine read_reference_fragment(json, config, error)
       !! `keywords.fragmentation.reference_fragment`, a 0-based fragment index
@@ -866,11 +930,18 @@ contains
                         "keywords.scf.density_fitting to true and name model.aux_basis.")
          return
       end if
-      if (config%method /= METHOD_TYPE_HF .and. config%method /= METHOD_TYPE_DFT) then
-         call error%set(ERROR_VALIDATION, KEY//" is implemented for Hartree-Fock and "// &
-                        "DFT only, and the method is '"// &
-                        trim(method_type_to_string(config%method))//"'. A correlated "// &
-                        "method on a chain-of-spheres reference is not wired up.")
+      if (config%method == METHOD_TYPE_MP2) then
+         ! Fitted MP2 takes the reference's orbitals and energies and nothing
+         ! else, so any converged reference will do.
+         if (.not. config%corr_density_fitting) then
+            call error%set(ERROR_VALIDATION, KEY//" with conventional MP2 is not wired "// &
+                           "up. Use 'ri-mp2' or 'dlpno-mp2'.")
+            return
+         end if
+      else if (config%method /= METHOD_TYPE_HF .and. config%method /= METHOD_TYPE_DFT) then
+         call error%set(ERROR_VALIDATION, KEY//" is implemented for Hartree-Fock, DFT "// &
+                        "and fitted MP2 only, and the method is '"// &
+                        trim(method_type_to_string(config%method))//"'.")
          return
       end if
       if (config%calc_type /= CALC_TYPE_ENERGY) then
@@ -913,7 +984,7 @@ contains
       end if
       if (allocated(config%frag_method)) then
          select case (to_lower(trim(adjustl(config%frag_method))))
-         case ("fmo", "efmo")
+         case ("fmo", "efmo", "ee-mbe")
             call error%set(ERROR_VALIDATION, KEY//" is not implemented for "// &
                            "fragmentation method '"//trim(config%frag_method)// &
                            "', whose fragment SCF builds its own Fock matrix.")
@@ -1056,16 +1127,45 @@ contains
       end if
    end subroutine read_bonding_cube
 
-   subroutine check_bonding_cube_run(config, error)
-      !! Refuse cube output where it would be wrong or meaningless
+   subroutine read_bonding_molden(json, config, error)
+      !! `properties.bonding_analysis.molden`, whether to write a Molden file
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "properties.bonding_analysis.molden"
+      integer :: kind
+      logical :: found
+
+      call json%info(KEY, found=found, var_type=kind)
+      if (.not. found) return
+      if (kind /= json_logical) then
+         call error%set(ERROR_VALIDATION, KEY//" must be true or false")
+         return
+      end if
+      call optional_logical(json, KEY, config%bonding_molden)
+   end subroutine read_bonding_molden
+
+   subroutine check_bonding_files_run(config, error)
+      !! Refuse cube and Molden output where it would be wrong or meaningless
       type(mqc_config_t), intent(in) :: config
       type(error_t), intent(inout) :: error
 
-      if (config%bonding_cube%selection == CUBE_NONE) return
+      character(len=:), allocatable :: key, word
+
+      if (config%bonding_cube%selection /= CUBE_NONE) then
+         key = "properties.bonding_analysis.cube"
+         word = "cube"
+      else if (config%bonding_molden) then
+         key = "properties.bonding_analysis.molden"
+         word = "molden"
+      else
+         return
+      end if
 
       ! A grid of an orbital only means something with the orbitals to hand.
       if (.not. allocated(config%bonding_analysis)) then
-         call error%set(ERROR_VALIDATION, "properties.bonding_analysis.cube needs a "// &
+         call error%set(ERROR_VALIDATION, key//" needs a "// &
                         "bonding analysis to take the orbitals from; set "// &
                         "properties.bonding_analysis.type to 'gms_quao'")
          return
@@ -1073,7 +1173,7 @@ contains
       select case (trim(adjustl(config%bonding_analysis)))
       case ("gms_quao", "quao")
       case default
-         call error%set(ERROR_VALIDATION, "properties.bonding_analysis.cube needs "// &
+         call error%set(ERROR_VALIDATION, key//" needs "// &
                         "properties.bonding_analysis.type 'gms_quao', which is where "// &
                         "the quasi-atomic orbitals come from, not '"// &
                         trim(adjustl(config%bonding_analysis))//"'")
@@ -1086,25 +1186,25 @@ contains
       ! no way to combine orbitals, so writing them would be writing something
       ! nobody asked for.
       if (is_fragmented(config)) then
-         call error%set(ERROR_VALIDATION, "properties.bonding_analysis.cube cannot be "// &
+         call error%set(ERROR_VALIDATION, key//" cannot be "// &
                         "combined with a fragmented calculation. Every fragment would "// &
                         "write the orbitals of the fragment, in the fragment's own "// &
                         "basis and under its own numbering, and the many-body "// &
                         "expansion has no orbital to sum them into. Run the whole "// &
-                        "system unfragmented, or drop the cube key.")
+                        "system unfragmented, or drop the "//word//" key.")
          return
       end if
 
       ! The analysis runs at every geometry of these, and each would overwrite
       ! the last one's files.
       if (config%calc_type /= CALC_TYPE_ENERGY .and. config%calc_type /= CALC_TYPE_GRADIENT) then
-         call error%set(ERROR_VALIDATION, "properties.bonding_analysis.cube is written "// &
+         call error%set(ERROR_VALIDATION, key//" is written "// &
                         "for a single geometry, so it needs driver 'Energy' or "// &
                         "'Gradient'. Any other driver would repeat the analysis at "// &
                         "every geometry it visits and overwrite the files each time.")
          return
       end if
-   end subroutine check_bonding_cube_run
+   end subroutine check_bonding_files_run
 
    subroutine check_state_averaged_run(config, error)
       !! Refuse `keywords.mcscf.n_states > 1` where it has no implementation:
@@ -1392,21 +1492,110 @@ contains
       end select
    end function nmer_name
 
+   subroutine read_f12(json, spelling, config, error)
+      !! The explicitly correlated keywords, and what such a method cannot take
+      type(json_file), intent(inout) :: json
+      character(len=*), intent(in) :: spelling    !! `model.method`, as written
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      logical :: found_cabs, found_exponent
+
+      call json%info("keywords.correlation.cabs_basis", found=found_cabs)
+      call json%info("keywords.correlation.f12_exponent", found=found_exponent)
+      if (.not. is_f12(config%method)) then
+         if (found_cabs .or. found_exponent) then
+            call error%set(ERROR_VALIDATION, "keywords.correlation.cabs_basis and "// &
+                           "f12_exponent describe an explicitly correlated method, and "// &
+                           "model.method is '"//trim(spelling)//"'. Remove them, or ask "// &
+                           "for 'ri-mp2-f12', 'ri-ccsd-f12' or 'ri-ccsd(t)-f12'.")
+         end if
+         return
+      end if
+
+      call optional_string(json, "keywords.correlation.cabs_basis", config%corr_cabs_basis)
+      call optional_real(json, "keywords.correlation.f12_exponent", config%corr_f12_exponent)
+      if (.not. config%corr_f12_exponent > 0.0_dp) then
+         call error%set(ERROR_VALIDATION, "keywords.correlation.f12_exponent must be positive")
+      else if (.not. config%corr_density_fitting) then
+         call error%set(ERROR_VALIDATION, "keywords.correlation.density_fitting is false, "// &
+                        "and '"//trim(spelling)//"' has no conventional form here")
+      else if (config%corr_scs) then
+         call error%set(ERROR_VALIDATION, "keywords.correlation.scs with '"//trim(spelling)// &
+                        "': spin-component scaling is not defined for the F12 correction "// &
+                        "here. Drop it, or run 'ri-mp2'.")
+      else if (.not. allocated(config%aux_basis) .and. .not. allocated(config%corr_aux_basis)) then
+         call error%set(ERROR_VALIDATION, "'"//trim(spelling)//"' needs a "// &
+                        "correlation-fitting basis: set model.aux_basis or "// &
+                        "keywords.correlation.aux_basis, for instance to "// &
+                        "aug-cc-pvtz-rifit beside cc-pvdz-f12")
+      end if
+   end subroutine read_f12
+
+   subroutine read_f12_variant(json, spelling, config, error)
+      !! `keywords.cc.f12_variant`: how the geminals enter coupled cluster
+      type(json_file), intent(inout) :: json
+      character(len=*), intent(in) :: spelling    !! `model.method`, as written
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.cc.f12_variant"
+      character(len=:), allocatable :: name
+      integer :: kind
+      logical :: found
+
+      call json%info(KEY, found=found, var_type=kind)
+      if (.not. found) return
+      if (config%method /= METHOD_TYPE_CCSD_F12 .and. config%method /= METHOD_TYPE_CCSD_T_F12) then
+         call error%set(ERROR_VALIDATION, "keywords.cc.f12_variant chooses between "// &
+                        "explicitly correlated coupled cluster methods, and model.method is '"// &
+                        trim(spelling)//"'. Remove it, or ask for 'ri-ccsd-f12' or "// &
+                        "'ri-ccsd(t)-f12'.")
+         return
+      end if
+      if (kind /= json_string) then
+         call error%set(ERROR_VALIDATION, KEY//" must be a string, for example 'f12b'")
+         return
+      end if
+      call optional_string(json, KEY, name)
+      select case (to_lower(trim(name)))
+      case ("(2)")
+         config%cc_f12_variant = "(2)"
+      case ("f12a", "f12b")
+         config%cc_f12_variant = to_lower(trim(name))
+      case ("f12c", "(f12*)", "f12*")
+         config%cc_f12_variant = "f12c"
+      case default
+         call error%set(ERROR_VALIDATION, "keywords.cc.f12_variant '"//trim(name)//"' is not "// &
+                        "one of '(2)', 'f12a', 'f12b' and '(f12*)', which is also 'f12c'")
+      end select
+   end subroutine read_f12_variant
+
+   pure function is_f12(method_type) result(explicitly_correlated)
+      integer, intent(in) :: method_type
+      logical :: explicitly_correlated
+
+      explicitly_correlated = method_type == METHOD_TYPE_MP2_F12 .or. &
+                              method_type == METHOD_TYPE_CCSD_F12 .or. &
+                              method_type == METHOD_TYPE_CCSD_T_F12
+   end function is_f12
+
    subroutine check_method_supported(spelling, method_type, error)
       !! Refuse a method name nothing downstream can run
       !!
       !! Two failures, and they read the same to whoever typed the name. A
       !! spelling the parser does not know at all comes back UNKNOWN; a
-      !! spelling it knows and no backend implements -- the F12 family, which
-      !! has a method type and no code behind it -- parses cleanly and would
-      !! otherwise stop in the factory, which can only `ERROR STOP`.
+      !! spelling it knows and no backend implements -- the F12 methods without
+      !! density fitting -- parses cleanly and would otherwise stop in the factory, which can only
+      !! `ERROR STOP`.
       character(len=*), intent(in) :: spelling
       integer, intent(in) :: method_type
       type(error_t), intent(inout) :: error
 
       character(len=*), parameter :: known = &
-                                     "gfn1, gfn2, hf, dft, mp2 (also scs-, sos-, ri-, df-), ccsd, ccsd(t) "// &
-                                     "(also ri-, df-), casscf, casci, mcscf, sapt0, sapt2, efp2"
+                                     "gfn1, gfn2, hf, dft, mp2 (also scs-, sos-, ri-, df-, dlpno-), ccsd, ccsd(t) "// &
+                                     "(also ri-, df-), ri-mp2-f12, ri-ccsd-f12, "// &
+                                     "ri-ccsd(t)-f12 (also df-), casscf, casci, mcscf, sapt0, sapt2, efp2"
 
       if (method_type == METHOD_TYPE_UNKNOWN) then
          call error%set(ERROR_VALIDATION, "unknown model.method '"//trim(spelling)// &
@@ -1416,10 +1605,13 @@ contains
 
       select case (method_type)
       case (METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12)
-         call error%set(ERROR_VALIDATION, "model.method '"//trim(spelling)// &
-                        "' is recognised but not implemented: there is no F12 "// &
-                        "correlation factor in this program. Accepted: "//known)
-         return
+         if (.not. method_wants_density_fitting(spelling)) then
+            call error%set(ERROR_VALIDATION, "model.method '"//trim(spelling)// &
+                           "' is recognised but not implemented: explicitly correlated "// &
+                           "methods are density fitted here. Ask for 'ri-"//trim(spelling)// &
+                           "', with model.aux_basis.")
+            return
+         end if
       case default
          ! Every other type is implemented somewhere. Whether *this build* has
          ! the backend for it is deliberately not asked here: reading a deck
@@ -2196,6 +2388,115 @@ contains
                              nbonds, nbroken, bonds, error)
    end subroutine read_molecule
 
+   subroutine read_spin_scaling(json, config)
+      !! `keywords.correlation.scs` and its two factors
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config   !! `corr_scs` as the method name set it
+
+      type(mqc_config_t) :: defaults
+      logical :: name_scales
+
+      name_scales = config%corr_scs
+      call optional_logical(json, "keywords.correlation.scs", config%corr_scs)
+      ! A plain method name left both factors at one. Asked for by the key, the
+      ! scaling starts from the factors the key is documented to have.
+      if (config%corr_scs .and. .not. name_scales) then
+         config%corr_scs_ss = defaults%corr_scs_ss
+         config%corr_scs_os = defaults%corr_scs_os
+      end if
+      call optional_real(json, "keywords.correlation.scs_ss", config%corr_scs_ss)
+      call optional_real(json, "keywords.correlation.scs_os", config%corr_scs_os)
+   end subroutine read_spin_scaling
+
+   subroutine read_correlation_basis(json, config, error)
+      !! `keywords.correlation.aux_basis`, refused where nothing would fit with it
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      if (error%has_error()) return
+      call optional_string(json, "keywords.correlation.aux_basis", config%corr_aux_basis)
+      if (.not. allocated(config%corr_aux_basis)) return
+      if (config%corr_density_fitting) return
+      ! A double hybrid's second-order term is fitted when a fitting set is
+      ! named. Whether the functional is one is not known here; the backend
+      ! knows, and refuses it for one that is not.
+      if (config%method == METHOD_TYPE_DFT) return
+      call error%set(ERROR_VALIDATION, "keywords.correlation.aux_basis was given, and "// &
+                     "this calculation fits no correlation integrals. Use a fitted "// &
+                     "method such as 'ri-mp2' or 'dlpno-mp2', or remove it.")
+   end subroutine read_correlation_basis
+
+   subroutine read_local_correlation(json, config, error)
+      !! `keywords.correlation.local`, the truncation of a DLPNO-MP2 energy
+      !!
+      !! `accuracy` sets every threshold and is read first, so a threshold
+      !! named beside it replaces that one of the set.
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+         !! `corr_local%enabled` in: whether the method name asks for it
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.correlation.local"
+      character(len=:), allocatable :: text
+      integer :: kind
+      logical :: given
+
+      if (error%has_error()) return
+      call json%info(KEY, found=given, var_type=kind)
+      if (given) then
+         ! The block being there is the request, so `false` would turn it on.
+         if (kind /= json_object) then
+            call error%set(ERROR_VALIDATION, KEY//" must be an object, for example "// &
+                           '{"accuracy": "tight"}. Leave it out for the canonical energy.')
+            return
+         end if
+      end if
+      if (given .and. .not. config%corr_local%enabled) then
+         if (config%method /= METHOD_TYPE_DFT) then
+            call error%set(ERROR_VALIDATION, KEY//" was given, and model.method is not a "// &
+                           "local method. Set model.method to 'dlpno-mp2', or remove it.")
+            return
+         end if
+         ! A double hybrid has no local spelling, so the block is the request.
+         config%corr_local%enabled = .true.
+      end if
+      if (.not. config%corr_local%enabled) return
+      if (config%method /= METHOD_TYPE_DFT .and. .not. config%corr_density_fitting) then
+         call error%set(ERROR_VALIDATION, "keywords.correlation.density_fitting is off, and "// &
+                        "'dlpno-mp2' has no unfitted form. Remove it, or use 'mp2'.")
+         return
+      end if
+
+      call optional_string(json, KEY//".accuracy", text)
+      if (allocated(text)) then
+         call config%corr_local%set_accuracy(to_lower(trim(adjustl(text))), error)
+         if (error%has_error()) return
+         deallocate (text)
+      end if
+      call optional_string(json, KEY//".localization", text)
+      if (allocated(text)) then
+         if (len_trim(adjustl(text)) > len(config%corr_local%localization)) then
+            call error%set(ERROR_VALIDATION, KEY//".localization must be boys or ibo, not '"// &
+                           trim(text)//"'")
+            return
+         end if
+         config%corr_local%localization = to_lower(trim(adjustl(text)))
+      end if
+      associate (local => config%corr_local)
+         call optional_real(json, KEY//".pno_threshold", local%pno_threshold)
+         call optional_real(json, KEY//".domain_threshold", local%domain_threshold)
+         call optional_real(json, KEY//".fitting_threshold", local%fitting_threshold)
+         call optional_real(json, KEY//".pair_threshold", local%pair_threshold)
+         call optional_real(json, KEY//".pair_overlap_threshold", local%pair_overlap_threshold)
+         call optional_real(json, KEY//".fock_threshold", local%fock_threshold)
+         call optional_real(json, KEY//".integral_threshold", local%integral_threshold)
+         call optional_real(json, KEY//".convergence", local%convergence)
+         call optional_int(json, KEY//".max_iter", local%max_iter)
+      end associate
+      call config%corr_local%validate(error)
+   end subroutine read_local_correlation
+
    subroutine read_ormas_partition(json, config, error)
       !! `keywords.mcscf.ormas`, the subspaces and their occupation windows
       !!
@@ -2951,6 +3252,34 @@ contains
       call json%get(path, found_value, found)
       if (found) value = found_value
    end subroutine optional_real
+
+   subroutine optional_real_or_absent(json, path, value)
+      !! Fetch a real if present, leaving `value` unallocated otherwise
+      ! TODO(mqc): a value that is not a number, `"1000 bar"`, counts as absent
+      ! here and in the other `optional_*`, so the default is used in silence.
+      type(json_file), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      real(dp), allocatable, intent(out) :: value
+
+      real(dp) :: found_value
+      logical :: found
+
+      call json%get(path, found_value, found)
+      if (found) value = found_value
+   end subroutine optional_real_or_absent
+
+   subroutine optional_int_or_absent(json, path, value)
+      !! Fetch an integer if present, leaving `value` unallocated otherwise
+      type(json_file), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      integer, allocatable, intent(out) :: value
+
+      integer :: found_value
+      logical :: found
+
+      call json%get(path, found_value, found)
+      if (found) value = found_value
+   end subroutine optional_int_or_absent
 
    subroutine resolve_gpu_request(config, backend_named, error)
       !! Settle `system.gpu` against `backend`, then refuse a request nothing can honour

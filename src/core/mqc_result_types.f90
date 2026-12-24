@@ -5,6 +5,9 @@ module mqc_result_types
    use pic_mpi_lib, only: comm_t, isend, irecv, send, recv, wait, request_t, MPI_Status
    use mqc_error, only: error_t
    use mqc_quao_rows, only: quao_rows_t
+   use mqc_ieda_formation_types, only: ieda_formation_t
+   use mqc_quao_correlating_types, only: quao_correlating_t
+   use mqc_rigid_gradient, only: rigid_gradient_t
    use mqc_calculation_defaults, only: STATE_SPIN_UNKNOWN, STATE_SPIN_SINGLET, &
                                        STATE_SPIN_TRIPLET, STATE_SPIN_UNRESTRICTED, &
                                        STATE_SPIN_SPIN_FLIP
@@ -23,10 +26,12 @@ module mqc_result_types
    public :: scf_status_label
    public :: correlation_parts
 
-   integer, parameter, public :: N_CORRELATION_PARTS = 6
+   integer, parameter, public :: N_CORRELATION_PARTS = 8
       !! How many pieces `correlation_parts` splits a correlation energy into
    character(len=*), parameter :: PART_MP2_SS = "mp2_same_spin"
    character(len=*), parameter :: PART_MP2_OS = "mp2_opposite_spin"
+   character(len=*), parameter :: PART_F12 = "f12"
+   character(len=*), parameter :: PART_CABS_S = "cabs_singles"
    character(len=*), parameter :: PART_CC_S = "cc_singles"
    character(len=*), parameter :: PART_CC_D = "cc_doubles"
    character(len=*), parameter :: PART_CC_T = "cc_triples"
@@ -34,7 +39,7 @@ module mqc_result_types
    character(len=17), parameter, public :: CORRELATION_PART_NAMES(N_CORRELATION_PARTS) = &
                                            [character(len=17) :: PART_MP2_SS, PART_MP2_OS, &
                                                                   PART_CC_S, PART_CC_D, PART_CC_T, &
-                                                                  PART_NEVPT2]
+                                                                  PART_NEVPT2, PART_F12, PART_CABS_S]
       !! The names those pieces are reported under, in the order they come
 
    integer, parameter :: SCF_UNKNOWN = 0
@@ -86,11 +91,22 @@ module mqc_result_types
       procedure :: check_stability => cc_check_stability  !! Check for positive energies (instability)
    end type cc_energy_t
 
+   type :: f12_energy_t
+      !! What explicit correlation adds to an MP2 or coupled cluster energy
+      real(dp) :: correction = 0.0_dp
+         !! To the correlation energy (Hartree)
+      real(dp) :: cabs_singles = 0.0_dp
+         !! To the Hartree-Fock energy, from singles into the complementary
+         !! space (Hartree)
+   contains
+      procedure :: total => f12_total           !! Both together
+   end type f12_energy_t
+
    type :: energy_t
       !! Container for quantum chemistry energy components
       !!
       !! The total is `scf + dispersion + dh_pt2 + solvation + mp2%total() +
-      !! cc%total() + mrpt2`.
+      !! cc%total() + f12%total() + mrpt2`.
       real(dp) :: scf = 0.0_dp           !! SCF/HF/KS reference energy (Hartree)
       real(dp) :: dispersion = 0.0_dp
          !! Empirical dispersion, from `keywords.dft.dispersion`. Kept out of
@@ -106,6 +122,7 @@ module mqc_result_types
          !! "ptd"`. Zero whenever the continuum was part of the SCF, whose
          !! energy then carries it inside `scf`.
       type(mp2_energy_t) :: mp2          !! MP2 correlation components
+      type(f12_energy_t) :: f12          !! Explicitly correlated parts of either
       type(cc_energy_t) :: cc            !! Coupled cluster correlation components
       real(dp) :: mrpt2 = 0.0_dp
          !! A multireference perturbation correction, NEVPT2, added to the
@@ -122,7 +139,13 @@ module mqc_result_types
       !! Each quantity carries a `has_*` flag saying whether it was filled in.
       type(energy_t) :: energy                  !! Energy components (Hartree)
       real(dp), allocatable :: gradient(:, :)   !! Energy gradient (3, natoms) (Hartree/Bohr)
-      real(dp), allocatable :: sigma(:, :)     !! Stress tensor (3,3) (Hartree/Bohr^3)
+      type(rigid_gradient_t) :: fragment_gradient
+         !! The gradient of an EFP2 run, whose fragments are rigid: six numbers
+         !! each, of which `gradient` is then a per-atom spreading. Filled when
+         !! `has_fragment_gradient`, on rank zero, and not sent between ranks.
+      logical :: has_fragment_gradient = .false.
+      real(dp), allocatable :: sigma(:, :)
+         !! (3, 3) dE/d(strain), Hartree: minus the virial, and the stress times the volume
       real(dp), allocatable :: hessian(:, :)    !! Energy hessian (future implementation)
       real(dp), allocatable :: dipole(:)        !! Dipole moment vector (3) (Debye)
       real(dp), allocatable :: dipole_derivatives(:, :)  !! Dipole derivatives (3, 3N) in a.u. for IR intensities
@@ -229,6 +252,19 @@ module mqc_result_types
       real(dp) :: ieda_formation = 0.0_dp
          !! The energy of formation: the molecule against its free atoms.
       logical :: has_ieda = .false.
+      type(ieda_formation_t) :: formation_resolution
+         !! The energy of formation resolved into the contributions of Del
+         !! Angel Cruz, Gordon and Ruedenberg's Table 1, when
+         !! `properties.bonding_analysis.adaptation_split` asked for it. Its
+         !! own `available` says whether it ran. Not sent between ranks: the
+         !! resolution is refused in a fragmented run.
+      type(quao_correlating_t) :: quao_correlating
+         !! What a correlated density holds outside the quasi-atomic orbitals,
+         !! assigned to atoms, when `properties.bonding_analysis` ran on one
+         !! with a minimal basis that carries atomic correlating shells. Its
+         !! own `available` says whether it was built. Not sent between
+         !! ranks: nothing assembles it over fragments, and the config
+         !! adapter refuses the fragmented run that would compute it.
       type(quao_rows_t) :: quao_rows
          !! The quasi-atomic bonds and delocalization tables, and atom-pair
          !! sums, in this calculation's own atom numbering, caps included
@@ -404,7 +440,7 @@ module mqc_result_types
          !! component zero. Set on a fragment taken back from a checkpoint,
          !! which records one number per term.
       logical :: has_gradient = .false.  !! Gradient has been computed
-      logical :: has_sigma = .false.     !! Stress tensor has been computed
+      logical :: has_sigma = .false.     !! `sigma` has been computed
       logical :: has_hessian = .false.   !! Hessian has been computed
       logical :: has_dipole = .false.    !! Dipole moment has been computed
       logical :: has_dipole_derivatives = .false.  !! Dipole derivatives have been computed
@@ -438,6 +474,9 @@ module mqc_result_types
 
       real(dp) :: total_energy = 0.0_dp              !! Total MBE energy (Hartree)
       real(dp), allocatable :: gradient(:, :)        !! Total gradient (3, total_atoms) (Hartree/Bohr)
+      real(dp), allocatable :: sigma(:, :)
+         !! (3, 3) dE/d(strain) of a periodic system, Hartree. Allocated by
+         !! `compute_mbe` beside a gradient.
       real(dp), allocatable :: hessian(:, :)         !! Total Hessian (3*natoms, 3*natoms)
       real(dp), allocatable :: dipole(:)             !! Total dipole moment (3) (e*Bohr)
       real(dp), allocatable :: dipole_derivatives(:, :)  !! Dipole derivatives (3, 3*natoms) for IR intensities
@@ -470,7 +509,8 @@ module mqc_result_types
       logical :: has_dipole_derivatives = .false.    !! Dipole derivatives have been computed
 
       ! The same expansion carried out over each term's correlation energy
-      ! alone, `energy%mp2%total() + energy%cc%total() + energy%mrpt2`. Set
+      ! alone, `energy%mp2%total() + energy%cc%total() +
+      ! energy%f12%total() + energy%mrpt2`. Set
       ! only when some term has one; the reference part of any level is the
       ! total minus this.
       real(dp) :: correlation_energy = 0.0_dp
@@ -559,14 +599,16 @@ contains
       !!
       !! In the order of `CORRELATION_PART_NAMES`: the MP2 same- and
       !! opposite-spin parts, each scaled as the method scales it, the CC
-      !! singles, doubles and triples, then NEVPT2. They add up to
-      !! `mp2%total() + cc%total() + mrpt2`; a method fills only its own, and
+      !! singles, doubles and triples, NEVPT2, then the F12 correction and its
+      !! CABS singles. They add up to
+      !! `mp2%total() + cc%total() + f12%total() + mrpt2`; a method fills only its own, and
       !! leaves the rest zero.
       type(energy_t), intent(in) :: energy
       real(dp) :: parts(N_CORRELATION_PARTS)
 
       parts = [energy%mp2%ss_scale*energy%mp2%ss, energy%mp2%os_scale*energy%mp2%os, &
-               energy%cc%singles, energy%cc%doubles, energy%cc%triples, energy%mrpt2]
+               energy%cc%singles, energy%cc%doubles, energy%cc%triples, energy%mrpt2, &
+               energy%f12%correction, energy%f12%cabs_singles]
    end function correlation_parts
 
    pure function cc_total(this) result(total)
@@ -604,6 +646,14 @@ contains
       end if
    end subroutine cc_check_stability
 
+   pure function f12_total(this) result(total)
+      !! The correlation correction and the CABS singles
+      class(f12_energy_t), intent(in) :: this
+      real(dp) :: total
+
+      total = this%correction + this%cabs_singles
+   end function f12_total
+
    pure function energy_total(this) result(total)
       !! Compute total energy from all components
       class(energy_t), intent(in) :: this
@@ -611,7 +661,7 @@ contains
 
       ! this line needs to me modified if more components are added
       total = this%scf + this%dispersion + this%dh_pt2 + this%solvation &
-              + this%mp2%total() + this%cc%total() + this%mrpt2
+              + this%mp2%total() + this%cc%total() + this%f12%total() + this%mrpt2
    end function energy_total
 
    subroutine energy_reset(this)
@@ -624,6 +674,7 @@ contains
       this%solvation = 0.0_dp
       call this%mp2%reset()
       call this%cc%reset()
+      this%f12 = f12_energy_t()
    end subroutine energy_reset
 
    subroutine result_destroy(this)
@@ -633,6 +684,7 @@ contains
       ! keeps the previous fragment's arrays at the previous fragment's size
       ! while `has_bond_orders` still says they are current.
       class(calculation_result_t), intent(inout) :: this
+      call this%fragment_gradient%destroy()
       if (allocated(this%gradient)) deallocate (this%gradient)
       if (allocated(this%natural_occupations)) deallocate (this%natural_occupations)
       this%has_natural_orbitals = .false.
@@ -651,6 +703,8 @@ contains
       if (allocated(this%ieda_free_atom)) deallocate (this%ieda_free_atom)
       if (allocated(this%ieda_pair)) deallocate (this%ieda_pair)
       if (allocated(this%ieda_classical)) deallocate (this%ieda_classical)
+      call this%formation_resolution%destroy()
+      call this%quao_correlating%destroy()
       ! `result_recv` destroys precisely so a container can be reused, so an
       ! array left behind here comes back on the next fragment at the previous
       ! fragment's size.
@@ -719,6 +773,7 @@ contains
       call this%error%clear()
       this%has_energy = .false.
       this%energy_total_only = .false.
+      this%has_fragment_gradient = .false.
       this%has_gradient = .false.
       this%has_sigma = .false.
       this%has_hessian = .false.
@@ -1136,6 +1191,8 @@ contains
       call send(comm, result%energy%mp2%os_scale, dest, tag)
       call send(comm, result%energy%mp2%ss, dest, tag)
       call send(comm, result%energy%mp2%os, dest, tag)
+      call send(comm, result%energy%f12%correction, dest, tag)
+      call send(comm, result%energy%f12%cabs_singles, dest, tag)
       call send(comm, result%energy%cc%singles, dest, tag)
       call send(comm, result%energy%cc%doubles, dest, tag)
       call send(comm, result%energy%cc%triples, dest, tag)
@@ -1252,6 +1309,8 @@ contains
       call send(comm, result%energy%mp2%os_scale, dest, tag)
       call send(comm, result%energy%mp2%ss, dest, tag)
       call send(comm, result%energy%mp2%os, dest, tag)
+      call send(comm, result%energy%f12%correction, dest, tag)
+      call send(comm, result%energy%f12%cabs_singles, dest, tag)
       call send(comm, result%energy%cc%singles, dest, tag)
       call send(comm, result%energy%cc%doubles, dest, tag)
       call send(comm, result%energy%cc%triples, dest, tag)
@@ -1376,6 +1435,8 @@ contains
       call recv(comm, result%energy%mp2%os_scale, source, tag, status)
       call recv(comm, result%energy%mp2%ss, source, tag, status)
       call recv(comm, result%energy%mp2%os, source, tag, status)
+      call recv(comm, result%energy%f12%correction, source, tag, status)
+      call recv(comm, result%energy%f12%cabs_singles, source, tag, status)
       call recv(comm, result%energy%cc%singles, source, tag, status)
       call recv(comm, result%energy%cc%doubles, source, tag, status)
       call recv(comm, result%energy%cc%triples, source, tag, status)
@@ -1508,6 +1569,8 @@ contains
       call recv(comm, result%energy%mp2%os_scale, source, tag, status)
       call recv(comm, result%energy%mp2%ss, source, tag, status)
       call recv(comm, result%energy%mp2%os, source, tag, status)
+      call recv(comm, result%energy%f12%correction, source, tag, status)
+      call recv(comm, result%energy%f12%cabs_singles, source, tag, status)
       call recv(comm, result%energy%cc%singles, source, tag, status)
       call recv(comm, result%energy%cc%doubles, source, tag, status)
       call recv(comm, result%energy%cc%triples, source, tag, status)

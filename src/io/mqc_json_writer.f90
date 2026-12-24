@@ -9,6 +9,11 @@ module mqc_json_writer
    use mqc_physical_constants, only: HARTREE_TO_EV, HARTREE_TO_KCALMOL, HARTREE_TO_CM1
    use mqc_physical_constants, only: HARTREE_TO_CALMOL, R_CALMOLK, AU_TO_DEBYE, CAL_TO_J
    use mqc_program_limits, only: JSON_REAL_FORMAT
+   use mqc_ieda_formation_types, only: IEDA_N_ROWS, IEDA_N_STEPS, IEDA_N_SHELLS, &
+                                       IEDA_KINETIC, IEDA_NUCLEAR, IEDA_REPULSION, &
+                                       IEDA_ENERGY_COLUMN, IEDA_KINETIC_COLUMN, &
+                                       IEDA_POTENTIAL_COLUMN, ieda_row_name, &
+                                       ieda_step_name, ieda_shell_name
    use mqc_mbe_io, only: get_frag_level_name
    use mqc_fragment_table_writer, only: write_fragment_table
    use mqc_result_types, only: N_CORRELATION_PARTS, CORRELATION_PART_NAMES
@@ -262,12 +267,15 @@ contains
       call write_unconverged_section(json, main_obj, data)
 
       call write_sapt_section(json, main_obj, data)
+      call write_efp_section(json, main_obj, data)
       call write_efmo_section(json, main_obj, data)
       call write_fmo_section(json, main_obj, data)
       call write_nmr_section(json, main_obj, data)
       call write_coupling_section(json, main_obj, data)
       call write_polarizability_section(json, main_obj, data)
       call write_ieda_section(json, main_obj, data)
+      call write_formation_section(json, main_obj, data)
+      call write_correlating_section(json, main_obj, data)
       call write_charges_section(json, main_obj, data)
       call write_bond_orders_section(json, main_obj, data)
       call write_quao_bond_index_section(json, main_obj, data)
@@ -298,6 +306,11 @@ contains
 
       if (data%has_gradient .and. allocated(data%gradient)) then
          call add_gradient(json, main_obj, data%gradient)
+      end if
+      if (allocated(data%sigma)) then
+         ! dE/d(strain), three rows of three; symmetric.
+         call json%add(main_obj, "strain_derivative_units", "hartree")
+         call json%add(main_obj, "strain_derivative", reshape(data%sigma, [9]))
       end if
       if (data%has_hessian .and. allocated(data%hessian)) then
          call add_hessian(json, main_obj, data%hessian)
@@ -1760,6 +1773,149 @@ contains
       call json%add(total_e_obj, "electronic_plus_thermal_G", data%total_energy + data%thermo%thermal_correction_gibbs)
    end subroutine write_vibrational_section
 
+   subroutine write_formation_section(json, parent, data)
+      !! The energy of formation resolved, under `bonding_formation`
+      !!
+      !! Written when `properties.bonding_analysis.adaptation_split` ran. The
+      !! `rows` are the seven contributions of Del Angel Cruz, Gordon and
+      !! Ruedenberg, J. Am. Chem. Soc. 147, 42262 (2025), Table 1, in the
+      !! paper's order, each with its energy, kinetic and potential part; they
+      !! sum to `energy_of_formation`. `atoms` holds the three intra-atomic
+      !! steps on each atom, the potential divided into nucleus-electron and
+      !! electron-electron, and each step again by shell. Hartree. **Atom
+      !! indices are 0-based.** `free_atom` names the free atom the molecule
+      !! was measured against; two different ones are not comparable. `s2` is
+      !! `<S^2>` of the wave function resolved, as it is of an MCSCF state.
+      type(json_core), intent(inout) :: json
+      type(json_value), pointer, intent(in) :: parent
+      type(json_output_data_t), intent(in) :: data
+
+      type(json_value), pointer :: section, rows_arr, row_obj, atoms_arr, atom_obj
+      type(json_value), pointer :: step_obj, shells_obj, shell_obj
+      integer :: i, k, shell
+
+      if (.not. data%formation_resolution%available) return
+      associate (f => data%formation_resolution)
+         call json%create_object(section, "bonding_formation")
+         call json%add(parent, section)
+         call json%add(section, "free_atom", f%free_atom)
+         call json%add(section, "energy", f%energy)
+         call json%add(section, "energy_no_sharing", f%energy_no_sharing)
+         call json%add(section, "s2", f%s_squared)
+         call json%add(section, "neutral_weight", f%neutral_weight)
+         call json%add(section, "adapted_overlap", f%adapted_overlap)
+         call json%add(section, "free_atom_overlap", f%free_overlap)
+         call add_columns(section, "energy_of_formation", f%formation)
+         call add_columns(section, "no_sharing", f%no_sharing)
+         call add_columns(section, "sharing", f%sharing)
+
+         call json%create_array(rows_arr, "rows")
+         call json%add(section, rows_arr)
+         do k = 1, IEDA_N_ROWS
+            call json%create_object(row_obj, "")
+            call json%add(rows_arr, row_obj)
+            call json%add(row_obj, "name", ieda_row_name(k))
+            call json%add(row_obj, "energy", f%rows(IEDA_ENERGY_COLUMN, k))
+            call json%add(row_obj, "kinetic", f%rows(IEDA_KINETIC_COLUMN, k))
+            call json%add(row_obj, "potential", f%rows(IEDA_POTENTIAL_COLUMN, k))
+         end do
+
+         if (.not. allocated(f%atom_steps)) return
+         call json%create_array(atoms_arr, "atoms")
+         call json%add(section, atoms_arr)
+         do i = 1, size(f%atom_steps, 4)
+            call json%create_object(atom_obj, "")
+            call json%add(atoms_arr, atom_obj)
+            call json%add(atom_obj, "index", i - 1)
+            call json%add(atom_obj, "free_atom", f%free_energy(i))
+            call json%add(atom_obj, "quasi_atom", f%quasi_atom_energy(i))
+            do k = 1, IEDA_N_STEPS
+               call json%create_object(step_obj, ieda_step_name(k))
+               call json%add(atom_obj, step_obj)
+               call json%add(step_obj, "energy", sum(f%atom_steps(:, :, k, i)))
+               call json%add(step_obj, "kinetic", sum(f%atom_steps(IEDA_KINETIC, :, k, i)))
+               call json%add(step_obj, "nuclear_attraction", &
+                             sum(f%atom_steps(IEDA_NUCLEAR, :, k, i)))
+               call json%add(step_obj, "electron_repulsion", &
+                             sum(f%atom_steps(IEDA_REPULSION, :, k, i)))
+               call json%create_object(shells_obj, "shells")
+               call json%add(step_obj, shells_obj)
+               do shell = 1, IEDA_N_SHELLS
+                  call json%create_object(shell_obj, ieda_shell_name(shell))
+                  call json%add(shells_obj, shell_obj)
+                  call json%add(shell_obj, "kinetic", f%atom_steps(IEDA_KINETIC, shell, k, i))
+                  call json%add(shell_obj, "nuclear_attraction", &
+                                f%atom_steps(IEDA_NUCLEAR, shell, k, i))
+                  call json%add(shell_obj, "electron_repulsion", &
+                                f%atom_steps(IEDA_REPULSION, shell, k, i))
+               end do
+            end do
+         end do
+      end associate
+
+   contains
+
+      subroutine add_columns(owner, name, values)
+         !! An object holding one row's energy, kinetic and potential part
+         type(json_value), pointer, intent(in) :: owner
+         character(len=*), intent(in) :: name
+         real(dp), intent(in) :: values(:)
+
+         type(json_value), pointer :: obj
+
+         call json%create_object(obj, name)
+         call json%add(owner, obj)
+         call json%add(obj, "energy", values(IEDA_ENERGY_COLUMN))
+         call json%add(obj, "kinetic", values(IEDA_KINETIC_COLUMN))
+         call json%add(obj, "potential", values(IEDA_POTENTIAL_COLUMN))
+      end subroutine add_columns
+
+   end subroutine write_formation_section
+
+   subroutine write_correlating_section(json, parent, data)
+      !! The quasi-atomic correlating orbitals' electrons, under `bonding_correlating`
+      !!
+      !! Written when the bonding analysis ran on a correlated density with a
+      !! minimal basis that names atomic correlating shells
+      !! (`correlating_basis`). `electrons` is the trace of the density
+      !! analysed, and `quasi_atomic_electrons`, `correlating_electrons` and
+      !! `remainder` add up to it. `atoms` holds, for every atom, how many
+      !! correlating orbitals it has, the electrons in them and the weakest
+      !! overlap any of them was claimed with; an atom whose element the set
+      !! has no shells for has `has_shells` false, no orbitals and zeros.
+      !! **Atom indices are 0-based.**
+      type(json_core), intent(inout) :: json
+      type(json_value), pointer, intent(in) :: parent
+      type(json_output_data_t), intent(in) :: data
+
+      type(json_value), pointer :: section, atoms_arr, atom_obj
+      integer :: i
+
+      if (.not. data%quao_correlating%available) return
+      associate (c => data%quao_correlating)
+         call json%create_object(section, "bonding_correlating")
+         call json%add(parent, section)
+         call json%add(section, "correlating_basis", c%correlating_basis)
+         call json%add(section, "electrons", c%density_electrons)
+         call json%add(section, "quasi_atomic_electrons", c%quasi_atomic_electrons)
+         call json%add(section, "correlating_electrons", c%correlating_electrons)
+         call json%add(section, "remainder", c%remainder)
+
+         if (.not. allocated(c%n_orbitals)) return
+         call json%create_array(atoms_arr, "atoms")
+         call json%add(section, atoms_arr)
+         do i = 1, size(c%n_orbitals)
+            call json%create_object(atom_obj, "")
+            call json%add(atoms_arr, atom_obj)
+            call json%add(atom_obj, "index", i - 1)
+            call json%add(atom_obj, "has_shells", c%has_shells(i))
+            call json%add(atom_obj, "orbitals", c%n_orbitals(i))
+            call json%add(atom_obj, "electrons", c%atom_electrons(i))
+            call json%add(atom_obj, "weakest_overlap", c%weakest_overlap(i))
+         end do
+      end associate
+   end subroutine write_correlating_section
+
    subroutine write_ieda_section(json, parent, data)
       !! The energy resolved onto atoms and atom pairs, under `bonding_energy`
       !!
@@ -1827,6 +1983,42 @@ contains
          end do
       end do
    end subroutine write_ieda_section
+
+   subroutine write_efp_section(json, parent, data)
+      !! An EFP2 energy's terms and its fragments' gradients, under `efp`
+      !!
+      !! The gradient is here and not only in the per-atom `gradient`, because
+      !! these are its real coordinates: a rigid fragment has six, and the
+      !! per-atom array is made from them.
+      use mqc_program_limits, only: EFP_TERM_NAMES
+      type(json_core), intent(inout) :: json
+      type(json_value), pointer, intent(in) :: parent
+      type(json_output_data_t), intent(in) :: data
+
+      type(json_value), pointer :: efp_obj, frags_arr, frag_obj
+      integer :: i
+
+      if (.not. allocated(data%efp_terms)) return
+      call json%create_object(efp_obj, "efp")
+      call json%add(parent, efp_obj)
+      do i = 1, size(data%efp_terms)
+         call json%add(efp_obj, trim(EFP_TERM_NAMES(i)), data%efp_terms(i))
+      end do
+
+      if (.not. allocated(data%efp_gradient%translational)) return
+      call json%add(efp_obj, "translational_gradient_units", "hartree/bohr")
+      call json%add(efp_obj, "rotational_gradient_units", "hartree/radian")
+      call json%add(efp_obj, "reference_point_units", "bohr")
+      call json%create_array(frags_arr, "fragments")
+      call json%add(efp_obj, frags_arr)
+      do i = 1, size(data%efp_gradient%translational, 2)
+         call json%create_object(frag_obj, "")
+         call json%add(frags_arr, frag_obj)
+         call json%add(frag_obj, "translational_gradient", data%efp_gradient%translational(:, i))
+         call json%add(frag_obj, "rotational_gradient", data%efp_gradient%rotational(:, i))
+         call json%add(frag_obj, "reference_point", data%efp_gradient%reference(:, i))
+      end do
+   end subroutine write_efp_section
 
    subroutine write_efmo_section(json, parent, data)
       !! The EFMO breakdown, under `efmo`, when there is one

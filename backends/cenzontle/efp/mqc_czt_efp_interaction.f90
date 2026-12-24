@@ -31,6 +31,13 @@ module mqc_czt_efp_interaction
    public :: dispersion_energy_e6
    public :: polarization_energy
    public :: induction_damping_factor
+   ! What the gradient of these two energies is built from.
+   public :: induction_t
+   public :: build_induction
+   public :: solve_induced_dipoles
+   public :: induced_field
+   public :: induction_damping_slope
+   public :: penetration_slope
 
    integer, parameter :: N_DIPOLE = 3
    integer, parameter :: N_QUADRUPOLE = 6
@@ -53,6 +60,25 @@ module mqc_czt_efp_interaction
       !! Absolute gap, Bohr^-1, below which two screening exponents are treated
       !! as equal; the published threshold (Sattasathuchana et al., JCTC 20, 2445
       !! (2024)). `penetration` then uses the first point's exponent for both.
+
+   integer, parameter :: INDUCTION_ITER = 200
+   real(dp), parameter :: INDUCTION_TOL = 1.0e-12_dp
+      !! Sweeps allowed and largest change in an induced dipole, atomic units
+
+   real(dp), parameter :: LARGEST_DAMPING = 2.0_dp
+      !! Bohr^-2; a larger induction damping exponent is read as no damping
+
+   type :: induction_t
+      !! The polarizable points of a system and the static field they sit in
+      integer :: n_pol = 0
+      integer, allocatable :: owner(:)         !! (n_pol), which fragment
+      real(dp), allocatable :: centres(:, :)   !! (3, n_pol), Bohr
+      real(dp), allocatable :: pol(:, :, :)
+         !! (3, 3, n_pol), (dipole, field) and not symmetric
+      real(dp), allocatable :: fstat(:, :)
+         !! (3, n_pol), the damped field of the other fragments' multipoles
+      real(dp) :: damp = 0.0_dp                !! Damping exponent, Bohr^-2; zero for none
+   end type induction_t
 
    type :: efp_system_t
       !! Several placed fragments, flattened into one set of point arrays
@@ -378,113 +404,169 @@ contains
       real(dp), intent(in), optional :: damping
       real(dp) :: energy
 
-      integer, parameter :: DEFAULT_ITER = 200
-      real(dp), parameter :: DEFAULT_TOL = 1.0e-12_dp
-      real(dp), allocatable :: centres(:, :), pol(:, :, :), fstat(:, :)
-      real(dp), allocatable :: mu(:, :), mu_new(:, :)
-      real(dp) :: field(3)
-      integer, allocatable :: owner(:)
-      real(dp) :: r(3)
-      real(dp) :: dist, inv3, inv5, change
-      real(dp) :: field_damping
-      integer :: n_pol, f, i, k, at, iter, limit, j
+      type(induction_t) :: ind
+      real(dp), allocatable :: mu(:, :)
       real(dp) :: use_tol
-      real(dp) :: damp
-      integer :: log_level
-      logical :: show_iter
+      integer :: i, limit
 
       energy = 0.0_dp
-      limit = DEFAULT_ITER
+      limit = INDUCTION_ITER
       if (present(max_iter)) limit = max_iter
-      use_tol = DEFAULT_TOL
+      use_tol = INDUCTION_TOL
       if (present(tol)) use_tol = tol
+
+      call build_induction(system, fragments, ind, damping)
+      if (ind%n_pol == 0) return
+      call solve_induced_dipoles(ind, .false., mu, error, limit, use_tol)
+      if (error%has_error()) return
+
+      do i = 1, ind%n_pol
+         energy = energy - 0.5_dp*dot_product(mu(:, i), ind%fstat(:, i))
+      end do
+   end function polarization_energy
+
+   subroutine build_induction(system, fragments, ind, damping)
+      !! Gather the polarizable points and the static field at each
+      !!
+      !! `ind%n_pol` is zero, and nothing is allocated, when no fragment
+      !! carries a static polarizability.
+      type(efp_system_t), intent(in) :: system
+      type(efp_fragment_t), intent(in) :: fragments(:)
+      type(induction_t), intent(out) :: ind
+      real(dp), intent(in), optional :: damping
+         !! See `polarization_energy`
+
+      real(dp) :: r(3), field(3)
+      real(dp) :: dist, inv3, inv5
+      integer :: f, i, k, at
+
       ! One number for the whole system, so `sqrt(a_I a_J)` of GAMESS reduces
-      ! to it. Zero means the factor below is identically one and is skipped.
-      damp = 0.0_dp
-      if (present(damping)) damp = max(damping, 0.0_dp)
+      ! to it. Zero means the factor below is identically one.
+      if (present(damping)) ind%damp = max(damping, 0.0_dp)
+
+      do f = 1, size(fragments)
+         if (fragments(f)%has_static_pol) ind%n_pol = ind%n_pol + fragments(f)%n_pol
+      end do
+      if (ind%n_pol == 0) return
+
+      ! Flattened exactly as the multipole points are, so the induction loop is
+      ! over pairs of polarizable points with a fragment index to skip on.
+      allocate (ind%centres(3, ind%n_pol), ind%pol(3, 3, ind%n_pol))
+      allocate (ind%owner(ind%n_pol), ind%fstat(3, ind%n_pol))
+      at = 0
+      do f = 1, size(fragments)
+         if (.not. fragments(f)%has_static_pol) cycle
+         do i = 1, fragments(f)%n_pol
+            at = at + 1
+            ind%centres(:, at) = fragments(f)%pol_points(:, i) + system%offset(:, f)
+            ind%pol(:, :, at) = fragments(f)%static_pol(:, :, i)
+            ind%owner(at) = f
+         end do
+      end do
+
+      ! Each polarizable point writes only its own column, so no reduction is
+      ! needed here.
+      !$omp parallel do default(none) private(i, k, r, dist, inv3, inv5, field) &
+      !$omp shared(system, ind) schedule(static) if(ind%n_pol >= 32)
+      do i = 1, ind%n_pol
+         field = 0.0_dp
+         do k = 1, system%n_points
+            if (system%fragment_of(k) == ind%owner(i)) cycle
+            r = ind%centres(:, i) - system%points(:, k)
+            dist = sqrt(r(1)*r(1) + r(2)*r(2) + r(3)*r(3))
+            inv3 = 1.0_dp/(dist*dist*dist)
+            inv5 = inv3/(dist*dist)
+            ! One damping factor over the whole contribution of this point:
+            ! charge, then dipole, then quadrupole -- the quadrupole carrying
+            ! the same half the charge-quadrupole energy does.
+            field = field + induction_damping_factor(ind%damp, dist) &
+                    *(system%charge(k)*r*inv3 &
+                      + 3.0_dp*r*dot_product(system%dipole(:, k), r)*inv5 &
+                      - system%dipole(:, k)*inv3 &
+                      - 0.5_dp*quadrupole_field(system%quad(:, :, k), r))
+         end do
+         ind%fstat(:, i) = field
+      end do
+      !$omp end parallel do
+   end subroutine build_induction
+
+   pure function induced_field(ind, dipoles, i) result(field)
+      !! The field at point `i`: the static one and that of the other
+      !! fragments' `dipoles`
+      type(induction_t), intent(in) :: ind
+      real(dp), intent(in) :: dipoles(:, :)    !! (3, n_pol)
+      integer, intent(in) :: i
+      real(dp) :: field(3)
+
+      real(dp) :: r(3)
+      real(dp) :: dist, inv3, inv5
+      integer :: j
+
+      field = ind%fstat(:, i)
+      do j = 1, ind%n_pol
+         if (ind%owner(j) == ind%owner(i)) cycle
+         r = ind%centres(:, i) - ind%centres(:, j)
+         dist = sqrt(r(1)*r(1) + r(2)*r(2) + r(3)*r(3))
+         inv3 = 1.0_dp/(dist*dist*dist)
+         inv5 = inv3/(dist*dist)
+         field = field + induction_damping_factor(ind%damp, dist) &
+                 *(3.0_dp*r*dot_product(dipoles(:, j), r)*inv5 - dipoles(:, j)*inv3)
+      end do
+   end function induced_field
+
+   subroutine solve_induced_dipoles(ind, transposed, dipoles, error, max_iter, tol)
+      !! The dipoles consistent with the field they add to
+      !!
+      !! `dipoles = pol (F + T dipoles)`, or with each `pol` transposed. The
+      !! transposed set has no energy of its own: it is what makes the gradient
+      !! exact when `pol` is not symmetric. Both iterations have the same
+      !! eigenvalues, so where one converges the other does.
+      type(induction_t), intent(in) :: ind
+      logical, intent(in) :: transposed
+      real(dp), allocatable, intent(out) :: dipoles(:, :)   !! (3, n_pol)
+      type(error_t), intent(inout) :: error
+      integer, intent(in), optional :: max_iter
+      real(dp), intent(in), optional :: tol
+
+      real(dp), allocatable :: updated(:, :)
+      real(dp) :: field(3)
+      real(dp) :: change, use_tol
+      integer :: i, iter, limit, log_level
+      logical :: show_iter
+
+      limit = INDUCTION_ITER
+      if (present(max_iter)) limit = max_iter
+      use_tol = INDUCTION_TOL
+      if (present(tol)) use_tol = tol
 
       ! The caller (`run_efp`) is already rank-0 only, so no leader guard is
       ! needed around the per-iteration logging.
       call logger%configuration(level=log_level)
       show_iter = log_level >= verbose_level
 
-      n_pol = 0
-      do f = 1, size(fragments)
-         if (fragments(f)%has_static_pol) n_pol = n_pol + fragments(f)%n_pol
-      end do
-      if (n_pol == 0) return
-
-      ! Flattened exactly as the multipole points are, so the induction loop is
-      ! over pairs of polarizable points with a fragment index to skip on.
-      allocate (centres(3, n_pol), pol(3, 3, n_pol), owner(n_pol))
-      allocate (fstat(3, n_pol), mu(3, n_pol), mu_new(3, n_pol))
-      at = 0
-      do f = 1, size(fragments)
-         if (.not. fragments(f)%has_static_pol) cycle
-         do i = 1, fragments(f)%n_pol
-            at = at + 1
-            centres(:, at) = fragments(f)%pol_points(:, i) + system%offset(:, f)
-            pol(:, :, at) = fragments(f)%static_pol(:, :, i)
-            owner(at) = f
-         end do
-      end do
-
-      ! The static field, from the permanent multipoles of the other fragments.
-      fstat = 0.0_dp
-      ! Each polarizable point writes only its own column, so no reduction is
-      ! needed here.
-      !$omp parallel do default(none) private(i, k, r, dist, inv3, inv5, field_damping) &
-      !$omp shared(n_pol, system, centres, owner, fstat, damp) schedule(static) &
-      !$omp if(n_pol >= 32)
-      do i = 1, n_pol
-         do k = 1, system%n_points
-            if (system%fragment_of(k) == owner(i)) cycle
-            r = centres(:, i) - system%points(:, k)
-            dist = sqrt(r(1)*r(1) + r(2)*r(2) + r(3)*r(3))
-            inv3 = 1.0_dp/(dist*dist*dist)
-            inv5 = inv3/(dist*dist)
-            ! One factor over the whole contribution of this point, charge,
-            ! dipole and quadrupole alike.
-            field_damping = induction_damping_factor(damp, dist)
-            ! Charge, then dipole, then quadrupole -- the quadrupole carrying
-            ! the same half the charge-quadrupole energy does.
-            fstat(:, i) = fstat(:, i) + field_damping*(system%charge(k)*r*inv3 &
-                                                       + 3.0_dp*r*dot_product(system%dipole(:, k), r)*inv5 &
-                                                       - system%dipole(:, k)*inv3 &
-                                                       - 0.5_dp*quadrupole_field(system%quad(:, :, k), r))
-         end do
-      end do
-      !$omp end parallel do
-
-      mu = 0.0_dp
+      allocate (dipoles(3, ind%n_pol), updated(3, ind%n_pol))
+      dipoles = 0.0_dp
       change = huge(1.0_dp)
       do iter = 1, limit
          ! A Jacobi sweep: every new dipole is built from the previous
          ! iteration's set, so the points are independent within a sweep.
          change = 0.0_dp
-         !$omp parallel do default(none) private(i, j, r, dist, inv3, inv5, field, field_damping) &
-         !$omp shared(n_pol, owner, centres, mu, mu_new, fstat, pol, damp) &
-         !$omp schedule(static) reduction(max:change) if(n_pol >= 32)
-         do i = 1, n_pol
-            field = fstat(:, i)
-            do j = 1, n_pol
-               if (owner(j) == owner(i)) cycle
-               r = centres(:, i) - centres(:, j)
-               dist = sqrt(r(1)*r(1) + r(2)*r(2) + r(3)*r(3))
-               inv3 = 1.0_dp/(dist*dist*dist)
-               inv5 = inv3/(dist*dist)
-               ! The same factor again, over the whole dipole field tensor.
-               field_damping = induction_damping_factor(damp, dist)
-               field = field + field_damping*(3.0_dp*r*dot_product(mu(:, j), r)*inv5 &
-                                              - mu(:, j)*inv3)
-            end do
-            mu_new(:, i) = matmul(pol(:, :, i), field)
+         !$omp parallel do default(none) private(i, field) &
+         !$omp shared(ind, dipoles, updated, transposed) &
+         !$omp schedule(static) reduction(max:change) if(ind%n_pol >= 32)
+         do i = 1, ind%n_pol
+            field = induced_field(ind, dipoles, i)
+            if (transposed) then
+               updated(:, i) = matmul(field, ind%pol(:, :, i))
+            else
+               updated(:, i) = matmul(ind%pol(:, :, i), field)
+            end if
             ! Convergence measured inside the same loop, as a max reduction,
             ! rather than by a serial pass over the whole array afterwards.
-            change = max(change, maxval(abs(mu_new(:, i) - mu(:, i))))
+            change = max(change, maxval(abs(updated(:, i) - dipoles(:, i))))
          end do
          !$omp end parallel do
-         mu = mu_new
+         dipoles = updated
          if (show_iter) then
             call logger%verbose("  efp induction "//to_char(iter)//": max change "// &
                                 to_char(change))
@@ -493,15 +575,8 @@ contains
       end do
       if (change >= use_tol) then
          call error%set(ERROR_VALIDATION, "efp: the induced dipoles did not converge")
-         return
       end if
-
-      do i = 1, n_pol
-         energy = energy - 0.5_dp*dot_product(mu(:, i), fstat(:, i))
-      end do
-
-      deallocate (centres, pol, owner, fstat, mu, mu_new)
-   end function polarization_energy
+   end subroutine solve_induced_dipoles
 
    pure function induction_damping_factor(a, dist) result(factor)
       !! Short-range damping of an induction field between two fragments
@@ -523,14 +598,29 @@ contains
       real(dp), intent(in) :: dist    !! `R`, Bohr
       real(dp) :: factor
 
-      real(dp), parameter :: LARGEST_EXPONENT = 2.0_dp
       real(dp) :: x
 
       factor = 1.0_dp
-      if (a <= 0.0_dp .or. a > LARGEST_EXPONENT) return
+      if (a <= 0.0_dp .or. a > LARGEST_DAMPING) return
       x = a*dist**2
       factor = 1.0_dp - (1.0_dp + x)*exp(-x)
    end function induction_damping_factor
+
+   pure function induction_damping_slope(a, dist) result(slope)
+      !! `(df/dR)/R` of `induction_damping_factor`, `2 a (a R^2) exp(-a R^2)`
+      !!
+      !! Over `R`, so that times the separation vector it is the gradient.
+      real(dp), intent(in) :: a       !! Exponent, Bohr^-2
+      real(dp), intent(in) :: dist    !! `R`, Bohr
+      real(dp) :: slope
+
+      real(dp) :: x
+
+      slope = 0.0_dp
+      if (a <= 0.0_dp .or. a > LARGEST_DAMPING) return
+      x = a*dist**2
+      slope = 2.0_dp*a*x*exp(-x)
+   end function induction_damping_slope
 
    pure function quadrupole_field(quad, r) result(f)
       !! `Q_jk T3_ijk`, the shape the quadrupole's field takes
@@ -663,6 +753,42 @@ contains
            - system%q_elec(a)*system%q_nuc(b)*exp(-alpha_a*dist) &
            - system%q_nuc(a)*system%q_elec(b)*exp(-alpha_b*dist))/dist
    end function penetration
+
+   pure function penetration_slope(system, a, b, dist) result(slope)
+      !! `(dE/dR)/R` of `penetration`
+      !!
+      !! Over `R`, so that times the separation vector it is the gradient.
+      type(efp_system_t), intent(in) :: system
+      integer, intent(in) :: a, b
+      real(dp), intent(in) :: dist    !! `R`, Bohr
+      real(dp) :: slope
+
+      real(dp) :: alpha_a, alpha_b, decay_a, decay_b, smeared, dsmeared
+      real(dp) :: numerator, dnumerator
+
+      alpha_a = system%alpha(a)
+      alpha_b = system%alpha(b)
+      if (abs(alpha_a - alpha_b) < CLOSE_EXPONENTS) alpha_b = alpha_a
+      decay_a = exp(-alpha_a*dist)
+      decay_b = exp(-alpha_b*dist)
+
+      ! `penetration` is `numerator/R`; the derivative of `smeared_pair` is
+      ! taken on the branch it takes.
+      smeared = smeared_pair(alpha_a, alpha_b, dist)
+      if (alpha_a == alpha_b) then
+         dsmeared = 0.5_dp*alpha_a*(1.0_dp + alpha_a*dist)*decay_a
+      else
+         dsmeared = alpha_a*alpha_b*(alpha_b*decay_a - alpha_a*decay_b) &
+                    /(alpha_b*alpha_b - alpha_a*alpha_a)
+      end if
+      numerator = system%q_elec(a)*system%q_elec(b)*smeared &
+                  - system%q_elec(a)*system%q_nuc(b)*decay_a &
+                  - system%q_nuc(a)*system%q_elec(b)*decay_b
+      dnumerator = system%q_elec(a)*system%q_elec(b)*dsmeared &
+                   + system%q_elec(a)*system%q_nuc(b)*alpha_a*decay_a &
+                   + system%q_nuc(a)*system%q_elec(b)*alpha_b*decay_b
+      slope = (dnumerator - numerator/dist)/(dist*dist)
+   end function penetration_slope
 
    pure function smeared_pair(x, y, dist) result(g)
       !! `g(x, y)` of `penetration`: `R` times the change in the energy of two

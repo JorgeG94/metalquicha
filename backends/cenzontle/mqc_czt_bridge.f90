@@ -25,7 +25,8 @@ module mqc_czt_bridge
    use mqc_program_limits, only: MAX_ELEMENT_SYMBOL_LEN, MAX_LINE_LENGTH, &
                                  ERI_CORE_BUDGET_CAP, ERI_CORE_BUDGET_SHARE, &
                                  ERI_CORE_BUDGET_BLIND, SAPT_CORE_BUDGET_SHARE
-   use mqc_cuest_iface, only: cuest_scf_settings_t
+   use mqc_cuest_iface, only: cuest_scf_settings_t, pt2_is_fitted, &
+                              correlation_fitting_set
    use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, RAMAN_METHOD_ANALYTIC, &
                                        RAMAN_METHOD_DISPLACEMENTS
    use mqc_czt_ecp, only: ecp_refuses_auto_frozen_core
@@ -70,16 +71,22 @@ module mqc_czt_bridge
    use mqc_czt_sf_tda, only: spin_flip_excitations
    use mqc_czt_cphf, only: static_polarizability
    use mqc_czt_ri_mp2_gradient, only: czt_ri_mp2_gradient
+   use mqc_czt_rcc_f12, only: rcc_f12_t, f12_variant_from_name, F12_PERTURBATIVE
+   use mqc_czt_ri_f12, only: run_czt_ri_f12, f12_reference_t, f12_result_t
+   use mqc_czt_f12_integrals, only: f12_integrals_available
+   use mqc_czt_dlpno_mp2, only: dlpno_reference_t, run_czt_dlpno_mp2
    use mqc_czt_mp2, only: mp2_result_t, run_czt_mp2, run_czt_ri_mp2, &
                           run_czt_ump2, run_czt_uri_mp2
    use mqc_czt_cc, only: cc_result_t, run_czt_ccsd
-   use mqc_czt_rcc, only: rcc_result_t, rcc_state_t, run_czt_rccsd
+   use mqc_czt_rcc, only: rcc_eris_t, rcc_result_t, rcc_state_t, run_czt_rccsd
    use mqc_czt_rcc_lambda, only: rcc_lambda_t, run_czt_rccsd_lambda
    use mqc_czt_rcc_triples_terms, only: rcc_triples_terms_t, rccsd_triples_terms
    use mqc_czt_ri_ccsd_gradient, only: czt_ri_ccsd_gradient
    use mqc_cube_config, only: cube_config_t
+   use mqc_czt_molden, only: check_molden_basis
    use mqc_io_helpers, only: get_basename
-   use mqc_czt_bonding, only: valence_wavefunction_t, &
+   use mqc_czt_free_atom, only: FREE_ATOM_LAST_VERIFIED
+   use mqc_czt_bonding, only: valence_wavefunction_t, check_quao_request, &
                               run_quao_analysis, bonding_analysis_kind, &
                               BONDING_GMS_QUAO
    use mqc_czt_casci, only: casci_result_t, run_czt_casci, &
@@ -111,6 +118,7 @@ module mqc_czt_bridge
    public :: run_czt_sapt2
    public :: czt_backend_available
    public :: xc_available
+   public :: f12_backend_available
    public :: ecp_backend_available
    public :: czt_set_eri_path
       !! Re-exported so a caller that cannot see `mqc_czt_xc` can still ask
@@ -131,13 +139,31 @@ module mqc_czt_bridge
 contains
 
    function cube_file_stem(cube) result(stem)
-      !! What a cube file name starts with: the deck's output stem, so the files
-      !! sit beside `output_<deck>.json`, then the deck's own `prefix`
+      !! What a cube or Molden file name starts with: the deck's output stem, so
+      !! the files sit beside `output_<deck>.json`, then the deck's own `prefix`
       type(cube_config_t), intent(in) :: cube
       character(len=:), allocatable :: stem
 
       stem = "output_"//trim(get_basename())//"_"//trim(cube%prefix)
    end function cube_file_stem
+
+   subroutine check_molden_request(settings, mol, result)
+      !! Refuse, before the SCF, a Molden file the basis cannot be written to
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(czt_molecule_t), intent(in) :: mol
+      type(calculation_result_t), intent(inout) :: result
+
+      type(error_t) :: error
+
+      if (.not. settings%bonding_molden) return
+      if (bonding_analysis_kind(settings%bonding_analysis) /= BONDING_GMS_QUAO) return
+      call check_molden_basis(mol, error)
+      if (error%has_error()) then
+         call result%error%set(ERROR_VALIDATION, "properties.bonding_analysis.molden: "// &
+                               error%get_message())
+         result%has_error = .true.
+      end if
+   end subroutine check_molden_request
 
    pure function ecp_backend_available() result(available)
       !! Whether this build can evaluate an effective core potential
@@ -206,17 +232,26 @@ contains
       !! into exactly the tensor the correlation step would have built. See
       !! `build_df_mo_block`.
       !!
-      !! Both halves have to be fitted, and are then necessarily the same
-      !! auxiliary basis: `model.aux_basis` is the only place a fitting set is
-      !! named. **If that ever stops being true this has to start comparing the
-      !! two basis names.** Restricted and MP2 only -- those are the paths
-      !! wired to accept it.
+      !! Both halves have to be fitted, and with one auxiliary basis.
+      !! Restricted, canonical MP2 only: those are the paths wired to accept it.
+      !! A chain-of-spheres reference makes no such tensor.
       type(cuest_scf_settings_t), intent(in) :: settings
       logical :: reuse
 
       reuse = settings%density_fitting .and. settings%corr_density_fitting &
-              .and. settings%run_mp2 .and. .not. settings%unrestricted
+              .and. settings%run_mp2 .and. .not. settings%unrestricted &
+              .and. .not. settings%local%enabled .and. .not. settings%cosx &
+              .and. .not. separate_correlation_basis(settings)
    end function reuse_scf_fit
+
+   pure function separate_correlation_basis(settings) result(separate)
+      !! Whether the correlation step fits with a basis other than the reference's
+      type(cuest_scf_settings_t), intent(in) :: settings
+      logical :: separate
+
+      separate = len_trim(settings%corr_aux_basis_set) > 0 .and. &
+                 trim(settings%corr_aux_basis_set) /= trim(settings%aux_basis_set)
+   end function separate_correlation_basis
 
    function eri_fits_in_core(nao) result(fits)
       !! Whether n^4 stored integrals fit in this rank's share of memory
@@ -402,7 +437,7 @@ contains
    end subroutine run_czt_mayer_bond_orders
 
    subroutine run_czt_efp(potentials, fragment_sizes, fragment_atoms, &
-                          coordinates, terms, error)
+                          coordinates, terms, error, gradient, atom_gradient)
       !! The EFP2 interaction energy of a set of fragments the deck has placed
       !!
       !! Here rather than in the driver because every module it needs lives in
@@ -410,8 +445,11 @@ contains
       use pic_types, only: dp
       use mqc_program_limits, only: N_EFP_TERMS
       use mqc_czt_efp_read, only: efp_fragment_t, read_efp_potential
-      use mqc_czt_efp_energy, only: efp_energy_t, efp_interaction_energy, place_fragment
+      use mqc_czt_efp_energy, only: efp_interaction_energy, place_fragment
       use mqc_czt_efp_rotate, only: rotate_fragment
+      use mqc_czt_efp_gradient, only: efp_gradient, efp_term_values
+      use mqc_rigid_gradient, only: rigid_gradient_t, shift_rotational_gradient, &
+                                    spread_over_atoms
       character(len=*), intent(in) :: potentials(:)    !! One path per fragment
       integer, intent(in) :: fragment_sizes(:)
       integer, intent(in) :: fragment_atoms(:, :)      !! (max_size, n_frag), 0-based
@@ -420,10 +458,17 @@ contains
          !! electrostatics, polarization, exchange repulsion, dispersion,
          !! charge transfer, total
       type(error_t), intent(inout) :: error
+      type(rigid_gradient_t), intent(out), optional :: gradient
+         !! What each fragment feels, turned about its own centre of mass
+      real(dp), allocatable, intent(out), optional :: atom_gradient(:, :)
+         !! (3, n_atoms) the same spread over the deck's atoms; see
+         !! `spread_over_atoms` for what that array is and is not
 
       type(efp_fragment_t), allocatable :: frags(:)
-      type(efp_energy_t) :: energy
       real(dp), allocatable :: shifts(:, :), own(:, :)
+      real(dp), allocatable :: by_term(:, :, :), by_term_turned(:, :, :)
+      real(dp), allocatable :: spread_gradient(:, :), placed(:, :)
+      type(rigid_gradient_t) :: rigid
       real(dp) :: rot(3, 3)
       integer :: n, k, a, natom, i
 
@@ -459,16 +504,55 @@ contains
          if (error%has_error()) return
       end do
 
-      energy = efp_interaction_energy(frags, shifts, error)
+      terms = efp_term_values(efp_interaction_energy(frags, shifts, error))
       if (error%has_error()) return
 
-      terms = [energy%electrostatics, energy%polarization, energy%exchange_repulsion, &
-               energy%dispersion, energy%charge_transfer, energy%total]
+      if (present(gradient) .or. present(atom_gradient)) then
+         call efp_gradient(frags, shifts, by_term, by_term_turned, error)
+         if (error%has_error()) return
+         allocate (rigid%translational(3, n), rigid%rotational(3, n), rigid%reference(3, n))
+         allocate (spread_gradient(3, size(coordinates, 2)))
+         spread_gradient = 0.0_dp
+         do k = 1, n
+            natom = fragment_sizes(k)
+            placed = frags(k)%points(:, 1:natom) + spread(shifts(:, k), 2, natom)
+            rigid%reference(:, k) = centre_of_mass(placed, frags(k)%mass(1:natom))
+            rigid%translational(:, k) = by_term(:, N_EFP_TERMS, k)
+            rigid%rotational(:, k) = &
+               shift_rotational_gradient(by_term_turned(:, N_EFP_TERMS, k), &
+                                         rigid%translational(:, k), shifts(:, k), &
+                                         rigid%reference(:, k))
+            own = spread_over_atoms(placed, rigid%translational(:, k), &
+                                    rigid%rotational(:, k), rigid%reference(:, k))
+            do i = 1, natom
+               a = fragment_atoms(i, k) + 1
+               spread_gradient(:, a) = spread_gradient(:, a) + own(:, i)
+            end do
+         end do
+         if (present(gradient)) gradient = rigid
+         if (present(atom_gradient)) call move_alloc(spread_gradient, atom_gradient)
+      end if
 
       do k = 1, n
          call frags(k)%destroy()
       end do
       deallocate (frags, shifts)
+
+   contains
+
+      pure function centre_of_mass(points, mass) result(centre)
+         !! Falls back on the centroid when the potential carries no mass
+         real(dp), intent(in) :: points(:, :)     !! (3, n), Bohr
+         real(dp), intent(in) :: mass(:)
+         real(dp) :: centre(3)
+
+         if (sum(mass) > 0.0_dp) then
+            centre = matmul(points, mass)/sum(mass)
+         else
+            centre = sum(points, dim=2)/real(size(points, 2), dp)
+         end if
+      end function centre_of_mass
+
    end subroutine run_czt_efp
    subroutine run_czt_sapt0(z_a, sym_a, xyz_a, z_b, sym_b, xyz_b, basis_name, &
                             charge_a, charge_b, terms, error)
@@ -1300,6 +1384,35 @@ contains
             end if
          end block
       end if
+      if (settings%run_f12) then
+         block
+            character(len=:), allocatable :: why
+
+            why = f12_decline_reason(settings, unrestricted, do_gradient, do_hessian)
+            if (len(why) > 0) then
+               call result%error%set(ERROR_VALIDATION, "F12 methods are implemented as an "// &
+                                     "energy, over a closed-shell non-relativistic "// &
+                                     "all-electron reference, and not for "//why//".")
+               result%has_error = .true.
+               return
+            end if
+         end block
+      end if
+      if (settings%local%enabled .or. separate_correlation_basis(settings)) then
+         block
+            character(len=:), allocatable :: why
+
+            why = local_correlation_refusal(settings, unrestricted, do_gradient, do_hessian)
+            if (len(why) == 0) then
+               why = separate_basis_refusal(settings, do_gradient, do_hessian)
+            end if
+            if (len(why) > 0) then
+               call result%error%set(ERROR_VALIDATION, why)
+               result%has_error = .true.
+               return
+            end if
+         end block
+      end if
       pcm_pte = settings%pcm%enabled .and. trim(settings%pcm%correlation) == "pte"
       pcm_ptd = settings%pcm%enabled .and. trim(settings%pcm%correlation) == "ptd"
 
@@ -1465,7 +1578,26 @@ contains
       end if
       relaxed_analysis = trim(settings%properties_density) == "relaxed" &
                          .and. (allocated(settings%charges_scheme) &
-                                .or. allocated(settings%bond_order_scheme))
+                                .or. allocated(settings%bond_order_scheme) &
+                                .or. bonding_analysis_kind(settings%bonding_analysis) &
+                                == BONDING_GMS_QUAO)
+      if (trim(settings%properties_density) == "relaxed" &
+          .and. bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO &
+          .and. (settings%bonding_energy .or. settings%bonding_no_sharing &
+                 .or. settings%bonding_adaptation_split)) then
+         ! The resolution contracts a two-particle density with the integrals,
+         ! and a relaxed MP2 density is a one-particle one.
+         call result%error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                               "energy_decomposition (or no_sharing, or "// &
+                               "adaptation_split) with "// &
+                               "properties.density 'relaxed': the energy resolution "// &
+                               "needs a two-particle density, and the relaxed MP2 "// &
+                               "density is a one-particle one. The orbitals, "// &
+                               "populations and bond orders run on it; the energy "// &
+                               "resolution needs a CASSCF or ORMAS wave function.")
+         result%has_error = .true.
+         return
+      end if
       if (trim(settings%properties_density) == "relaxed" .and. .not. settings%run_mp2) then
          call result%error%set(ERROR_VALIDATION, "properties.density 'relaxed' names a "// &
                                "correlated method's relaxed density, and this "// &
@@ -1604,11 +1736,18 @@ contains
          ! A vertical IP would freeze the slow polarisation at the neutral's
          ! value, which needs an optical dielectric `pcm_config_t` does not
          ! carry.
-         if (settings%bonding_energy) then
-            call result%error%set(ERROR_VALIDATION, "the bonding energy decomposition "// &
-                                  "rebuilds its atom energies from gas-phase operators "// &
-                                  "and would drop the dielectric term without saying "// &
-                                  "so. Not wired up; run it without keywords.pcm.")
+         ! `no_sharing` on its own switches the atom and atom-pair tables on
+         ! inside the analysis, so it is the same request as the other two.
+         if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO &
+             .and. (settings%bonding_energy .or. settings%bonding_no_sharing &
+                    .or. settings%bonding_adaptation_split)) then
+            call result%error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                                  "energy_decomposition, no_sharing and "// &
+                                  "adaptation_split under keywords.pcm: the energy "// &
+                                  "resolution rebuilds its atom energies from "// &
+                                  "gas-phase operators and would drop the dielectric "// &
+                                  "term without saying so. Not wired up; run it "// &
+                                  "without keywords.pcm.")
             result%has_error = .true.
             return
          end if
@@ -1707,10 +1846,18 @@ contains
                ! TDA and RPA, restricted and unrestricted, hold PySCF references
                ! over X2C; spin-flip TDA has none yet.
                what = "spin-flip TDA (not validated with the X2C Hamiltonian)"
-            else if (trim(settings%bonding_analysis) /= "none" .or. &
-                     settings%bonding_energy) then
-               what = "the bonding analysis (it partitions the non-relativistic "// &
-                      "kinetic energy)"
+            else if (settings%bonding_energy .or. settings%bonding_no_sharing &
+                     .or. settings%bonding_adaptation_split) then
+               ! The orbitals, populations and bond orders are overlaps and
+               ! run as they are, against a minimal basis made with the same
+               ! Hamiltonian; the kinetic bond orders take the X2C kinetic
+               ! energy from the molecule. The energy resolution is different:
+               ! it needs each nucleus's attraction in the X2C picture.
+               what = "the energy resolution of the bonding analysis "// &
+                      "(properties.bonding_analysis.energy_decomposition, "// &
+                      "no_sharing and adaptation_split: the nuclear attraction "// &
+                      "is not resolved nucleus "// &
+                      "by nucleus in the X2C picture)"
             else if (allocated(settings%charges_scheme)) then
                if (trim(settings%charges_scheme) == "hirshfeld") then
                   what = "Hirshfeld charges (the free-atom densities are "// &
@@ -1756,6 +1903,11 @@ contains
          result%has_error = .true.
          return
       end if
+      call check_molden_request(settings, mol, result)
+      if (result%has_error) then
+         call mol%destroy()
+         return
+      end if
       if (trim(settings%relativistic) == "sfx2c1e") then
          ! From here on `mol%core_hamiltonian` is the X2C one, for the SCF and
          ! for every correlated method that reads it.
@@ -1791,6 +1943,25 @@ contains
       call logger%verbose("charge "//int_to_text(fragment%charge)// &
                           ", multiplicity "//int_to_text(fragment%multiplicity)// &
                           ", electrons "//int_to_text(nelec))
+
+      ! ---- can the bonding analysis this deck asks for run at all? ----------
+      !
+      ! Asked here, with the molecule built and nothing converged: whether the
+      ! minimal basis exists, holds these elements and shares the molecule's
+      ! Hamiltonian, and whether the adaptation split can take this molecule,
+      ! are all settled by the deck. Left to the analysis they came back as a
+      ! warning after a converged SCF, on a run that then exited cleanly
+      ! without the thing it was asked for.
+      if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO) then
+         call check_bonding_request(settings, fragment, mol, nelec, &
+                                    is_open_shell(fragment), error)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+      end if
 
       diis_size = settings%diis_size
       if (.not. settings%use_diis) diis_size = 0
@@ -1900,16 +2071,12 @@ contains
                end if
             end do
          end if
-         ! A double hybrid's perturbative term is an MP2 on top of the
-         ! reference, and correlation over a solvated reference is refused
-         ! above by name. This is the same refusal for the case where the deck
-         ! spells MP2 as part of the functional.
-         if (settings%cosx .and. xc%pt2_fraction /= 0.0_dp) then
-            call result%error%set(ERROR_VALIDATION, "chain-of-spheres exchange "// &
-                                  "(keywords.scf.exchange 'cosx') is not implemented "// &
-                                  "with a double hybrid: the perturbative term would "// &
-                                  "run on a reference converged with a different "// &
-                                  "exchange. Set keywords.scf.exchange to 'exact'.")
+         if ((settings%local%enabled .or. len_trim(settings%corr_aux_basis_set) > 0) &
+             .and. xc%pt2_fraction == 0.0_dp) then
+            call result%error%set(ERROR_VALIDATION, "keywords.correlation.local or "// &
+                                  "keywords.correlation.aux_basis was given, and this "// &
+                                  "functional has no second-order term for either to act "// &
+                                  "on. Remove them, or name a double hybrid.")
             result%has_error = .true.
             if (kohn_sham) call xc%destroy()
             call mol%destroy()
@@ -2648,7 +2815,7 @@ contains
             ! Fitted exactly when the energy's own PT2 term is fitted, so the
             ! IP and the total energy do not come from different correlation
             ! treatments.
-            fukui_fitted = fukui_pt2 /= 0.0_dp .and. settings%aux_basis_named
+            fukui_fitted = fukui_pt2 /= 0.0_dp .and. pt2_is_fitted(settings)
             if (fukui_fitted) then
                call correlation_aux_basis(settings, fragment, symbols, fukui_aux, fukui_error)
                if (fukui_error%has_error()) then
@@ -2854,9 +3021,20 @@ contains
          end block
       end if
 
-      if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO) then
-         call run_czt_bonding_analysis(settings, mol, fragment, symbols, scf%orbitals, &
-                                       nelec, result)
+      ! Of the reference, unless the deck pointed the analyses at the relaxed
+      ! density: then it runs on that density's natural orbitals, once the
+      ! density exists.
+      if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO &
+          .and. .not. relaxed_analysis) then
+         if (unrestricted .and. allocated(scf%density_beta)) then
+            call run_czt_bonding_analysis(settings, mol, fragment, symbols, scf%orbitals, &
+                                          nelec, result, &
+                                          spin_density=maxval(abs(scf%density &
+                                                                  - scf%density_beta)))
+         else
+            call run_czt_bonding_analysis(settings, mol, fragment, symbols, scf%orbitals, &
+                                          nelec, result)
+         end if
       end if
 
       ! Nuclear magnetic shieldings: a second derivative of the reference's
@@ -3114,7 +3292,7 @@ contains
                     .and. .not. settings%freeze_core
       ! Asked before the reference Hessian is built, so a declined metric costs
       ! one two-centre build rather than a whole coupled-perturbed solve.
-      if (do_hessian .and. dh_analytic .and. settings%aux_basis_named &
+      if (do_hessian .and. dh_analytic .and. pt2_is_fitted(settings) &
           .and. mol%necpbas == 0 &
           .and. settings%hessian_method == HESSIAN_METHOD_ANALYTIC) then
          call fitted_hessian_declined(settings, fragment, symbols, hessian_fallback, error)
@@ -3249,7 +3427,7 @@ contains
             ! both is the error.
             if (dh_analytic .and. .not. error%has_error()) then
                call logger%info("  computing the perturbative term's Hessian")
-               if (settings%aux_basis_named) then
+               if (pt2_is_fitted(settings)) then
                   ! The energy above was fitted, so its Hessian is the fitted
                   ! block's: the same auxiliary basis, an exact reference, and
                   ! the PT2 coefficient applied once inside.
@@ -3368,6 +3546,9 @@ contains
                                        scf%orbital_energies, scf%orbital_energies_beta, &
                                        scf%n_occupied, scf%n_occupied_beta, &
                                        scf%energy, mp2, error, n_frozen=frozen)
+               else if (settings%local%enabled) then
+                  call run_local_mp2(settings, fragment, mol, corr_aux, scf, nelec/2, frozen, &
+                                     mp2, error)
                else if (allocated(scf_b_ao)) then
                   call run_czt_ri_mp2(mol, corr_aux, scf%orbitals, scf%orbital_energies, &
                                       nelec/2, scf%energy, mp2, error, &
@@ -3380,6 +3561,10 @@ contains
                ! Released as soon as it has been transformed. It is gigabytes,
                ! and the gradient below builds its own.
                if (allocated(scf_b_ao)) deallocate (scf_b_ao)
+               if (settings%run_f12 .and. .not. error%has_error()) then
+                  call add_f12_correction(settings, fragment, symbols, mol, corr_aux, scf, &
+                                          nelec/2, frozen, result, error)
+               end if
                call corr_aux%destroy()
             else if (unrestricted) then
                call run_czt_ump2(mol, scf%orbitals, scf%orbitals_beta, &
@@ -3457,14 +3642,18 @@ contains
                   end if
                   if (relaxed_analysis) then
                      result%analysis_density = "ri-mp2 relaxed"
-                     call logger%info("  charges and bond orders below are of the "// &
-                                      "relaxed MP2 density")
+                     call logger%info("  charges, bond orders and the bonding "// &
+                                      "analysis below are of the relaxed MP2 density")
                      if (allocated(settings%charges_scheme)) then
                         call run_czt_atomic_charges(settings, mol, fragment%charge, &
                                                     relaxed, result)
                      end if
                      if (allocated(settings%bond_order_scheme)) then
                         call report_relaxed_bond_orders(relaxed)
+                     end if
+                     if (bonding_analysis_kind(settings%bonding_analysis) &
+                         == BONDING_GMS_QUAO) then
+                        call relaxed_bonding_analysis(relaxed)
                      end if
                   end if
                   ! The dipole of the density the MP2 energy is the derivative
@@ -3761,6 +3950,8 @@ contains
             real(dp) :: cc_tol
             integer :: frozen, cc_iterations
             logical :: cc_converged, spin_adapted
+            type(rcc_f12_t) :: f12_terms
+            integer :: f12_variant
             integer :: n_alpha, n_beta
             real(dp) :: cc_mp2, cc_singles, cc_doubles, cc_triples
 
@@ -3784,6 +3975,7 @@ contains
             ! `test_mqc_czt_rcc` -- so this chooses how the same number is
             ! computed, not which number.
             spin_adapted = settings%cc_spin_adapted
+            f12_variant = f12_variant_from_name(settings%cc_f12_variant)
             ! Not a preference when the reference is unrestricted. The
             ! spin-adapted formulation is derived for a closed shell and has no
             ! beta orbitals to be given; the spin-orbital one takes them.
@@ -3801,7 +3993,37 @@ contains
                   call mol%destroy()
                   return
                end if
-               if (spin_adapted .and. do_gradient) then
+               if (settings%run_f12 .and. f12_variant /= F12_PERTURBATIVE) then
+                  ! The geminals come first, because the equations read them.
+                  f12_terms%variant = f12_variant
+                  call add_f12_correction(settings, fragment, symbols, mol, corr_aux, scf, &
+                                          nelec/2, frozen, result, error, dressing=f12_terms)
+                  if (.not. error%has_error()) then
+                     call run_czt_rccsd(mol, scf%orbitals, scf%orbital_energies, &
+                                        nelec/2, frozen, settings%cc_max_iter, &
+                                        settings%cc_tolerance, settings%cc_triples, &
+                                        settings%verbose, rcc, error, &
+                                        diis_vectors=settings%cc_diis_size, aux=corr_aux, &
+                                        f12=f12_terms)
+                     result%energy%f12%correction = result%energy%f12%correction + rcc%e_f12
+                  end if
+                  call f12_terms%destroy()
+               else if (settings%run_f12) then
+                  call run_czt_rccsd(mol, scf%orbitals, scf%orbital_energies, &
+                                     nelec/2, frozen, settings%cc_max_iter, &
+                                     settings%cc_tolerance, settings%cc_triples, &
+                                     settings%verbose, rcc, error, &
+                                     diis_vectors=settings%cc_diis_size, aux=corr_aux, &
+                                     state=cc_state)
+                  if (.not. error%has_error()) then
+                     ! It reads the amplitudes alone, and the integrals are the
+                     ! larger part of the memory.
+                     cc_state%eris = rcc_eris_t()
+                     call add_f12_correction(settings, fragment, symbols, mol, corr_aux, scf, &
+                                             nelec/2, frozen, result, error, cc_state)
+                  end if
+                  call cc_state%destroy()
+               else if (spin_adapted .and. do_gradient) then
                   ! The energy's error is second order in the amplitudes' and
                   ! the gradient's is first, so a tolerance that is ample for
                   ! one leaves the other visibly short.
@@ -4004,7 +4226,7 @@ contains
                ! not an occupied count for an open shell, so the unrestricted
                ! calls take the SCF's own per-spin counts rather than deriving
                ! one.
-               if (settings%aux_basis_named) then
+               if (pt2_is_fitted(settings)) then
                   call correlation_aux_basis(settings, fragment, symbols, corr_aux, error)
                   if (error%has_error()) then
                      call result%error%set(ERROR_VALIDATION, error%get_message())
@@ -4018,6 +4240,9 @@ contains
                                           scf%orbital_energies, scf%orbital_energies_beta, &
                                           scf%n_occupied, scf%n_occupied_beta, &
                                           scf%energy, dh_mp2, error, n_frozen=dh_frozen)
+                  else if (settings%local%enabled) then
+                     call run_local_mp2(settings, fragment, mol, corr_aux, scf, nelec/2, &
+                                        dh_frozen, dh_mp2, error)
                   else
                      call run_czt_ri_mp2(mol, corr_aux, scf%orbitals, &
                                          scf%orbital_energies, nelec/2, &
@@ -4081,7 +4306,7 @@ contains
                      ! fitted. Rebuilt here because the SCF's copy was destroyed
                      ! above.
                      dh_aux_arg => null()
-                     if (settings%aux_basis_named .or. settings%density_fitting) then
+                     if (pt2_is_fitted(settings) .or. settings%density_fitting) then
                         call correlation_aux_basis(settings, fragment, symbols, dh_aux, error)
                         if (error%has_error()) then
                            call result%error%set(ERROR_VALIDATION, error%get_message())
@@ -4092,7 +4317,7 @@ contains
                         end if
                         dh_aux_arg => dh_aux
                      end if
-                     if (settings%aux_basis_named) then
+                     if (pt2_is_fitted(settings)) then
                         call czt_ri_mp2_gradient(mol, dh_aux, scf%orbitals, &
                                                  scf%orbital_energies, &
                                                  nelec/2, dh_grad, error, &
@@ -4436,6 +4661,43 @@ contains
          result%has_dipole = .true.
       end subroutine publish_dipole
 
+      subroutine relaxed_bonding_analysis(total_density)
+         !! The quasi-atomic analysis of a correlated one-particle density
+         !!
+         !! On its natural orbitals and their occupations, which is how the
+         !! analysis takes any wave function that is not one determinant. No
+         !! energy resolution: there is no two-particle density to contract.
+         !! With a minimal basis that carries atomic correlating shells, the
+         !! density outside the quasi-atomic span is assigned to atoms as well.
+         real(dp), intent(in) :: total_density(:, :)
+
+         real(dp), allocatable :: s_ao(:, :), natural(:, :), occupations(:)
+         type(error_t) :: analysis_error
+
+         call mol%overlap(s_ao)
+         call density_natural_orbitals(total_density, s_ao, natural, occupations, &
+                                       analysis_error)
+         if (.not. analysis_error%has_error()) then
+            call run_quao_analysis(mol, fragment%element_numbers, symbols, &
+                                   fragment%coordinates, natural, nelec, &
+                                   analysis_error, verbose=settings%verbose, &
+                                   threshold=settings%bonding_threshold, &
+                                   occupations=occupations, &
+                                   max_sweeps=settings%bonding_max_sweeps, &
+                                   rows=result%quao_rows, &
+                                   cube=settings%bonding_cube, &
+                                   cube_stem=cube_file_stem(settings%bonding_cube), &
+                                   molden=settings%bonding_molden, &
+                                   minimal_basis=trim(settings%bonding_minimal_basis), &
+                                   correlating_summary=result%quao_correlating)
+         end if
+         if (analysis_error%has_error()) then
+            call logger%warning("  the bonding analysis could not run: "// &
+                                analysis_error%get_message())
+         end if
+         result%has_quao_rows = allocated(result%quao_rows%atom_bond_index)
+      end subroutine relaxed_bonding_analysis
+
       subroutine report_natural_orbitals(total_density, source)
          !! Diagonalise a total density, print its occupations and store them
          !!
@@ -4486,6 +4748,90 @@ contains
       end if
    end function cc_gradient_decline_reason
 
+   function local_correlation_refusal(settings, unrestricted, do_gradient, do_hessian) &
+      result(reason)
+      !! What DLPNO-MP2 was asked for that it cannot do, or empty
+      type(cuest_scf_settings_t), intent(in) :: settings
+      logical, intent(in) :: unrestricted, do_gradient, do_hessian
+      character(len=:), allocatable :: reason
+
+      character(len=*), parameter :: LEAD = "DLPNO-MP2 (keywords.correlation.local) "
+
+      reason = ""
+      if (.not. settings%local%enabled) return
+      if (unrestricted) then
+         reason = LEAD//"is implemented for a closed-shell reference only: an open shell "// &
+                  "needs localised orbitals and pair natural orbitals per spin. Use "// &
+                  "'ri-mp2'."
+      else if (do_gradient .or. do_hessian) then
+         reason = LEAD//"has an energy only: no gradient or Hessian of it is implemented. "// &
+                  "Set driver to 'Energy', or use 'ri-mp2'."
+      else if (.not. settings%run_mp2 .and. .not. pt2_is_fitted(settings)) then
+         reason = LEAD//"has no unfitted form, and this double hybrid names no fitting "// &
+                  "basis. Set model.aux_basis or keywords.correlation.aux_basis."
+      else if (settings%run_cc) then
+         reason = LEAD//"is an MP2: there is no local coupled cluster here."
+      else if (settings%pcm%enabled) then
+         reason = LEAD//"with keywords.pcm is not implemented. Use 'ri-mp2', or run in the "// &
+                  "gas phase."
+      else if (len_trim(settings%ecp_set) > 0) then
+         reason = LEAD//"has not been validated with an effective core potential "// &
+                  "(model.ecp) and is refused. Use 'ri-mp2'."
+      else if (settings%natural_orbitals .or. trim(settings%properties_density) == "relaxed") then
+         reason = LEAD//"builds no relaxed density, which properties.natural_orbitals and "// &
+                  "properties.density 'relaxed' need. Use 'ri-mp2'."
+      else if (allocated(settings%fukui_population)) then
+         reason = LEAD//"cannot supply properties.fukui: its ionised states are open "// &
+                  "shells. Use 'ri-mp2'."
+      end if
+   end function local_correlation_refusal
+
+   function separate_basis_refusal(settings, do_gradient, do_hessian) result(reason)
+      !! What a correlation fitting set of its own cannot be combined with, or empty
+      !!
+      !! Over an exact reference the correlation set is the only one and
+      !! everything follows it. Over a fitted reference the response equations
+      !! differentiate the reference's fit too, and are written for one set.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      logical, intent(in) :: do_gradient, do_hessian
+      character(len=:), allocatable :: reason
+
+      reason = ""
+      if (.not. separate_correlation_basis(settings)) return
+      if (.not. settings%density_fitting) return
+      if (do_gradient .or. do_hessian .or. settings%natural_orbitals &
+          .or. trim(settings%properties_density) == "relaxed" &
+          .or. allocated(settings%fukui_population) &
+          .or. (settings%pcm%enabled .and. trim(settings%pcm%correlation) == "ptd")) then
+         reason = "keywords.correlation.aux_basis differs from the reference's "// &
+                  "model.aux_basis: that is implemented for energies only, because the "// &
+                  "response of a correlated energy over a fitted reference is written for "// &
+                  "one fitting basis. Name one set for both, or drop "// &
+                  "keywords.scf.density_fitting."
+      end if
+   end function separate_basis_refusal
+
+   subroutine run_local_mp2(settings, fragment, mol, aux, scf, n_occ, n_frozen, mp2, error)
+      !! DLPNO-MP2 on a converged closed-shell reference
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(czt_molecule_t), intent(in) :: mol, aux
+      type(rhf_result_t), intent(in) :: scf
+      integer, intent(in) :: n_occ, n_frozen
+      type(mp2_result_t), intent(out) :: mp2
+      type(error_t), intent(inout) :: error
+
+      type(dlpno_reference_t) :: reference
+
+      reference%coeff = scf%orbitals
+      reference%eps = scf%orbital_energies
+      reference%n_occ = n_occ
+      reference%n_frozen = n_frozen
+      reference%n_core = core_orbital_count(fragment%real_element_numbers())
+      reference%scf_energy = scf%energy
+      call run_czt_dlpno_mp2(mol, aux, reference, settings%local, mp2, error)
+   end subroutine run_local_mp2
+
    function cosx_decline_reason(settings, unrestricted, do_gradient, do_hessian) result(reason)
       !! What a chain-of-spheres run was asked for that it cannot do, or empty
       !!
@@ -4506,8 +4852,14 @@ contains
          reason = "a nuclear gradient"
       else if (do_hessian) then
          reason = "a Hessian"
-      else if (settings%run_mp2) then
-         reason = "MP2 or a double hybrid"
+      else if (settings%run_mp2 .and. .not. settings%corr_density_fitting) then
+         reason = "conventional MP2 (use 'ri-mp2' or 'dlpno-mp2')"
+      else if (settings%natural_orbitals .or. trim(settings%properties_density) == "relaxed") then
+         ! The relaxed density's response equations rebuild the exchange.
+         reason = "natural orbitals or a relaxed density"
+      else if (settings%pcm%enabled .and. trim(settings%pcm%correlation) == "ptd") then
+         ! The same relaxed density, handed to the continuum.
+         reason = "keywords.pcm.correlation 'ptd', which needs a relaxed density"
       else if (settings%run_cc) then
          reason = "coupled cluster"
       else if (settings%excited%n_states > 0) then
@@ -4520,8 +4872,13 @@ contains
          reason = "the second-order SCF"
       else if (allocated(settings%fukui_population)) then
          reason = "Fukui functions, whose ions run their own SCF"
-      else if (settings%bonding_energy) then
-         reason = "the bonding energy decomposition"
+      else if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO &
+               .and. (settings%bonding_energy .or. settings%bonding_no_sharing &
+                      .or. settings%bonding_adaptation_split)) then
+         ! `no_sharing` alone runs the same tables.
+         reason = "the energy resolution of the bonding analysis "// &
+                  "(properties.bonding_analysis.energy_decomposition, no_sharing "// &
+                  "and adaptation_split), which rebuilds exchange from exact integrals"
       else
          reason = ""
       end if
@@ -4950,6 +5307,7 @@ contains
       real(dp), allocatable :: ieda_atom(:), ieda_free(:)
       real(dp), allocatable :: ieda_pair(:, :), ieda_classical(:, :)
       real(dp) :: ieda_formation
+      logical :: no_sharing
       type(avas_result_t) :: avas
       logical :: use_avas, use_valence
       real(dp), allocatable :: natural(:, :), occupations(:), reference(:, :)
@@ -4993,6 +5351,21 @@ contains
                                "function: Mayer's definition needs an AO density this "// &
                                "path does not form. Ask for them on the reference "// &
                                "method instead, or drop properties.bond_orders.")
+         result%has_error = .true.
+         return
+      end if
+
+      ! `properties.density: "relaxed"` names a correlated method's relaxed
+      ! density, which closed-shell RI-MP2 alone builds. Accepted here it was
+      ! read by nothing: the analyses ran on the wave function's own density
+      ! under a deck that had asked for another.
+      if (trim(settings%properties_density) == "relaxed") then
+         call result%error%set(ERROR_VALIDATION, "properties.density 'relaxed' with a "// &
+                               "multiconfigurational method: the relaxed density is "// &
+                               "built for closed-shell 'ri-mp2' only. A CASSCF or CASCI "// &
+                               "wave function is analysed through its own one-particle "// &
+                               "density, which needs no keyword; remove "// &
+                               "properties.density.")
          result%has_error = .true.
          return
       end if
@@ -5154,6 +5527,29 @@ contains
          call result%error%set(ERROR_VALIDATION, error%get_message())
          result%has_error = .true.
          return
+      end if
+
+      call check_molden_request(settings, mol, result)
+      if (result%has_error) then
+         call mol%destroy()
+         return
+      end if
+
+      ! What the deck alone decides about the bonding analysis, before the
+      ! reference is spent on. The reference here is always restricted, so an
+      ! open-shell state is analysed; what cannot take one is the no-sharing
+      ! wave function, a singlet's.
+      if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO) then
+         call check_bonding_request(settings, fragment, mol, fragment%nelec, .false., error)
+         if (.not. error%has_error() .and. .not. is_expansion_term(fragment)) then
+            call check_singlet_tables(settings, fragment, error)
+         end if
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
       end if
 
       ! Before the SCF, so a malformed active space costs nothing to discover.
@@ -5485,6 +5881,15 @@ contains
       ! in which the density is diagonal and told what the diagonal is.
       if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO) then
          call analysis_error%clear()
+         ! Refused before the reference already, unless this is one term of an
+         ! expansion, which keeps its energy and the rest of its analysis.
+         call check_singlet_tables(settings, fragment, analysis_error)
+         no_sharing = settings%bonding_no_sharing .and. .not. analysis_error%has_error()
+         if (analysis_error%has_error()) then
+            call logger%warning("  the no-sharing analysis is skipped for this term of "// &
+                                "the expansion: "//analysis_error%get_message())
+            call analysis_error%clear()
+         end if
          converged%n_inactive = space(1)
          converged%n_active = space(2)
          converged%n_alpha = space(3)
@@ -5527,14 +5932,19 @@ contains
                                       active_dm1=casscf%dm1, active_dm2=casscf%dm2, &
                                       reference_energy=casscf%energy, &
                                       energy_decomposition=settings%bonding_energy, &
-                                      no_sharing=settings%bonding_no_sharing, &
+                                      no_sharing=no_sharing, &
                                       no_sharing_ci=settings%bonding_no_sharing_ci, &
                                       restrict_localization=settings%bonding_restrict_localization, &
                                       max_sweeps=settings%bonding_max_sweeps, &
+                                      minimal_basis=trim(settings%bonding_minimal_basis), &
                                       rows=result%quao_rows, &
                                       cube=settings%bonding_cube, &
                                       cube_stem=cube_file_stem(settings%bonding_cube), &
+                                      molden=settings%bonding_molden, &
                                       valence_wavefunction=converged, &
+                                      adaptation_split=settings%bonding_adaptation_split, &
+                                      formation_table=result%formation_resolution, &
+                                      correlating_summary=result%quao_correlating, &
                                       atom_energy=ieda_atom, &
                                       free_atom_energy=ieda_free, &
                                       pair_energy=ieda_pair, &
@@ -5551,14 +5961,19 @@ contains
                                       active_dm1=casci%dm1, active_dm2=casci%dm2, &
                                       reference_energy=casci%energy, &
                                       energy_decomposition=settings%bonding_energy, &
-                                      no_sharing=settings%bonding_no_sharing, &
+                                      no_sharing=no_sharing, &
                                       no_sharing_ci=settings%bonding_no_sharing_ci, &
                                       restrict_localization=settings%bonding_restrict_localization, &
                                       max_sweeps=settings%bonding_max_sweeps, &
+                                      minimal_basis=trim(settings%bonding_minimal_basis), &
                                       rows=result%quao_rows, &
                                       cube=settings%bonding_cube, &
                                       cube_stem=cube_file_stem(settings%bonding_cube), &
+                                      molden=settings%bonding_molden, &
                                       valence_wavefunction=converged, &
+                                      adaptation_split=settings%bonding_adaptation_split, &
+                                      formation_table=result%formation_resolution, &
+                                      correlating_summary=result%quao_correlating, &
                                       atom_energy=ieda_atom, &
                                       free_atom_energy=ieda_free, &
                                       pair_energy=ieda_pair, &
@@ -5875,14 +6290,108 @@ contains
       result%has_charges = .true.
    end subroutine run_czt_atomic_charges
 
+   pure function is_open_shell(fragment) result(open_shell)
+      !! Whether the charge and multiplicity leave no closed-shell determinant
+      type(physical_fragment_t), intent(in) :: fragment
+      logical :: open_shell
+
+      open_shell = fragment%multiplicity /= 1 .or. mod(fragment%nelec, 2) /= 0
+   end function is_open_shell
+
+   pure function is_expansion_term(fragment) result(is_term)
+      !! Whether this is one term of a fragment expansion and not the molecule
+      !!
+      !! Only a fragment cut from a system maps its atoms back to one.
+      type(physical_fragment_t), intent(in) :: fragment
+      logical :: is_term
+
+      is_term = allocated(fragment%local_to_global)
+   end function is_expansion_term
+
+   subroutine check_singlet_tables(settings, fragment, error)
+      !! Refuse the no-sharing wave function for a state that is not a singlet
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(error_t), intent(inout) :: error
+
+      if (error%has_error()) return
+      if (.not. (settings%bonding_no_sharing .or. settings%bonding_adaptation_split)) return
+      if (fragment%multiplicity == 1) return
+      call error%set(ERROR_VALIDATION, "properties.bonding_analysis.no_sharing and "// &
+                     "adaptation_split with molecular_multiplicity "// &
+                     int_to_text(fragment%multiplicity)//": the no-sharing analysis "// &
+                     "resolves the lowest singlet of the full valence space, which is "// &
+                     "not the state this asks for.")
+   end subroutine check_singlet_tables
+
+   subroutine check_bonding_request(settings, fragment, mol, nelec, open_shell, error)
+      !! Refuse, before any SCF, a bonding analysis the deck already rules out
+      !!
+      !! The reference's spin is the bridge's to know; the rest is
+      !! `check_quao_request`, which the analysis asks again when it runs.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(czt_molecule_t), intent(in) :: mol
+         !! Built, and with sf-X2C-1e applied when the deck asks for it
+      integer, intent(in) :: nelec
+         !! Electrons the SCF solves for, less any effective core potential's
+      logical, intent(in) :: open_shell
+         !! The reference has two sets of occupied orbitals that differ,
+         !! restricted open-shell included. Refused for a molecule. For a term
+         !! of an expansion nothing is checked and nothing refused: the
+         !! analysis of that term is skipped with a warning, the terms that
+         !! ran before it and the energy being worth keeping.
+      type(error_t), intent(inout) :: error
+
+      if (error%has_error()) return
+      if (open_shell .and. is_expansion_term(fragment)) return
+      if (open_shell) then
+         ! Only an odd electron count was caught, by the analysis's own
+         ! counting and after the SCF. A triplet with an even count went
+         ! through: its alpha orbitals analysed as if each held two electrons.
+         call error%set(ERROR_VALIDATION, "properties.bonding_analysis with an "// &
+                        "unrestricted or restricted open-shell reference "// &
+                        "(molecular_multiplicity above 1 or an odd electron count): the "// &
+                        "quasi-atomic analysis of a Hartree-Fock reference is of a "// &
+                        "closed-shell determinant, and would read the alpha orbitals "// &
+                        "as doubly occupied. Run it on a closed-shell reference.")
+         return
+      end if
+      call check_quao_request(mol, fragment%element_numbers, nelec, error, &
+                              minimal_basis=trim(settings%bonding_minimal_basis), &
+                              energy_decomposition=settings%bonding_energy, &
+                              no_sharing=settings%bonding_no_sharing, &
+                              no_sharing_ci=settings%bonding_no_sharing_ci, &
+                              adaptation_split=settings%bonding_adaptation_split)
+      if (error%has_error()) return
+      ! The free atom this bridge always hands the split is the unrestricted
+      ! one, which refuses an element it has not been verified for; said
+      ! here, before the SCF, rather than when the atom comes to be solved.
+      if (settings%bonding_adaptation_split) then
+         if (any(fragment%element_numbers > FREE_ATOM_LAST_VERIFIED)) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                           "adaptation_split with element Z="// &
+                           int_to_text(maxval(fragment%element_numbers))//": the "// &
+                           "unrestricted free atom each atom is measured against has "// &
+                           "been held to an independent search for its lowest "// &
+                           "solution for hydrogen to krypton only (Z = 1 to "// &
+                           int_to_text(FREE_ATOM_LAST_VERIFIED)//"). The energy of "// &
+                           "formation takes the atom's energy as it comes, so an atom "// &
+                           "nobody has checked is refused rather than computed.")
+         end if
+      end if
+   end subroutine check_bonding_request
+
    subroutine run_czt_bonding_analysis(settings, mol, fragment, symbols, orbitals, nelec, &
-                                       result)
+                                       result, spin_density)
       !! The quasi-atomic bonding analysis of one converged determinant
       !!
       !! `orbitals` are `mol`'s, `(n_ao, n_mo)`, from whichever engine converged
       !! them; the analysis itself runs here, on the CPU. The rows and the energy
       !! decomposition land on `result`. A failure is a warning: the energy
-      !! stands.
+      !! stands. `run_czt_hf` has refused what the deck rules out before its
+      !! SCF; a caller that comes here without having asked
+      !! `check_quao_request` first meets the same refusals as that warning.
       type(cuest_scf_settings_t), intent(in) :: settings
       type(czt_molecule_t), intent(in) :: mol
       type(physical_fragment_t), intent(in) :: fragment
@@ -5890,11 +6399,58 @@ contains
       real(dp), intent(in) :: orbitals(:, :)
       integer, intent(in) :: nelec
       type(calculation_result_t), intent(inout) :: result
+      real(dp), intent(in), optional :: spin_density
+         !! The largest element of the alpha density less the beta one, from a
+         !! reference that has both. Under `model.unrestricted` this decides
+         !! whether the solution is the closed shell the analysis reads
+         !! `orbitals` as; absent, it is taken not to be.
 
+      real(dp), parameter :: CLOSED_SHELL_TOL = 1.0e-6_dp
+         !! On `spin_density`: what two spins' densities converged to the same
+         !! solution may differ by
       type(error_t) :: analysis_error
       real(dp), allocatable :: ieda_atom(:), ieda_free(:)
       real(dp), allocatable :: ieda_pair(:, :), ieda_classical(:, :)
       real(dp) :: ieda_formation
+      logical :: spin_broken
+
+      if (is_open_shell(fragment) .and. is_expansion_term(fragment)) then
+         call logger%warning("  the bonding analysis is skipped for an open-shell term "// &
+                             "of the expansion (charge "//int_to_text(fragment%charge)// &
+                             ", multiplicity "//int_to_text(fragment%multiplicity)//"): "// &
+                             "it reads a closed-shell determinant. The term's energy "// &
+                             "is kept.")
+         return
+      end if
+
+      ! What this routine can know that the analysis cannot: the wave
+      ! function decides the first, and the second is for the backend that
+      ! converges its own orbitals and calls in afterwards.
+      spin_broken = settings%unrestricted
+      if (spin_broken .and. present(spin_density)) spin_broken = spin_density > CLOSED_SHELL_TOL
+      call check_bonding_request(settings, fragment, mol, nelec, is_open_shell(fragment), &
+                                 analysis_error)
+      if (.not. analysis_error%has_error() .and. spin_broken) then
+         call analysis_error%set(ERROR_VALIDATION, "model.unrestricted, and the solution "// &
+                                 "it converged is not known to be a closed shell: the "// &
+                                 "quasi-atomic analysis would read its alpha orbitals "// &
+                                 "as doubly occupied. Run it without model.unrestricted.")
+      end if
+      if (.not. analysis_error%has_error() .and. settings%pcm%enabled &
+          .and. (settings%bonding_energy .or. settings%bonding_no_sharing &
+                 .or. settings%bonding_adaptation_split)) then
+         call analysis_error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                                 "energy_decomposition, no_sharing and "// &
+                                 "adaptation_split under keywords.pcm: the energy "// &
+                                 "resolution rebuilds its atom energies from "// &
+                                 "gas-phase operators and would drop the dielectric "// &
+                                 "term.")
+      end if
+      if (analysis_error%has_error()) then
+         call logger%warning("  the bonding analysis could not run: "// &
+                             analysis_error%get_message())
+         return
+      end if
 
       ! The tables print whenever this calculation speaks: always for the run's
       ! only calculation, and in a fragmented run only at the per-fragment
@@ -5910,9 +6466,13 @@ contains
                              no_sharing_ci=settings%bonding_no_sharing_ci, &
                              restrict_localization=settings%bonding_restrict_localization, &
                              max_sweeps=settings%bonding_max_sweeps, &
+                             minimal_basis=trim(settings%bonding_minimal_basis), &
                              rows=result%quao_rows, &
                              cube=settings%bonding_cube, &
                              cube_stem=cube_file_stem(settings%bonding_cube), &
+                             molden=settings%bonding_molden, &
+                             adaptation_split=settings%bonding_adaptation_split, &
+                             formation_table=result%formation_resolution, &
                              atom_energy=ieda_atom, free_atom_energy=ieda_free, &
                              pair_energy=ieda_pair, pair_classical=ieda_classical, &
                              formation_energy=ieda_formation)
@@ -5957,6 +6517,103 @@ contains
       out = trim(adjustl(buffer))
    end function to_real_text
 
+   function f12_backend_available() result(available)
+      !! Whether libfint was built with the Slater-geminal integrals
+      logical :: available
+
+      available = f12_integrals_available()
+   end function f12_backend_available
+
+   function f12_decline_reason(settings, unrestricted, do_gradient, do_hessian) result(reason)
+      !! What this deck asks for that the F12 energy does not cover, or ""
+      type(cuest_scf_settings_t), intent(in) :: settings
+      logical, intent(in) :: unrestricted, do_gradient, do_hessian
+      character(len=:), allocatable :: reason
+
+      reason = ""
+      if (.not. f12_integrals_available()) then
+         reason = "this build: it has no Slater-geminal integrals. Configure with "// &
+                  "-DMQC_ENABLE_F12=ON"
+      else if (do_hessian) then
+         reason = "an analytic Hessian"
+      else if (do_gradient) then
+         reason = "a nuclear gradient"
+      else if (unrestricted) then
+         reason = "an open shell or an unrestricted reference"
+      else if (settings%scs_ss /= 1.0_dp .or. settings%scs_os /= 1.0_dp) then
+         reason = "spin-component scaling"
+      else if (settings%run_cc .and. .not. settings%cc_spin_adapted) then
+         reason = "keywords.cc.spin_adapted false"
+      else if (settings%run_cc .and. f12_variant_from_name(settings%cc_f12_variant) == 0) then
+         reason = "the variant '"//trim(settings%cc_f12_variant)//"' (keywords.cc.f12_variant)"
+      else if (settings%cartesian) then
+         reason = "a Cartesian basis"
+      else if (len_trim(settings%ecp_set) > 0) then
+         reason = "an effective core potential"
+      else if (trim(settings%relativistic) /= "none") then
+         reason = "a relativistic core Hamiltonian"
+      else if (settings%pcm%enabled) then
+         reason = "a continuum solvent"
+      else if (settings%natural_orbitals .or. trim(settings%properties_density) == "relaxed") then
+         reason = "an analysis of the relaxed density, which would be the one without F12"
+      else if (allocated(settings%fukui_population)) then
+         reason = "properties.fukui, whose ionised states are open shells"
+      end if
+   end function f12_decline_reason
+
+   subroutine add_f12_correction(settings, fragment, symbols, mol, corr_aux, scf, n_occ, &
+                                 n_frozen, result, error, cc_state, dressing)
+      !! The explicitly correlated part of an RI-MP2 or RI-CCSD energy, into `result`
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      character(len=*), intent(in) :: symbols(:)
+      type(czt_molecule_t), intent(in) :: mol, corr_aux
+      type(rhf_result_t), intent(in) :: scf
+      integer, intent(in) :: n_occ, n_frozen
+      type(calculation_result_t), intent(inout) :: result
+      type(error_t), intent(inout) :: error
+      type(rcc_state_t), intent(in), optional :: cc_state
+         !! Converged RI-CCSD, for the perturbative correction to it. Without
+         !! this or `dressing`, the correction is MP2's.
+      type(rcc_f12_t), intent(inout), optional :: dressing
+         !! Filled for the coupled cluster equations of its `variant`. The
+         !! correction stored is then only the part no amplitude enters.
+
+      type(czt_molecule_t) :: cabs
+      type(f12_reference_t) :: reference
+      type(f12_result_t) :: f12
+      character(len=:), allocatable :: name
+
+      name = trim(settings%cabs_basis_set)
+      if (len(name) == 0) name = trim(settings%basis_set)//"-optri"
+      call build_czt_molecule(fragment%element_numbers, symbols, fragment%coordinates, name, &
+                              cabs, error, ghost=fragment%ghost_mask())
+      if (error%has_error()) then
+         ! Copied first: `set` writes the message it would be reading.
+         name = "the complementary basis '"//name//"' (keywords.correlation.cabs_basis, "// &
+                "by default the orbital basis with -optri appended): "//error%get_message()
+         call error%set(ERROR_VALIDATION, name)
+         return
+      end if
+      reference%n_occ = n_occ
+      reference%n_frozen = n_frozen
+      reference%coeff = scf%orbitals
+      reference%orbital_energies = scf%orbital_energies
+      if (present(cc_state)) then
+         call run_czt_ri_f12(mol, cabs, corr_aux, reference, settings%f12_exponent, f12, error, &
+                             t1=cc_state%t1, t2=cc_state%t2)
+      else if (present(dressing)) then
+         call run_czt_ri_f12(mol, cabs, corr_aux, reference, settings%f12_exponent, f12, error, &
+                             dressing=dressing)
+      else
+         call run_czt_ri_f12(mol, cabs, corr_aux, reference, settings%f12_exponent, f12, error)
+      end if
+      call cabs%destroy()
+      if (error%has_error()) return
+      result%energy%f12%correction = f12%correction
+      result%energy%f12%cabs_singles = f12%cabs_singles
+   end subroutine add_f12_correction
+
    subroutine correlation_aux_basis(settings, fragment, symbols, aux, error)
       !! Build the auxiliary basis the correlation step will fit with
       !!
@@ -5965,10 +6622,8 @@ contains
       !! error is not the RI error it is supposed to be. A warning rather than a
       !! refusal.
       !!
-      !! `model.aux_basis` is the only place an auxiliary basis is named, so a
-      !! run that fits both the reference and the correlation uses one set for
-      !! both. That direction is ordinary practice; a JKFIT set fitting
-      !! correlation is the one to catch.
+      !! `keywords.correlation.aux_basis` when it is given, and
+      !! `model.aux_basis`, the reference's, when it is not.
       type(cuest_scf_settings_t), intent(in) :: settings
       type(physical_fragment_t), intent(in) :: fragment
       character(len=*), intent(in) :: symbols(:)
@@ -5977,7 +6632,7 @@ contains
 
       character(len=:), allocatable :: name
 
-      name = trim(settings%aux_basis_set)
+      name = correlation_fitting_set(settings)
       if (len_trim(name) == 0) then
          call error%set(ERROR_VALIDATION, "density-fitted correlation needs an "// &
                         "auxiliary basis: set model.aux_basis")

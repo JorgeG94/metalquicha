@@ -15,10 +15,13 @@ module test_mqc_fingerprint
    !! rather than in someone's results.
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp, int32
+   use mqc_error, only: error_t
    use mqc_fingerprint, only: calculation_fingerprint
    use mqc_physical_fragment, only: system_geometry_t, bond_t
    use mqc_method_config, only: method_config_t
-   use mqc_method_types, only: METHOD_TYPE_GFN2, METHOD_TYPE_DFT, METHOD_TYPE_HF
+   use mqc_method_types, only: METHOD_TYPE_GFN2, METHOD_TYPE_DFT, METHOD_TYPE_HF, &
+                               METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_T, &
+                               METHOD_TYPE_CCSD_T_F12
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT
    use mqc_combinatorics, only: COUNTERPOISE_NONE, COUNTERPOISE_VMFC, COUNTERPOISE_SSFC
    implicit none
@@ -50,10 +53,17 @@ contains
                   new_unittest("root_count_moves_it", test_excited_roots), &
                   new_unittest("an_absent_excited_block_does_not", test_excited_absent), &
                   new_unittest("restricted_open_moves_it", test_restricted_open), &
+                  new_unittest("correlation_settings_move_it", test_correlation), &
+                  new_unittest("double_hybrid_correlation_moves_it", test_dh_correlation), &
+                  new_unittest("correlation_settings_do_not_move_hf", test_correlation_absent), &
+                  new_unittest("fitted_reference_moves_it", test_fitted_reference), &
+                  new_unittest("local_correlation_settings_move_it", test_local_correlation), &
+                  new_unittest("f12_settings_move_it", test_f12), &
                   new_unittest("a_fixed_calculation_keeps_its_hash", test_golden_hash), &
                   new_unittest("counterpoise_scheme_moves_it", test_counterpoise_scheme), &
                   new_unittest("counterpoise_level_moves_it", test_counterpoise_level), &
-                  new_unittest("level_without_counterpoise_does_not", test_level_without_counterpoise) &
+                  new_unittest("level_without_counterpoise_does_not", test_level_without_counterpoise), &
+                  new_unittest("cell_moves_it", test_cell) &
                   ]
    end subroutine collect_mqc_fingerprint
 
@@ -356,6 +366,205 @@ contains
       call differ(error, sys, sys, a, b, "asking for a restricted open-shell reference")
    end subroutine test_restricted_open
 
+   subroutine test_local_correlation(error)
+      !! Turning the local treatment on, and each threshold in it
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: a, b
+      integer :: i
+
+      call water_dimer(sys)
+      call correlated(a, METHOD_TYPE_MP2)
+      call correlated(b, METHOD_TYPE_MP2)
+
+      ! Settings nothing reads must not split a checkpoint from its deck.
+      b%corr%local%pno_threshold = 1.0e-9_dp
+      call check(error, calculation_fingerprint(sys, a, CALC_TYPE_ENERGY) == &
+                 calculation_fingerprint(sys, b, CALC_TYPE_ENERGY), &
+                 "a local threshold moved the hash of canonical MP2")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_MP2)
+      b%corr%local%enabled = .true.
+      call differ(error, sys, sys, a, b, "turning the local treatment on")
+      if (allocated(error)) return
+
+      a%corr%local%enabled = .true.
+      do i = 1, 9
+         call correlated(b, METHOD_TYPE_MP2)
+         b%corr%local%enabled = .true.
+         select case (i)
+         case (1)
+            b%corr%local%pno_threshold = 0.5_dp
+         case (2)
+            b%corr%local%domain_threshold = 0.5_dp
+         case (3)
+            b%corr%local%fitting_threshold = 0.5_dp
+         case (4)
+            b%corr%local%pair_threshold = 0.5_dp
+         case (5)
+            b%corr%local%pair_overlap_threshold = 0.5_dp
+         case (6)
+            b%corr%local%fock_threshold = 0.5_dp
+         case (7)
+            b%corr%local%integral_threshold = 0.5_dp
+         case (8)
+            b%corr%local%convergence = 0.5_dp
+         case (9)
+            b%corr%local%localization = "ibo"
+         end select
+         call differ(error, sys, sys, a, b, "changing a local correlation setting")
+         if (allocated(error)) return
+      end do
+   end subroutine test_local_correlation
+
+   subroutine test_correlation(error)
+      !! MP2, frozen-core MP2, RI-MP2 and SCS-MP2 are four energies
+      !!
+      !! Every one of them shares the reference, the basis and the method type,
+      !! so nothing outside `keywords.correlation` tells them apart.
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: a, b
+
+      call water_dimer(sys)
+      call correlated(a, METHOD_TYPE_MP2)
+
+      call correlated(b, METHOD_TYPE_MP2)
+      b%corr%freeze_core = .false.
+      call differ(error, sys, sys, a, b, "correlating the core")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_MP2)
+      b%corr%n_frozen_core = 1
+      call differ(error, sys, sys, a, b, "naming the frozen core count")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_MP2)
+      b%corr%use_df = .not. a%corr%use_df
+      call differ(error, sys, sys, a, b, "fitting the correlation")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_MP2)
+      b%corr%use_scs = .true.
+      call differ(error, sys, sys, a, b, "scaling the spin components")
+      if (allocated(error)) return
+
+      call correlated(a, METHOD_TYPE_MP2)
+      a%corr%use_scs = .true.
+      a%corr%scs_os = 1.3_dp
+      call differ(error, sys, sys, a, b, "changing a spin-component factor")
+      if (allocated(error)) return
+
+      call correlated(a, METHOD_TYPE_MP2)
+      call correlated(b, METHOD_TYPE_MP2)
+      b%corr%aux_basis_set = "cc-pvtz-rifit"
+      call differ(error, sys, sys, a, b, "giving the correlation its own fitting set")
+      if (allocated(error)) return
+
+      call correlated(a, METHOD_TYPE_CCSD_T)
+      call correlated(b, METHOD_TYPE_CCSD_T)
+      b%cc%include_triples = .not. a%cc%include_triples
+      call differ(error, sys, sys, a, b, "dropping the triples")
+   end subroutine test_correlation
+
+   subroutine test_f12(error)
+      !! The geminal and the complementary basis, and the settings F12 shares
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: a, b
+
+      call water_dimer(sys)
+      call correlated(a, METHOD_TYPE_MP2_F12)
+      call correlated(b, METHOD_TYPE_MP2_F12)
+      b%f12%geminal_exponent = 0.9_dp
+      call differ(error, sys, sys, a, b, "changing the geminal exponent")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_MP2_F12)
+      b%f12%cabs_basis = "cc-pvtz-f12-optri"
+      call differ(error, sys, sys, a, b, "naming the complementary basis")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_MP2_F12)
+      b%corr%freeze_core = .false.
+      call differ(error, sys, sys, a, b, "correlating the core of an F12 method")
+      if (allocated(error)) return
+
+      call correlated(a, METHOD_TYPE_CCSD_T_F12)
+      call correlated(b, METHOD_TYPE_CCSD_T_F12)
+      b%f12%geminal_exponent = 0.9_dp
+      call differ(error, sys, sys, a, b, "changing the exponent of coupled cluster's geminal")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_CCSD_T_F12)
+      b%f12%cc_variant = "f12b"
+      call differ(error, sys, sys, a, b, "putting the geminals in the amplitude equations")
+      if (allocated(error)) return
+
+      call correlated(b, METHOD_TYPE_CCSD_T_F12)
+      b%cc%include_triples = .not. a%cc%include_triples
+      call differ(error, sys, sys, a, b, "dropping the triples of an F12 method")
+   end subroutine test_f12
+
+   subroutine test_dh_correlation(error)
+      !! A double hybrid's perturbative term reads the frozen core too
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: a, b
+
+      call water_dimer(sys)
+      call dft(a)
+      call dft(b)
+      a%dft%functional = "b2plyp"
+      b%dft%functional = "b2plyp"
+      b%corr%freeze_core = .false.
+      call differ(error, sys, sys, a, b, "correlating the core of a double hybrid")
+   end subroutine test_dh_correlation
+
+   subroutine test_correlation_absent(error)
+      !! `keywords.correlation` beside a method with no correlation step does nothing
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: a, b
+
+      call water_dimer(sys)
+      call dft(a)
+      call dft(b)
+      b%corr%freeze_core = .false.
+      b%corr%use_scs = .true.
+      call check(error, calculation_fingerprint(sys, a, CALC_TYPE_ENERGY) == &
+                 calculation_fingerprint(sys, b, CALC_TYPE_ENERGY), &
+                 "a hybrid functional has no correlation step for these to change")
+   end subroutine test_correlation_absent
+
+   subroutine test_fitted_reference(error)
+      !! An exact, a fitted and a chain-of-spheres reference are three energies
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: a, b
+
+      call water_dimer(sys)
+      call dft(a)
+      call dft(b)
+      b%scf%density_fitting = .true.
+      call differ(error, sys, sys, a, b, "fitting the reference")
+      if (allocated(error)) return
+      call dft(a)
+      a%scf%density_fitting = .true.
+      b%scf%cosx = .true.
+      call differ(error, sys, sys, a, b, "chain-of-spheres exchange")
+   end subroutine test_fitted_reference
+
+   subroutine correlated(config, method_type)
+      !! The DFT helper's settings under a correlated method type
+      type(method_config_t), intent(out) :: config
+      integer(int32), intent(in) :: method_type
+
+      call dft(config)
+      config%method_type = method_type
+   end subroutine correlated
+
    subroutine test_excited_absent(error)
       !! No excited states asked for hashes as it always did
       !!
@@ -450,6 +659,28 @@ contains
                  calculation_fingerprint(sys, config, CALC_TYPE_ENERGY, COUNTERPOISE_SSFC, 3), &
                  "SSFC at two levels must not share a fingerprint")
    end subroutine test_counterpoise_level
+
+   subroutine test_cell(error)
+      !! The same atoms in a box, and in a larger box, are other calculations
+      !!
+      !! A checkpoint from an 8.0 Angstrom cell was once reused at 8.6, and gave
+      !! a total 1.5 mHartree off.
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: config
+      type(error_t) :: refusal
+      character(len=16) :: vacuum, small, large
+
+      call water_dimer(sys)
+      call gfn2(config)
+      vacuum = calculation_fingerprint(sys, config, CALC_TYPE_ENERGY)
+      call sys%cell%set_from_numbers([15.0_dp, 15.0_dp, 15.0_dp], 1.0_dp, refusal)
+      small = calculation_fingerprint(sys, config, CALC_TYPE_ENERGY)
+      call sys%cell%set_from_numbers([15.0_dp, 15.0_dp, 16.0_dp], 1.0_dp, refusal)
+      large = calculation_fingerprint(sys, config, CALC_TYPE_ENERGY)
+      call check(error, vacuum /= small .and. small /= large .and. vacuum /= large, &
+                 "the cell must change the fingerprint")
+   end subroutine test_cell
 
    subroutine test_level_without_counterpoise(error)
       !! Without counterpoise the arguments change nothing, so stored hashes stay valid

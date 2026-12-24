@@ -23,8 +23,19 @@ with no reference to a Lewis structure anyone drew.
   this, in kcal/mol, are counted rather than printed (default: 1.0).
 - ``orientation_max_sweeps``: Jacobi sweeps the orientation of the orbitals may
   take (default: 2000, at least 1). See `When the orientation is slow`_.
+- ``minimal_basis``: which free-atom minimal basis the molecule's orbitals are
+  projected on (default: ``"aambs"``). See `Choosing the free-atom basis`_.
 - ``cube``: write the quasi-atomic orbitals as Gaussian cube files. Absent
   means none. See `Viewing the orbitals`_.
+- ``molden``: ``true`` writes the core and quasi-atomic orbitals to one Molden
+  file (default: ``false``). See `Viewing the orbitals`_.
+- ``energy_decomposition``, ``no_sharing``, ``no_sharing_ci``,
+  ``restrict_localization``: the energy tables and the no-sharing wave
+  function, each described where it is introduced below (all off by default).
+- ``adaptation_split``: resolve the energy of formation into the seven
+  contributions of Del Angel Cruz, Gordon and Ruedenberg, with what each atom
+  pays to become its quasi-atom (default: false). See `Resolving the energy of
+  formation`_.
 
 ``properties`` sits beside ``keywords``, not inside it, and the distinction is
 worth keeping. ``keywords`` say how to compute the wave function and change the
@@ -320,10 +331,23 @@ calculation the ``sad`` and ``sac`` guesses need and shares their cache. Because
 neither side has seen the other atoms' functions there is no basis-set
 superposition error to correct.
 
+**That atom is not always the atom's lowest solution**, and this table's
+energy of formation inherits whatever it is off by: it is one SCF from one
+starting guess at the multiplicity of the Madelung filling, which is the wrong
+spin for chromium (45 millihartree in def2-SVP) and reaches a solution 49 to
+84 millihartree too high for iron, cobalt and nickel. Use it for main-group
+molecules in a basis larger than minimal. The resolution under
+``adaptation_split`` (below) searches for the lowest solution and is the one
+to quote for anything with a transition metal.
+
 One caveat for a correlated wave function: the free atoms are still solved at the
 unrestricted Hartree--Fock level, so a CASSCF molecule is being measured against
 uncorrelated atoms and the formation energy inherits that imbalance. The
 molecular correlation is included and the atomic correlation is not.
+
+This table takes an atom from free to in-the-molecule in one step. `Resolving
+the energy of formation`_ divides that step in three, and the interatomic
+total in four.
 
 
 The no-sharing wave function
@@ -347,9 +371,28 @@ and what remains is renormalised::
        neutral determinants 44 of 225, holding    31.52% of the squared norm
                         E(Psi)  -75.011224995270 hartree
                       E(Psi-0)  -73.342868821289 hartree
+                  <S^2> of Psi    0.0000
                charge transfer       -1.668356 hartree   -1046.909 kcal/mol
 
-Two things are worth knowing about what this is.
+Three things are worth knowing about what this is.
+
+**The wave function is the lowest singlet of the full valence space**, which
+is the state a multiplicity of 1 names, and it need not be the lowest state:
+O\ :sub:`2` given as multiplicity 1 has its triplet 31.8 millihartree lower in
+the same space (def2-SVP, 1.2075 A), and the tables are of the singlet. States
+of higher spin are excluded and not looked for, so nothing says whether one
+lies below; a line of the report repeats this. ``<S^2> of Psi`` is printed, and
+an answer that is not a singlet, or a CI that does not converge, is refused:
+the analysis is dropped with a warning and the energy stands. A wave function
+taken over from a ``casscf`` or ``casci`` run is that run's own and has to be a
+singlet too, but it is not solved for again, so whether it is the *lowest*
+singlet is that run's answer.
+
+The solver starts from several determinants with a part of every other one
+mixed in, and follows several roots until they have settled above the lowest.
+That is what it takes: started from the determinant of lowest energy alone it
+never leaves that determinant's symmetry, and for C\ :sub:`2` it converged on
+a triplet 44.7 millihartree above the lowest singlet.
 
 **It is a projection, not a separate optimisation.** A CI solved inside the
 neutral space would give a lower energy and a different state; that is a
@@ -392,7 +435,10 @@ difference is most of the cost::
     Solve a second CI, in the quasi-atomic basis directly. This was the original
     behaviour and is kept because it is an independent route to the same number.
 
-Under ``transform``, if the calculation has *already* converged a wave function
+Both find the same state, the lowest singlet, so the choice changes how the
+number is reached and not the number.
+
+Under ``transform``, if the calculation has *already* converged a singlet
 over this same full valence space -- which a ``casscf`` or ``casci`` deck may
 have -- it is transformed and no CI is solved here at all. That is not assumed:
 the offered wave function has to have the same inactive, active and electron
@@ -400,8 +446,10 @@ counts, and its active orbitals have to span the same space as the valence one,
 which is tested by whether ``<active|S|valence>`` comes out orthogonal. When it
 does not, the analysis says so with the size of the miss and solves its own::
 
-    the converged wave function is not over this space (its active orbitals span
-    a different space from the valence one, by .301253054160), so one is solved here
+    the no-sharing analysis cannot take over the converged wave function (its
+    active orbitals span a different space from the valence one, by .301253054160),
+    so it solves for the lowest singlet of the full valence space and decomposes
+    that instead
 
 The magnitude is the diagnosis. A deck naming its own ``n_active_orbitals``
 gives something of order 0.1 -- a genuinely different subspace of the same
@@ -431,9 +479,9 @@ reported, to every figure, instead of sitting some millihartree away from it.
 When the active space is *not* the valence shell, the analysis says so and
 carries on with its own::
 
-    the converged wave function is not over the full valence space (it has 4
-    active orbitals in 3 inactive, against 6 in 1), so the no-sharing analysis
-    solves its own and decomposes that one instead
+    the no-sharing analysis cannot take over the converged wave function (it has
+    4 active orbitals in 3 inactive, against 6 in 1), so it solves for the lowest
+    singlet of the full valence space and decomposes that instead
     decomposing E =   -76.027496661520 rather than the calculation's   -76.037524986844
 
 GAMESS refuses outright at that point. It can, because
@@ -535,8 +583,8 @@ configurational part."
 That is a statement about the Davidson rather than about the Hamiltonian. The
 orbital transformation is orthogonal, so the CI matrix in the two bases is the
 same matrix up to a similarity and has the same spectrum and the same gap. What
-degrades is the starting vector -- the solver begins from the lowest-diagonal
-determinant, which carries nearly the whole wave function in the molecular
+degrades is the starting space -- the solver begins from the determinants of
+lowest energy, which carry nearly the whole wave function in the molecular
 orbital basis and a fraction of it in the quasi-atomic one -- and the diagonal
 preconditioner, which assumes a diagonal dominance the quasi-atomic basis does
 not have.
@@ -561,6 +609,10 @@ CAS(16,12) and 245,025 determinants:
      - 88.8 s
      - -148.748256988193
 
+Those counts are from before the solver followed several roots, and compare the
+two routes with each other; both take several times as many products now.
+Ethane's 11,778,624 determinants in STO-3G take 141 where one root took 24.
+
 The transform route asserts at runtime that the vector it produced has the
 energy it was solved at, and refuses otherwise. A complete active space is
 invariant under rotation of its active orbitals, so any disagreement there is a
@@ -574,6 +626,342 @@ a defect.
 **The cost is factorial in the valence shell** and is the reason this is off by
 default. Water is 225 determinants and ethane is 11,778,624; benzene, at
 2.4 x 10^16, is out of reach by any engineering.
+
+Resolving the energy of formation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The no-sharing wave function divides the energy of formation in two: what it
+costs to turn free atoms into quasi-atoms that share nothing, and what sharing
+then returns. Del Angel Cruz, Gordon and Ruedenberg (*J. Am. Chem. Soc.*
+**147**, 42262 (2025), Section 5) resolve each half further, into seven
+contributions with a kinetic and a potential part each. This asks for that
+table::
+
+    "properties": {
+      "bonding_analysis": {"type": "gms_quao", "adaptation_split": true}
+    }
+
+It runs the no-sharing analysis, whose density matrices it is built from, so
+the cost is that analysis's: a full valence CI. It does **not** switch on the
+atom and atom-pair tables above, which go through the dense ``n_ao**4``
+integral array; the resolution needs only the packed integrals, a quarter of
+the size. Ask for ``energy_decomposition`` as well if both are wanted.
+
+Water in 6-31G::
+
+    resolution of the energy of formation
+         interaction                                      E            T            V
+       quasi-atom adaptations, no sharing
+         configurational promotion                   344.869     -262.934      607.802
+         orbital modification                        315.175     -424.776      739.951
+       quasi-atoms in the molecule, no sharing
+         antisymmetry exclusion                      736.264     2347.672    -1611.408
+         Coulombic interaction                        -1.278                    -1.278
+       electron sharing between quasi-atoms
+         intra-atomic energy change                  544.727     1649.494    -1104.767
+         Coulombic interaction change               -496.233                  -496.233
+            the two together                          48.494     1649.494    -1601.000
+         interference                              -1693.783    -3049.024     1355.242
+
+         no sharing, Psi0 less the free atoms       1395.030     1659.963     -264.932
+         sharing, Psi less Psi0                    -1645.289    -1399.530     -245.759
+         energy of formation                        -250.258      260.433     -510.691
+       millihartree
+
+The rows are the paper's Table 1, and they sum to the energy of formation.
+
+**Configurational promotion** (eq 5.20) is the free atom's own orbitals
+carrying the density matrices the atom has in the no-sharing wave function,
+against the free atom: the cost of going from a ground-state configuration to
+the hybridised valence state, with no orbital changed.
+
+**Orbital modification** (eq 5.21) holds those density matrices and deforms
+the orbitals, from the free atom's to the *molecule-adapted atomic orbitals*.
+
+**Antisymmetry exclusion** (eq 5.17) holds them again and replaces the
+molecule-adapted orbitals by the quasi-atomic ones. The only difference
+between the two sets is that the quasi-atomic orbitals are orthogonal between
+atoms, so this is what orthogonality to the neighbours costs. It is the
+largest of the three, and nearly all kinetic.
+
+**Coulombic interaction** is everything between the quasi-atoms that share
+nothing: each atom's density in the others' nuclear fields, the repulsion of
+the atomic charge clouds with the exchange antisymmetry adds to it, and the
+nuclear repulsion. Large terms that nearly cancel.
+
+The two **changes** are what sharing does to the first two kinds of term, and
+**interference** is what exists only because density is shared between
+orbitals on different atoms. The claim the paper makes is in the last row and
+its T column: bonding is the kinetic interference.
+
+The molecule-adapted atomic orbitals
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The paper's QUAO* set (its Section 3.2). A quasi-atomic orbital is built in
+three steps: each atom claims the combinations of valence orbitals that best
+match its own free-atom minimal basis; the claims of different atoms overlap,
+so they are orthogonalised symmetrically across the molecule; and each atom's
+set is then rotated to point along its bonds. The molecule-adapted orbitals
+undo the second step and keep the third. Each atom's oriented quasi-atomic
+orbitals are projected back on the span of that atom's own claims and
+orthogonalised symmetrically *among themselves*. Nothing is done between
+atoms, so two atoms' sets overlap: the "minimally deformed free-atom orbitals
+that lie in the molecular orbital space".
+
+The free atom, and which one
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The first two rows and the energy of formation are measured from a free atom,
+and the table names the one it used::
+
+    free atoms: unrestricted Hartree-Fock at the multiplicity of the ground
+    term, the lowest solution found, each atom in its own basis functions;
+    orbitals from its spherically averaged density
+
+**This is not the paper's free atom**, which is a full valence MCSCF of the
+ground term, and the difference is in the numbers. An unrestricted
+determinant has no near-degeneracy correlation, so a correlated molecule is
+measured against uncorrelated atoms. It is also not spherical and has a
+spatial orbital per spin, so it has no minimal set of orbitals to hand over:
+the ones used are the leading natural orbitals of its *spherically averaged*
+spin-summed density, one radial function per shell, with shells of one
+angular momentum told apart by the Fock operator of that averaged density.
+
+**The atom's energy enters the energy of formation as it comes, so it has to
+be the atom's lowest solution**, and an atom has several. The multiplicity is
+the ground term's -- Hund's rule on the usual filling, except for chromium
+and molybdenum (septets), niobium (a sextet) and palladium (a singlet) -- and
+at that multiplicity the solution is searched for in three ways, keeping the
+lowest:
+
+- several starting guesses. From a single one, carbon in STO-3G settles on
+  the 2s2p\ :sup:`3` configuration, 0.29 hartree above its ground state;
+- a pair of electrons leaning apart: the highest doubly occupied orbital
+  mixed with an empty one, oppositely for the two spins. Beryllium is 0.6
+  millihartree lower that way than spin-restricted;
+- the occupied valence orbitals of each spin exchanged for, or mixed with,
+  the empty ones of the valence shell, repeated from every lower solution.
+  This is what an open d shell needs: two d electrons of one spin have a
+  self-consistent solution for every pair of d orbitals, and only some pairs
+  are the ground term.
+
+The third is not a refinement. Cobalt in def2-SVP converges from every
+ordinary guess 84 millihartree above its lowest solution, on a solution that
+is stable, and iron, nickel and vanadium behave the same in one basis or
+another. Measured against that cobalt atom, CoH at 1.54 A had an energy of
+formation of -44.7 millihartree; against the right one it is +39.3. CrO at
+1.62 A read -48.2 with chromium as a quintet and reads -2.8. (All four are of
+the triplets that lie lowest in the two valence spaces; the table now resolves
+the lowest singlet, which puts CoH at +95.1 and CrO at +42.7.)
+
+The search has been held to an independent one, made with PySCF, for
+**hydrogen to krypton**, in def2-SVP and cc-pVDZ: the two agree on all
+seventy-one atoms to 1e-10 hartree. **An element past krypton is refused by
+name** rather than measured against an atom nobody has checked. A basis is
+not: any all-electron one is accepted, and in another than those two the
+search is the same and its answer has not been compared with anything.
+
+The search is slow for an open d shell, up to two minutes for vanadium in
+cc-pVDZ on two threads, so a line says when each atom's begins. A search that
+stops at its limit of eight rounds while still going down is a warning. At the
+``verbose`` log level each atom reports how many guesses converged, how far
+apart they were, and how much the rearranged starts lowered the best.
+
+The free atom's energy is the determinant's own. Promotion, which compares
+the two, therefore also contains what it costs the atom to give up its spin
+polarisation and its orientation -- visible as the small non-zero promotion
+of oxygen's *core* above, which a spin-restricted free atom would not have.
+
+Rows three to seven do not involve the free atom at all.
+
+The free atom is one swappable piece of the code (``free_atom_provider_t`` in
+``mqc_czt_free_atom``): a different one changes the first two rows and the
+total, and nothing else.
+
+Putting the molecule's density on the free atom's orbitals needs the two sets
+of orbitals to correspond one to one. The paper asks for the free atom's
+orbitals "symmetry adapted to the hybridization of the QUAOs". Here that is
+the free atom's minimal orbitals rotated by the **orthogonal factor of their
+overlap with the atom's molecule-adapted orbitals**, core and valence
+separately: the combination of free-atom orbitals closest to each adapted
+one. Where the adapted orbitals were built against the same free-atom
+orbitals, this is exactly the rotation that carries an atom's claims into its
+adapted orbitals, applied to their free-atom partners. Two diagnostics say
+how well defined it was::
+
+    QUAO on its adapted orbital      0.9142   smallest singular value of the overlap
+    free atom on adapted orbital     0.9922   smallest singular value of the overlap
+
+Near one, the correspondence is unambiguous. A free atom whose orbitals
+overlap the atom's by less than 0.5 does not correspond to it at all, and the
+resolution is refused: orbitals that correspond overlap by 0.9 or more, and
+the weakest case met in a molecule whose table made sense is CaO in def2-SVP,
+at 0.84.
+
+Atom by atom
+^^^^^^^^^^^^
+
+Two more tables give the first three rows per atom, with the potential divided
+into nucleus-electron and electron-electron (the paper's Table 5), and each
+step again by valence, core-valence and core (its Table 6)::
+
+    intra-atomic adaptation, free atom to quasi-atom of Psi0 (Table 5)
+      atom      step                               E            T            V       V(n-e)       V(e-e)
+      O 1       promotion                     344.869     -262.934      607.802      570.825       36.977
+                orbital modification           46.846     -952.551      999.398     1791.440     -792.042
+                exclusion                     259.804     1805.105    -1545.301    -2481.707      936.406
+                free atom to quasi-atom       651.519      589.620       61.899     -119.442      181.341
+      H 2       promotion                       0.000        0.000        0.000        0.000        0.000
+                orbital modification          134.164      263.888     -129.723     -129.723        0.000
+                exclusion                     238.230      271.284      -33.053      -33.053        0.000
+                free atom to quasi-atom       372.394      535.171     -162.777     -162.777        0.000
+
+A hydrogen atom has one electron and nothing to promote; the zero is exact.
+The valence electrons' attraction to their own nucleus is divided between
+core-valence and valence in the ratio of the charge the core screens to the
+charge it leaves, as the paper divides it.
+
+Every number in these tables is a sum over one atom's orbitals, so none of
+them depends on how the orbitals are oriented within the atom.
+
+What is checked
+^^^^^^^^^^^^^^^
+
+The table is refused, not printed, unless: the intra-atomic, Coulombic and
+interference parts of each wave function sum to that wave function's energy;
+the no-sharing wave function has no interference between any pair of atoms;
+each quasi-atom's energy comes out the same from the molecule's resolution and
+from the one-atom expression the steps use; and the seven rows sum to the
+energy of formation. All to 1e-8 hartree.
+
+The **virial ratio of formation**, ``-V/T`` of the bottom row, is eq 6.3. It
+is 2 only where the wave function and the free atoms are both variationally
+optimised and the geometry is the equilibrium one, so it is printed as a
+diagnostic and not enforced: a fixed-orbital CASCI at an arbitrary geometry
+measured against Hartree-Fock atoms has no reason to satisfy it.
+
+On a ``casscf`` deck with ``mcscf.full_valence`` the wave function resolved
+is the calculation's own, as it is for the no-sharing analysis. **Converge its
+orbitals harder than the energy needs.** Every row is first order in the
+orbitals where the energy is second order, and the rotation that trades the
+core's 1s for 2s character is soft in the energy and steep in the kinetic
+energy by shell: water in 6-31G at the default orbital convergence has an
+energy good to 1e-12 hartree and rows 5e-6 from where they settle.
+``"mcscf": {"full_valence": true, "orbital_convergence": 1e-9}`` removes that.
+
+No other program available here computes this resolution. The reference is
+``tools/cpu_validation/ieda_formation_reference.py``, which rebuilds every
+number in numpy over PySCF integrals and shares nothing with the Fortran but
+the paper -- its own valence-virtual and quasi-atomic orbitals, its own CI and
+projection, its own free atoms, and no orientation step. H\ :sub:`2` and
+water in 6-31G agree with it to 5e-8 hartree in every row and every per-atom
+entry, on a Hartree--Fock deck and, for water, on a full valence CASSCF one.
+
+The numbers are also written to the output file, under ``bonding_formation``:
+``rows`` (name, energy, kinetic, potential), the ``no_sharing``, ``sharing``
+and ``energy_of_formation`` totals, and per atom the three steps with their
+kinetic, ``nuclear_attraction`` and ``electron_repulsion`` parts and
+``shells``. Hartree, atom indices from 0, ``free_atom`` naming the free
+atom used, and ``s2`` the ``<S^2>`` of the wave function resolved.
+
+Refused by name, with an error before any SCF runs: a charged molecule (an
+energy of formation from neutral atoms is defined for a neutral one), a
+fragmented run, a continuum solvent, chain-of-spheres exchange,
+``model.relativistic: "sfx2c1e"``, ``properties.density: "relaxed"``, an
+effective core potential, and a basis with Cartesian d or higher functions (a
+Cartesian d shell holds an s, so the free atom's density cannot be averaged
+shell by shell). One thing is known only once the orbitals exist, and is a
+warning that leaves the energy standing: a localization confined to
+occupation-restricted subspaces that leaves some atom without its own minimal
+set.
+
+Ethane, beside the paper
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+The paper's example is ethane in 6-311++G(3df,3pd) at the geometry of its
+Table 3, a full valence CAS(14,14) of 11,778,624 determinants.
+``validation/inputs/cpu/mqc/quao/cpu_ethane_6-311++g(3df,3pd)_quao_formation.json``
+is that molecule, geometry, basis and determinant space, and **it is not a
+reproduction of the paper's Table 4**, for two reasons that both show in the
+numbers:
+
+- The orbitals are not optimised. The deck is Hartree--Fock, so the CI is over
+  the Hartree--Fock valence orbitals and the valence-virtual ones; the paper's
+  wave function is the MCSCF in that space. ``E(Psi)`` is -79.392640 hartree
+  here against the paper's -79.409900.
+- The free atoms are unrestricted Hartree--Fock, -37.690252 hartree for carbon
+  against the paper's MCSCF -37.703000. Hydrogen is the same atom, -0.499818.
+
+.. list-table:: Ethane, millihartree: E, T and V of each row
+   :header-rows: 1
+   :widths: 34 33 33
+
+   * - Row
+     - This deck
+     - Paper, Table 4
+   * - Configurational promotion
+     - 465.5, -560.0, 1025.5
+     - 621.8, -358.4, 980.3
+   * - Orbital modification
+     - 935.9, 2165.8, -1229.9
+     - 837.4, 2417.0, -1579.6
+   * - Antisymmetry exclusion
+     - 2489.0, 6793.8, -4304.8
+     - 3801.5, 9465.0, -5663.6
+   * - Coulombic interaction
+     - -252.1
+     - -887.6
+   * - Sharing, intra-atomic + Coulombic
+     - 786.0, 644.6, 141.4
+     - 914.0, 985.0, -71.1
+   * - Interference
+     - -5437.5, -8227.4, 2789.9
+     - -6292.0, -11500.2, 5208.2
+   * - Energy of formation
+     - -1013.2, 816.8, -1830.0
+     - -1005.0, 1008.4, -2013.4
+
+What agrees is the structure. Every entry has the paper's sign but one, the
+potential part of the sharing row, which is a small difference of two large
+numbers on either side. Interference is the largest term and bonding, nearly
+all of it kinetic; exclusion is the largest cost, kinetic against a potential
+gain; the no-sharing wave function keeps 75,720 determinants, the count the
+paper gives. Per carbon the three steps come out at 232.8, 142.4 and 642.5
+millihartree against the paper's 310.9, 153.4 and 819.8, and per hydrogen at
+0, 108.5 and 200.7 against 0, 88.4 and 360.3. By shell, every kinetic,
+nucleus-electron and electron-electron part of carbon's valence, core-valence
+and core has the sign of the corresponding entry of the paper's Table 6
+wherever that entry is not zero; the one the paper has at zero and this does
+not is the promotion of the core, -0.2 millihartree here, which is the spin
+polarisation of the unrestricted free atom.
+
+What does not agree is the size of the rows that have nothing to do with the
+free atom: exclusion is two thirds of the paper's, the Coulombic row less than
+a third, interference 86%. Those three rows depend on the orbitals the CI is
+over, and optimising them moves all three the way the paper's differ. Water
+in 6-31G, the same deck with and without the orbital optimisation:
+
+.. list-table:: Water in 6-31G, millihartree
+   :header-rows: 1
+   :widths: 40 30 30
+
+   * - Row
+     - Hartree--Fock orbitals
+     - Full valence CASSCF
+   * - Antisymmetry exclusion
+     - 736.3
+     - 1497.0
+   * - Coulombic interaction
+     - -1.3
+     - -557.5
+   * - Interference
+     - -1693.8
+     - -2196.6
+
+Whether the optimised wave function of ethane lands on the paper's numbers has
+not been checked. The CASSCF of this deck needs the CAS(14,14) solved once per
+macro iteration, about half an hour each on one core, and was not run to
+completion.
 
 Reading the diagnostics
 -----------------------
@@ -591,6 +979,33 @@ deformation the molecule imposes.
 Paper I reports 0.99999 against 0.105--0.272; anything much narrower means the
 valence space was not cleanly separable and the analysis rests on a choice
 rather than on a fact.
+
+Which orbitals are core
+^^^^^^^^^^^^^^^^^^^^^^^
+
+The chemical core is counted by the minimal basis -- one orbital for
+fluorine, nine for potassium -- and **chosen by where the orbitals lie, not
+by their energy**: the occupied orbitals with the most weight in the atoms'
+core minimal-basis shells. Usually those are the lowest ones and nothing is
+said. Where a ligand's valence shell lies below a metal's outermost core
+shell they are not, and a line says which orbitals changed places::
+
+    core orbitals               not the lowest: orbital 8 ( 0.022 in the atoms'
+    core shells) is valence, orbital 11 ( 0.959) is core
+
+That is KF, whose fluorine 2s lies below the potassium 3p. Counted from the
+bottom, the fluorine 2s was taken for core and a potassium 3p left in the
+valence space: the bonding tables then showed four fluorine lone pairs of
+p type and no donation into potassium, and the energy of formation resolved
+into an orbital-modification row of +17.2 hartree against a Coulombic one of
+-18.4. Chosen by weight, the fluorine keeps an s lone pair that donates 0.24
+into the potassium, and the two rows are +1.02 and -0.83.
+
+The orbitals are taken as given, never rotated, because a correlated
+density's natural orbitals cannot be. If an occupied orbital is neither --
+less than 0.75 of it in the core shells for a core orbital, or more than 0.25
+for a valence one -- the molecule's orbitals have no core to set apart, and
+the analysis says so instead of guessing.
 
 When the orientation is slow
 ----------------------------
@@ -620,9 +1035,49 @@ limit was configurable. The same tripeptide settles in full with
 Viewing the orbitals
 --------------------
 
-The tables say which orbital is which; ``cube`` writes them out so they can be
-looked at. The object being present is the request, and every key in it is
-optional:
+The tables say which orbital is which; ``molden`` and ``cube`` write them out
+so they can be looked at. Use ``molden`` for a viewer that computes the surface
+from a basis set and coefficients (wxMacMolPlt, Avogadro, Jmol, ...): one small
+file holds every orbital, and the grid and isovalue are chosen in the viewer.
+Use ``cube`` for a viewer that only draws values on a grid (VMD, PyMOL,
+ChimeraX). Either key works without the other.
+
+Molden
+~~~~~~
+
+.. code-block:: json
+
+   "properties": {
+     "bonding_analysis": {"type": "gms_quao", "molden": true}
+   }
+
+The file is ``output_<deck>_quao.molden``, beside ``output_<deck>.json`` (a
+``cube.prefix`` replaces ``quao`` here too), and its path is logged. It holds:
+
+- **every orbital, in the report's order**: the core orbitals the analysis
+  leaves out first, labelled ``core``, then all the quasi-atomic orbitals,
+  empty ones included. A closed core has occupation 2; for a relaxed density it
+  is what that density puts in each core orbital. The n-th orbital of the file is
+  orbital n of the tables.
+- **a label** in ``Sym=``: element and atom, then the strongest bonding partner
+  if the orbital has one, then the type, as in ``O1_p-lone`` or
+  ``O1-H2_sigma``. Atoms count from 1 here, as in the report, and labels are
+  cut at 31 characters. Some viewers show only the first few.
+- **the occupation** in ``Occup=``. ``Ene=`` is zero: these orbitals have no
+  orbital energy.
+
+The basis is always written as **Cartesian functions**, each normalised by
+itself, also when the calculation used spherical ones: the coefficients are
+transformed, the orbitals are the same, and viewers without spherical harmonics
+can draw them. The sign of each orbital is fixed as in the cube files. Molden
+has no order for functions above g, so a basis with h or higher shells is
+refused before the SCF. With the terco backend it is only a warning after the
+SCF, and no file is written.
+
+Cube files
+~~~~~~~~~~
+
+The object being present is the request, and every key in it is optional:
 
 .. code-block:: json
 
@@ -683,7 +1138,7 @@ grid point are written together. Every orbital must then be held in memory at
 once, so a request over 2 GiB is refused; write one file per orbital for a
 big grid.
 
-To view them:
+To view the cube files:
 
 - **VMD**: ``mol new file.cube``, then *Graphics > Representations* with draw
   style *Isosurface* and an isovalue of about 0.05; add a second
@@ -704,10 +1159,10 @@ default of one file per orbital with them. The isovalue is in units of
 :math:`\phi` (atomic units to the power 3/2), so 0.05 to 0.1 shows the shape
 of a valence orbital.
 
-Cube output is for a single geometry of the whole system, so it is refused
-with a fragmented calculation (every fragment would write the orbitals of the
-fragment, and the many-body expansion has no way to combine them) and with any
-driver but ``Energy`` or ``Gradient``.
+Cube and Molden output are for a single geometry of the whole system, so both
+are refused with a fragmented calculation (every fragment would write the
+orbitals of the fragment, and the many-body expansion has no way to combine
+them) and with any driver but ``Energy`` or ``Gradient``.
 
 For correlated wave functions
 -----------------------------
@@ -733,21 +1188,254 @@ free-atom orbitals rather than to be natural orbitals. The number is the honest
 measure of how much of the wave function the analysis is describing, and it is
 printed rather than hidden.
 
+The core is counted the same way: each atom's population includes what the
+density holds in its core orbitals, which is two electrons apiece for a wave
+function that keeps the core closed and need not be for a relaxed density,
+whose occupations are not bounded by two. The atoms table's total is then the
+``in the quasi-atomic orbitals`` line of `Beyond the valence space`_.
+
+Choosing the free-atom basis
+----------------------------
+
+Every space in this analysis is defined by how a molecule's orbitals overlap
+the minimal-basis orbitals of its free atoms, so those orbitals are part of the
+answer. ``minimal_basis`` names the set by the stem of a file under
+``basis_sets/aambs/``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 84
+
+   * - set
+     - what it is
+   * - ``aambs``
+     - The default. The non-relativistic accurate atomic minimal basis sets of
+       Schmidt, Hull and Windus, transcribed from GAMESS with permission, H-Xe.
+       Its valence shells are the ones occupied in the ground state: ``4s`` and
+       ``3d`` for a transition metal, ``4s`` alone for potassium.
+   * - ``aambs-nr``
+     - The same sets regenerated from the same primitives, H-Xe. Fifty elements
+       agree with ``aambs`` to its own precision; zinc, cadmium and xenon have
+       the shells the transcribed table has wrong made canonical (its Zn ``4s``
+       and Xe ``5p`` are not orthogonal to the shells inside them), and
+       ruthenium's ``5s`` differs by 1.5e-4. ``basis_sets/aambs/PROVENANCE.md``
+       has the comparison element by element.
+   * - ``aambs-x2c``
+     - Scalar-relativistic (sf-X2C-1e) and *full valence*, H-Xe: ``np`` is
+       added for the transition metals and ``np`` and ``(n-1)d`` for the s
+       block, following Schoendorff *et al.* (2017). For
+       ``model.relativistic: "sfx2c1e"`` only.
+   * - ``caambs``
+     - The correlated set, H-Ar: the core of ``aambs``, the valence shells
+       replaced by the leading natural orbitals of the correlated free atom
+       -- correlation in the minimal basis itself -- and atomic correlating
+       shells from the same atom beside it. Against ``aambs`` it moves bond
+       orders in the fourth decimal; what it adds is
+       `Beyond the valence space`_.
+   * - ``caambs-scf``
+     - The same correlating shells beside the valence shells of ``aambs``
+       unchanged, so its bonding tables are ``aambs``'s to every digit: one
+       minimal basis for a Hartree-Fock and a correlated analysis of the
+       same molecule.
+
+The sets other than ``aambs`` are written by ``tools/aambs/generate_aambs.py``;
+:doc:`developer_aambs_generation` describes how, and what each was checked
+against. A set covers the elements its file holds: an element whose free atom
+did not converge is left out rather than filled in another way, and a molecule
+containing it is refused with the set and the element named. So is a name no
+file answers to. Both are errors before the SCF.
+
+.. code-block:: json
+
+   "model": {"method": "hf", "basis": "cc-pvtz", "relativistic": "sfx2c1e"},
+   "properties": {
+     "bonding_analysis": {"type": "gms_quao", "minimal_basis": "aambs-x2c"}
+   }
+
+**The set and the molecule must share a Hamiltonian.** A scalar-relativistic
+core orbital is contracted relative to its non-relativistic counterpart, and
+projecting one on the other reports that contraction as a deformation of the
+atom. A non-relativistic set with ``model.relativistic: "sfx2c1e"``, or the
+reverse, is refused with an error before the SCF. That includes the default:
+a deck with ``model.relativistic: "sfx2c1e"`` and no ``minimal_basis`` asks
+for ``aambs``, which is non-relativistic, and has to name ``aambs-x2c``.
+
+Under sf-X2C-1e the kinetic bond orders are made of the kinetic energy of the
+picture the orbitals are in -- the part of the X2C core Hamiltonian that does
+not come from the nuclear potential -- and not of the non-relativistic
+operator, which for a 1s electron of zinc is 26 hartree too high. The orbitals,
+populations, bond orders and kinetic bond orders all run. The energy tables
+(``energy_decomposition``, ``no_sharing``, ``adaptation_split``) do not: they
+need the attraction to each nucleus separately in that picture, which is not
+built, and are refused.
+
+**Full valence changes the picture, by design.** With ``np`` in the minimal
+basis of a transition metal there are three more places for density to be
+assigned to the metal, so back-donation into them appears as bonds that a
+truncated valence space cannot show. That is the result of the 2017 paper, not
+an artefact. Cuprous chloride at RHF/cc-pVTZ, 2.051 A::
+
+    model.relativistic "sfx2c1e", minimal_basis "aambs-x2c"
+
+     donor             into                order    kcal/mol
+    Cl 2-Cu 1 sigma   Cu 1 empty/bnd        0.7620     -24.28
+    Cl 2 p-lone       Cu 1 empty            0.3996      -6.04
+    Cl 2 p-lone       Cu 1 empty            0.3996      -6.04
+    Cl 2 p-lone       Cu 1 empty            0.3067      -2.22
+
+    non-relativistic, minimal_basis "aambs-nr"
+
+    Cl 2-Cu 1 sigma   Cu 1 empty/bnd        0.6748     -15.53
+
+One bond of order 0.67 without the copper 4p, and four of total order 1.87
+with it: a sigma bond into an sp hybrid that is 71 % s and 27 % p, a second
+sigma, and two pi back-donations. The paper's Figure 1 has 0.69 against 0.76,
+0.31, 0.40 and 0.40.
+
+Beyond the valence space
+------------------------
+
+A wave function with dynamic correlation puts a little density in orbitals
+that have no counterpart in any free atom's minimal basis. The line
+
+::
+
+    outside the valence space   0.003729 of 14 electrons
+
+is that density, and with the default set it is all that is said about it.
+
+A correlated minimal basis carries, for every element, the natural-orbital
+shells that follow the minimal ones in the correlated free atom. With such a
+set the analysis builds *quasi-atomic correlating orbitals* from them -- the
+orbitals outside the valence space that are closest to each atom's correlating
+shells, orthogonalised between atoms -- and resolves the density onto them::
+
+    Quasi-atomic correlating orbitals (caambs-correlating)
+    ------------------------------------------------------------
+      atom      orbitals   electrons   weakest overlap
+      N    1         9     0.038215        0.4720
+      N    2         9     0.038215        0.4720
+    ------------------------------------------------------------
+      electrons in the density analysed        14.000000
+      in the quasi-atomic orbitals             13.915070
+      in the correlating orbitals               0.076430
+      in neither                                0.008501
+
+That is N\ :sub:`2` at RI-MP2/cc-pVTZ: of the 0.085 electrons the relaxed
+density has outside the quasi-atomic orbitals, nine correlating orbitals on
+each nitrogen -- a ``3s``, a ``3p`` and a ``3d`` shell -- hold 0.076.
+
+``weakest overlap`` is the smallest singular value an orbital was claimed
+with: how much of it lies in its atom's correlating shells. ``in neither`` is
+what remains unassigned, and is the measure of how complete the resolution is.
+
+The same numbers are written to the output file, under
+``bonding_correlating``: ``correlating_basis`` (the set the shells came from),
+``electrons`` (the trace of the density analysed), ``quasi_atomic_electrons``,
+``correlating_electrons`` and ``remainder``, which add up to it, and ``atoms``,
+one entry per atom with its ``orbitals`` count, the ``electrons`` in them, the
+``weakest_overlap`` and ``has_shells``. Atom indices from 0. An atom the set
+has no correlating shells for is listed with no orbitals and zeros, so the
+list is as long as the molecule. From Python it is ``Result.bonding_correlating``,
+beside ``Result.bonding_formation`` for the energy of formation.
+
+A fragmented run does not assemble these: every term would build its own
+correlating orbitals and nothing sums them. Such a run -- fragments, a
+correlated density, and a ``minimal_basis`` that carries correlating shells
+-- is refused by name before anything is computed. On ``aambs`` the same run
+assembles its bond index as before.
+
+The molecule's basis has to have room: at least as many orbitals outside the
+minimal-basis span as the correlating shells have functions. When it does not,
+the analysis says so and prints the tables above it unchanged.
+
+Hydrogen, lithium and sodium have no correlating shells: one valence electron
+has no valence correlation in the free atom to make one from. Such an atom is
+listed with ``no correlating shells in this set``, and what it would have held
+stays in the last line. In water at the same level the oxygen's nine orbitals
+hold 0.068 of 0.080 electrons, and 0.013 are in neither.
+
+Which densities reach it:
+
+- a ``casscf``, ``casci`` or occupation-restricted wave function, as before;
+- the relaxed density of closed-shell ``ri-mp2``, when ``properties.density``
+  is ``"relaxed"``. The whole analysis then runs on that density's natural
+  orbitals rather than on the reference's. It is a one-particle density, so
+  the energy tables are refused with it.
+
+.. code-block:: json
+
+   "model": {"method": "ri-mp2", "basis": "cc-pvtz", "aux_basis": "cc-pvtz-rifit"},
+   "properties": {
+     "density": "relaxed",
+     "bonding_analysis": {"type": "gms_quao", "minimal_basis": "caambs"}
+   }
+
+What is refused, and when
+-------------------------
+
+Whatever the deck alone decides is an **error before any SCF runs**, with the
+keyword named, and the run stops:
+
+- an open-shell Hartree-Fock or Kohn-Sham reference -- a multiplicity above
+  one or an odd electron count. The analysis is of a closed-shell determinant;
+  a triplet's alpha orbitals would be read as doubly occupied. An open-shell
+  *term* of a fragment expansion is not an error: its analysis is skipped with
+  a warning, its energy is kept, and the whole system's bond index is then not
+  assembled, which a second warning says;
+- ``no_sharing`` or ``adaptation_split`` on a multiconfigurational state that
+  is not a singlet;
+- an effective core potential: the minimal basis is all-electron, and its core
+  shells would count orbitals a potential has removed;
+- a ``minimal_basis`` that does not exist, does not hold one of the molecule's
+  elements, or was made with another one-electron Hamiltonian than the
+  molecule's;
+- the energy tables (``energy_decomposition``, ``no_sharing``,
+  ``adaptation_split``) under ``keywords.pcm``, chain-of-spheres exchange,
+  ``model.relativistic: "sfx2c1e"`` or ``properties.density: "relaxed"``;
+- ``adaptation_split`` on a charged molecule, in a fragmented run, or in a
+  basis with Cartesian d or higher functions;
+- ``adaptation_split`` with an element past krypton, whose free atom has not
+  been verified;
+- ``energy_decomposition``, ``no_sharing`` or ``adaptation_split`` set to
+  ``true`` beside ``"type": "none"``, which would run nothing and say nothing;
+- any of it on the cuEST backend, which does not run the analysis, and the
+  energy tables under ``keywords.pcm`` on the terco backend;
+- a fragmented run on a correlated density with a ``minimal_basis`` that
+  carries correlating shells, whose correlating orbitals nothing assembles.
+
+What only the converged wave function decides is a **warning**, and the energy
+stands: an orientation that stalls, a valence space the minimal basis cannot
+separate, occupied orbitals that mix core and valence, a free atom whose
+orbitals do not correspond to its atom's, a molecular basis too small for the
+correlating shells, a decomposition that fails one of its own checks, a full
+valence CI that does not converge on a singlet. So is ``model.unrestricted``
+where the solution breaks spin symmetry; where it is the closed shell after
+all, the analysis runs and gives the restricted answer.
+
 Limits
 ------
 
-- Closed-shell restricted references only.
+- Closed-shell restricted references only; see above.
 - A correlated energy decomposition describes only the part of the wave
   function lying inside the quasi-atomic span, and reports the rest rather than
   hiding it. N\ :sub:`2` in cc-pVDZ with a CAS(6,6) accounts for about 89% of
   the correlation energy.
 - The two-electron transformation goes through the dense ``n_ao**4`` integral
   array, which is the practical ceiling on molecule size for the energy tables.
-- Hydrogen through xenon. Past that the free-atom minimal basis this projects
-  onto would need a relativistic treatment that does not exist here, and the
-  analysis refuses rather than using a basis that does not describe the atom.
-- The tables are printed, and of them only the atom-pair bond index and kinetic
-  bond order (above) are written to the JSON output, except under ``driver: "InteractionEnergy"``. There the
+- Hydrogen through xenon, or fewer: a set covers the elements its file holds,
+  and the correlated ones stop at argon.
+  Nothing past xenon is shipped, and the analysis refuses rather than using a
+  basis that does not describe the atom.
+- Under ``model.relativistic: "sfx2c1e"`` the reference is Hartree-Fock or
+  Kohn-Sham, because the multiconfigurational methods do not run with it; the
+  energy tables are refused there.
+- The tables are printed, and of them the atom-pair bond index and kinetic
+  bond order (``quao_bond_index``), the atom and atom-pair energies
+  (``bonding_energy``), the resolution of the energy of formation
+  (``bonding_formation``) and the correlating orbitals' electrons
+  (``bonding_correlating``) are written to the JSON output; the orbital-pair
+  tables are not. Under ``driver: "InteractionEnergy"`` the
   bonding between the reference fragment and the rest of each term is written
   instead; see :doc:`interaction_energy`.
 - Over fragments, only a many-body expansion of disjoint fragments assembles
@@ -764,7 +1452,10 @@ West, Schmidt, Gordon and Ruedenberg, *J. Phys. Chem. A* **119**, 10368 (2015)
 -- the kinetic bond order and the orientation of the orbitals.
 
 Del Angel Cruz, Gordon and Ruedenberg, *J. Am. Chem. Soc.* **147**, 42262
-(2025) -- the intrinsic energy decomposition the energy tables implement.
+(2025) -- the intrinsic energy decomposition the energy tables implement: the
+resolution into intra-atomic, Coulombic and interference energies (Section 4),
+the no-sharing wave function, the molecule-adapted atomic orbitals and the
+resolution of the energy of formation (Sections 3.2 and 5).
 
 The orbital labels and the thresholds that assign them follow GAMESS's
 implementation rather than the papers, which define neither; the quantities

@@ -18,10 +18,14 @@ module test_mqc_config_roundtrip
    use mqc_json_config_reader, only: read_json_config_file
    use mqc_config_adapter, only: driver_config_t, config_to_driver, &
                                  check_counterpoise_support, check_interaction_energy_support, &
+                                 check_efp_support, &
                                  check_property_support, check_raman_support, &
-                                 check_bond_order_support
+                                 check_bond_order_support, &
+                                 check_adaptation_split_support, &
+                                 check_bonding_analysis_support
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, &
-                             CALC_TYPE_OPTIMIZE, CALC_TYPE_INTERACTION_ENERGY
+                             CALC_TYPE_OPTIMIZE, CALC_TYPE_INTERACTION_ENERGY, &
+                             CALC_TYPE_CONFORMERS, calc_type_to_string
    use mqc_method_types, only: METHOD_TYPE_HF, METHOD_TYPE_GFN2, METHOD_TYPE_EFP2
    use mqc_method_base, only: qc_method_t
    use mqc_method_factory, only: create_method
@@ -30,7 +34,8 @@ module test_mqc_config_roundtrip
    use mqc_method_mcscf, only: mcscf_method_t
    use mqc_error, only: error_t
    use mqc_cuest_bridge, only: cuest_backend_available
-   use pic_types, only: dp
+   use mqc_cube_config, only: CUBE_LISTED
+   use pic_types, only: dp, int32
    implicit none
    private
    public :: collect_mqc_config_roundtrip_tests
@@ -52,10 +57,23 @@ contains
                                test_counterpoise_cuest_refused), &
                   new_unittest("interaction_energy_is_refused_where_it_is_not_defined", &
                                test_interaction_energy_support), &
+                  new_unittest("efp_refuses_drivers_it_cannot_answer", test_efp_support), &
                   new_unittest("response_properties_over_fragments", &
                                test_property_support), &
                   new_unittest("raman_over_fragments", test_raman_support), &
                   new_unittest("bond_orders_over_fragments", test_bond_order_support), &
+                  new_unittest("adaptation_split_over_fragments", &
+                               test_adaptation_split_support), &
+                  new_unittest("bonding_tables_need_an_analysis", &
+                               test_bonding_tables_need_an_analysis), &
+                  new_unittest("bonding_analysis_is_refused_on_cuest", &
+                               test_bonding_cuest_refused), &
+                  new_unittest("bonding_energy_tables_are_refused_under_pcm_on_terco", &
+                               test_bonding_terco_pcm_refused), &
+                  new_unittest("correlating_orbitals_are_refused_over_fragments", &
+                               test_bonding_correlating_over_fragments), &
+                  new_unittest("bonding_settings_reach_the_method_config", &
+                               test_bonding_roundtrip), &
                   new_unittest("hf_settings_reach_the_method", test_hf_roundtrip), &
                   new_unittest("dft_settings_reach_the_method", test_dft_roundtrip), &
                   new_unittest("mcscf_active_space_reaches_the_method", test_mcscf_roundtrip), &
@@ -493,6 +511,279 @@ contains
       call check(error,.not. err%has_error(), "no bonding request must pass")
    end subroutine test_bond_order_support
 
+   subroutine test_adaptation_split_support(error)
+      !! The resolution of the energy of formation is a whole-molecule quantity
+      !!
+      !! It measures a molecule against its free atoms. A fragment is not the
+      !! molecule and a hydrogen cap stands for no free atom, so any
+      !! fragmentation is refused -- a many-body expansion over disjoint
+      !! fragments included, which assembles the bond index and not this.
+      type(error_type), allocatable, intent(out) :: error
+      type(driver_config_t) :: driver
+      type(error_t) :: err
+
+      driver%method_config%properties%bonding_analysis = "gms_quao"
+      driver%method_config%properties%bonding_adaptation_split = .true.
+
+      driver%nlevel = 0
+      call check_adaptation_split_support(driver, err)
+      call check(error,.not. err%has_error(), "an unfragmented run must pass: "// &
+                 err%get_message())
+      if (allocated(error)) return
+
+      driver%nlevel = 2
+      driver%expansion_kind = "mbe"
+      driver%allow_overlapping_fragments = .false.
+      call check_adaptation_split_support(driver, err)
+      call check(error, err%has_error() .and. &
+                 index(err%get_message(), "adaptation_split") > 0, &
+                 "the adaptation split over fragments was not refused by name")
+      if (allocated(error)) return
+      call err%clear()
+
+      ! Without the request the same fragmentation is none of its business.
+      driver%method_config%properties%bonding_adaptation_split = .false.
+      call check_adaptation_split_support(driver, err)
+      call check(error,.not. err%has_error(), "no split requested must pass")
+   end subroutine test_adaptation_split_support
+
+   subroutine test_bonding_tables_need_an_analysis(error)
+      !! An energy table asked for beside `"type": "none"` is refused by name
+      !!
+      !! The reader requires `type` in the block, so a deck cannot leave it
+      !! out; it can still say `"none"` and ask for a table, and that deck ran
+      !! to the end, wrote nothing and said nothing.
+      type(error_type), allocatable, intent(out) :: error
+      type(driver_config_t) :: driver
+      type(error_t) :: err
+      character(len=20), parameter :: KEYS(3) = ["energy_decomposition", &
+                                                 "no_sharing          ", &
+                                                 "adaptation_split    "]
+      integer :: k
+
+      do k = 1, size(KEYS)
+         driver%method_config%properties%bonding_analysis = "none"
+         driver%method_config%properties%bonding_energy = k == 1
+         driver%method_config%properties%bonding_no_sharing = k == 2
+         driver%method_config%properties%bonding_adaptation_split = k == 3
+         call err%clear()
+         call check_bonding_analysis_support(driver, err)
+         call check(error, err%has_error(), trim(KEYS(k))//" without an analysis "// &
+                    "was not refused")
+         if (allocated(error)) return
+         call check(error, index(err%get_message(), "properties.bonding_analysis."// &
+                                 trim(KEYS(k))) > 0 .and. &
+                    index(err%get_message(), "properties.bonding_analysis.type") > 0, &
+                    "the refusal should name the key and the type: "//err%get_message())
+         if (allocated(error)) return
+
+         ! With the analysis named the same request is none of this check's
+         ! business on the CPU backend.
+         driver%method_config%properties%bonding_analysis = "gms_quao"
+         driver%method_config%backend = "libcint"
+         call err%clear()
+         call check_bonding_analysis_support(driver, err)
+         call check(error,.not. err%has_error(), trim(KEYS(k))//" with the analysis "// &
+                    "named must pass: "//err%get_message())
+         if (allocated(error)) return
+      end do
+
+      ! Nothing asked for, nothing to refuse.
+      driver%method_config%properties%bonding_analysis = "none"
+      driver%method_config%properties%bonding_adaptation_split = .false.
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "a deck without a bonding analysis "// &
+                 "must pass: "//err%get_message())
+   end subroutine test_bonding_tables_need_an_analysis
+
+   subroutine test_bonding_cuest_refused(error)
+      !! The bonding analysis on cuEST is refused before anything runs; terco runs it
+      !!
+      !! cuEST never reads the bonding keywords. A deck asking for the analysis
+      !! there converged, said nothing and wrote no table, where even
+      !! `properties.bond_orders` at least warned. terco hands its orbitals to
+      !! the CPU analysis and is allowed.
+      type(error_type), allocatable, intent(out) :: error
+      type(driver_config_t) :: driver
+      type(error_t) :: err
+      character(len=7), parameter :: REFUSED_NAMES(3) = ["cuest  ", "gpu    ", "CUEST  "]
+      character(len=7), parameter :: ALLOWED_NAMES(4) = ["libcint", "cpu    ", "terco  ", "TERCO  "]
+      integer :: i
+
+      driver%method_config%method_type = METHOD_TYPE_HF
+      driver%method_config%properties%bonding_analysis = "gms_quao"
+      driver%method_config%properties%bonding_minimal_basis = "caambs"
+
+      do i = 1, size(REFUSED_NAMES)
+         driver%method_config%backend = REFUSED_NAMES(i)
+         call err%clear()
+         call check_bonding_analysis_support(driver, err)
+         call check(error, err%has_error(), "the bonding analysis on backend '"// &
+                    trim(REFUSED_NAMES(i))//"' must be refused")
+         if (allocated(error)) return
+         call check(error, index(err%get_message(), "properties.bonding_analysis") > 0 &
+                    .and. index(err%get_message(), "cuEST backend") > 0, &
+                    "the refusal should name the keyword and the backend: "// &
+                    err%get_message())
+         if (allocated(error)) return
+      end do
+
+      do i = 1, size(ALLOWED_NAMES)
+         driver%method_config%backend = ALLOWED_NAMES(i)
+         call err%clear()
+         call check_bonding_analysis_support(driver, err)
+         call check(error,.not. err%has_error(), "the bonding analysis on backend '"// &
+                    trim(ALLOWED_NAMES(i))//"' must be allowed: "//err%get_message())
+         if (allocated(error)) return
+      end do
+
+      ! `auto` is the GPU exactly when this build resolves it to cuEST ...
+      driver%method_config%backend = "auto"
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error, err%has_error() .eqv. cuest_backend_available(), &
+                 "the bonding analysis on 'auto' must be refused exactly when 'auto' "// &
+                 "is cuEST")
+      if (allocated(error)) return
+
+      ! ... and never for a relativistic deck, which `auto` hands to the CPU
+      ! backend on every build.
+      driver%method_config%relativistic = "sfx2c1e"
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "'auto' with model.relativistic runs "// &
+                 "on the CPU backend and must be allowed: "//err%get_message())
+      if (allocated(error)) return
+      driver%method_config%relativistic = "none"
+
+      ! Without the analysis cuEST is none of this check's business.
+      driver%method_config%backend = "cuest"
+      driver%method_config%properties%bonding_analysis = "none"
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "cuEST without a bonding analysis must "// &
+                 "pass: "//err%get_message())
+   end subroutine test_bonding_cuest_refused
+
+   subroutine test_bonding_terco_pcm_refused(error)
+      !! The energy tables under a continuum are refused on terco as on the CPU
+      !!
+      !! terco converges solvated orbitals and passes them to the CPU
+      !! analysis, whose energy resolution is built from gas-phase operators.
+      !! The CPU bridge refuses the combination for its own SCF; nothing did
+      !! for terco's. The bonding tables themselves are overlaps and run.
+      type(error_type), allocatable, intent(out) :: error
+      type(driver_config_t) :: driver
+      type(error_t) :: err
+      character(len=20), parameter :: KEYS(3) = ["energy_decomposition", &
+                                                 "no_sharing          ", &
+                                                 "adaptation_split    "]
+      integer :: k
+
+      driver%method_config%method_type = METHOD_TYPE_HF
+      driver%method_config%backend = "terco"
+      driver%method_config%properties%bonding_analysis = "gms_quao"
+      driver%method_config%pcm%enabled = .true.
+
+      do k = 1, size(KEYS)
+         driver%method_config%properties%bonding_energy = k == 1
+         driver%method_config%properties%bonding_no_sharing = k == 2
+         driver%method_config%properties%bonding_adaptation_split = k == 3
+         call err%clear()
+         call check_bonding_analysis_support(driver, err)
+         call check(error, err%has_error(), trim(KEYS(k))//" under keywords.pcm on "// &
+                    "terco was not refused")
+         if (allocated(error)) return
+         call check(error, index(err%get_message(), "properties.bonding_analysis."// &
+                                 trim(KEYS(k))) > 0 .and. &
+                    index(err%get_message(), "keywords.pcm") > 0 .and. &
+                    index(err%get_message(), "terco") > 0, &
+                    "the refusal should name the key, the continuum and the backend: "// &
+                    err%get_message())
+         if (allocated(error)) return
+      end do
+
+      ! The tables alone are overlaps and are allowed under a continuum.
+      driver%method_config%properties%bonding_energy = .false.
+      driver%method_config%properties%bonding_no_sharing = .false.
+      driver%method_config%properties%bonding_adaptation_split = .false.
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "the bonding tables under keywords.pcm "// &
+                 "on terco must be allowed: "//err%get_message())
+      if (allocated(error)) return
+
+      ! And without the continuum the energy tables are too.
+      driver%method_config%pcm%enabled = .false.
+      driver%method_config%properties%bonding_adaptation_split = .true.
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "the adaptation split on terco in the "// &
+                 "gas phase must be allowed: "//err%get_message())
+   end subroutine test_bonding_terco_pcm_refused
+
+   subroutine test_bonding_correlating_over_fragments(error)
+      !! A fragmented run that would build correlating orbitals is refused by name
+      !!
+      !! The quasi-atomic correlating orbitals are built whenever the analysis
+      !! is handed a correlated density and a minimal basis with correlating
+      !! shells. Their counts are on the result and in the output of one
+      !! calculation; nothing sums them over terms or sends them between
+      !! ranks, so a fragmented run computed them in every term and wrote none.
+      type(error_type), allocatable, intent(out) :: error
+      type(driver_config_t) :: driver
+      type(error_t) :: err
+
+      driver%method_config%method_type = METHOD_TYPE_HF
+      driver%method_config%backend = "libcint"
+      driver%method_config%properties%bonding_analysis = "gms_quao"
+      driver%method_config%properties%bonding_minimal_basis = "caambs"
+      driver%method_config%properties%density = "relaxed"
+      driver%nlevel = 2
+      driver%expansion_kind = "mbe"
+      driver%allow_overlapping_fragments = .false.
+
+      call check_bonding_analysis_support(driver, err)
+      call check(error, err%has_error(), "correlating orbitals over fragments were "// &
+                 "not refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), &
+                              "properties.bonding_analysis.minimal_basis 'caambs'") > 0 &
+                 .and. index(err%get_message(), "caambs-correlating") > 0 &
+                 .and. index(err%get_message(), "fragments") > 0, &
+                 "the refusal should name the set, its correlating basis and the "// &
+                 "fragmentation: "//err%get_message())
+      if (allocated(error)) return
+
+      ! The same run on a set without correlating shells assembles its bond
+      ! index and has nothing to lose.
+      driver%method_config%properties%bonding_minimal_basis = "aambs"
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "a set without correlating shells must "// &
+                 "pass over fragments: "//err%get_message())
+      if (allocated(error)) return
+
+      ! On the reference's own determinant there is no density outside the
+      ! quasi-atomic orbitals to assign, whatever the set.
+      driver%method_config%properties%bonding_minimal_basis = "caambs"
+      driver%method_config%properties%density = "scf"
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "a reference determinant builds no "// &
+                 "correlating orbitals and must pass: "//err%get_message())
+      if (allocated(error)) return
+
+      ! And one calculation writes them, so it is none of this check's business.
+      driver%method_config%properties%density = "relaxed"
+      driver%nlevel = 0
+      call err%clear()
+      call check_bonding_analysis_support(driver, err)
+      call check(error,.not. err%has_error(), "an unfragmented run must pass: "// &
+                 err%get_message())
+   end subroutine test_bonding_correlating_over_fragments
+
    subroutine test_property_support(error)
       !! Which fragmentations may carry `properties.nmr` and
       !! `properties.spin_spin_coupling`, checked on the type directly
@@ -557,6 +848,53 @@ contains
       call check(error, err%has_error() .and. index(err%get_message(), "Hessian") > 0, &
                  "shieldings on a fragmented Hessian run were not refused by name")
    end subroutine test_property_support
+
+   subroutine test_efp_support(error)
+      !! Which drivers an EFP2 run accepts
+      !!
+      !! It used to accept all of them: a Gradient or Hessian deck finished
+      !! successfully having written the energy and nothing else. The message
+      !! has to name both EFP and the driver, since that is all the caller has
+      !! to go on.
+      type(error_type), allocatable, intent(out) :: error
+      type(driver_config_t) :: driver
+      type(error_t) :: err
+      ! The last is no driver there is: one added later has to be let in on
+      ! purpose, not by being forgotten here.
+      integer(int32), parameter :: REFUSED(5) = [CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE, &
+                                                 CALC_TYPE_CONFORMERS, &
+                                                 CALC_TYPE_INTERACTION_ENERGY, 999_int32]
+      integer :: k
+
+      driver%method_config%method_type = METHOD_TYPE_EFP2
+      driver%calc_type = CALC_TYPE_ENERGY
+      call check_efp_support(driver, err)
+      call check(error,.not. err%has_error(), "an EFP energy must be allowed")
+      if (allocated(error)) return
+      driver%calc_type = CALC_TYPE_GRADIENT
+      call check_efp_support(driver, err)
+      call check(error,.not. err%has_error(), "an EFP gradient must be allowed")
+      if (allocated(error)) return
+
+      do k = 1, size(REFUSED)
+         call err%clear()
+         driver%calc_type = REFUSED(k)
+         call check_efp_support(driver, err)
+         call check(error, err%has_error(), "EFP accepted a driver it cannot answer")
+         if (allocated(error)) return
+         call check(error, index(err%get_message(), "EFP") > 0 .and. &
+                    index(err%get_message(), trim(calc_type_to_string(REFUSED(k)))) > 0, &
+                    "the refusal does not name EFP and the driver: "//err%get_message())
+         if (allocated(error)) return
+      end do
+
+      ! No other method's business.
+      call err%clear()
+      driver%method_config%method_type = METHOD_TYPE_HF
+      driver%calc_type = CALC_TYPE_HESSIAN
+      call check_efp_support(driver, err)
+      call check(error,.not. err%has_error(), "the EFP check refused a Hartree-Fock Hessian")
+   end subroutine test_efp_support
 
    subroutine test_interaction_energy_support(error)
       !! What `check_interaction_energy_support` allows, and what it refuses
@@ -843,6 +1181,82 @@ contains
          call check(error, .false., "method = hf should build an hf_method_t")
       end select
    end subroutine test_hf_roundtrip
+
+   subroutine test_bonding_roundtrip(error)
+      !! Every `properties.bonding_analysis` field survives the config adapter
+      !!
+      !! Each is set away from its default on the parsed configuration and
+      !! read back from `method_config%properties`. The reader's tests stop at
+      !! `mqc_config_t` and the backends start at `properties`, so the adapter
+      !! is the one hop nothing else holds: three of these fields were once
+      !! dropped there by a change that added a fourth, and their keywords
+      !! went on parsing and did nothing.
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(driver_config_t) :: driver
+      type(error_t) :: parse_error
+
+      call write_input("hf", "")
+      call read_json_config_file(SCRATCH_FILE, config, parse_error)
+      call remove_input()
+      call check(error,.not. parse_error%has_error(), "input should parse: "//parse_error%get_full_trace())
+      if (allocated(error)) return
+
+      config%bonding_analysis = "gms_quao"
+      config%bonding_threshold = 2.5_dp
+      config%bonding_energy = .true.
+      config%bonding_no_sharing = .true.
+      config%bonding_no_sharing_ci = "resolve"
+      config%bonding_adaptation_split = .true.
+      config%bonding_restrict_localization = .true.
+      config%bonding_max_sweeps = 4321
+      config%bonding_minimal_basis = "aambs-nr"
+      config%bonding_molden = .true.
+      config%bonding_cube%selection = CUBE_LISTED
+      config%bonding_cube%indices = [2, 5]
+      config%bonding_cube%single_file = .true.
+      config%bonding_cube%prefix = "roundtrip"
+
+      call config_to_driver(config, driver)
+      associate (p => driver%method_config%properties)
+         call check(error, trim(p%bonding_analysis), "gms_quao", "type must survive the adapter")
+         if (allocated(error)) return
+         call check(error, abs(p%bonding_threshold - 2.5_dp) < 1.0e-12_dp, &
+                    "energy_threshold must survive the adapter")
+         if (allocated(error)) return
+         call check(error, p%bonding_energy, "energy_decomposition must survive the adapter")
+         if (allocated(error)) return
+         call check(error, p%bonding_no_sharing, "no_sharing must survive the adapter")
+         if (allocated(error)) return
+         call check(error, trim(p%bonding_no_sharing_ci), "resolve", &
+                    "no_sharing_ci must survive the adapter")
+         if (allocated(error)) return
+         call check(error, p%bonding_adaptation_split, "adaptation_split must survive the adapter")
+         if (allocated(error)) return
+         call check(error, p%bonding_restrict_localization, &
+                    "restrict_localization must survive the adapter")
+         if (allocated(error)) return
+         call check(error, p%bonding_max_sweeps, 4321, &
+                    "orientation_max_sweeps must survive the adapter")
+         if (allocated(error)) return
+         call check(error, trim(p%bonding_minimal_basis), "aambs-nr", &
+                    "minimal_basis must survive the adapter")
+         if (allocated(error)) return
+         call check(error, p%bonding_molden, "molden must survive the adapter")
+         if (allocated(error)) return
+         call check(error, p%bonding_cube%selection, CUBE_LISTED, "cube must survive the adapter")
+         if (allocated(error)) return
+         call check(error, allocated(p%bonding_cube%indices), "cube indices must survive the adapter")
+         if (allocated(error)) return
+         call check(error, all(p%bonding_cube%indices == [2, 5]), &
+                    "cube indices must arrive as they were given")
+         if (allocated(error)) return
+         call check(error, p%bonding_cube%single_file, "cube single_file must survive the adapter")
+         if (allocated(error)) return
+         call check(error, trim(p%bonding_cube%prefix), "roundtrip", &
+                    "cube prefix must survive the adapter")
+      end associate
+   end subroutine test_bonding_roundtrip
 
    subroutine test_dft_roundtrip(error)
       !! Error handling

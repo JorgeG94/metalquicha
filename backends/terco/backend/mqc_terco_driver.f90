@@ -333,6 +333,13 @@ contains
       session%needs_rimp2 = settings%run_mp2 .or. session%double_hybrid
       session%needs_rccsd = settings%run_cc
       session%wants_triples = settings%run_cc .and. settings%cc_triples
+      if (len_trim(settings%corr_aux_basis_set) > 0 .and. &
+          trim(settings%corr_aux_basis_set) /= trim(settings%aux_basis_set)) then
+         call error%set(ERROR_VALIDATION, "keywords.correlation.aux_basis: terco fits the "// &
+                        "correlation with model.aux_basis only. Name the set there, or ask "// &
+                        "for backend 'libcint'.")
+         return
+      end if
       if (session%double_hybrid .and. .not. settings%aux_basis_named) then
          call error%set(ERROR_VALIDATION, "'"//functional_name//"' is a double hybrid, "// &
                         "and terco evaluates its perturbative term by RI-MP2 only. Name "// &
@@ -748,6 +755,9 @@ contains
          call error%set(ERROR_VALIDATION, "Fukui functions with coupled cluster have no "// &
                         "terco counterpart: the ions are open shells, and terco's "// &
                         "RI-CCSD is closed-shell. Ask for backend 'libcint'.")
+      else if (settings%run_f12) then
+         call error%set(ERROR_VALIDATION, "the F12 methods have no terco implementation: terco "// &
+                        "has no Slater-geminal integrals. Ask for backend 'libcint'.")
       else if (settings%run_mp2 .and. .not. settings%corr_density_fitting) then
          call error%set(ERROR_VALIDATION, "terco carries RI-MP2 only: ask for method "// &
                         "'ri-mp2' with model.aux_basis, or for backend 'auto' to run "// &

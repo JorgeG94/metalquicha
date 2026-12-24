@@ -1,0 +1,103 @@
+{
+ "Z": 22,
+ "added_exponents": {
+  "s": [
+   170129902.83,
+   1036638678.2
+  ],
+  "p": [
+   0.01949686,
+   0.0378855037,
+   0.0736180212,
+   45447.7491,
+   136451.147,
+   451045.68
+  ]
+ },
+ "saturation": {
+  "criterion_hartree": 1e-06,
+  "master_sequence": {
+   "N": 26,
+   "beta": 1.9431578997994237,
+   "gamma": 1.4037790992948627,
+   "delta": 5.662556193785353,
+   "max_log_residual": 3.858225627872969e-09
+  },
+  "tight": {
+   "s": [
+    {
+     "exponent": 170129902.82544944,
+     "gain": -3.064e-05,
+     "kept": true
+    },
+    {
+     "exponent": 1036638678.1816944,
+     "gain": -5.745e-06,
+     "kept": true
+    },
+    {
+     "exponent": 7262173702.233156,
+     "gain": -9.448e-07,
+     "kept": false
+    }
+   ],
+   "p": [
+    {
+     "exponent": 45447.7491,
+     "gain": -3.884e-05,
+     "kept": true
+    },
+    {
+     "exponent": 136451.147,
+     "gain": -8.652e-06,
+     "kept": true
+    },
+    {
+     "exponent": 451045.68,
+     "gain": -1.892e-06,
+     "kept": true
+    },
+    {
+     "exponent": 1658413.83,
+     "gain": -3.764e-07,
+     "kept": false
+    }
+   ],
+   "d": [
+    {
+     "exponent": 535.549803,
+     "gain": -7.771e-07,
+     "kept": false
+    }
+   ]
+  },
+  "shells": {
+   "4p": {
+    "seed": [],
+    "tight": [],
+    "diffuse": [
+     {
+      "exponent": 0.0736180212,
+      "gain": -0.04173,
+      "kept": true
+     },
+     {
+      "exponent": 0.0378855037,
+      "gain": -0.004357,
+      "kept": true
+     },
+     {
+      "exponent": 0.01949686,
+      "gain": -8.994e-05,
+      "kept": true
+     },
+     {
+      "exponent": 0.010033595178242016,
+      "gain": -3.297e-08,
+      "kept": false
+     }
+    ]
+   }
+  }
+ }
+}

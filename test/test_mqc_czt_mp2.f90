@@ -27,7 +27,8 @@ module test_mqc_czt_mp2
    use pic_types, only: dp
    use mqc_error, only: error_t
    use mqc_result_types, only: mp2_energy_t
-   use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
+   use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, build_df_tensor, &
+                                build_df_mo_block
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
    use mqc_czt_mp2, only: mp2_result_t, run_czt_mp2, run_czt_ri_mp2
    use mqc_czt_mp2_gradient, only: czt_mp2_gradient
@@ -64,6 +65,8 @@ contains
                   new_unittest("mp2_scaling_is_applied_by_total_only", test_scaling), &
                   new_unittest("mp2_scs_matches_its_published_factors", test_scs), &
                   new_unittest("ri_mp2_approaches_the_conventional_answer", test_ri), &
+                  new_unittest("ri_mp2_transform_by_shell_matches_the_dense_one", &
+                               test_transform_by_shell), &
                   new_unittest("mp2_frozen_gradient_matches_pyscf", &
                                test_frozen_gradient_pyscf), &
                   new_unittest("mp2_frozen_gradient_differences_the_energy", &
@@ -110,6 +113,38 @@ contains
                        mp2, err, n_frozen=frozen)
       call mol%destroy()
    end subroutine water_mp2
+
+   subroutine test_transform_by_shell(error)
+      !! (ia|P) one auxiliary shell at a time is (ia|P) through the dense array
+      !!
+      !! `build_df_mo_block` transforms as the integrals arrive and never holds
+      !! (mu nu|P). Handed the dense fitted tensor it takes the other route, and
+      !! the two orders of the same products have to agree to rounding.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol, aux
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: dense(:, :), by_shell(:, :), reference(:, :)
+
+      call build_czt_molecule([8, 1, 1], ["O ", "H ", "H "], WATER_B, "cc-pvdz", mol, err)
+      call build_czt_molecule([8, 1, 1], ["O ", "H ", "H "], WATER_B, "cc-pvdz-rifit", aux, err)
+      call run_czt_rhf(mol, 10, 200, E_TOL, D_TOL, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+
+      call build_df_tensor(mol, aux, dense, err)
+      call build_df_mo_block(mol, aux, scf%orbitals(:, 2:5), scf%orbitals(:, 6:), reference, &
+                             err, fast_factor=.true., b_ao_in=dense)
+      call build_df_mo_block(mol, aux, scf%orbitals(:, 2:5), scf%orbitals(:, 6:), by_shell, &
+                             err, fast_factor=.true.)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(by_shell - reference)) < 1.0e-12_dp, &
+                 "the shell-by-shell transform is not the dense one")
+      call mol%destroy()
+      call aux%destroy()
+   end subroutine test_transform_by_shell
 
    subroutine test_negative(error)
       !! Both spin components are negative for a stable reference

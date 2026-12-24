@@ -94,7 +94,7 @@ contains
       type(czt_molecule_t), intent(inout) :: mol
       type(error_t), intent(inout) :: error
 
-      real(dp), allocatable :: h(:, :)
+      real(dp), allocatable :: h(:, :), kinetic(:, :)
 
       if (mol%necpbas > 0) then
          call error%set(ERROR_VALIDATION, "model.relativistic 'sfx2c1e' with an "// &
@@ -103,20 +103,25 @@ contains
                         "model.relativistic.")
          return
       end if
-      call sfx2c1e_core_hamiltonian(mol, h, error)
+      call sfx2c1e_core_hamiltonian(mol, h, error, kinetic)
       if (error%has_error()) return
       call move_alloc(h, mol%relativistic_hcore)
+      call move_alloc(kinetic, mol%relativistic_kinetic)
    end subroutine apply_sfx2c1e
 
-   subroutine sfx2c1e_core_hamiltonian(mol, h, error)
+   subroutine sfx2c1e_core_hamiltonian(mol, h, error, kinetic)
       !! The sf-X2C-1e core Hamiltonian in the molecule's contracted AO basis
       type(czt_molecule_t), intent(in) :: mol
       real(dp), allocatable, intent(out) :: h(:, :)   !! (nao, nao), hartree
       type(error_t), intent(inout) :: error
+      real(dp), allocatable, intent(out), optional :: kinetic(:, :)
+         !! (nao, nao), hartree. The kinetic part of `h`; see
+         !! `decoupled_hamiltonian`.
 
       integer, allocatable :: pbas(:, :)
       real(dp), allocatable :: penv(:), contraction(:, :)
       real(dp), allocatable :: s(:, :), t(:, :), v(:, :), w(:, :), hp(:, :), work(:, :)
+      real(dp), allocatable :: kp(:, :)
       integer :: pnbas, pnao
 
       call decontract(mol, pbas, pnbas, penv, pnao, contraction)
@@ -126,7 +131,11 @@ contains
       call primitive_matrix(mol, pbas, pnbas, penv, pnao, OP_NUC, v)
       call primitive_matrix(mol, pbas, pnbas, penv, pnao, OP_PNUCP, w)
 
-      call decoupled_hamiltonian(s, t, v, w, 1.0_dp/FINE_STRUCTURE, hp, error)
+      if (present(kinetic)) then
+         call decoupled_hamiltonian(s, t, v, w, 1.0_dp/FINE_STRUCTURE, hp, error, kp)
+      else
+         call decoupled_hamiltonian(s, t, v, w, 1.0_dp/FINE_STRUCTURE, hp, error)
+      end if
       if (error%has_error()) return
 
       ! C^T hp C
@@ -137,9 +146,15 @@ contains
       ! Symmetric in exact arithmetic; make it so in floating point, since the
       ! SCF diagonalises it as a symmetric matrix.
       h = 0.5_dp*(h + transpose(h))
+      if (present(kinetic)) then
+         allocate (kinetic(mol%nao, mol%nao))
+         call pic_gemm(kp, contraction, work)
+         call pic_gemm(contraction, work, kinetic, transa="T")
+         kinetic = 0.5_dp*(kinetic + transpose(kinetic))
+      end if
    end subroutine sfx2c1e_core_hamiltonian
 
-   subroutine decoupled_hamiltonian(s, t, v, w, c, h, error)
+   subroutine decoupled_hamiltonian(s, t, v, w, c, h, error, kinetic)
       !! The X2C-decoupled electronic Hamiltonian in an uncontracted basis
       !!
       !! The generalised problem is solved through the metric's inverse root,
@@ -151,7 +166,16 @@ contains
       real(dp), intent(in) :: c   !! The speed of light, atomic units
       real(dp), allocatable, intent(out) :: h(:, :)   !! (n, n)
       type(error_t), intent(inout) :: error
+      real(dp), allocatable, intent(out), optional :: kinetic(:, :)
+         !! (n, n). The part of `h` that does not come from the nuclear
+         !! potential: with `(L, S)` the large and small components of the
+         !! electronic solutions, `L^T T S + S^T T L - S^T T S` carried through
+         !! the same renormalisation. It is the expectation value of the Dirac
+         !! kinetic energy less the rest energy, and `h - kinetic` is that of
+         !! the potential, `L^T V L + S^T W S / 4c^2`.
 
+      real(dp), allocatable :: cs(:, :), ts(:, :), tl(:, :), k_modes(:, :), part(:, :)
+      real(dp), allocatable :: rt_k(:, :)
       real(dp), allocatable :: big_h(:, :), metric(:, :), d(:), x(:, :), xh(:, :)
       real(dp), allocatable :: tht(:, :), e(:), a(:, :), cl(:, :), e_pos(:)
       real(dp), allocatable :: g(:, :), gval(:), sl(:, :), r(:, :)
@@ -219,12 +243,13 @@ contains
                         "modified Dirac equation")
          return
       end if
-      allocate (cl(n, m), e_pos(m))
+      allocate (cl(n, m), cs(n, m), e_pos(m))
       j = 0
       do i = 1, k
          if (e(i) <= -c**2) cycle
          j = j + 1
          cl(:, j) = a(1:n, i)
+         cs(:, j) = a(n + 1:n2, i)
          e_pos(j) = e(i)
       end do
 
@@ -259,6 +284,24 @@ contains
       end do
       call pic_gemm(r, rt_e, h, transa="T")
       h = 0.5_dp*(h + transpose(h))
+
+      if (present(kinetic)) then
+         ! In the basis of the electronic solutions the Hamiltonian is
+         ! diag(e) = L^T V L + S^T W S / 4c^2 + (L^T T S + S^T T L - S^T T S);
+         ! the bracket is the kinetic part, and goes through the same R.
+         allocate (ts(n, m), tl(n, m), k_modes(m, m), part(m, m))
+         call pic_gemm(t, cs, ts)
+         call pic_gemm(t, cl, tl)
+         call pic_gemm(cl, ts, k_modes, transa="T")
+         call pic_gemm(cs, tl, part, transa="T")
+         k_modes = k_modes + part
+         call pic_gemm(cs, ts, part, transa="T")
+         k_modes = k_modes - part
+         allocate (rt_k(m, n), kinetic(n, n))
+         call pic_gemm(k_modes, r, rt_k)
+         call pic_gemm(r, rt_k, kinetic, transa="T")
+         kinetic = 0.5_dp*(kinetic + transpose(kinetic))
+      end if
    end subroutine decoupled_hamiltonian
 
    subroutine decontract(mol, pbas, pnbas, penv, pnao, contraction)

@@ -12,6 +12,7 @@ module mqc_config_types
    use mqc_geometry, only: geometry_type
    use mqc_physical_fragment, only: bond_t
    use mqc_cube_config, only: cube_config_t
+   use mqc_local_correlation, only: local_correlation_t
    use mqc_calculation_defaults, only: DEFAULT_DISPLACEMENT, DEFAULT_TEMPERATURE, &
                                        DEFAULT_PRESSURE, DEFAULT_RESPONSE_TOL, &
                                        DEFAULT_RESPONSE_MAX_ITER, DEFAULT_AIMD_DT, &
@@ -21,6 +22,7 @@ module mqc_config_types
                                        DEFAULT_GDM_START, DEFAULT_GDM_MAX_ROTATION, &
                                        DEFAULT_AIMD_NSTEPS, DEFAULT_AIMD_TEMPERATURE, &
                                        DEFAULT_AIMD_OUTPUT_FREQ, DEFAULT_SCF_CONV, &
+                                       DEFAULT_AIMD_RESTART_FREQ, DEFAULT_AIMD_SEED, &
                                        DEFAULT_SCF_DENSITY_CONV, DEFAULT_VDW_SCALE, &
                                        DEFAULT_DYNAMIC_TOL, DEFAULT_DYNAMIC_MAXITER, &
                                        DEFAULT_RESPONSE_BATCH, &
@@ -149,9 +151,9 @@ module mqc_config_types
          !! `properties.polarizability` was given: the static dipole
          !! polarizability tensor, from the coupled-perturbed response.
       character(len=16) :: properties_density = "scf"
-         !! `properties.density`: which one-particle density the charges and
-         !! bond orders partition, "scf" or "relaxed". See
-         !! `properties_config_t`.
+         !! `properties.density`: which one-particle density the charges, the
+         !! bond orders and the bonding analysis are of, "scf" or "relaxed".
+         !! See `properties_config_t`.
       logical :: intrinsic_orbitals = .false.
          !! `properties.intrinsic_orbitals` is present: intrinsic atomic
          !! orbital charges and intrinsic bond orbitals.
@@ -177,12 +179,23 @@ module mqc_config_types
          !! From `properties.bonding_analysis.no_sharing`. Asks for the
          !! no-sharing wave function, which needs a full valence CI over the
          !! quasi-atomic orbitals, so it is off by default.
+      logical :: bonding_adaptation_split = .false.
+         !! From `properties.bonding_analysis.adaptation_split`. Resolve the
+         !! energy of formation into the seven contributions of Del Angel
+         !! Cruz, Gordon and Ruedenberg, J. Am. Chem. Soc. 147, 42262 (2025),
+         !! Table 1, with the three intra-atomic adaptation steps on each atom.
+         !! Implies `no_sharing`. Off by default.
       logical :: bonding_restrict_localization = .false.
          !! From `properties.bonding_analysis.restrict_localization`. Confine
          !! the quasi-atomic localization to the wave function's
          !! occupation-restricted subspaces, so that no rotation mixes two of
          !! them and the wave function stays invariant under the
          !! transformation. Off by default.
+      character(len=:), allocatable :: bonding_minimal_basis
+         !! From `properties.bonding_analysis.minimal_basis`. Which free-atom
+         !! minimal basis the analysis projects on: the stem of a file under
+         !! `basis_sets/aambs/`. Unallocated means `aambs`, the table
+         !! transcribed from GAMESS.
       character(len=:), allocatable :: bonding_no_sharing_ci
          !! From `properties.bonding_analysis.no_sharing_ci`. How the CI
          !! expansion over quasi-atomic orbitals is obtained: `"transform"`
@@ -202,6 +215,9 @@ module mqc_config_types
          !! From `properties.bonding_analysis.cube`. Which quasi-atomic orbitals
          !! to write as Gaussian cube files, and on what grid. Nothing selected
          !! means no files, which is the default.
+      logical :: bonding_molden = .false.
+         !! From `properties.bonding_analysis.molden`: write the core and
+         !! quasi-atomic orbitals to one Molden file.
 
       ! Model information
       integer(int32) :: method = METHOD_TYPE_GFN2
@@ -282,7 +298,20 @@ module mqc_config_types
       logical :: corr_scs = .false.        !! Spin-component scaling
       real(dp) :: corr_scs_ss = 1.0_dp/3.0_dp
       real(dp) :: corr_scs_os = 1.2_dp
+      type(local_correlation_t) :: corr_local
+         !! `keywords.correlation.local`, enabled by the method name or, for a
+         !! double hybrid, by the block being there
+      character(len=:), allocatable :: corr_aux_basis
+         !! `keywords.correlation.aux_basis`: the correlation step's own fitting
+         !! set. Unallocated leaves it `aux_basis`.
+      character(len=:), allocatable :: corr_cabs_basis
+         !! `keywords.correlation.cabs_basis`: the complementary set of an F12
+         !! method. Absent means the orbital set's own, `<basis>-optri`.
+      real(dp) :: corr_f12_exponent = 1.0_dp
+         !! `keywords.correlation.f12_exponent`: the Slater geminal's, 1/Bohr
       ! keywords.cc -- what only an iterative correlation method needs
+      character(len=8) :: cc_f12_variant = "(2)"
+         !! `keywords.cc.f12_variant`: "(2)", "f12a", "f12b" or "f12c"
       integer :: cc_maxiter = 100
       real(dp) :: cc_tolerance = 1.0e-8_dp
       logical :: cc_triples_set = .false.
@@ -622,9 +651,31 @@ module mqc_config_types
 
       ! AIMD settings
       real(dp) :: aimd_dt = DEFAULT_AIMD_DT                          !! Timestep (femtoseconds)
-      integer :: aimd_nsteps = DEFAULT_AIMD_NSTEPS                   !! Number of MD steps (0 = no AIMD)
+      integer :: aimd_nsteps = DEFAULT_AIMD_NSTEPS                   !! Step the trajectory ends at
       real(dp) :: aimd_initial_temperature = DEFAULT_AIMD_TEMPERATURE  !! Initial temperature for velocity init (K)
       integer :: aimd_output_frequency = DEFAULT_AIMD_OUTPUT_FREQ    !! Write output every N steps
+      character(len=:), allocatable :: aimd_thermostat
+         !! As the deck spells it; parsed in the adapter. Unallocated: none.
+      real(dp), allocatable :: aimd_thermostat_temperature           !! K. Unallocated: the starting one
+      real(dp), allocatable :: aimd_relaxation_time                  !! fs. Unallocated: the default
+      integer :: aimd_seed = DEFAULT_AIMD_SEED                       !! Names the random stream
+      character(len=:), allocatable :: aimd_restart                  !! Restart file to continue from
+      integer :: aimd_restart_frequency = DEFAULT_AIMD_RESTART_FREQ  !! Write a restart every N steps
+      logical :: aimd_freeze_terms = .true.                          !! Keep the first MBE term list
+      integer :: aimd_refresh_terms = 0                              !! Choose the list again every N steps
+      ! Unallocated where the deck says nothing, so that a setting with nothing to
+      ! act on can be refused.
+      real(dp), allocatable :: aimd_final_temperature                !! K. The thermostat's at the last step
+      integer, allocatable :: aimd_chain_length                      !! Nose-Hoover
+      character(len=:), allocatable :: aimd_barostat                 !! As the deck spells it
+      real(dp), allocatable :: aimd_pressure                         !! bar
+      real(dp), allocatable :: aimd_barostat_time                    !! fs
+      real(dp), allocatable :: aimd_compressibility                  !! 1/bar
+      real(dp), allocatable :: aimd_confinement_radius               !! Angstrom
+      real(dp), allocatable :: aimd_confinement_force_constant       !! kcal/mol/Angstrom^2
+      real(dp), allocatable :: cell(:)
+         !! The periodic cell as the deck gives it: 3, 6 or 9 numbers, lengths in
+         !! the deck's own unit. Unallocated: no periodic boundaries.
 
       ! Geometry optimization settings. The spelled ones stay strings here and
       ! are parsed in the adapter, where a misspelling is refused by name.

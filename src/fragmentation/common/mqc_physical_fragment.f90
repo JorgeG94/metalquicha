@@ -7,6 +7,7 @@ module mqc_physical_fragment
    use mqc_xyz_reader, only: read_xyz_file
    use mqc_elements, only: element_symbol_to_number, element_number_to_symbol, element_mass
    use mqc_cgto, only: molecular_basis_type
+   use mqc_periodic_cell, only: periodic_cell_t
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_physical_constants, only: BOHR_TO_ANGSTROM, ANGSTROM_TO_BOHR
    use mqc_program_limits, only: MIN_ATOM_DISTANCE
@@ -32,6 +33,7 @@ module mqc_physical_fragment
    public :: accumulate_fragment_pair_matrix  !! Fold a fragment's atom-pair matrix onto the system's atom pairs
    public :: to_angstrom, to_bohr       !! Unit conversion utilities
    public :: calculate_monomer_distance  !! Calculate minimal distance between monomers in a fragment
+   public :: nearest_monomer_image  !! The periodic copy of one monomer nearest another
    public :: severed_bond_pairs  !! Which monomer pairs a cut covalent bond joins
 
    type :: bond_t
@@ -71,6 +73,10 @@ module mqc_physical_fragment
          !! (size: n_atoms). Unallocated means none, which is every fragment a
          !! plain expansion builds. `charge`, `nelec` and `multiplicity` count
          !! the real atoms only.
+
+      type(periodic_cell_t) :: cell
+         !! Set only when the fragment is the whole of a periodic system. A term
+         !! of an expansion is a cluster and has none.
 
       ! Fragment distance (for screening)
       real(dp) :: distance = 0.0_dp  !! Minimal atomic distance between monomers in fragment (Angstrom, 0 for monomers)
@@ -118,6 +124,14 @@ module mqc_physical_fragment
          !! order, or unallocated when this is an ordinary quantum system.
          !! For the callers with no deck -- the C and Python interfaces send no
          !! `molecules` block for a potential to travel in.
+
+      type(periodic_cell_t) :: cell
+         !! The box the system repeats in, if it does. The coordinates are not
+         !! wrapped into it: a molecule keeps its atoms together wherever it goes.
+      integer, allocatable :: monomer_images(:, :, :)
+         !! (3, n_monomers, n_monomers) the lattice translation of monomer `j`
+         !! that stands beside monomer `i`, at `(:, j, i)`. Unallocated: whichever
+         !! is nearest at the present geometry.
    contains
       procedure :: destroy => system_destroy  !! Memory cleanup
    end type system_geometry_t
@@ -356,7 +370,8 @@ contains
       integer :: i, j, mono_idx, atom_start, atom_end, frag_atom_idx
       integer :: atom_i, atom_j, n_caps
       integer, allocatable :: atoms_in_fragment(:)  !! List of all atom indices in this fragment
-      integer :: iatom, atom_global_idx
+      integer :: iatom, atom_global_idx, first
+      real(dp) :: shift(3)
       logical :: use_explicit_fragments
 
       n_monomers_in_frag = size(monomer_indices)
@@ -442,6 +457,25 @@ contains
                fragment%coordinates(:, frag_atom_idx) = sys_geom%coordinates(:, atom_i)
                fragment%local_to_global(frag_atom_idx) = atom_i  ! Store 1-indexed global position
             end do
+         end do
+      end if
+
+      ! In a periodic system the monomers stand where they are nearest to the
+      ! lowest-numbered one, so that a term is built the same in any order.
+      if (sys_geom%cell%active) then
+         first = 1
+         do i = 1, n_monomers_in_frag
+            mono_idx = monomer_indices(i)
+            if (use_explicit_fragments) then
+               iatom = sys_geom%fragment_sizes(mono_idx)
+            else
+               iatom = sys_geom%atoms_per_monomer
+            end if
+            shift = monomer_shift(sys_geom, minval(monomer_indices), mono_idx)
+            do j = first, first + iatom - 1
+               fragment%coordinates(:, j) = fragment%coordinates(:, j) + shift
+            end do
+            first = first + iatom
          end do
       end if
 
@@ -949,6 +983,9 @@ contains
 
       n = sys_geom%total_atoms
       if (n < 2) return
+      ! Unwrapped coordinates: two molecules that have diffused can share a
+      ! place without sharing a cell. Each fragment is still checked.
+      if (sys_geom%cell%active) return
 
       do axis = 1, 3
          lo = minval(sys_geom%coordinates(axis, 1:n))
@@ -1011,6 +1048,7 @@ contains
 
       integer :: i, j, n_atoms
       real(dp) :: distance, dx, dy, dz
+      real(dp) :: separation(3)
 
       n_atoms = fragment%n_atoms - fragment%n_caps
 
@@ -1022,6 +1060,12 @@ contains
             dy = fragment%coordinates(2, i) - fragment%coordinates(2, j)
             dz = fragment%coordinates(3, i) - fragment%coordinates(3, j)
             distance = sqrt(dx*dx + dy*dy + dz*dz)
+            if (fragment%cell%active) then
+               ! The same site listed on two faces of the cell is the usual slip.
+               separation = [dx, dy, dz]
+               distance = norm2(separation + &
+                                fragment%cell%shift(fragment%cell%nearest_image(separation)))
+            end if
 
             if (distance < MIN_ATOM_DISTANCE) then
                ! Build detailed error message
@@ -1069,6 +1113,7 @@ contains
       this%multiplicity = 1
       this%nelec = 0
       this%n_caps = 0
+      this%cell = periodic_cell_t()
    end subroutine fragment_destroy
 
    pure function fragment_real_element_numbers(this) result(z)
@@ -1144,15 +1189,79 @@ contains
       if (allocated(this%fragment_multiplicities)) deallocate (this%fragment_multiplicities)
       if (allocated(this%bonds)) deallocate (this%bonds)
       if (allocated(this%fragment_potentials)) deallocate (this%fragment_potentials)
+      if (allocated(this%monomer_images)) deallocate (this%monomer_images)
+      this%cell = periodic_cell_t()
       this%n_monomers = 0
       this%atoms_per_monomer = 0
       this%total_atoms = 0
    end subroutine system_destroy
 
+   pure subroutine nearest_monomer_image(sys_geom, a, b, image, distance)
+      !! Where the nearest periodic copy of monomer `b` stands beside `a`
+      type(system_geometry_t), intent(in) :: sys_geom
+      integer, intent(in) :: a, b
+      integer, intent(out) :: image(3)      !! The translation that takes `b` there
+      real(dp), intent(out) :: distance     !! Closest approach of two atoms, Bohr
+
+      integer :: i, j, n_a, n_b, atom_a, atom_b
+      integer :: trial(3)
+      real(dp) :: length
+      real(dp) :: separation(3)
+
+      image = 0
+      distance = 0.0_dp
+      if (a == b) return
+
+      distance = huge(1.0_dp)
+      if (allocated(sys_geom%fragment_atoms)) then
+         n_a = sys_geom%fragment_sizes(a)
+         n_b = sys_geom%fragment_sizes(b)
+      else
+         n_a = sys_geom%atoms_per_monomer
+         n_b = n_a
+      end if
+      do i = 1, n_a
+         do j = 1, n_b
+            if (allocated(sys_geom%fragment_atoms)) then
+               atom_a = sys_geom%fragment_atoms(i, a) + 1
+               atom_b = sys_geom%fragment_atoms(j, b) + 1
+            else
+               atom_a = (a - 1)*n_a + i
+               atom_b = (b - 1)*n_b + j
+            end if
+            separation = sys_geom%coordinates(:, atom_b) - sys_geom%coordinates(:, atom_a)
+            trial = sys_geom%cell%nearest_image(separation)
+            length = norm2(separation + sys_geom%cell%shift(trial))
+            if (length < distance) then
+               distance = length
+               image = trial
+            end if
+         end do
+      end do
+   end subroutine nearest_monomer_image
+
+   pure function monomer_shift(sys_geom, a, b) result(shift)
+      !! How far monomer `b` is moved to stand beside `a` in a term, Bohr
+      type(system_geometry_t), intent(in) :: sys_geom
+      integer, intent(in) :: a, b
+      real(dp) :: shift(3)
+
+      integer :: image(3)
+      real(dp) :: distance
+
+      if (allocated(sys_geom%monomer_images)) then
+         image = sys_geom%monomer_images(:, b, a)
+      else
+         call nearest_monomer_image(sys_geom, a, b, image, distance)
+      end if
+      shift = sys_geom%cell%shift(image)
+   end function monomer_shift
+
    pure function calculate_monomer_distance(sys_geom, monomer_indices) result(min_distance)
       !! Closest approach between any two different monomers, in Angstrom
       !!
-      !! Zero for a single monomer. This is what distance screening cuts on.
+      !! Zero for a single monomer. This is what distance screening cuts on. In
+      !! a periodic system it is to the nearest copy.
       type(system_geometry_t), intent(in) :: sys_geom
       integer, intent(in) :: monomer_indices(:)
       real(dp) :: min_distance
@@ -1160,6 +1269,7 @@ contains
       integer :: n_monomers, i, j, iatom, jatom
       integer :: mon_i, mon_j
       integer :: atom_start_i, atom_end_i, atom_start_j, atom_end_j
+      integer :: image(3)
       real(dp) :: dist, dx, dy, dz
       logical :: is_variable_size
 
@@ -1182,6 +1292,12 @@ contains
          mon_i = monomer_indices(i)
          do j = i + 1, n_monomers
             mon_j = monomer_indices(j)
+
+            if (sys_geom%cell%active) then
+               call nearest_monomer_image(sys_geom, mon_i, mon_j, image, dist)
+               min_distance = min(min_distance, dist)
+               cycle
+            end if
 
             if (is_variable_size) then
                ! Variable-sized fragments

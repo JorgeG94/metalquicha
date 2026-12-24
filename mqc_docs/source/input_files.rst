@@ -181,6 +181,20 @@ For fragmented calculations, specify which atoms belong to each fragment:
 - Fragment multiplicities must be consistent with ``molecular_multiplicity``
 - Fragments can overlap under ``method: "gmbe"``
 
+Periodic Cell (Optional)
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+The box a periodic system repeats in, in the unit of the geometry:
+
+.. code-block:: json
+
+   "cell": [12.42, 12.42, 12.42]
+
+Three numbers are the edges of a rectangular box, six the edges and the angles in
+degrees (``a b c alpha beta gamma``), nine the three vectors one after another. The
+deck has to have a single molecule. See :ref:`periodic-systems` for which
+calculations use it; every other one refuses it.
+
 Connectivity (Optional)
 ^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -231,18 +245,21 @@ Ab initio, on the CPU through libfint:
   ``model.functional`` is ignored with the same warning
 - ``RI-`` or ``DF-`` on any correlated method asks for the density-fitted route:
   ``RI-MP2``, ``RI-CCSD``, ``RI-CCSD(T)``
+- ``DLPNO-MP2`` -- RI-MP2 in local pair natural orbitals, for large closed-shell
+  molecules; see :doc:`dlpno_mp2`
 - ``CASSCF`` (also ``MCSCF``) and ``CASCI`` -- one method with the orbitals free
   or frozen; both need ``keywords.mcscf`` to say what the active space is
 
 **Basis sets.** ``basis`` is required by every ab initio method and ignored by the
 semi-empirical ones, which carry their own parameters.
 
-``aux_basis`` is the **only** place an auxiliary basis is named, and it serves both
-a density-fitted reference and a density-fitted correlation treatment. A basis set
-belongs beside the orbital basis it fits; having two places to name one meant a
-deck could set both and silently prefer one.
+``aux_basis`` is where an auxiliary basis is named, and it serves both a
+density-fitted reference and a density-fitted correlation treatment.
+``keywords.correlation.aux_basis`` gives the correlation a set of its own, for a
+run whose reference wants a ``-jkfit`` set and whose correlation wants an
+``-rifit`` one. It is for energies only over a fitted reference.
 
-One set therefore covers both fits when a run does both. That is fine in the
+Without that key one set covers both fits when a run does both. That is fine in the
 direction it usually runs -- a RIFIT set fitting J and K is ordinary practice,
 worth about 1.7 mHartree on a total energy against exact J and K and largely
 cancelling in anything relative. The reverse is worth a warning and gets one: a
@@ -543,8 +560,8 @@ Kohn-Sham DFT, on the CPU through libfint and libxc:
   because a functional names the theory the way a basis names the space it is
   solved in.
 
-**Not yet reachable**: ``MCSCF`` and the F12 variants parse but have no
-implementation. Unrestricted MP2 and unrestricted coupled cluster are refused
+The F12 methods are energies over a closed shell; see `Explicitly correlated
+methods`_. Unrestricted MP2 and unrestricted coupled cluster are refused
 rather than quietly run restricted: both transforms take one set of orbitals and
 an occupied count, so an open-shell reference needs separate alpha and beta
 transforms. That also rules out the double hybrids on an open shell, since their
@@ -1015,6 +1032,9 @@ Specifies the calculation type:
   step. ``Optimization`` and ``Opt`` are accepted for the same thing. Needs a build
   with the optimizer, and a method that has gradients. See
   :doc:`geometry_optimization`.
+- ``Dynamics``: Propagate the nuclei in time at constant energy or temperature,
+  one gradient per step. ``MolecularDynamics``, ``MD`` and ``AIMD`` are accepted
+  for the same thing. See :doc:`molecular_dynamics`.
 
 ..
    Hidden until the feature is announced:
@@ -1463,7 +1483,9 @@ combination someone will ask for, and one shared flag could not express it.
      "freeze_core": true,
      "n_frozen_core": -1,
      "density_fitting": false,
-     "scs": false
+     "scs": false,
+     "aux_basis": "cc-pvdz-rifit",
+     "local": {"accuracy": "normal"}
    }
 
 - ``freeze_core``: Leave core orbitals uncorrelated (default: true)
@@ -1472,6 +1494,124 @@ combination someone will ask for, and one shared flag could not express it.
   the method name carries an ``RI-``/``DF-`` prefix -- an explicit keyword wins)
 - ``scs``, ``scs_ss``, ``scs_os``: Spin-component scaling and its factors
   (defaults 1/3 and 1.2, applied only when ``scs`` is on or the method name asks)
+- ``cabs_basis``: The complementary basis of an F12 method (default: the orbital
+  basis with ``-optri`` appended, which exists for every ``cc-pVnZ-F12`` set
+  but has no helium)
+- ``f12_exponent``: The exponent of the Slater geminal, in inverse Bohr
+  (default: 1.0). The integrals are tabulated for a range that depends on the
+  basis sets, and a value outside it is refused with the range
+- ``aux_basis``: A fitting set for the correlation alone (default:
+  ``model.aux_basis``). Refused where nothing correlated is fitted, and over a
+  fitted reference for anything but an energy
+- ``local``: The thresholds of ``dlpno-mp2``, and for a double hybrid the request
+  for it. Every key is in :doc:`dlpno_mp2`
+
+``cabs_basis`` and ``f12_exponent`` are refused beside a method that is not
+explicitly correlated.
+
+Explicitly correlated methods
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``ri-mp2-f12``, ``ri-ccsd-f12`` and ``ri-ccsd(t)-f12`` (or ``df-``) add a term in
+the interelectronic distance to the pair functions, so that the correlation
+energy needs a much smaller basis:
+
+.. code-block:: json
+
+   "model": {
+     "method": "ri-mp2-f12",
+     "basis": "cc-pvdz-f12",
+     "aux_basis": "aug-cc-pvtz-rifit"
+   }
+
+The correction is ansatz 3C with fixed amplitudes, 1/2 for singlet and 1/4 for
+triplet pairs, over an exact Slater geminal. For MP2 the coupling to the
+conventional doubles is kept. For coupled cluster ``keywords.cc.f12_variant``
+chooses how the geminals enter:
+
+- ``(2)``, the default: the perturbative CCSD(2)\ :sub:`F12` correction,
+  evaluated once from the converged amplitudes of ordinary CCSD.
+- ``f12a`` and ``f12b``: CCSD-F12a and CCSD-F12b. The geminals enter the
+  amplitude equations, truncated the same way for both; F12b adds to the energy
+  the terms F12a leaves out.
+- ``(f12*)``, also ``f12c``: CCSD(F12\*). It keeps more of both the equations
+  and the energy.
+
+.. code-block:: json
+
+   "cc": {"f12_variant": "(f12*)"}
+
+The four differ at finite basis and share a basis set limit. The triples are the
+ordinary (T), neither corrected nor scaled; in the last three they are evaluated
+from amplitudes the geminals have changed.
+
+Root-mean-square error of the valence CCSD energy, in millihartree, over water,
+HF, N\ :sub:`2`, NH\ :sub:`3` and H\ :sub:`2`. The limits are conventional
+RI-CCSD in aug-cc-pVnZ extrapolated from n = 5 and 6, or Q and 5 for
+NH\ :sub:`3` and H\ :sub:`2`, and are uncertain by about 0.6:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Basis, exponent
+     - ``(2)``
+     - ``f12a``
+     - ``f12b``
+     - ``(f12*)``
+   * - cc-pVDZ-F12, 0.9
+     - 10.2
+     - 3.7
+     - 9.2
+     - 7.4
+   * - cc-pVTZ-F12, 1.0
+     - 3.8
+     - 1.3
+     - 2.9
+     - 2.4
+   * - cc-pVQZ-F12, 1.1
+     - 1.2
+     - 1.5
+     - 0.9
+     - 1.0
+
+``f12a`` overshoots the limit in the largest basis, so its small errors are
+partly cancellation; ``(f12*)`` is the one to prefer.
+
+Two numbers come out beside the conventional components: ``f12``, the correction to the
+correlation energy, and ``cabs_singles``, a second-order correction to the
+Hartree-Fock energy from single excitations into the complementary space. Both
+are in the total and in ``correlation_energy``.
+
+``model.aux_basis`` or ``keywords.correlation.aux_basis`` has to be named: it
+fits every two-electron integral of the correlation step. One cardinal number
+above the orbital basis is a good choice.
+For water in cc-pVDZ-F12, aug-cc-pVDZ-RIFIT leaves an error of 8e-5 Hartree in
+the F12 correction and aug-cc-pVTZ-RIFIT one of 9e-6.
+
+Valence CCSD correlation energy of water, Hartree, at an exponent of 1.0. The
+two larger conventional numbers extrapolate to about -0.298:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Basis
+     - Conventional
+     - With F12
+   * - cc-pVDZ-F12
+     - -0.2465
+     - -0.2883
+   * - cc-pVTZ-F12
+     - -0.2775
+     - -0.2938
+   * - cc-pVQZ-F12
+     - -0.2893
+     - -0.2967
+
+The build needs ``-DMQC_ENABLE_F12=ON``, which is off by default; see
+:doc:`installation`. Energies only, over a closed-shell, non-relativistic,
+all-electron reference in a spherical basis. A gradient, an open shell, an
+effective core potential, a continuum solvent, spin-component scaling and the
+spin-orbital coupled cluster are each refused by name.
 
 Coupled Cluster Options
 ^^^^^^^^^^^^^^^^^^^^^^^
@@ -1497,6 +1637,8 @@ What only an iterative correlation method needs.
   exact for a closed shell and agree to machine precision, so this chooses how a
   number is computed and not which number; spatial orbitals are roughly sixteen
   times smaller and several times faster.
+- ``f12_variant``: ``(2)`` (default), ``f12a``, ``f12b`` or ``(f12*)``. Only for
+  the F12 methods; see `Explicitly correlated methods`_
 
 **Open-shell systems** need no keyword. A multiplicity other than 1, an odd
 electron count, or ``model.unrestricted`` puts the reference in an

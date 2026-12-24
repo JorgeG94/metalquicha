@@ -173,6 +173,11 @@ run = _declare(
     _c_int,
     [_c_ptr, _c_ptr, _c_int, _c_str, _c_int, _c_str, _c_int, ctypes.POINTER(_c_double)],
 )
+run_fragment_gradient = _declare(
+    "mqc_run_fragment_gradient",
+    _c_int,
+    [_c_int] + [ctypes.POINTER(_c_double)] * 3,
+)
 run_last_error = _declare("mqc_run_last_error", None, [_c_int, _c_str])
 
 

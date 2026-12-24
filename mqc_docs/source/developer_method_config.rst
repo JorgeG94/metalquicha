@@ -73,10 +73,8 @@ Shared Configuration Types
        integer :: n_frozen_core = -1     ! -1 = auto from elements
        logical :: freeze_core = .true.
        logical :: use_df = .true.        ! Density fitting (RI)
-       character(len=32) :: aux_basis    ! RI auxiliary basis
-       logical :: use_local = .false.    ! Local correlation (DLPNO, etc.)
-       character(len=16) :: local_type   ! "dlpno", "pno", "lmp2"
-       real(dp) :: pno_threshold         ! PNO truncation threshold
+       type(local_correlation_t) :: local   ! DLPNO thresholds; off unless enabled
+       character(len=32) :: aux_basis_set   ! Correlation fitting set; blank: the reference's
        logical :: use_scs = .false.      ! Spin-component scaling
        real(dp) :: scs_ss, scs_os        ! SCS scaling factors
     end type
@@ -121,11 +119,8 @@ the way to the backend.
 
     type :: f12_config_t
        real(dp) :: geminal_exponent = 1.0_dp
-       character(len=8) :: ansatz = '3c'      ! "3c", "3c(fix)", "2b"
-       character(len=32) :: cabs_basis        ! CABS auxiliary basis
-       character(len=32) :: optri_basis       ! Optional RI basis
-       logical :: use_exponent_fit = .false.
-       logical :: scale_triples = .true.
+       character(len=32) :: cabs_basis = ''   ! empty: <basis>-optri
+       character(len=8) :: cc_variant = '(2)' ! or f12a, f12b, f12c
     end type
 
 Method Type Constants
@@ -197,7 +192,7 @@ Each ``configure_*`` subroutine reads from the appropriate config sections::
        ! Correlation settings (shared)
        m%freeze_core = config%corr%freeze_core
        m%use_df = config%corr%use_df
-       m%aux_basis = config%corr%aux_basis
+       m%aux_basis = config%corr%aux_basis_set
 
        ! CC-specific settings
        m%max_iter = config%cc%max_iter
@@ -334,27 +329,28 @@ Here's how different calculation types use the configuration:
     config%basis_set = 'cc-pvtz'
     config%corr%freeze_core = .true.
     config%corr%use_df = .true.
-    config%corr%aux_basis = 'cc-pvtz-ri'
+    config%corr%aux_basis_set = 'cc-pvtz-rifit'
 
-**DLPNO-CCSD(T)**::
+**DLPNO-MP2**::
 
-    config%method_type = METHOD_TYPE_CCSD_T
+    config%method_type = METHOD_TYPE_MP2
     config%basis_set = 'cc-pvtz'
     config%corr%freeze_core = .true.
-    config%corr%use_local = .true.
-    config%corr%local_type = 'dlpno'
-    config%corr%pno_threshold = 1.0e-7_dp
-    config%cc%include_triples = .true.
+    config%corr%use_df = .true.
+    config%corr%aux_basis_set = 'cc-pvtz-rifit'
+    config%corr%local%enabled = .true.
+    call config%corr%local%set_accuracy('tight', error)
 
-**CCSD(T)-F12**::
+**RI-MP2-F12**::
 
-    config%method_type = METHOD_TYPE_CCSD_T_F12
+    config%method_type = METHOD_TYPE_MP2_F12
     config%basis_set = 'cc-pvtz-f12'
+    config%scf%aux_basis_set = 'aug-cc-pvtz-rifit'
     config%corr%freeze_core = .true.
-    config%cc%include_triples = .true.
-    config%f12%ansatz = '3c'
     config%f12%geminal_exponent = 1.0_dp
-    config%f12%cabs_basis = 'cc-pvtz-f12-cabs'
+    config%f12%cabs_basis = 'cc-pvtz-f12-optri'
+
+The same block serves ``METHOD_TYPE_CCSD_F12`` and ``METHOD_TYPE_CCSD_T_F12``.
 
 **Linear-response excited states**::
 

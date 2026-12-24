@@ -9,6 +9,7 @@ module mqc_method_config
    use mqc_scf_types, only: guess_step_t, scf_numerics_t, deltascf_options_t
    use mqc_method_types, only: METHOD_TYPE_UNKNOWN
    use mqc_cube_config, only: cube_config_t
+   use mqc_local_correlation, only: local_correlation_t
    use mqc_calculation_defaults, only: DEFAULT_DISPLACEMENT, DEFAULT_VDW_SCALE, DEFAULT_DYNAMIC_TOL, &
                                        DEFAULT_DYNAMIC_MAXITER, EFP_RESPONSE_AUTO, HESSIAN_METHOD_ANALYTIC, &
                                        RAMAN_METHOD_ANALYTIC, &
@@ -398,22 +399,30 @@ module mqc_method_config
       integer :: intrinsic_exponent = 4
          !! The localisation exponent for the bond orbitals, 2 or 4
       character(len=16) :: density = "scf"
-         !! Which density `charges` and `bond_orders` partition. "scf" is the
-         !! reference's, whatever method runs on top of it. "relaxed" is the
-         !! correlated method's relaxed density, which exists for closed-shell
-         !! `ri-mp2` only.
+         !! Which density `charges`, `bond_orders` and `bonding_analysis` are
+         !! of. "scf" is the reference's, whatever method runs on top of it.
+         !! "relaxed" is the correlated method's relaxed density, which exists
+         !! for closed-shell `ri-mp2` only; the bonding analysis then runs on
+         !! that density's natural orbitals.
       character(len=:), allocatable :: bond_order_scheme
          !! Allocated when `properties.bond_orders` asked for bond orders over
          !! the converged density; "mayer". Unallocated means none, for the
          !! same reason `charges_scheme` is allocatable.
       logical :: bonding_energy = .false.
       logical :: bonding_no_sharing = .false.
+      logical :: bonding_adaptation_split = .false.
+         !! `properties.bonding_analysis.adaptation_split`
       logical :: bonding_restrict_localization = .false.
       character(len=32) :: bonding_no_sharing_ci = "transform"
+      character(len=64) :: bonding_minimal_basis = "aambs"
+         !! The free-atom minimal basis the bonding analysis projects on, a
+         !! file stem under `basis_sets/aambs/`.
       real(dp) :: bonding_threshold = 1.0_dp
       integer :: bonding_max_sweeps = 2000
       type(cube_config_t) :: bonding_cube
          !! Quasi-atomic orbitals to write as cube files; nothing by default.
+      logical :: bonding_molden = .false.
+         !! Write the core and quasi-atomic orbitals to one Molden file.
    end type properties_config_t
 
    !============================================================================
@@ -487,6 +496,11 @@ module mqc_method_config
          !! Auxiliary (JKFIT) basis for the density-fitted J and K
       logical :: aux_basis_named = .false.
          !! Whether the deck asked for `aux_basis_set`. See `scf_config_t`.
+      character(len=32) :: corr_aux_basis_set = ""
+         !! `keywords.correlation.aux_basis`; blank takes `aux_basis_set`
+      type(local_correlation_t) :: local
+         !! `keywords.correlation.local`. Here and not on the Hartree-Fock
+         !! options because a double hybrid's second-order term takes it too.
       logical :: cartesian = .false.
          !! `model.cartesian`; see `mqc_config_t`.
       logical :: spherical = .true.
@@ -652,12 +666,12 @@ module mqc_method_config
          !! Use density fitting (RI) for correlation integrals
 
       ! Local correlation
-      logical :: use_local = .false.
-         !! Use local correlation approximation
-      character(len=16) :: local_type = "dlpno"
-         !! Local correlation type: "pno", "dlpno", "lmp2", "lno"
-      real(dp) :: pno_threshold = 1.0e-7_dp
-         !! PNO occupation threshold for truncation
+      type(local_correlation_t) :: local
+         !! Domains of localised pair natural orbitals, off unless `enabled`
+
+      character(len=32) :: aux_basis_set = ""
+         !! The correlation step's own fitting basis; blank takes the
+         !! reference's
 
       ! Spin-component scaling (for MP2)
       logical :: use_scs = .false.
@@ -701,21 +715,13 @@ module mqc_method_config
    type :: f12_config_t
       !! Settings for explicitly correlated F12 methods (MP2-F12, CCSD-F12, etc.)
       real(dp) :: geminal_exponent = 1.0_dp
-         !! Slater-type geminal exponent (beta)
-      character(len=8) :: ansatz = "3c"
-         !! F12 ansatz: "3c", "3c(fix)", "2b", "2a"
-
-      ! Auxiliary basis sets for F12
+         !! Slater-type geminal exponent (beta), 1/Bohr
       character(len=32) :: cabs_basis = ""
-         !! Complementary auxiliary basis (CABS) for RI
-      character(len=32) :: optri_basis = ""
-         !! Optional RI basis for F12 intermediates
-
-      ! Approximations
-      logical :: use_exponent_fit = .false.
-         !! Fit geminal exponent to basis set
-      logical :: scale_triples = .true.
-         !! Apply F12 scaling to (T) correction
+         !! Complementary basis for the resolutions of the identity. Empty
+         !! means the orbital set's own, `<basis>-optri`.
+      character(len=8) :: cc_variant = "(2)"
+         !! How the geminals enter coupled cluster: "(2)", "f12a", "f12b" or
+         !! "f12c", the last being (F12*)
    end type f12_config_t
 
    !============================================================================
@@ -971,9 +977,8 @@ contains
       this%corr%n_frozen_core = -1
       this%corr%freeze_core = .true.
       this%corr%use_df = .true.
-      this%corr%use_local = .false.
-      this%corr%local_type = "dlpno"
-      this%corr%pno_threshold = 1.0e-7_dp
+      this%corr%local = local_correlation_t()
+      this%corr%aux_basis_set = ""
       this%corr%use_scs = .false.
       this%corr%scs_ss = 1.0_dp/3.0_dp
       this%corr%scs_os = 1.2_dp
@@ -1000,11 +1005,8 @@ contains
 
       ! F12 defaults
       this%f12%geminal_exponent = 1.0_dp
-      this%f12%ansatz = "3c"
       this%f12%cabs_basis = ""
-      this%f12%optri_basis = ""
-      this%f12%use_exponent_fit = .false.
-      this%f12%scale_triples = .true.
+      this%f12%cc_variant = "(2)"
    end subroutine config_reset
 
    subroutine config_log_settings(this)

@@ -63,9 +63,18 @@ its heavy atom first passes.
 `molecule_core_hamiltonian` returns it whenever it is allocated, so every
 consumer of `core_hamiltonian` -- SCF, MP2, CC, the SCF inside an MBE fragment --
 is relativistic with no change of its own. `molecule_kinetic` stays
-non-relativistic; anything that splits `core - T` into a potential (the RHF
-energy breakdown, the bonding analysis) is wrong under X2C, so it is skipped or
-refused. `atom_subset` builds fresh molecules, so the SAD guess and the
+non-relativistic; anything that splits `core - T` into a potential with it (the
+RHF energy breakdown) is wrong under X2C, so it is skipped or refused.
+**The kinetic part of the X2C matrix is `mol%relativistic_kinetic`**, set with
+it: `L^T T S + S^T T L - S^T T S` over the large and small components of the
+electronic solutions, through the same renormalisation, so `relativistic_hcore`
+less it is `L^T V L + S^T W S / 4c^2`. These are the Dirac kinetic energy (rest
+energy removed) and the nuclear attraction: on the 1s of Zn 29+ they give the
+closed forms `c^2 (g - 1) + Z^2/g` and `-Z^2/g`, where `molecule_kinetic` on the
+same state is 26 hartree high. The kinetic bond orders use it, which is what
+let the bonding tables run under X2C. The energy resolution still does not: it
+needs the attraction to each nucleus separately, `R^T (V_A + X^T W_A X / 4c^2)
+R`, and neither `W_A` nor `X` and `R` are kept. `atom_subset` builds fresh molecules, so the SAD guess and the
 projection guesses are non-relativistic, which only costs SCF iterations.
 `run_czt_hf` is the only caller of `apply_sfx2c1e`; the schema
 (`check_relativistic`) refuses every path that builds its own molecules, on the
@@ -239,6 +248,27 @@ The methods:
   is every sign and index convention at once. The solver's operator is `df_response_mo`, in the MO
   basis, and only the virtual-occupied block of what it returns is read by
   the solve and only the occupied-occupied block by the assembly.
+- `DLPNO-MP2` - closed-shell energy only, `run_czt_dlpno_mp2` in
+  `mqc_czt_dlpno_mp2`, also the PT2 of a double hybrid with a
+  `keywords.correlation.local` block. It is `METHOD_TYPE_MP2` with
+  `corr%local%enabled`, not a method type of its own. Four things to know:
+  - **`accuracy: exact` is the test that matters.** With every threshold at
+    zero the energy is canonical RI-MP2 to 1e-12, through all of the local
+    machinery. A change that breaks this is wrong, however small the change.
+  - **The reference at finite thresholds is
+    `tools/cpu_validation/dlpno_mp2_reference.py`**, the same choices written
+    again in dense arrays. Another program's DLPNO-MP2 agrees to the error of
+    the approximation and no better. Change the script with the method.
+  - **PySCF's Boys localisation is not a reference for ours.** `pyscf.lo.Boys`
+    stopped 2.8 bohr^2 above the minimum on methanol from every start, and the
+    truncated energy moved 3e-6; it looked like a bug here. The
+    script has its own Jacobi rotations.
+  - A pair's domains are sets of atoms, so they jump: a deck whose overlap or
+    charge sits beside a threshold has two energies. The generator refuses to
+    write a case with a margin under 1e-3.
+  A correlation fitting set of its own (`keywords.correlation.aux_basis`) over
+  a fitted reference is an energy only: the relaxed density is written for one
+  set. See `mqc_docs/source/dlpno_mp2.rst`.
 - `NEO-HF` - nuclear-electronic orbital Hartree-Fock: `keywords.neo` with
   `quantum_nuclei` (0-based indices or symbols) and `nuclear_basis` (default
   `pb4-d`, from `basis_sets/neo/`) gives the named protons orbitals of their
@@ -322,6 +352,40 @@ The methods:
   orbitals: N2 CASSCF differed from PySCF by 8.5e-7 with the CAS energies
   equal to 1e-11. Validate on molecules without degenerate orbitals. Refused by name: CASPT2, PC- and QD-NEVPT2, `n_states > 1`,
   ORMAS, a gradient.
+
+## Effective fragment potentials
+
+An `efp2` run is rigid fragments only, on rank zero, and takes neither the
+fragmented nor the unfragmented path, so `check_efp_support` is what refuses a
+driver it cannot answer.
+
+- **The gradient is analytic.** Electrostatics and polarization are in
+  `mqc_czt_efp_multipole_gradient`. The other three share the integrals of
+  `mqc_czt_efp_orbital_pair`: each is differentiated with respect to the overlap
+  and kinetic matrices first, and only then the geometry, by moving one fragment
+  of the pair. Charge transfer moves the *donor*, so that the acceptor's
+  multipoles stay put; its potential needs `libcint_1e_ipipiprinv_*` and
+  `libcint_1e_ipiprinvip_*`, exported for this in JorgeG94/libfint#29
+  and first released in libfint v0.11.0.
+- `efp_numerical_gradient` differences the whole energy, term by term, and is
+  what each analytic term is tested against. Everything is `dE/dx`; force and
+  torque are minus it.
+- **The per-atom `gradient` is a spreading** of a fragment's six numbers, not a
+  derivative per atom. Its reference point is the centre of mass; inside the
+  backend it is the image of the potential's origin.
+- The stored polarizabilities are not symmetric, so `-1/2 mu.F` is not
+  variational in the induced dipoles, and the gradient needs a second solve with
+  the transposed ones. With `mu` alone it is wrong in the second figure.
+- Hold an analytic term to 1e-10, and test it on a close cluster: the dimer in
+  the decks has gradients of only 1e-4.
+- **Exchange repulsion is not smooth**: `S^2 sqrt(-ln|S|)` has no third
+  derivative where an orbital overlap crosses zero, and the dispersion damping
+  has the same trouble more faintly. Differences converge slowly near a crossing
+  and stop at first order on one. At a step of 1e-3 a tight trimer's torque is
+  off by 2e-10; in a cluster of eight waters one pair sits on a crossing and is
+  off by several 1e-9 at a step of 5e-4. Neither is a bug: the analytic gradient
+  has no such limit, and on that pair the differences do reach it, to 1e-12, but
+  only from a step of 1e-4 down. Compare at more than one step.
 
 ### The `.efp` format past ninety-nine orbitals
 

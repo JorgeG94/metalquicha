@@ -7,6 +7,7 @@ target_sources(
           common/mqc_combinatorics.f90
           common/mqc_fragmentation_method.f90
           common/mqc_frag_utils.f90
+          common/mqc_periodic_images.f90
           common/mqc_many_body_expansion.f90
           common/mqc_work_queue.f90
           common/mqc_group_shard_io.f90
