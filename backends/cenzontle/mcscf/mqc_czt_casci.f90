@@ -260,9 +260,12 @@ contains
       real(dp), intent(in), optional :: tolerance
       real(dp), intent(in), optional :: guess(:, :, :)
       logical, intent(in), optional :: symmetrize_singlet
-         !! Restrict every root to a singlet by alpha/beta symmetrisation of
-         !! the Davidson (`davidson_lowest`). Off by default; refused there
-         !! unless `n_alpha == n_beta`.
+         !! Restrict every root to even spin by alpha/beta symmetrisation of
+         !! the Davidson (`davidson_lowest`): singlets, and quintets where
+         !! there are any, and no triplet. On by default for one root with
+         !! `n_alpha == n_beta`, which is what a multiplicity of one asks for;
+         !! off by default for several roots, which are then every state of
+         !! the space, and for unequal counts, where it is refused.
       real(dp), intent(in), optional :: eri_packed(:, :)
          !! `mol%eris_packed`, when the caller already holds it
       logical, intent(in), optional :: lowest_singlet
@@ -278,11 +281,18 @@ contains
       type(timing_report_t) :: clk
       character(len=128) :: line
       integer :: roots, i
-      logical :: loud, singlet
+      logical :: loud, singlet, even_spin
 
       if (error%has_error()) return
       singlet = .false.
       if (present(lowest_singlet)) singlet = lowest_singlet
+      ! Decided here and not left to what the starting determinant happens to
+      ! be. An open-shell determinant has no parity under exchanging the two
+      ! spins' strings; a solve begun on one settles on a triplet or a singlet
+      ! by rounding, and a CASSCF seeded with it follows.
+      even_spin = n_alpha == n_beta
+      if (present(n_roots)) even_spin = even_spin .and. n_roots == 1
+      if (present(symmetrize_singlet)) even_spin = symmetrize_singlet
       roots = 1
       if (present(n_roots) .and. .not. singlet) roots = n_roots
       loud = .false.
@@ -352,7 +362,7 @@ contains
          call davidson_lowest(folded, diagonal, alpha, beta, roots, davidson, error, &
                               tolerance=tolerance, guess=guess, verbose=loud, &
                               energy_offset=result%core_energy, &
-                              symmetrize_singlet=symmetrize_singlet)
+                              symmetrize_singlet=even_spin)
       end if
       if (error%has_error()) return
       call clk%lap("Davidson")
