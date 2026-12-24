@@ -113,6 +113,7 @@ module mqc_czt_bridge
    public :: run_czt_mayer_bond_orders
    public :: run_czt_bonding_analysis   !! the terco backend analyses its own orbitals with it
    public :: run_czt_atomic_charges     !! and partitions its own density with it
+   public :: print_polarizability_report   !! and reports its polarizability with it
    public :: run_czt_efp
    public :: run_czt_sapt0
    public :: run_czt_sapt2
