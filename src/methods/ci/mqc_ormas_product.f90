@@ -794,7 +794,8 @@ contains
       largest = 0.0_dp
       even_miss = 0.0_dp
       odd_miss = 0.0_dp
-      !$omp parallel default(shared) private(ga, gb, a0, b0, a, b, at, across, left, right) &
+      !$omp parallel default(shared) num_threads(ormas_team_size(space)) &
+      !$omp   private(ga, gb, a0, b0, a, b, at, across, left, right) &
       !$omp   private(first_a, last_a, first_b, last_b) &
       !$omp   reduction(max: largest, even_miss, odd_miss)
       do ga = 1, space%n_alpha_classes
@@ -855,7 +856,8 @@ contains
       integer :: ga, gb, a0, b0, a, b, first_a, last_a, first_b, last_b
 
       ! Each pair of elements belongs to one tile, so to one thread.
-      !$omp parallel default(shared) private(ga, gb, a0, b0, a, b, at, across, summed) &
+      !$omp parallel default(shared) num_threads(ormas_team_size(space)) &
+      !$omp   private(ga, gb, a0, b0, a, b, at, across, summed) &
       !$omp   private(first_a, last_a, first_b, last_b)
       do ga = 1, space%n_alpha_classes
          do gb = 1, ga
