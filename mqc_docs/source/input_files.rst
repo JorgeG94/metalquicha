@@ -393,6 +393,12 @@ all-electron energy, to the last bit. That is the ordinary case for a mixed
 molecule -- the potential applies to the heavy atoms and the light ones stay
 all-electron -- rather than something to be worked around.
 
+The other way round **is** an error. When the basis describes only an element's
+valence electrons, as every def2 set does above krypton, a calculation without a
+potential for that element is refused, and the message names the element. Left
+alone it would converge: HI in def2-SVP without ``ecp`` came out 1700 Hartree
+too low, with nothing in the output to say so.
+
 What an ECP changes, beyond adding a term to the core Hamiltonian: every atom
 carrying one presents a **reduced nuclear charge** to the nuclear attraction
 and the nuclear repulsion, and the SCF solves for **fewer electrons**. HI in

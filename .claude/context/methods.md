@@ -34,6 +34,14 @@ not, and refused cc-pVDZ (p) and cc-pVTZ (d) while every Pople set passed.
 
 ## Effective core potentials
 
+**A valence-only basis without its ECP is refused where molecules are built**
+(`check_basis_has_its_ecp`), so a new path that builds its own molecule gets the
+check for free if it goes through `build_czt_molecule`. The mark is the
+`ecp_electrons` entry beside the shells, and Basis Set Exchange leaves it out of
+def2-mTZVP and def2-mTZVPP: their heavy elements are the same def2 valence
+shells, so `element_needs_ecp` names those two sets itself. A set added to the
+bundle later needs the same look.
+
 **An ECP has an analytic gradient and no analytic Hessian.** Its first
 derivative enters every gradient through `mqc_czt_gradient` and nowhere
 else: `one_electron_deriv` with `DERIV_NUC` adds `<nabla mu|U|nu>` over every

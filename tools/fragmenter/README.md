@@ -12,6 +12,7 @@ build-fragmenter/mqc-fragmenter cluster.xyz                    # one fragment pe
 build-fragmenter/mqc-fragmenter cluster.xyz --fragments 20     # group molecules into 20 fragments
 build-fragmenter/mqc-fragmenter protein.xyz --max-atoms 40     # cut covalent bonds, at most 40 atoms each
 build-fragmenter/mqc-fragmenter particle.xyz -m 110 -g 110     # cut the big molecule, group the solvent
+build-fragmenter/mqc-fragmenter protein.xyz -m 40 --afo        # the same, for adjusted frozen orbitals
 build-fragmenter/mqc-fragmenter --help
 ```
 
@@ -86,6 +87,44 @@ every bond cut and every atom that carries a formal charge.
 Costs are whole numbers internally and every tie is broken by atom order, so
 the same input always gives the same fragments.
 
+## Adjusted frozen orbitals
+
+`--afo` writes the deck for metalquicha's fragment molecular orbital
+expansion with `bond_breaking: "afo"` and not for hydrogen caps. What changes:
+
+- **Only cuts with an sp3 carbon to detach**: the peptide backbone bond and
+  the two other carbon-carbon classes. Si-O and the rest are fixed, since
+  nothing here has shown a frozen orbital closes them.
+- **No cut on a ring bond.** metalquicha refuses a cut on any bond whose two
+  atoms are joined another way, so every bond that is not a bridge of the
+  bond graph is fixed. A disulfide closes a ring through the backbone, so a
+  disulfide loop stays whole: crambin, with three, keeps a 303-atom fragment.
+- **No two cuts at bonded atoms.** Two atoms bonded inside a fragment may not
+  both carry a cut, as the alpha and beta carbons of one residue would if its
+  backbone and its side chain were both cut. metalquicha runs such a deck
+  with a warning and its two-body energy is wrong by more than a hartree.
+  Units are moved between fragments until no such pair is left, and the run
+  stops if one remains.
+- **`detached_atoms` is written out**: for each cut its four-coordinate atom,
+  and where both ends are, the lower-numbered one. That is the alpha carbon
+  on a backbone cut, and it is metalquicha's own default; naming it keeps the
+  two programs from disagreeing about a neighbour.
+- **The deck asks for `"method": "fmo"`** and `"embedding": "exact"`
+  (`--embedding ptc` or `none` to change it), with `hf` and `sto-3g` unless
+  `--method` and `--basis` say otherwise. A tight-binding or correlated
+  method is refused, and so is `--embedding` without `--afo`.
+
+`fragment_charges` are the same in both modes: each fragment's charge with
+its cut bonds closed.
+
+On the glycine tripeptide it gives the three fragments of metalquicha's own
+`afo3_gly3` deck, and FMO2 in HF/STO-3G lands 0.30 kcal/mol from the
+unfragmented energy.
+
+metalquicha can still refuse a cut the fragmenter allows: one whose
+surroundings hold a charged group other than an ammonium, a guanidinium or a
+carboxylate.
+
 ## What it refuses
 
 - **A charge it cannot know.** The octet count has no answer for a transition
@@ -122,7 +161,6 @@ and `--fragment-multiplicity atom:multiplicity` states the right one.
 
 - Bond orders and charges from tblite, to replace the classes and the octet
   count with computed numbers.
-- Adjusted frozen orbitals: the deck asks for `bond_breaking: "caps"`.
 - Any input but xyz, and overlapping fragments.
 - Cutting a bond to a metal. A polyoxometalate is one fragment.
 - The pi matching ignores blossoms, so an odd ring can come out one pi bond

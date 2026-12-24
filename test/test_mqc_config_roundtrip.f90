@@ -1211,6 +1211,7 @@ contains
       config%bonding_restrict_localization = .true.
       config%bonding_max_sweeps = 4321
       config%bonding_minimal_basis = "aambs-nr"
+      config%bonding_molden = .true.
       config%bonding_cube%selection = CUBE_LISTED
       config%bonding_cube%indices = [2, 5]
       config%bonding_cube%single_file = .true.
@@ -1240,6 +1241,8 @@ contains
          if (allocated(error)) return
          call check(error, trim(p%bonding_minimal_basis), "aambs-nr", &
                     "minimal_basis must survive the adapter")
+         if (allocated(error)) return
+         call check(error, p%bonding_molden, "molden must survive the adapter")
          if (allocated(error)) return
          call check(error, p%bonding_cube%selection, CUBE_LISTED, "cube must survive the adapter")
          if (allocated(error)) return
