@@ -111,11 +111,12 @@ Three things decide whether the numbers are worth having:
   returning one. A hybrid functional is the usual choice.
 - **The basis has to describe the density at the nucleus.** The contact term
   reads the orbitals at a single point, where an ordinary contracted basis is
-  at its worst. Basis sets made for this -- the pcJ family, or a standard set
-  with its s functions uncontracted and tight ones added -- change a coupling
-  by tens of per cent against cc-pVDZ. **None of them is shipped in**
-  ``basis_sets/`` **yet**, so until one is, treat a coupling as good for the
-  pattern of a multiplet and not for its width.
+  at its worst. Basis sets made for this change a coupling by tens of per
+  cent against an energy basis of the same size: **use** ``pcJ-1`` **or**
+  ``pcJ-2``, Jensen's sets for couplings, which are shipped with ``pcJ-0``
+  for hydrogen to argon. Water's hydrogen-hydrogen coupling at B3LYP is
+  -5.2 Hz in pcJ-1 against about -7 Hz measured; a 6-31G run should be read
+  for the pattern of a multiplet and not for its width.
 - **A coupling is a property of one geometry.** Three-bond couplings depend
   strongly on the dihedral angle, and what a spectrum shows is their average
   over the conformations the molecule visits.

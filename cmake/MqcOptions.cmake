@@ -265,6 +265,10 @@ set(MQC_BASIS_SETS
     # sets that fill the complementary space. The matching correlation fit is
     # the aug-cc-pVnZ-RIFIT above.
     "cc-pvdz-f12;cc-pvtz-f12;cc-pvqz-f12;cc-pvdz-f12-optri;cc-pvtz-f12-optri;cc-pvqz-f12-optri"
+    # Jensen's sets for NMR. pcJ-n for spin-spin couplings, whose contact term
+    # reads the orbitals at the nucleus and wants tight s functions no energy
+    # basis has; pcSseg-n for shieldings. Double to quadruple zeta.
+    "pcj-0;pcj-1;pcj-2;pcsseg-0;pcsseg-1;pcsseg-2"
     # Fitted atomic potentials for the `sap` initial guess. Not basis sets: each
     # is one s shell per element whose coefficients expand -Z(r)/r, and the BSE
     # ships them with role `guess`. Both families, since which one is better

@@ -316,10 +316,11 @@ this module does for you.
 
 What to keep in mind:
 
-- **No basis set made for couplings is shipped.** The pattern of a multiplet
-  is reliable; its width is good to ten or twenty per cent. All four terms of
-  a coupling are in ``j_hz`` unless the run was told to leave some out;
-  ``terms`` in the output says which.
+- **Couplings want a basis made for them.** In an energy basis the pattern
+  of a multiplet is reliable and its width good to ten or twenty per cent;
+  ``pcJ-1`` or ``pcJ-2`` does better (:doc:`spin_spin_coupling`). All four
+  terms of a coupling are in ``j_hz`` unless the run was told to leave some
+  out; ``terms`` in the output says which.
 - **The shieldings are closed-shell Hartree-Fock or Kohn-Sham**, which is
   all ``properties.nmr`` computes. A hydroxyl or amine hydrogen is also moved
   by ppm by hydrogen bonding in solution, which a gas-phase molecule knows
@@ -505,8 +506,7 @@ CH\ :sub:`3`, counting the hydrogens on a carbon as those coupled to it by at
 least half of ``j_hz``.
 
 **A coupling across two or three bonds is a few hertz and a sum of terms of
-either sign**, in a basis not made for couplings, so read an HMBC as which
-carbons a hydrogen can see.
+either sign**, so read an HMBC as which carbons a hydrogen can see.
 
 DEPT
 ~~~~

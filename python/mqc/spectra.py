@@ -2343,8 +2343,7 @@ def hmbc(
     on an instrument.
 
     **A coupling across two or three bonds is a few hertz**, a sum of terms
-    of either sign in a basis not made for couplings. Read the peaks as
-    which carbons a hydrogen can see.
+    of either sign. Read the peaks as which carbons a hydrogen can see.
     """
     _positive(j_hz, "j_hz")
     _positive(one_bond_hz, "one_bond_hz")

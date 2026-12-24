@@ -556,6 +556,9 @@ HAND_MAINTAINED = {
     # held against pyscf.prop.ssc in test/test_mqc_czt_spin_coupling.f90, by
     # tools/cpu_validation/spin_spin_reference.py.
     "cpu/mqc/spin_spin_coupling/cpu_water_6-31g_coupling.json",
+    # The same in pcJ-1 at B3LYP: a basis made for couplings, which the
+    # bundle has and the build did not extract until this deck named it.
+    "cpu/mqc/spin_spin_coupling/cpu_water_pcj-1_b3lyp_coupling.json",
     # Static polarizabilities, from `properties.polarizability`. The pinned
     # tensors are PySCF's, not this program's: the dipole of an SCF in a
     # uniform field, differenced at 1e-3 and 2e-3 a.u. and extrapolated, on

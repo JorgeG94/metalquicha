@@ -5510,6 +5510,107 @@
             "reference_note": "The ordinary RHF energy, which asking for couplings must not move. expected_output is this program's own couplings from the deck, in hertz for 17O and 1H: the total, and each of Ramsey's four terms, so that a term that drifts, goes missing or is left out of the sum fails. Each term is held against pyscf.prop.ssc on another water in test/test_mqc_czt_spin_coupling.f90, whose table tools/cpu_validation/spin_spin_reference.py prints."
         },
         {
+            "name": "B3LYP with spin-spin couplings in pcJ-1, H2O (CPU)",
+            "input": "inputs/cpu/mqc/spin_spin_coupling/cpu_water_pcj-1_b3lyp_coupling.json",
+            "expected_energy": -76.4282452441,
+            "expected_output": {
+                "spin_spin_coupling.terms": [
+                    "fermi_contact",
+                    "spin_dipole",
+                    "paramagnetic_spin_orbit",
+                    "diamagnetic_spin_orbit"
+                ],
+                "spin_spin_coupling.j_hz": [
+                    [
+                        0.0,
+                        -73.682768,
+                        -73.682768
+                    ],
+                    [
+                        -73.682768,
+                        0.0,
+                        -5.159076
+                    ],
+                    [
+                        -73.682768,
+                        -5.159076,
+                        0.0
+                    ]
+                ],
+                "spin_spin_coupling.contributions.fermi_contact.j_hz": [
+                    [
+                        0.0,
+                        -60.077952,
+                        -60.077951
+                    ],
+                    [
+                        -60.077952,
+                        0.0,
+                        -7.428858
+                    ],
+                    [
+                        -60.077951,
+                        -7.428858,
+                        0.0
+                    ]
+                ],
+                "spin_spin_coupling.contributions.spin_dipole.j_hz": [
+                    [
+                        0.0,
+                        -0.339048,
+                        -0.339048
+                    ],
+                    [
+                        -0.339048,
+                        0.0,
+                        0.697238
+                    ],
+                    [
+                        -0.339048,
+                        0.697238,
+                        0.0
+                    ]
+                ],
+                "spin_spin_coupling.contributions.paramagnetic_spin_orbit.j_hz": [
+                    [
+                        0.0,
+                        -13.193374,
+                        -13.193374
+                    ],
+                    [
+                        -13.193374,
+                        0.0,
+                        9.220733
+                    ],
+                    [
+                        -13.193374,
+                        9.220733,
+                        0.0
+                    ]
+                ],
+                "spin_spin_coupling.contributions.diamagnetic_spin_orbit.j_hz": [
+                    [
+                        0.0,
+                        -0.072395,
+                        -0.072395
+                    ],
+                    [
+                        -0.072395,
+                        0.0,
+                        -7.648189
+                    ],
+                    [
+                        -0.072395,
+                        -7.648189,
+                        0.0
+                    ]
+                ]
+            },
+            "output_tolerance": 1e-05,
+            "type": "unfragmented",
+            "reference_note": "A basis made for couplings, read from the Basis Set Exchange bundle under its usual capitalised name, with a functional's kernel in the triplet response. The energy and the couplings are this program's own from the deck, in hertz for 17O and 1H: the total and each of the four terms. On the water of test/test_mqc_czt_spin_coupling.f90 in this basis, tools/cpu_validation/spin_spin_reference.py pcj-1 gives the same energy to 1e-12 hartree and every term to 2e-5 of itself at B3LYP."
+        },
+        {
             "name": "RHF static polarizability H2O cc-pvdz (CPU)",
             "input": "inputs/cpu/mqc/polarizability/cpu_water_cc-pvdz_polarizability.json",
             "expected_energy": -76.026435906898,

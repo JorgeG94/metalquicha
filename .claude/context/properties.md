@@ -201,9 +201,12 @@ was found. A triplet-unstable reference makes the operator indefinite and the
 solve says so; at Hartree-Fock that is common and is the method's failure,
 not a bug. What is stored is the reduced coupling in atomic units;
 `mqc_nmr_isotopes` holds the observed isotope and g factor per element (13C,
-not 12C) and turns it into hertz in the writer. **No basis set made for
-couplings is in `basis_sets/`**, and the contact term is the property most
-sensitive to that. See `mqc_docs/source/spin_spin_coupling.rst`.
+not 12C) and turns it into hertz in the writer. **The contact term is the
+property most sensitive to the basis**: `pcj-0` to `pcj-2` (couplings) and
+`pcsseg-0` to `pcsseg-2` (shieldings) are in `MQC_BASIS_SETS`, hydrogen to
+argon, and water's H-H coupling at B3LYP/pcJ-1 is -5.2 Hz against about -7
+measured. See
+`mqc_docs/source/spin_spin_coupling.rst`.
 
 **The contact and dipolar terms are one operator per nucleus**, the symmetric
 tensor `dd(1/r) + 4 pi delta I`, which is `ddrinv_matrices` plus the orbital

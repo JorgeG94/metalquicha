@@ -8,6 +8,9 @@ spin-orbit, at Hartree-Fock and at B3LYP. A term here is a third of the trace
 of that term's tensor, in atomic units, which no isotope enters.
 
     python3 tools/cpu_validation/spin_spin_reference.py
+    python3 tools/cpu_validation/spin_spin_reference.py pcj-1
+
+The basis is 6-31G unless one is named, by its file under ``basis_sets/``.
 
 PySCF takes the spin-dipole term together with the contact one (``make_fcsd``),
 so it is printed as the difference of that and ``make_fc``. The response
@@ -31,13 +34,13 @@ BASIS = "6-31g"
 ATOMS = [("O", (0.0, 0.0, 0.0)), ("H", (0.0, 0.0, 0.9584)), ("H", (0.9268, 0.0, -0.2400))]
 
 
-def molecule():
+def molecule(basis=BASIS):
     mol = gto.Mole()
     mol.atom = ATOMS
     mol.unit = "Angstrom"
     symbols = {atom[0] for atom in ATOMS}
-    mol.basis = {symbol: bse_to_pyscf(BASIS, symbol) for symbol in symbols}
-    mol.cart = molecule_form(BASIS, symbols) == CARTESIAN
+    mol.basis = {symbol: bse_to_pyscf(basis, symbol) for symbol in symbols}
+    mol.cart = molecule_form(basis, symbols) == CARTESIAN
     mol.verbose = 0
     mol.build()
     return mol
@@ -69,7 +72,7 @@ def terms(mean_field, driver):
 
 
 def main():
-    mol = molecule()
+    mol = molecule(sys.argv[1] if len(sys.argv) > 1 else BASIS)
     hf = scf.RHF(mol)
     hf.conv_tol = 1.0e-13
     hf.kernel()
