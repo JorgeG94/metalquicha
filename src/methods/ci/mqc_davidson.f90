@@ -57,6 +57,13 @@ module mqc_davidson
       !! Determinants one thread takes at a time in the subspace arithmetic:
       !! a few columns of that length stay in its cache.
 
+   real(dp), parameter :: SECTOR_TOLERANCE = 1.0e-8_dp
+      !! How far, relative to its largest coefficient, a starting vector may be
+      !! from even or odd under exchanging the two spins' strings and still be
+      !! taken for it and projected. What an earlier solve leaves of the other
+      !! parity is rounding, 1e-12 and under; a state that is meant to mix the
+      !! two does so in its leading digits.
+
    integer, parameter :: KEEP_DIVISOR = 2
       !! The share of the subspace kept when it is collapsed, as the lowest
       !! Ritz vectors: one in this many.
@@ -489,9 +496,9 @@ contains
          !! has no alpha/beta strings to swap.
       integer, intent(in), optional :: collapse_to
          !! Ritz vectors kept when the subspace is collapsed, lowest first.
-         !! Defaults to `n_roots`; raised to at least that, and held to
-         !! `max_subspace - n_roots` so a collapse always leaves room for an
-         !! iteration's expansion.
+         !! Defaults to one in `KEEP_DIVISOR` of `max_subspace`; raised to at
+         !! least `n_roots`, and held to `max_subspace - n_roots` so a collapse
+         !! always leaves room for an iteration's expansion.
       integer, intent(in), optional :: n_converge
          !! How many of the lowest roots have to converge for the solve to
          !! end; the rest are tracked -- expanded with their own corrections
@@ -506,9 +513,10 @@ contains
       integer, intent(in), optional :: exchange_na
          !! Says the vector is an `exchange_na` square rectangle and the
          !! operator commutes with transposing it. A solve whose starting
-         !! vectors are all even under that, or all odd, is then kept so:
-         !! rounding otherwise puts the other kind back into every correction,
-         !! in a proportion that grows as the residual shrinks.
+         !! vectors are all even under that, or all odd, to
+         !! `SECTOR_TOLERANCE`, is then kept so, the starting vectors
+         !! included: rounding otherwise puts the other kind back into every
+         !! correction, in a proportion that grows as the residual shrinks.
 
       real(dp), allocatable :: basis(:, :), sigma(:, :), small(:, :), small_values(:)
       character(len=128) :: line, header, name_of_value
@@ -587,7 +595,10 @@ contains
       nsub = nstart
 
       ! The parity every starting vector has, if they have one and it is the
-      ! same one.
+      ! same one. They are then made exactly so, because what is left of the
+      ! other kind is never corrected -- every correction is projected -- and
+      ! stays in the residual; and made orthonormal again, because the
+      ! projection moves their overlaps by the square of what it removed.
       sector = 0
       if (present(exchange_na) .and. .not. present(singlet_na)) then
          if (exchange_na*exchange_na == ndet) then
@@ -596,6 +607,20 @@ contains
                if (flat_parity(basis(:, i), exchange_na) /= sector) sector = 0
             end do
          end if
+      end if
+      if (sector /= 0) then
+         do i = 1, nsub
+            call keep_exchange_parity(basis(:, i), exchange_na, sector)
+            norm = project_out_earlier(basis, i)
+            if (norm <= LINEAR_DEPENDENCE) then
+               call error%set(ERROR_VALIDATION, "starting vector "//to_char(i)// &
+                              " differs from the ones before it only by a part of "// &
+                              "the other parity under exchanging the two spins' "// &
+                              "strings, which a solve started in one parity drops.")
+               return
+            end if
+            call tall_scale(1.0_dp/norm, basis(:, i:i))
+         end do
       end if
 
       ! Sigma for the starting vectors, as one block.
@@ -951,6 +976,11 @@ contains
       real(dp) :: partial, lost, term, next
       integer :: n, n_groups, group, low, high, i
 
+      ! TODO(mqc): the compensation is arithmetic a compiler allowed to
+      ! reassociate floating point may simplify away -- Intel's default model,
+      ! `nvfortran -fast` -- which would bring back the stall this exists to
+      ! prevent. Checked with gfortran only; `dominant_coefficient_does_not_stall`
+      ! in `test_mqc_davidson` is the test that would show it.
       n = size(a)
       total = 0.0_dp
       if (n < 1) return
@@ -1035,7 +1065,8 @@ contains
    end subroutine keep_exchange_parity
 
    function flat_parity(v, na) result(parity)
-      !! `exchange_parity` of a flat vector seen as its `na` square rectangle
+      !! `exchange_parity` of a flat vector seen as its `na` square rectangle,
+      !! to `SECTOR_TOLERANCE`
       real(dp), intent(in) :: v(:)
       integer, intent(in) :: na
       integer :: parity
@@ -1049,7 +1080,7 @@ contains
          square(:, ib) = v((ib - 1)*na + 1:ib*na)
       end do
       !$omp end parallel do
-      parity = exchange_parity(square)
+      parity = exchange_parity(square, SECTOR_TOLERANCE)
       deallocate (square)
    end function flat_parity
 

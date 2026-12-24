@@ -39,6 +39,7 @@ module mqc_ci
    public :: sigma_vector
    public :: sigma_general
    public :: exchange_parity
+   public :: takes_paired_route
    public :: ci_hamiltonian
    public :: ci_diagonal
    public :: add_spin_penalty
@@ -453,19 +454,22 @@ contains
       parity = exchange_parity(ci)
    end function transposition_parity
 
-   function exchange_parity(ci) result(parity)
+   function exchange_parity(ci, tolerance) result(parity)
       !! Whether a square array is its own transpose, or minus it
       !!
       !! +1 for `c(ia,ib) = c(ib,ia)`, -1 for `c(ia,ib) = -c(ib,ia)`, both to
-      !! `PARITY_TOLERANCE` of the largest element, and 0 for neither, for an
-      !! array that is not square and for one that is all zeros.
+      !! `tolerance` of the largest element, and 0 for neither, for an array
+      !! that is not square and for one that is all zeros.
       real(dp), intent(in) :: ci(:, :)
+      real(dp), intent(in), optional :: tolerance   !! `PARITY_TOLERANCE` by default
       integer :: parity
 
       integer, parameter :: TILE = 64
-      real(dp) :: largest, even_miss, odd_miss
+      real(dp) :: largest, even_miss, odd_miss, allowed
       integer :: n, i, j, i0, j0
 
+      allowed = PARITY_TOLERANCE
+      if (present(tolerance)) allowed = tolerance
       parity = 0
       n = size(ci, 1)
       if (size(ci, 2) /= n) return
@@ -489,12 +493,31 @@ contains
       !$omp end parallel do
 
       if (largest <= 0.0_dp) return
-      if (even_miss <= PARITY_TOLERANCE*largest) then
+      if (even_miss <= allowed*largest) then
          parity = 1
-      else if (odd_miss <= PARITY_TOLERANCE*largest) then
+      else if (odd_miss <= allowed*largest) then
          parity = -1
       end if
    end function exchange_parity
+
+   function takes_paired_route(folded, n_orbitals) result(paired)
+      !! Whether `sigma_vector` contracts this tensor over unordered pairs
+      !!
+      !! False for a tensor it hands to `sigma_general`, and for one that is
+      !! not `n_orbitals^2` square.
+      real(dp), intent(in) :: folded(:, :)
+      integer, intent(in) :: n_orbitals
+      logical :: paired
+
+      real(dp), allocatable :: symmetric(:, :), antisymmetric(:, :)
+      integer :: anti_kind
+
+      paired = .false.
+      if (size(folded, 1) /= n_orbitals*n_orbitals) return
+      if (size(folded, 2) /= n_orbitals*n_orbitals) return
+      call split_by_pair_symmetry(folded, n_orbitals, symmetric, antisymmetric, anti_kind, &
+                                  paired)
+   end function takes_paired_route
 
    subroutine pair_addresses(table, sym_pair, anti_pair, orientation)
       !! Where each excitation of a table falls among the unordered pairs

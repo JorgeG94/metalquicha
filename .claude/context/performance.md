@@ -63,7 +63,17 @@ Things worth knowing before optimising anything here, all of them measured.
   correction removes, because a correction is orthogonalised against the
   vector. Every CI of a CASSCF after its first did this: 200 iterations each.
   The sums are compensated now (`tall_dot`). It had been read as the noise
-  floor of the sigma product, which for ethane is two orders lower.
+  floor of the sigma product, which for ethane is two orders lower. Checked
+  with gfortran only: a compiler that reassociates floating point may take
+  the compensation out.
+* **A starting vector taken for even has to be made even.** A solve held to
+  a parity under exchanging the spins' strings projects every correction, so
+  what the starting vector carries of the other parity is never corrected and
+  sits in the residual. Accepting a guess within 1e-12 of even without
+  projecting it left 13 of 48 reseeded solves on small model spaces
+  unconverged at 200 iterations, where the unprojected solver left none; an
+  independent review found it. Guesses within 1e-8 are taken for their
+  parity, projected, and orthonormalised again.
 * **Collapsing the Davidson subspace to one vector throws away what it
   learnt**, and the residual sits on a plateau for ten iterations after every
   collapse. Half the subspace is kept now, as the lowest Ritz vectors: 501

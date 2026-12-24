@@ -186,6 +186,7 @@ contains
                   new_unittest("block_matches_loop", test_block_matches_loop), &
                   new_unittest("thread_count_changes_nothing", test_thread_count), &
                   new_unittest("dominant_coefficient_does_not_stall", test_dominant_guess), &
+                  new_unittest("nearly_even_guess_does_not_stall", test_noisy_parity), &
                   new_unittest("refusals", test_refusals) &
                   ]
    end subroutine collect_mqc_davidson_tests
@@ -873,6 +874,73 @@ contains
       call check(error, all(one_vectors == three_vectors), &
                  "the thread count changed an eigenvector")
    end subroutine test_thread_count
+
+   subroutine test_noisy_parity(error)
+      !! A guess that is even under exchanging the two spins' strings but for
+      !! rounding is solved as an even one, from its first vector
+      !!
+      !! With as many electrons of each spin the Hamiltonian commutes with the
+      !! exchange, and a solve whose starting vectors are even has every
+      !! correction projected to stay so. The starting vector has to be
+      !! projected with them. If it is only taken for even -- it is within the
+      !! tolerance -- what it carries of the other parity is never corrected,
+      !! because every correction is projected, and the residual keeps the
+      !! Hamiltonian applied to it: a floor a few times the eigenvalue times
+      !! the noise, at or above a tolerance of 1e-11.
+      !!
+      !! The guess is the converged ground state plus an odd part of 5e-13 a
+      !! coefficient, which is what an earlier solve that was not held to a
+      !! parity leaves behind, at three sizes of that. Each is asked for
+      !! 1e-11 and has to get there in a few products.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      type(davidson_result_t) :: plain, noisy
+      type(link_table_t) :: alpha, beta
+      real(dp), allocatable :: folded(:, :), diagonal(:, :), dense(:, :)
+      real(dp), allocatable :: guess(:, :, :), odd(:, :)
+      real(dp) :: sizes(3)
+      integer :: ia, ib, trial
+      logical :: ok
+
+      call model(3, 3, folded, diagonal, alpha, beta, dense, err, ok)
+      call check(error, ok, "the model should build")
+      if (allocated(error)) return
+      call davidson_lowest(folded, diagonal, alpha, beta, 1, plain, err, tolerance=1.0e-11_dp)
+      call check(error, plain%converged, "the default start should converge")
+      if (allocated(error)) return
+
+      allocate (guess(alpha%n_strings, beta%n_strings, 1))
+      allocate (odd(alpha%n_strings, beta%n_strings))
+      do ib = 1, beta%n_strings
+         do ia = 1, alpha%n_strings
+            odd(ia, ib) = sin(real(3*ia + 7*ib, dp)) - sin(real(3*ib + 7*ia, dp))
+         end do
+      end do
+
+      sizes = [2.0e-13_dp, 5.0e-13_dp, 4.0e-10_dp]
+      do trial = 1, 3
+         guess(:, :, 1) = plain%vectors(:, :, 1) + sizes(trial)*odd
+         call davidson_lowest(folded, diagonal, alpha, beta, 1, noisy, err, &
+                              tolerance=1.0e-11_dp, guess=guess)
+         call check(error,.not. err%has_error(), "the seeded solve should run")
+         if (allocated(error)) return
+         call check(error, noisy%converged, &
+                    "a guess even but for rounding did not converge")
+         if (allocated(error)) return
+         call check(error, noisy%sigma_products <= 6, &
+                    "a guess even but for rounding took more than a few products")
+         if (allocated(error)) return
+         call check(error, noisy%values(1), plain%values(1), &
+                    "to the same eigenvalue", thr=1.0e-11_dp)
+         if (allocated(error)) return
+         call check(error, maxval(abs(noisy%vectors(:, :, 1) &
+                                      - transpose(noisy%vectors(:, :, 1)))) < 1.0e-14_dp, &
+                    "the vector it returns is not even")
+         if (allocated(error)) return
+      end do
+      call alpha%destroy()
+      call beta%destroy()
+   end subroutine test_noisy_parity
 
    subroutine test_dominant_guess(error)
       !! A guess that is one large coefficient and many tiny ones is

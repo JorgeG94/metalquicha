@@ -25,7 +25,7 @@ module test_mqc_ci
    use mqc_determinants, only: link_table_t, build_link_table
    use mqc_ci, only: absorb_one_electron, sigma_vector, sigma_general, ci_hamiltonian, &
                      ci_diagonal, add_spin_penalty, apply_excitations, excitations_block, &
-                     beta_strings_per_block
+                     beta_strings_per_block, takes_paired_route
    implicit none
    private
 
@@ -528,6 +528,13 @@ contains
                   folded(:, rs) = folded(:, rs) + 0.3_dp*odd_pair*even_pair(rs)
                end do
             end select
+
+            ! The first three have to take the paired route and the fourth
+            ! must not: agreement alone would hold if every tensor were sent
+            ! down the general one.
+            call check(error, takes_paired_route(folded, WIDE) .eqv. (tensor /= 4), &
+                       "tensor "//char(48 + tensor)//" was sent down the wrong route")
+            if (allocated(error)) return
 
             do vector = 1, 3
                ci = base
