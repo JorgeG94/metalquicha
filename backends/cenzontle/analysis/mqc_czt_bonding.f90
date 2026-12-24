@@ -36,7 +36,7 @@ module mqc_czt_bonding
    use mqc_timing, only: timing_report_t
    use mqc_czt_atomic_guess, only: free_atom_energies
    use mqc_czt_casci, only: active_space_integrals, run_czt_casci, casci_result_t
-   use mqc_rdm, only: active_space_rdms, rdm_energy, spin_squared
+   use mqc_rdm, only: active_space_rdms, rdm_energy, spin_squared, spin_square_of_density
    use mqc_determinants, only: link_table_t, build_link_table
    use mqc_ci_transform, only: string_rotation_matrix, transform_ci_vector, &
                                rotation_is_orthogonal, orthogonality_defect, &
@@ -2049,26 +2049,6 @@ contains
       deallocate (to_valence)
    end subroutine inherit_valence_ci
 
-   pure function spin_square(dm2, n_electrons) result(s_squared)
-      !! `<S^2>` of a wave function from its spin-traced two-particle density
-      !!
-      !! `-N(N-4)/4 - (1/2) sum_pq dm2(p,q,q,p)` with `dm2(p,q,r,s) =
-      !! <E_pq E_rs - delta_qr E_ps>`, as `mqc_rdm` writes it. Over the active
-      !! orbitals and electrons alone: closed inactive shells add nothing.
-      real(dp), intent(in) :: dm2(:, :, :, :)
-      integer, intent(in) :: n_electrons
-      real(dp) :: s_squared
-
-      integer :: p, q
-
-      s_squared = -0.25_dp*real(n_electrons, dp)*real(n_electrons - 4, dp)
-      do q = 1, size(dm2, 1)
-         do p = 1, size(dm2, 1)
-            s_squared = s_squared - 0.5_dp*dm2(p, q, q, p)
-         end do
-      end do
-   end function spin_square
-
    pure subroutine sort_ascending(values, order)
       !! Index permutation putting `values` in ascending order
       !!
@@ -2235,7 +2215,7 @@ contains
          n_total = size(cas%ci_vector)
          ci = cas%ci_vector
          call ns%lap("valence CI")
-         s_squared = spin_square(cas%dm2, na + nb)
+         s_squared = spin_square_of_density(cas%dm2, na + nb)
          if (present(densities)) then
             densities%dm1 = cas%dm1
             densities%dm2 = cas%dm2
@@ -2355,7 +2335,7 @@ contains
          call active_space_rdms(ci, alpha, beta, dm1, dm2, error)
          if (error%has_error()) return
          e_check = rdm_energy(h_eff, eri_act, dm1, dm2) + core_energy
-         s_squared = spin_square(dm2, na + nb)
+         s_squared = spin_square_of_density(dm2, na + nb)
          call ns%lap("invariance check (density matrices)")
          call alpha%destroy()
          call beta%destroy()
