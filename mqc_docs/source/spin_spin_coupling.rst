@@ -103,6 +103,11 @@ In a continuum the couplings are those of the solvated orbitals and nothing
 else changes: the contact field polarises the electrons' spin and leaves
 their charge density alone, so the surface charges do not respond to it.
 
+``"backend": "terco"`` runs the same term on the device, for closed-shell
+Hartree-Fock and LDA, GGA and global-hybrid Kohn-Sham with exact integrals in
+the gas phase, and refuses the rest by name before the SCF. It is the contact
+term there too, and the output is the same section.
+
 Three things decide whether the numbers are worth having:
 
 - **Use a functional, not Hartree-Fock.** Hartree-Fock overestimates couplings

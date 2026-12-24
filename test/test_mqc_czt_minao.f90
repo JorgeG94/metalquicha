@@ -313,7 +313,7 @@ contains
       real(dp) :: c(3, 1)
 
       c = 0.0_dp
-      call build_czt_molecule([54], ["Xe"], c, "def2-svp", mol, err)
+      call build_czt_molecule([54], ["Xe"], c, "sto-3g", mol, err)
       call check(error,.not. err%has_error(), "Xe must build: "//err%get_full_trace())
       if (allocated(error)) return
       call build_minao_guess(mol, d, err)

@@ -458,4 +458,8 @@ Limits
 - **Shieldings only.** No magnetisability, and no chemical shift against a
   named reference in the output: :doc:`spectra` takes the reference run's
   output and subtracts. Couplings are :doc:`spin_spin_coupling`.
-- **CPU backend.** The GPU and terco backends warn and skip it.
+- **CPU and terco backends.** ``"backend": "terco"`` runs the same tensors
+  on the device, for closed-shell Hartree-Fock and LDA, GGA and global-hybrid
+  Kohn-Sham with exact integrals and shells up to d, and refuses the rest by
+  name before the SCF, ``probes`` among it: the points are the CPU backend's.
+  cuEST warns and skips it.

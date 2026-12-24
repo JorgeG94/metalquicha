@@ -47,6 +47,9 @@ module mqc_cgto
       !! number of shells in type; zero until `allocate_shells` runs
       integer :: angular_form = ANGULAR_FORM_UNSET
       !! Cartesian or spherical, from this element's `function_type` entries
+      logical :: needs_ecp = .false.
+      !! The set describes this element's valence only, and is meant to be used
+      !! with an effective core potential
    contains
       procedure :: allocate_shells => allocate_basis_shells
       procedure :: destroy => atomic_basis_destroy
@@ -118,6 +121,7 @@ contains
       if (allocated(self%element)) deallocate (self%element)
       self%nshells = 0
       self%angular_form = ANGULAR_FORM_UNSET
+      self%needs_ecp = .false.
    end subroutine atomic_basis_destroy
 
    pure subroutine basis_set_allocate_elements(self, nelements)

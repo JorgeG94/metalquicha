@@ -163,6 +163,8 @@ module mqc_czt_tddft_properties
          !! (n_states) `E_SCF + w`, the excited state's own total energy
       real(dp) :: origin(3) = 0.0_dp
          !! Where the length-gauge dipole was measured from, Bohr
+      character(len=32) :: origin_name = "the nuclear charge centroid"
+         !! What `origin` is, for the log
    contains
       procedure :: destroy => properties_destroy
    end type excited_properties_t
@@ -669,11 +671,16 @@ contains
       !! The origin is printed rather than named, because a transition dipole
       !! is origin independent only for a transition density of zero charge:
       !! the number that would show a broken one is the one this line carries.
+      !!
+      !! A backend without the velocity gauge or the natural transition
+      !! orbitals leaves them unallocated, and their columns hold a dash.
       type(excited_properties_t), intent(in) :: props
       real(dp), intent(in) :: excitations(:)
       integer, intent(in) :: state_spin(:)
 
       character(len=MAX_LINE_LENGTH) :: line
+      character(len=13) :: velocity
+      character(len=12) :: leading
       integer :: k
 
       if (size(excitations) < 1) return
@@ -681,17 +688,20 @@ contains
       if (.not. allocated(props%total_energy)) return
 
       write (line, "(a,3f12.6,a)") "  transition moments are in atomic units, "// &
-         "about the nuclear charge centroid at", props%origin, &
+         "about "//trim(props%origin_name)//" at", props%origin, &
          " bohr; a triplet's are exactly zero"
       call logger%info(trim(line))
       call logger%info("   state        E(total)     f(length)  f(velocity)        "// &
                        "mu_x        mu_y        mu_z    lead NTO")
       do k = 1, size(excitations)
-         write (line, "(a,i4,f16.8,2f13.6,3f12.6,f12.6)") "   ", k, &
-            props%total_energy(k), props%f_length(k), &
-            props%f_velocity(k), props%transition_dipole(1, k), &
-            props%transition_dipole(2, k), props%transition_dipole(3, k), &
-            leading_weight(props, k)
+         velocity = repeat(" ", 12)//"-"
+         if (allocated(props%f_velocity)) write (velocity, "(f13.6)") props%f_velocity(k)
+         leading = repeat(" ", 11)//"-"
+         if (allocated(props%nto_weights)) write (leading, "(f12.6)") leading_weight(props, k)
+         write (line, "(a,i4,f16.8,f13.6,a,3f12.6,a)") "   ", k, &
+            props%total_energy(k), props%f_length(k), velocity, &
+            props%transition_dipole(1, k), props%transition_dipole(2, k), &
+            props%transition_dipole(3, k), leading
          if (state_spin(k) == STATE_SPIN_TRIPLET) then
             line = trim(line)//"   (spin forbidden)"
          end if
