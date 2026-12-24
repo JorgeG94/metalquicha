@@ -36,6 +36,9 @@ module test_mqc_ormas_ci
                               determinant_address, ormas_closure_t, build_ormas_closure
    use mqc_ci, only: ci_diagonal, absorb_one_electron
    use mqc_rdm, only: rdm_energy, active_space_rdms
+   use mqc_ci_transform, only: string_rotation_matrix, transform_ci_vector, &
+                               scatter_restricted_ci, rotation_stays_within, &
+                               transform_restricted_ci
    use mqc_ormas_ci, only: ormas_diagonal, full_space_index, ormas_lowest, &
                            ormas_sigma, ormas_sigma_direct, ormas_solve, &
                            ormas_density_matrices, build_ormas_links
@@ -59,6 +62,9 @@ contains
                   new_unittest("direct_sigma_matches_the_projected_one", test_direct), &
                   new_unittest("iterative_solver_finds_the_same_states", test_iterative), &
                   new_unittest("densities_rebuild_the_energy", test_densities), &
+                  new_unittest("closed_subspaces_are_inactive", test_closed), &
+                  new_unittest("contained_rotation_matches_the_complete_one", &
+                               test_contained_rotation), &
                   new_unittest("rejects_mismatched_integrals", test_refusals) &
                   ]
    end subroutine collect_mqc_ormas_ci_tests
@@ -771,6 +777,183 @@ contains
       call alpha_table%destroy()
       call beta_table%destroy()
    end subroutine densities_against_cas
+
+   subroutine closed_of(first_orbital, norb, na, nb, min_e, max_e, error)
+      !! One partition with closed subspaces, against the complete space
+      !!
+      !! The energies against the dense embedded Hamiltonian and the densities
+      !! of a vector with no structure against the complete space's, neither of
+      !! which knows that a subspace can be taken out.
+      integer, intent(in) :: first_orbital(:), min_e(:), max_e(:)
+      integer, intent(in) :: norb, na, nb
+      type(error_type), allocatable, intent(inout) :: error
+
+      integer, parameter :: NROOTS = 2
+      type(ormas_space_t) :: space
+      type(error_t) :: err
+      type(link_table_t) :: alpha_table, beta_table
+      integer(int64), allocatable :: alpha(:), beta(:)
+      integer, allocatable :: in_alpha(:), in_beta(:)
+      real(dp), allocatable :: h1e(:, :), eri(:, :, :, :), folded(:, :), square(:, :)
+      real(dp), allocatable :: dense(:), energies(:), vectors(:, :), ci(:)
+      real(dp), allocatable :: dm1(:, :), dm2(:, :, :, :), ref1(:, :), ref2(:, :, :, :)
+      integer :: d
+
+      call model_integrals(norb, h1e, eri, dominant=.true.)
+      call absorb_one_electron(h1e, eri, na + nb, folded, err)
+      call build_link_table(norb, na, alpha_table, err)
+      call build_link_table(norb, nb, beta_table, err)
+      call build_ormas_space(first_orbital, norb, na, nb, min_e, max_e, space, err)
+      call ormas_strings(space, alpha, beta, err)
+      call full_space_index(space, alpha, beta, in_alpha, in_beta)
+      call ormas_lowest(space, folded, alpha_table, beta_table, in_alpha, in_beta, &
+                        NROOTS, dense, err)
+      call ormas_solve(space, h1e, eri, NROOTS, energies, vectors, err)
+      call check(error,.not. err%has_error(), "a solve failed: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(energies - dense)) < 1.0e-9_dp, &
+                 "a closed subspace changed the energies")
+      if (allocated(error)) return
+
+      ! The vector itself, signs included: its own densities, by the route that
+      ! does not reduce, have to give the energy.
+      call scatter_restricted_ci(space, vectors(:, 1), square, err)
+      call active_space_rdms(square, alpha_table, beta_table, ref1, ref2, err)
+      call check(error,.not. err%has_error(), "the complete-space densities failed")
+      if (allocated(error)) return
+      call check(error, rdm_energy(h1e, eri, ref1, ref2), dense(1), thr=1.0e-9_dp, &
+                 message="the vector is not the state its energy belongs to")
+      if (allocated(error)) return
+
+      allocate (ci(space%n_determinants))
+      do d = 1, size(ci)
+         ci(d) = sin(3.0_dp*real(d, dp))
+      end do
+      ci = ci/sqrt(sum(ci**2))
+      call scatter_restricted_ci(space, ci, square, err)
+      call active_space_rdms(square, alpha_table, beta_table, ref1, ref2, err)
+      call ormas_density_matrices(space, ci, dm1, dm2, err)
+      call check(error,.not. err%has_error(), "the densities failed")
+      if (allocated(error)) return
+      call check(error, maxval(abs(dm1 - ref1)) < 1.0e-12_dp, &
+                 "the one-particle density is not the complete space's")
+      if (allocated(error)) return
+      call check(error, maxval(abs(dm2 - ref2)) < 1.0e-12_dp, &
+                 "the two-particle density is not the complete space's")
+   end subroutine closed_of
+
+   subroutine test_closed(error)
+      !! A subspace held full or empty is taken out and put back exactly
+      !!
+      !! A full subspace of an odd number of orbitals between two open ones is
+      !! the case that needs a sign: moving its operators past an odd number of
+      !! electrons changes it, and how many there are differs from one class to
+      !! the next.
+      type(error_type), allocatable, intent(out) :: error
+
+      ! Full first, the shape frozen lone pairs have.
+      call closed_of([1, 3], 6, 4, 4, [4, 4], [4, 4], error)
+      if (allocated(error)) return
+      ! Full, odd, between two open subspaces that exchange electrons.
+      call closed_of([1, 3, 4], 6, 3, 3, [1, 2, 1], [3, 2, 3], error)
+      if (allocated(error)) return
+      ! The same with unequal spins, and an empty subspace at the end.
+      call closed_of([1, 3, 4, 7], 7, 3, 2, [1, 2, 0, 0], [3, 2, 2, 0], error)
+      if (allocated(error)) return
+      ! Two full ones, one odd and one even.
+      call closed_of([1, 2, 3, 5], 7, 5, 5, [0, 2, 4, 2], [2, 2, 4, 4], error)
+   end subroutine test_closed
+
+   subroutine block_rotation(first_orbital, norb, rotation)
+      !! An orthogonal matrix that mixes orbitals only within a subspace
+      integer, intent(in) :: first_orbital(:), norb
+      real(dp), allocatable, intent(out) :: rotation(:, :)
+
+      real(dp) :: column(norb), angle
+      integer :: k, last, p, q
+
+      allocate (rotation(norb, norb))
+      rotation = 0.0_dp
+      do p = 1, norb
+         rotation(p, p) = 1.0_dp
+      end do
+      do k = 1, size(first_orbital)
+         last = norb
+         if (k < size(first_orbital)) last = first_orbital(k + 1) - 1
+         do p = first_orbital(k), last
+            do q = p + 1, last
+               angle = 0.4_dp*real(p, dp) + 0.7_dp*real(q, dp)
+               column = rotation(:, p)
+               rotation(:, p) = cos(angle)*column + sin(angle)*rotation(:, q)
+               rotation(:, q) = -sin(angle)*column + cos(angle)*rotation(:, q)
+            end do
+         end do
+      end do
+   end subroutine block_rotation
+
+   subroutine contained_of(first_orbital, norb, na, nb, min_e, max_e, error)
+      !! One partition: rotated in its own space and in the complete one
+      integer, intent(in) :: first_orbital(:), min_e(:), max_e(:)
+      integer, intent(in) :: norb, na, nb
+      type(error_type), allocatable, intent(inout) :: error
+
+      type(ormas_space_t) :: space
+      type(error_t) :: err
+      real(dp), allocatable :: rotation(:, :), m_alpha(:, :), m_beta(:, :)
+      real(dp), allocatable :: ci(:), turned(:), square(:, :), expected(:, :), got(:, :)
+      integer :: d
+
+      call build_ormas_space(first_orbital, norb, na, nb, min_e, max_e, space, err)
+      call block_rotation(first_orbital, norb, rotation)
+      allocate (ci(space%n_determinants))
+      do d = 1, size(ci)
+         ci(d) = sin(5.0_dp*real(d, dp))
+      end do
+
+      call transform_restricted_ci(space, rotation, ci, turned, err)
+      call scatter_restricted_ci(space, turned, got, err)
+      call scatter_restricted_ci(space, ci, square, err)
+      call string_rotation_matrix(rotation, na, m_alpha, err)
+      call string_rotation_matrix(rotation, nb, m_beta, err)
+      call transform_ci_vector(m_alpha, m_beta, square, expected, err)
+      call check(error,.not. err%has_error(), "a rotation failed: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(got - expected)) < 1.0e-12_dp, &
+                 "the vector rotated in its own space is not the one rotated in "// &
+                 "the complete space")
+   end subroutine contained_of
+
+   subroutine test_contained_rotation(error)
+      !! A rotation that mixes no two subspaces, by per-subspace minors
+      !!
+      !! Against the expansion over the complete space, element by element,
+      !! which also says that nothing left the restricted one. And a rotation
+      !! that does mix them is refused rather than truncated.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ormas_space_t) :: space
+      type(error_t) :: err
+      real(dp), allocatable :: rotation(:, :), ci(:), turned(:)
+
+      call contained_of([1, 3], 4, 2, 2, [2, 0], [4, 2], error)
+      if (allocated(error)) return
+      call contained_of([1, 3, 6], 8, 4, 3, [2, 2, 0], [4, 5, 2], error)
+      if (allocated(error)) return
+      call contained_of([1, 4], 7, 5, 5, [6, 4], [6, 4], error)
+      if (allocated(error)) return
+      call contained_of([1], 5, 3, 2, [5], [5], error)
+      if (allocated(error)) return
+
+      call build_ormas_space([1, 3], 4, 2, 2, [2, 0], [4, 2], space, err)
+      call block_rotation([1], 4, rotation)
+      allocate (ci(space%n_determinants))
+      ci = 1.0_dp
+      call check(error,.not. rotation_stays_within(space%first_orbital, rotation), &
+                 "a rotation of all four orbitals was taken to respect the subspaces")
+      if (allocated(error)) return
+      call transform_restricted_ci(space, rotation, ci, turned, err)
+      call check(error, err%has_error(), "a rotation out of the space was accepted")
+   end subroutine test_contained_rotation
 
    subroutine test_refusals(error)
       !! Integrals that do not span the partition are refused
