@@ -293,11 +293,19 @@ lowering operator after the first pulse, a mixer (a pulse, or
 is the square of the number of transitions, sixteenfold a nucleus, hence
 `MAX_2D_SPINS = 8` and networks cut by `min_coupling_hz`. **A line put on its
 nearest grid point makes two antiphase lines closer than a step cancel to
-exactly nothing**, where the truth is small and goes as `J^2`; lines are
-shared between two points in proportion. **A peak's height read off the
-surface carries the dispersive tail of every other peak and moves with
-`points`**: 10 per cent between 1024 and 2048. Each pair of sets is therefore
-shaped alone, in a window at a quarter of the line width. `noesy` and `roesy`
+exactly nothing**, where the truth is small and goes as `J^2`; on the surface
+lines are shared between two points in proportion. **A peak's strength is
+not read off the surface, or off any grid a line was moved to**: off the
+surface it carries the dispersive tail of every other peak and moves 10 per
+cent between 1024 and 2048 points, and off a window binned at a quarter of
+the line width an unresolved antiphase peak came out a third low
+(`(J/fwhm)^2` is the closed form for two weakly coupled spins). Each pair of
+places is therefore summed from its own lines' exact complex Lorentzians on
+points an eighth of a width apart, which gives the closed form to 6e-6.
+**Averaging a coupling over a set of carbons before the transfer function is
+none of their couplings**: `hsqc` and `hmbc` sum over the carbons of a set,
+each with its own couplings and its own count of attached hydrogens, as
+`dept` does. `noesy` and `roesy`
 are `exp(-R t)` of the full relaxation matrix with the tumbling time and the
 mixing time as inputs; their check is the two-spin closed form, the sign
 change at `omega tau = sqrt(5)/2`, and 120.12 kHz for two protons an angstrom
