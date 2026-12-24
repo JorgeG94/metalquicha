@@ -187,6 +187,8 @@ What terco runs:
   functional's grid is held fixed in it, so the frequencies differ from the
   differenced ones by what the grid leaves unconverged. The SCF is converged
   to a commutator norm of 1e-8 or tighter for one.
+  ``keywords.hessian.response_tolerance`` and ``response_max_iter`` have no
+  counterpart there and are ignored with a warning.
 - Infrared intensities beside that Hessian, and Raman activities
   (``properties.raman``), from terco's analytic dipole and polarizability
   derivatives: closed-shell Hartree-Fock, LDA, GGA and global hybrids, exact

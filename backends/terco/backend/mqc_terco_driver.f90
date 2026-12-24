@@ -26,7 +26,8 @@ module mqc_terco_driver
    use mqc_result_types, only: calculation_result_t, frontier_orbitals, SCF_CONVERGED, &
                                SCF_NOT_CONVERGED, STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET, &
                                STATE_SPIN_UNRESTRICTED, STATE_SPIN_SPIN_FLIP
-   use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, RAMAN_METHOD_ANALYTIC
+   use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, RAMAN_METHOD_ANALYTIC, &
+                                       DEFAULT_RESPONSE_TOL, DEFAULT_RESPONSE_MAX_ITER
    use mqc_elements, only: element_number_to_symbol
    use mqc_xc_spec, only: xc_spec_t, xc_spec_from_name
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
@@ -115,10 +116,10 @@ module mqc_terco_driver
 
    real(dp), parameter :: HESSIAN_COMMUTATOR_GATE = 1.0e-8_dp
       !! The loosest commutator norm the SCF may stop at when terco's analytic
-      !! Hessian follows it. terco continues an SCF that stopped above 1e-7,
-      !! which replaces the state the energy and gradient were read from, and
-      !! the dipole and polarizability derivatives are first order in the
-      !! density's error.
+      !! Hessian follows it
+   ! terco continues an SCF that stopped above 1e-7, which replaces the state
+   ! the energy and gradient were read from, and the dipole and polarizability
+   ! derivatives are first order in the density's error.
    real(dp), parameter :: ISOTOPE_AGREEMENT = 1.0e-6_dp
       !! How far a coupling in hertz from terco's isotope table may sit from
       !! the one mqc's table gives the same reduced coupling, relative
@@ -1000,7 +1001,7 @@ contains
       type(excited_properties_t) :: props
       character(len=128) :: line
       integer :: k, n_alpha, n_beta, n_hole, n_particle
-      logical :: occupations_ok
+      logical :: occupations_ok, mislabelled
 
       rc = trc_run_tddft(session%handle)
       if (rc /= TRC_OK) then
@@ -1055,8 +1056,14 @@ contains
          end select
       end do
       ! A spin-flip run that came back labelled anything else would be stored
-      ! without the `<S^2>` that is the only thing saying what each root is.
-      if (session%spin_flip .neqv. all(root_spin == ROOT_SPIN_FLIP)) then
+      ! without the `<S^2>` that is the only thing saying what each root is,
+      ! and a spin-flip root in any other run with a strength it does not have.
+      if (session%spin_flip) then
+         mislabelled = .not. all(root_spin == ROOT_SPIN_FLIP)
+      else
+         mislabelled = any(root_spin == ROOT_SPIN_FLIP)
+      end if
+      if (mislabelled) then
          call error%set(ERROR_VALIDATION, "terco's roots are not the kind that was "// &
                         "asked for: spin-flip and other roots came back mixed. That is "// &
                         "a bug in the adapter, not in the deck.")
@@ -1405,6 +1412,12 @@ contains
          call set_terco_error(session, rc, "the analytic Hessian was refused", error)
          return
       end if
+      if (settings%hessian_response_tol /= DEFAULT_RESPONSE_TOL .or. &
+          settings%hessian_response_max_iter /= DEFAULT_RESPONSE_MAX_ITER) then
+         call logger%warning("  keywords.hessian.response_tolerance and response_max_iter "// &
+                             "have no terco counterpart and are ignored; terco converges "// &
+                             "its Hessian's response to its own thresholds")
+      end if
 
       ! Of the reference alone, so not beside a correlated Hessian.
       if (session%needs_rimp2 .or. session%needs_rccsd) return
@@ -1477,7 +1490,7 @@ contains
       !! The vibrational analysis projects them on the normal modes.
       !!
       !! A failure is a warning, as on the CPU backend: the frequencies do not
-      !! depend on it.
+      !! depend on it. Failed polarizability derivatives leave the dipole ones.
       type(cuest_scf_settings_t), intent(in) :: settings
       type(terco_session_t), intent(inout) :: session
       type(calculation_result_t), intent(inout) :: result
@@ -1487,30 +1500,37 @@ contains
       type(error_t) :: field_error
       integer(c_int) :: rc
       integer :: n_coords
+      logical :: with_raman
 
       n_coords = 3*session%mol%natm
       allocate (dipole_derivatives(3, n_coords))
-      rc = trc_run_field_derivatives(session%handle, int(merge(1, 0, settings%raman), c_int))
-      if (rc == TRC_OK) rc = trc_dipole_derivatives(session%handle, dipole_derivatives)
-      if (rc == TRC_OK .and. settings%raman) then
+      with_raman = settings%raman
+      rc = trc_run_field_derivatives(session%handle, int(merge(1, 0, with_raman), c_int))
+      if (rc == TRC_OK .and. with_raman) then
          allocate (alpha_derivatives(6, n_coords))
          rc = trc_polarizability_derivatives(session%handle, alpha_derivatives)
          if (rc == TRC_OK) rc = trc_polarizability(session%handle, alpha)
       end if
+      if (rc /= TRC_OK .and. with_raman) then
+         ! The dipole derivatives are asked for again alone: they need fewer
+         ! response solves and do not have to fail with the rest.
+         call set_terco_error(session, rc, "the response failed", field_error)
+         call logger%warning("  Raman activities could not be computed: "// &
+                             field_error%get_message())
+         call field_error%clear()
+         with_raman = .false.
+         rc = trc_run_field_derivatives(session%handle, 0_c_int)
+      end if
+      if (rc == TRC_OK) rc = trc_dipole_derivatives(session%handle, dipole_derivatives)
       if (rc /= TRC_OK) then
          call set_terco_error(session, rc, "the response failed", field_error)
-         if (settings%raman) then
-            call logger%warning("  Raman activities could not be computed: "// &
-                                field_error%get_message())
-         else
-            call logger%warning("  infrared intensities could not be computed: "// &
-                                field_error%get_message())
-         end if
+         call logger%warning("  infrared intensities could not be computed: "// &
+                             field_error%get_message())
          return
       end if
       result%dipole_derivatives = real(dipole_derivatives, dp)
       result%has_dipole_derivatives = .true.
-      if (settings%raman) then
+      if (with_raman) then
          result%polarizability_derivatives = real(alpha_derivatives, dp)
          result%polarizability = real(alpha, dp)
          result%has_polarizability = .true.

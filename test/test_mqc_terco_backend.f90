@@ -1648,7 +1648,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(cuest_scf_settings_t) :: settings
       type(physical_fragment_t) :: fragment
-      type(calculation_result_t) :: result
+      type(calculation_result_t) :: result, differenced
 
       if (.not. terco_backend_available()) return
 
@@ -1673,10 +1673,11 @@ contains
       ! is not asked, and nothing is declined.
       call property_settings(settings)
       settings%hessian_method = HESSIAN_METHOD_SEMI_NUMERICAL
-      call run_terco_scf(settings, fragment, result, want_gradient=.true., want_hessian=.true.)
-      call check(error,.not. result%has_error .and. result%has_gradient .and. &
-                 .not. result%has_hessian, "a semi-numerical Hessian was not left to the "// &
-                 "caller: "//result%error%get_message())
+      call run_terco_scf(settings, fragment, differenced, want_gradient=.true., &
+                         want_hessian=.true.)
+      call check(error,.not. differenced%has_error .and. differenced%has_gradient .and. &
+                 .not. differenced%has_hessian, "a semi-numerical Hessian was not left to "// &
+                 "the caller: "//differenced%error%get_message())
    end subroutine test_hessian_declined
 
    subroutine test_raman_refused(error)

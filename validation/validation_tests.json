@@ -645,9 +645,9 @@
                 "singlet",
                 "singlet"
             ],
-            "tolerance": 1e-07,
+            "tolerance": 1e-08,
             "excitation_tolerance": 1e-07,
-            "oscillator_tolerance": 1e-06,
+            "oscillator_tolerance": 1e-07,
             "type": "unfragmented",
             "requires": "terco",
             "reference_note": "The numbers of the CPU case on the same deck (validation_tests_cpu.json, PBE RPA both H2O cc-pvdz), which are PySCF's on this repository's basis JSON. The triplet kernel of a functional is not its singlet one, so this is the case that reads it."
@@ -709,9 +709,9 @@
                 "unrestricted",
                 "unrestricted"
             ],
-            "tolerance": 1e-07,
+            "tolerance": 1e-08,
             "excitation_tolerance": 1e-07,
-            "oscillator_tolerance": 1e-06,
+            "oscillator_tolerance": 1e-07,
             "type": "unfragmented",
             "requires": "terco",
             "reference_note": "The numbers of the CPU case on the same deck (validation_tests_cpu.json, UB3LYP TDA unrestricted H2O+ cc-pvdz), which are PySCF's on this repository's basis JSON."
