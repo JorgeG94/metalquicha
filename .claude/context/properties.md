@@ -503,8 +503,8 @@ the three steps free atom -> promoted free atom -> molecule-adapted orbitals
 are one expression, `intra_atomic_parts`, with `Psi0`'s density matrices; only
 the orbitals change. It runs the no-sharing analysis and **not** the dense
 atom-pair tables: it needs the packed integrals only. Ethane in the paper's
-basis (186 functions, CAS(14,14)) ran in 27 minutes on one core at a peak of
-4 GB, nearly all of it the CI; `energy_decomposition` at that size wants a
+basis (186 functions, CAS(14,14)) runs in 5.5 minutes on four cores, nearly
+all of it the CI; `energy_decomposition` at that size wants a
 9.6 GB array and a copy of it. Unfragmented, neutral, all-electron, gas phase, spherical d and f;
 everything else refused by name. The result is `result%formation_resolution`
 and the `bonding_formation` section of the output, which the two validation
@@ -664,9 +664,10 @@ three ways and each was needed:
   energies for C2, BN, O2 and Si2 and no converged answer for NiO, which is
   then refused: sixteen vectors are few for a dense spectrum.
 
-It costs four to ten times the sigma products: ethane's CAS(14,14) in STO-3G
-takes 141 against 24, for the same energy to 3e-11, and 5.4 GB against 4.0.
-The 27 minutes quoted above for the paper's basis are the old solver's.
+It costs several times the sigma products: ethane's CAS(14,14) takes 95
+against 26 for one root (141 against 24 before a collapse kept half the
+subspace, with 5.4 GB against 4.0), and the Hartree-Fock deck in the paper's
+basis 5.5 minutes on four cores, E(Psi) -79.392640021094 as before.
 **Neither
 `transform` against `resolve` nor the residual catches a wrong root by
 itself**, and a 200-iteration solve that had not converged was being used without a word:
