@@ -417,6 +417,9 @@ module mqc_method_config
       character(len=16) :: bonding_free_atom = "uhf"
          !! The free atom `adaptation_split` measures each atom against: "uhf",
          !! "mcscf" or "mcscf_cartesian".
+      integer, allocatable :: bonding_atom_charges(:)
+         !! The charge each atom carries free and in the no-sharing wave
+         !! function; unallocated is every atom neutral.
       character(len=64) :: bonding_minimal_basis = "aambs"
          !! The free-atom minimal basis the bonding analysis projects on, a
          !! file stem under `basis_sets/aambs/`.

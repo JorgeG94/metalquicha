@@ -151,6 +151,8 @@ module mqc_cuest_iface
       character(len=32) :: bonding_no_sharing_ci = "transform"
       character(len=16) :: bonding_free_atom = "uhf"
          !! `properties.bonding_analysis.free_atom`
+      integer, allocatable :: bonding_atom_charges(:)
+         !! `properties.bonding_analysis.atom_charges`
       character(len=64) :: bonding_minimal_basis = "aambs"
          !! The free-atom minimal basis the bonding analysis projects on
       real(dp) :: bonding_threshold = 1.0_dp
@@ -285,6 +287,9 @@ contains
       settings%bonding_adaptation_split = properties%bonding_adaptation_split
       settings%bonding_no_sharing_ci = properties%bonding_no_sharing_ci
       settings%bonding_free_atom = properties%bonding_free_atom
+      if (allocated(properties%bonding_atom_charges)) then
+         settings%bonding_atom_charges = properties%bonding_atom_charges
+      end if
       settings%bonding_minimal_basis = properties%bonding_minimal_basis
       settings%bonding_restrict_localization = properties%bonding_restrict_localization
       settings%bonding_max_sweeps = properties%bonding_max_sweeps

@@ -529,6 +529,10 @@ contains
          driver_config%method_config%properties%bonding_free_atom = &
             mqc_config%bonding_free_atom
       end if
+      if (allocated(mqc_config%bonding_atom_charges)) then
+         driver_config%method_config%properties%bonding_atom_charges = &
+            mqc_config%bonding_atom_charges
+      end if
       if (allocated(mqc_config%bonding_minimal_basis)) then
          driver_config%method_config%properties%bonding_minimal_basis = &
             mqc_config%bonding_minimal_basis
@@ -1720,6 +1724,14 @@ contains
                               "missing without a word. Set type to 'gms_quao', or "// &
                               "drop "//asked//".")
             end if
+            return
+         end if
+
+         if (allocated(properties%bonding_atom_charges) .and. driver_config%nlevel > 0) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis.atom_charges "// &
+                           "in a fragmented run: it lists the charges of one "// &
+                           "molecule's atoms, and the terms of an expansion have "// &
+                           "atoms of their own. Run it without keywords.fragmentation.")
             return
          end if
 

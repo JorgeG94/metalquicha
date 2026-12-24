@@ -125,7 +125,8 @@ contains
    end subroutine parse_orbital_label
 
    subroutine valence_select(mol, atomic_numbers, element_symbols, coordinates, &
-                             orbitals, n_electrons, result, error, verbose)
+                             orbitals, n_electrons, result, error, verbose, &
+                             multiplicity)
       !! The whole valence shell as an active space
       !!
       !! Every occupied orbital that is not core, plus the valence-virtual
@@ -151,6 +152,10 @@ contains
       type(avas_result_t), intent(out) :: result
       type(error_t), intent(inout) :: error
       logical, intent(in), optional :: verbose
+      integer, intent(in), optional :: multiplicity
+         !! `2S+1` of a restricted open-shell reference, whose singly occupied
+         !! orbitals follow the doubly occupied ones in `orbitals`. Absent is
+         !! a closed shell.
 
       type(czt_molecule_t) :: aambs
       type(aambs_dimensions_t) :: dims
@@ -168,8 +173,9 @@ contains
       n_mo = size(orbitals, 2)
 
       ! Counting first: it refuses an element past xenon or an odd electron
-      ! count before any integral is built.
-      call aambs_dimensions(atomic_numbers, n_electrons, dims, error)
+      ! count of a closed shell before any integral is built.
+      call aambs_dimensions(atomic_numbers, n_electrons, dims, error, &
+                            multiplicity=multiplicity)
       if (error%has_error()) return
 
       call build_aambs_molecule(atomic_numbers, element_symbols, coordinates, aambs, error)
@@ -184,7 +190,7 @@ contains
       result%n_inactive = dims%n_core
       result%n_active = dims%n_valocc + vvo%n_vvo
       result%n_active_occupied = dims%n_valocc
-      result%n_active_electrons = 2*dims%n_valocc
+      result%n_active_electrons = n_electrons - 2*dims%n_core
 
       ! Core, then the valence occupied, then the valence virtuals, then
       ! whatever is left. The active block comes out contiguous from

@@ -4064,6 +4064,41 @@ contains
       if (allocated(error)) return
       call parse_error%clear()
 
+      ! Which atoms carry a molecule's charge: a list of integers, unset when
+      ! absent, and refused where neither table would read it.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "adaptation_split": true, '// &
+                      '"atom_charges": [0, 1]}}')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, allocated(config%bonding_atom_charges), "the deck gave two charges")
+      if (allocated(error)) return
+      call check(error, size(config%bonding_atom_charges) == 2, "one charge an atom")
+      if (allocated(error)) return
+      call check(error, all(config%bonding_atom_charges == [0, 1]), "the charges as given")
+      if (allocated(error)) return
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "no_sharing": true, '// &
+                      '"atom_charges": [0, 0.5]}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "half a charge should be refused")
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), "atom_charges") > 0, &
+                 "the refusal should name the key: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "atom_charges": [0, 1]}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "charges that no table reads should be refused")
+      if (allocated(error)) return
+      call parse_error%clear()
+
       ! A route nobody implements is refused with both spellings named, rather
       ! than falling back to the default and computing something the deck did
       ! not ask for.

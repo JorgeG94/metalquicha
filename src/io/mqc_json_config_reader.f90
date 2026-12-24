@@ -307,6 +307,8 @@ contains
       if (allocated(config%bonding_free_atom)) then
          config%bonding_free_atom = to_lower(trim(adjustl(config%bonding_free_atom)))
       end if
+      call read_atom_charges(json, config%bonding_atom_charges, error)
+      if (error%has_error()) return
       call optional_logical(json, "properties.bonding_analysis.restrict_localization", &
                             config%bonding_restrict_localization)
       call optional_int(json, "properties.bonding_analysis.orientation_max_sweeps", &
@@ -2070,6 +2072,43 @@ contains
       end select
       config%neo_active = .true.
    end subroutine read_neo
+
+   subroutine read_atom_charges(json, atom_charges, error)
+      !! `properties.bonding_analysis.atom_charges`, one integer an atom
+      !!
+      !! What the integers may be, and whether there are as many as atoms, is
+      !! the analysis's to check: it has the molecule.
+      type(json_file), intent(inout) :: json
+      integer, allocatable, intent(inout) :: atom_charges(:)
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "properties.bonding_analysis.atom_charges"
+      character(len=:), allocatable :: item
+      logical :: found
+      integer :: i, kind, n
+
+      if (error%has_error()) return
+      call json%info(KEY, found=found, var_type=kind, n_children=n)
+      if (.not. found) return
+      if (kind /= json_array .or. n < 1) then
+         call error%set(ERROR_VALIDATION, KEY//" is a list of integers, the charge of "// &
+                        "each atom in the order of the geometry.")
+         return
+      end if
+      allocate (atom_charges(n))
+      do i = 1, n
+         item = KEY//"("//int_to_key(i)//")"
+         ! The library converts: 0.5 and "1" would both be read as integers.
+         call json%info(item, found=found, var_type=kind)
+         if (.not. found .or. kind /= json_integer) then
+            call error%set(ERROR_VALIDATION, KEY//" is a list of integers, and entry "// &
+                           int_to_key(i)//" is not one.")
+            return
+         end if
+         call require_int(json, item, atom_charges(i), error)
+         if (error%has_error()) return
+      end do
+   end subroutine read_atom_charges
 
    subroutine read_conical_intersection(json, config, error)
       !! The `keywords.optimization` keys only a conical intersection search reads

@@ -253,6 +253,11 @@ if(MQC_ENABLE_CZT)
   # and the seven-row table against an independent PySCF reference.
   addtest(mqc_ieda_formation)
   target_link_libraries(test_mqc_ieda_formation PRIVATE ${MQC_INTEGRALS_LIBS})
+  # The same for doublets and triplets, on restricted open-shell orbitals and on
+  # a full valence CASSCF, with H2+.
+  addtest(mqc_open_shell_bonding)
+  target_link_libraries(test_mqc_open_shell_bonding
+                        PRIVATE ${MQC_INTEGRALS_LIBS})
   # Every free atom the adaptation split accepts, hydrogen to krypton in two
   # basis sets, against an independent search for its lowest solution. LONG:
   # seventy-one atoms, each some tens of SCFs.

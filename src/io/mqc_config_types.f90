@@ -189,6 +189,11 @@ module mqc_config_types
          !! From `properties.bonding_analysis.free_atom`. The free atom the
          !! adaptation split measures each atom against: "uhf", "mcscf" or
          !! "mcscf_cartesian". Unallocated means "uhf".
+      integer, allocatable :: bonding_atom_charges(:)
+         !! From `properties.bonding_analysis.atom_charges`. The charge each
+         !! atom carries free and in the no-sharing wave function, one an
+         !! atom. Unallocated means every atom neutral, which a charged
+         !! molecule cannot have.
       logical :: bonding_restrict_localization = .false.
          !! From `properties.bonding_analysis.restrict_localization`. Confine
          !! the quasi-atomic localization to the wave function's

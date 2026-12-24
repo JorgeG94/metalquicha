@@ -248,6 +248,7 @@ contains
       properties%bonding_no_sharing_ci = "project"
       properties%bonding_adaptation_split = .true.
       properties%bonding_free_atom = "mcscf"
+      properties%bonding_atom_charges = [1, 0]
       properties%bonding_restrict_localization = .true.
       properties%fukui_population = "mulliken"
       properties%charges_scheme = "chelpg"
@@ -289,6 +290,11 @@ contains
       if (allocated(error)) return
       call check(error, settings%bonding_free_atom == properties%bonding_free_atom, &
                  "bonding_free_atom")
+      if (allocated(error)) return
+      call check(error, allocated(settings%bonding_atom_charges), "bonding_atom_charges")
+      if (allocated(error)) return
+      call check(error, all(settings%bonding_atom_charges == [1, 0]), &
+                 "bonding_atom_charges as given")
       if (allocated(error)) return
       call check(error, settings%bonding_restrict_localization .eqv. &
                  properties%bonding_restrict_localization, "bonding_restrict_localization")

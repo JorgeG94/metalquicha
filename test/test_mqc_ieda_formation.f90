@@ -2504,7 +2504,8 @@ contains
       !! The analysis refuses an odd electron count and nothing else, so
       !! triplet water reached it with ten electrons and had its five alpha
       !! orbitals read as five doubly occupied ones. The bridge knows the
-      !! reference is unrestricted and refuses on that.
+      !! reference is unrestricted and refuses on that. A restricted open
+      !! shell is analysed: `test_mqc_open_shell_bonding`.
       type(error_type), allocatable, intent(out) :: error
 
       type(cuest_scf_settings_t) :: settings
@@ -2530,15 +2531,6 @@ contains
       call expect_bridge_refusal(settings, fragment, &
                                  [character(len=48) :: "properties.bonding_analysis", &
                                   "unrestricted"], error)
-      if (allocated(error)) return
-
-      ! The no-sharing wave function is a singlet's, so a multiconfigurational
-      ! triplet is refused it and keeps the rest of the analysis.
-      call small_fragment(WATER_Z, WATER, 0, 3, fragment)
-      settings%bonding_no_sharing = .true.
-      call expect_bridge_refusal(settings, fragment, &
-                                 [character(len=48) :: "no_sharing", &
-                                  "molecular_multiplicity 3"], error, mcscf=.true.)
    end subroutine bridge_refuses_an_open_shell_reference
 
    subroutine open_shell_term_keeps_its_energy(error)

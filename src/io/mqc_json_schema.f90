@@ -426,6 +426,7 @@ contains
       call allow(keys, "minimal_basis")
       call allow(keys, "adaptation_split")
       call allow(keys, "free_atom")
+      call allow(keys, "atom_charges")
       call allow(keys, "restrict_localization")
       call allow(keys, "orientation_max_sweeps")
       call allow(keys, "cube")
@@ -1714,7 +1715,7 @@ contains
       type(json_value), pointer, intent(in) :: root
       type(error_t), intent(inout) :: error
 
-      type(json_value), pointer :: properties, analysis, entry
+      type(json_value), pointer :: properties, analysis, entry, flag
       character(len=:), allocatable :: name
       integer :: kind
       logical :: found, split
@@ -1801,6 +1802,30 @@ contains
                            "adaptation_split is not on, so nothing would read it. The "// &
                            "energy of formation of energy_decomposition has free "// &
                            "atoms of its own.")
+            return
+         end if
+      end if
+
+      call core%get(analysis, "atom_charges", entry, found)
+      if (found .and. associated(entry)) then
+         split = .false.
+         call core%get(analysis, "adaptation_split", flag, found)
+         if (found .and. associated(flag)) then
+            call core%info(flag, var_type=kind)
+            if (kind == json_logical) call core%get(analysis, "adaptation_split", split)
+         end if
+         if (.not. split) then
+            call core%get(analysis, "no_sharing", flag, found)
+            if (found .and. associated(flag)) then
+               call core%info(flag, var_type=kind)
+               if (kind == json_logical) call core%get(analysis, "no_sharing", split)
+            end if
+         end if
+         if (.not. split) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis.atom_charges "// &
+                           "says how many electrons each atom keeps in the no-sharing "// &
+                           "wave function, and neither no_sharing nor adaptation_split "// &
+                           "is on, so nothing would read it.")
             return
          end if
       end if

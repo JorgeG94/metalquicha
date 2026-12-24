@@ -1784,7 +1784,9 @@ contains
       !! steps on each atom, the potential divided into nucleus-electron and
       !! electron-electron, and each step again by shell. Hartree. **Atom
       !! indices are 0-based.** `free_atom` names the free atom the molecule
-      !! was measured against; two different ones are not comparable. `s2` is
+      !! was measured against; two different ones are not comparable. An
+      !! atom's `charge` is the one it has free and in the no-sharing wave
+      !! function, and is zero but for a bare hydrogen nucleus. `s2` is
       !! `<S^2>` of the wave function resolved, as it is of an MCSCF state.
       type(json_core), intent(inout) :: json
       type(json_value), pointer, intent(in) :: parent
@@ -1827,6 +1829,7 @@ contains
             call json%create_object(atom_obj, "")
             call json%add(atoms_arr, atom_obj)
             call json%add(atom_obj, "index", i - 1)
+            if (allocated(f%atom_charges)) call json%add(atom_obj, "charge", f%atom_charges(i))
             call json%add(atom_obj, "free_atom", f%free_energy(i))
             call json%add(atom_obj, "quasi_atom", f%quasi_atom_energy(i))
             do k = 1, IEDA_N_STEPS
