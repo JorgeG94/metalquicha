@@ -1163,10 +1163,13 @@ contains
          !! An occupation-restricted space, as `keywords.mcscf.ormas` gives it.
          !! Absent is a complete active space. All three or none.
       integer, intent(in), optional :: n_states
-         !! State-averaged CASSCF over this many singlet roots when greater
-         !! than 1: the orbitals minimise `E_SA = sum_J w_J E_J`, and the
-         !! orbital gradient and Hessian are built from the weighted densities.
-         !! Needs `weights`, `n_alpha == n_beta`, and a complete active space.
+         !! State-averaged CASSCF over this many roots when greater than 1:
+         !! the orbitals minimise `E_SA = sum_J w_J E_J`, and the orbital
+         !! gradient and Hessian are built from the weighted densities. Needs
+         !! `weights` and a complete active space. With `n_alpha == n_beta` the
+         !! roots are singlets. **With any other spin they are the lowest roots
+         !! of that `M_S`, whatever their spin**: `result%spins` says what they
+         !! were, and the caller has to look.
       real(dp), intent(in), optional :: weights(:)
          !! One weight per state, summing to one
       logical, intent(in), optional :: iterative_hessian
@@ -1193,7 +1196,7 @@ contains
       integer, allocatable :: rows(:), cols(:)
       character(len=160) :: line
       real(dp) :: tol, largest, previous, trust, scaling, lowest, predicted
-      real(dp) :: energy, trial_energy
+      real(dp) :: energy, trial_energy, resolution
       integer :: cycles, iteration, n_ao, n_mo, trial, n_roots, j
       logical :: loud, have_guess, accepted, saddle, averaged
 
@@ -1212,13 +1215,6 @@ contains
          if (size(weights) /= n_roots) then
             call error%set(ERROR_VALIDATION, "mcscf: "//to_char(size(weights))// &
                            " weights for "//to_char(n_roots)//" states")
-            return
-         end if
-         if (n_alpha /= n_beta) then
-            call error%set(ERROR_VALIDATION, "mcscf: state averaging needs a singlet "// &
-                           "(equal active alpha and beta electrons); this active "// &
-                           "space has "//to_char(n_alpha)//" alpha and "// &
-                           to_char(n_beta)//" beta.")
             return
          end if
          if (present(subspaces)) then
@@ -1419,7 +1415,11 @@ contains
             trial_energy = trial_ci%energy
             if (averaged) trial_energy = weighted_sum(trial_ci%energies, weights)
 
-            if (trial_energy < energy .or. predicted < ENERGY_RESOLUTION) then
+            ! `ENERGY_RESOLUTION` is about fifteen units in the last place of a
+            ! molecule's energy. Gallium's, near 1900 hartree, has units ten
+            ! times as large, and a good step was rejected on its rounding.
+            resolution = max(ENERGY_RESOLUTION, 16.0_dp*spacing(energy))
+            if (trial_energy < energy .or. predicted < resolution) then
                current = updated
                ci = trial_ci
                energy = trial_energy
@@ -1606,8 +1606,9 @@ contains
       integer, intent(in), optional :: subspaces(:), min_electrons(:), max_electrons(:)
       real(dp), allocatable, intent(inout), optional :: flat_guess(:, :)
       integer, intent(in), optional :: n_roots
-         !! More than one: that many singlet roots (state averaging), each kept
-         !! as the next call's guess. Complete active space only.
+         !! More than one: that many roots (state averaging), each kept as the
+         !! next call's guess, singlets where `n_alpha == n_beta`. Complete
+         !! active space only.
       real(dp), intent(in), optional :: eri_packed(:, :)
          !! `mol%eris_packed`, when the caller already holds it
 
@@ -1642,12 +1643,12 @@ contains
             if (have_guess) then
                call run_czt_casci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
                                   ci, error, n_roots=n_roots, tolerance=CI_TOLERANCE, &
-                                  guess=guess, symmetrize_singlet=.true., &
+                                  guess=guess, symmetrize_singlet=(n_alpha == n_beta), &
                                   eri_packed=eri_packed)
             else
                call run_czt_casci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
                                   ci, error, n_roots=n_roots, tolerance=CI_TOLERANCE, &
-                                  symmetrize_singlet=.true., eri_packed=eri_packed)
+                                  symmetrize_singlet=(n_alpha == n_beta), eri_packed=eri_packed)
             end if
             if (error%has_error()) return
             guess = ci%vectors
