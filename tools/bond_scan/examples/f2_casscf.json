@@ -1,0 +1,51 @@
+{
+  "schema": {
+    "name": "mqc-frag",
+    "version": "1.0"
+  },
+  "molecules": [
+    {
+      "symbols": [
+        "F",
+        "F"
+      ],
+      "geometry": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        1.42
+      ],
+      "molecular_charge": 0,
+      "molecular_multiplicity": 1
+    }
+  ],
+  "model": {
+    "method": "casscf",
+    "basis": "cc-pvdz"
+  },
+  "keywords": {
+    "scf": {
+      "maxiter": 300,
+      "tolerance": 1e-10
+    },
+    "mcscf": {
+      "full_valence": true,
+      "orbital_convergence": 1e-08,
+      "max_macro_iter": 200
+    }
+  },
+  "system": {
+    "logger": {
+      "level": "verbose"
+    }
+  },
+  "driver": "Energy",
+  "properties": {
+    "bonding_analysis": {
+      "type": "gms_quao",
+      "adaptation_split": true
+    }
+  }
+}

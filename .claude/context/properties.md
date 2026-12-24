@@ -757,6 +757,58 @@ between 1e-8 and 1e-6 with the energy settled, so its threshold is 1e-5; and
 several PySCF processes at once each take every core unless
 `OMP_NUM_THREADS=1`, which made a ten-minute scan take an hour.
 
+**Along a bond the interference and the total are smooth and the first four
+rows need not be, because the core of a full valence CASSCF is only as
+defined as its softest rotation** (`tools/bond_scan`, whose `examples/` hold
+the curves). Once a 2s is doubly occupied in all but name, exchanging it with
+the inactive 1s costs nothing, and the program prints that curvature as the
+last column of its macro-iterations:
+
+- *near 1e-3 hartree and below, rows one to four move by hundreds of
+  millihartree while the energy, the interference and the sum stay put.* F2
+  in cc-pVDZ at 2.40 A has orbital modification at +69.0 and Coulombic at
+  -85.3 where both should be near zero. The free atom's core against the
+  adapted one is +1.34 hartree of kinetic energy per fluorine at 1.5 A,
+  against -0.02 on the fluorine of the Hartree-Fock deck of HF.
+- *at zero it does not converge*: F2 at 1.65 A and from 2.45 A out, HF from
+  3.2 A, 200 macro-iterations at a lowest curvature of zero to 1e-5 either
+  side, the gradient stalled anywhere from 1e-3 to 2e-8.
+- *or it converges on the wrong core, or on a triplet.* The analysis refuses
+  the first by name. With the default `orbital_convergence` F2 at 4, 5 and
+  6 A converges on a triplet; the analysis warns, solves for the singlet over
+  those orbitals, and gives orbital modification +5648 and Coulombic -5608 at
+  6 A, with every sum closed and an energy of formation that is right. So the
+  sums say nothing here; look at the curvature, or at the two rows
+  cancelling.
+- *N2 has the same warning at 4.0 A (a triplet) and from 4.4 A (the septet)*,
+  with a singlet between: the CI's single starting determinant again (the
+  `TODO(mqc)` in `solve_ci`). The energy is smooth to 1e-6 hartree and
+  orbital modification steps by 2.5 millihartree at each change of state. The
+  septet's core is the good one: -0.1 there, against +4.9 for the singlet at
+  3.6 A where the curvature is 5e-4.
+
+The CASSCF's reference SCF always starts from its own guess: `scf.guess`,
+`scf.second_order` and `scf.stability` are accepted beside `casscf` and do
+nothing. HF at 4.2 A, whose DIIS does not converge, does with
+`scf.level_shift` 0.3, and then meets the core mixing above.
+
+**The limit of a CASSCF scan is not zero: it is minus the free atoms'
+spin polarisation.** N2 goes to E +5.40, T -27.0, V +32.4 millihartree and F2
+to +6.8, -16.8, +23.6, which is restricted open-shell less unrestricted for
+two atoms in PySCF, to the digits given. H2 goes to zero.
+
+**A Hartree-Fock deck does not dissociate in T and V, whatever its E does.**
+The CI repairs the energy (E +20 to +30 for N2, F2 and HF) over orbitals
+that restricted Hartree-Fock has spoilt, and orbital modification keeps the
+damage: formation T and V stay at -907 and +927 for HF at 6 A, and -467 and
++496 for N2 at 5 A. Two kinds of jump also appear there, neither a defect of
+the table. **The lowest singlet changes state**: F2 is a doubly degenerate one
+with a hole in the pi shell from 3.00 to 3.35 A, which moves the formation T
+by 172 and back by 179 with a continuous energy; PySCF's roots cross the same
+way. **The SCF changes solution**: HF at 3.6 A by DIIS stops 18.9
+millihartree above the one `scf.second_order` finds, and does not converge at
+five of the points beyond.
+
 **Which exchange is Coulombic is a convention, and the older tables use the
 other one.** The paper files a term by the atoms of its *density-matrix
 element*, so the exchange between one atom's valence and another's core is
