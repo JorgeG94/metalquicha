@@ -13,19 +13,50 @@ with
    "driver": "Energy",
    "properties": {"spin_spin_coupling": {}}
 
-``properties.spin_spin_coupling`` is a request by its presence and takes no
-settings. It is separate from ``properties.nmr``, the shieldings, and either
-can be asked for without the other.
+``properties.spin_spin_coupling`` is a request by its presence. It is separate
+from ``properties.nmr``, the shieldings, and either can be asked for without
+the other. Its one setting chooses which contributions to compute:
+
+.. code-block:: json
+
+   "properties": {"spin_spin_coupling": {"terms": ["fermi_contact", "spin_dipole"]}}
+
+Without ``terms`` all four are computed.
 
 What is computed
 ----------------
 
-Of Ramsey's four contributions to a coupling, **the Fermi-contact term only**:
-the interaction of a nuclear moment with the electron spin density at the
-nucleus. It is most of a coupling between hydrogens and between a hydrogen and
-a carbon. The spin-dipole term and the two spin-orbit terms are not built; they
-matter most for couplings that involve fluorine or a multiple bond between
-heavy atoms.
+All four of Ramsey's contributions to a coupling, each on its own and their
+sum:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 10 60
+
+   * - ``terms``
+     - Short
+     - What it is
+   * - ``fermi_contact``
+     - ``fc``
+     - A nuclear moment against the electron spin density at the nucleus.
+       Most of a coupling between hydrogens and between a hydrogen and a
+       carbon
+   * - ``spin_dipole``
+     - ``sd``
+     - The same through the electron spins around the nucleus, not at it.
+       Usually the smallest of the four
+   * - ``paramagnetic_spin_orbit``
+     - ``pso``
+     - The orbital current one moment drives, felt by the other. Large where
+       there are lone pairs or multiple bonds: fluorine, oxygen, carbon to
+       carbon
+   * - ``diamagnetic_spin_orbit``
+     - ``dso``
+     - Both moments against the unperturbed density. Nothing to solve
+
+What is reported for each is the isotropic part of its tensor, a third of its
+trace, which is what a spectrum in solution shows. The contact and dipolar
+terms mix in the tensor and not in its trace, so the two are separate numbers.
 
 The contact operator of a nucleus acts on the two electron spins with opposite
 signs, so the response to it is a triplet one. The coupled-perturbed equations
@@ -33,13 +64,40 @@ are solved against the triplet operator, once per nucleus, and
 
 .. math::
 
-   K_{AB} = 4\alpha^4 \sum_{ai} h^A_{ai}\, U^B_{ai},
+   K^\text{FC}_{AB} = 4\alpha^4 \sum_{ai} h^A_{ai}\, U^B_{ai},
    \qquad h^A_{ai} = \frac{4\pi}{3}\,\phi_a(\mathbf{R}_A)\,\phi_i(\mathbf{R}_A)
+
+The dipolar term is the same response to the rest of one operator, the
+symmetric tensor :math:`\nabla\nabla(1/r_A) + 4\pi\delta(\mathbf{r}_A)`, whose
+trace is the contact term: six triplet solves per nucleus give both. The
+paramagnetic term is the response to :math:`(\mathbf{r}_A \times
+\mathbf{p})/r_A^3`, an imaginary operator that drives a current and changes no
+density, so its equations have exact exchange alone and no kernel of a
+functional: three solves per nucleus, the equations a shielding solves for the
+field. The diamagnetic term is an expectation value,
+
+.. math::
+
+   K^\text{DSO}_{AB} = \frac{2\alpha^4}{3} \int \rho(\mathbf{r})\,
+       \frac{\mathbf{r}_A \cdot \mathbf{r}_B}{r_A^3\, r_B^3}\, d\mathbf{r}
+
+taken on a molecular grid, since two centres with an inverse cube each have no
+closed form over Gaussians.
+
+**The terms do not cost the same.** The contact term alone is one response
+solve per nucleus; with the dipolar term it is six, and the paramagnetic term
+adds three. For ethanol at B3LYP/6-31G* the four together take 23 seconds
+where the contact term took 14, shieldings included. Between two hydrogens the
+two orbital terms are each a few hertz and nearly cancel; the paramagnetic one
+alone is 11 Hz of the 87 between oxygen and hydrogen in water.
 
 It runs for closed-shell Hartree-Fock and Kohn-Sham with exact integrals, in
 the gas phase or in a continuum solvent. An open shell, a correlated method,
 density fitting, an effective core potential and capped or ghosted fragments
-are refused by name.
+are refused by name. The paramagnetic term is built for Hartree-Fock, LDA, GGA
+and global hybrids; with a meta-GGA or a range-separated functional the
+couplings are not computed and the log names ``terms`` without it as the way
+to the other three.
 
 In a continuum the couplings are those of the solvated orbitals and nothing
 else changes: the contact field polarises the electrons' spin and leaves
@@ -71,14 +129,26 @@ The log lists every pair with its coupling in hertz. The output file carries
 .. code-block:: json
 
    "spin_spin_coupling": {
-     "terms": ["fermi_contact"],
+     "terms": ["fermi_contact", "spin_dipole", "paramagnetic_spin_orbit",
+               "diamagnetic_spin_orbit"],
      "atoms": [
        {"atom": 1, "element": "O", "isotope": "17O", "g_factor": -0.757516},
        {"atom": 2, "element": "H", "isotope": "1H", "g_factor": 5.5856946893}
      ],
-     "j_hz": [[0.0, -43.63], [-43.63, 0.0]],
-     "reduced_1e19_T2_per_J": [[0.0, 26.79], [26.79, 0.0]]
+     "j_hz": [[0.0, -87.40], [-87.40, 0.0]],
+     "reduced_1e19_T2_per_J": [[0.0, 53.65], [53.65, 0.0]],
+     "contributions": {
+       "fermi_contact": {"j_hz": [[0.0, -76.86], [-76.86, 0.0]],
+                         "reduced_1e19_T2_per_J": [[0.0, 47.18], [47.18, 0.0]]},
+       "paramagnetic_spin_orbit": {"j_hz": [[0.0, -10.84], [-10.84, 0.0]],
+                                   "reduced_1e19_T2_per_J": [[0.0, 6.65], [6.65, 0.0]]}
+     }
    }
+
+``terms`` lists the contributions ``j_hz`` and ``reduced_1e19_T2_per_J`` are
+the sum of, and ``contributions`` has the same two matrices for each of them.
+A backend that has the contact term alone writes that one name and no
+``contributions``.
 
 **A coupling in hertz belongs to a pair of isotopes.** ``j_hz`` is quoted for
 the isotope an experiment observes -- :sup:`1`\ H, :sup:`13`\ C, :sup:`15`\ N,
@@ -98,9 +168,14 @@ of ``atoms``.
 Validation
 ----------
 
-The reference is ``make_fc`` of ``pyscf.prop.ssc``, fed this repository's
-basis sets. ``test_mqc_czt_spin_coupling`` pins the three reduced couplings of
-water in 6-31G to it at Hartree-Fock and at B3LYP, to a relative
-:math:`10^{-5}`; they agree to :math:`4\times10^{-8}` on the one-bond couplings
-and :math:`1.5\times10^{-6}` on the small two-bond one. PBE was checked by hand
-to the same.
+The reference is ``pyscf.prop.ssc``, fed this repository's basis sets, term by
+term: ``make_fc``, ``make_fcsd`` less it, ``make_pso`` and ``make_dso``.
+``test_mqc_czt_spin_coupling`` pins the three reduced couplings of water in
+6-31G to it at Hartree-Fock and at B3LYP, and
+``tools/cpu_validation/spin_spin_reference.py`` prints the table it holds.
+Relative to each term's largest element they agree to :math:`8\times10^{-8}`
+on the contact term, :math:`8\times10^{-6}` on the dipolar one, which either
+program has as a difference of two numbers a hundred times its size,
+:math:`10^{-8}` on the paramagnetic one and :math:`2\times10^{-7}` on the
+diamagnetic one, where the two programs take different quadratures. PBE was
+checked by hand for the contact term.

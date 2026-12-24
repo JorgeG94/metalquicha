@@ -6,6 +6,10 @@ module test_mqc_czt_spin_coupling
    !! B3LYP, where it also carries the functional's spin kernel. The numbers
    !! are the reduced couplings in atomic units, which no isotope enters.
    !!
+   !! Then each of Ramsey's four terms on its own, against the same package:
+   !! `tools/cpu_validation/spin_spin_reference.py` prints the table held
+   !! here. The spin-dipole term there is `make_fcsd` less `make_fc`.
+   !!
    !! Beside them, what needs no other program: the matrix is symmetric with
    !! a zero diagonal, the conversion to hertz reproduces a value worked out
    !! by hand, and the isotope table gives carbon as 13C.
@@ -15,7 +19,9 @@ module test_mqc_czt_spin_coupling
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
    use mqc_czt_xc, only: xc_context_t, xc_context_create, xc_available
-   use mqc_czt_spin_coupling, only: czt_fermi_contact
+   use mqc_czt_spin_coupling, only: czt_fermi_contact, czt_spin_spin_coupling
+   use mqc_calculation_defaults, only: N_COUPLING_TERMS, COUPLING_FC, COUPLING_SD, &
+                                       COUPLING_PSO, COUPLING_DSO, COUPLING_TERM_NAMES
    use mqc_nmr_isotopes, only: nmr_isotope, reduced_to_hertz, reduced_to_si
    implicit none
    private
@@ -28,6 +34,25 @@ module test_mqc_czt_spin_coupling
                                      -1.579497529373e-9_dp]
    real(dp), parameter :: K_B3LYP(3) = [2.113607620152e-8_dp, 2.124488044674e-8_dp, &
                                         -4.594923671731e-10_dp]
+   ! The four terms, same pairs, a column each in the order of `COUPLING_*`.
+   real(dp), parameter :: TERMS_HF(3, N_COUPLING_TERMS) = reshape( &
+                          [3.587784241580e-08_dp, 3.594115123968e-08_dp, -1.579497517039e-09_dp, &
+                           -3.362041767591e-10_dp, -3.272008590447e-10_dp, 1.036723962513e-10_dp, &
+                           5.289385324361e-09_dp, 5.283897406116e-09_dp, 2.182703307469e-10_dp, &
+                           1.663124429402e-10_dp, 1.665998110588e-10_dp, -4.207697861961e-10_dp], &
+                          [3, N_COUPLING_TERMS])
+   real(dp), parameter :: TERMS_B3LYP(3, N_COUPLING_TERMS) = reshape( &
+                          [2.113607613778e-08_dp, 2.124487956110e-08_dp, -4.594923678555e-10_dp, &
+                           -7.495485030096e-11_dp, -6.886731778939e-11_dp, 7.924721773305e-11_dp, &
+                           5.127829686276e-09_dp, 5.121574467961e-09_dp, 2.486462076012e-10_dp, &
+                           1.608486040335e-10_dp, 1.611306370373e-10_dp, -4.210873986684e-10_dp], &
+                          [3, N_COUPLING_TERMS])
+   real(dp), parameter :: TERM_TOL(N_COUPLING_TERMS) = [1.0e-6_dp, 2.0e-5_dp, 1.0e-7_dp, 1.0e-6_dp]
+      !! Relative to each term's largest element. Measured at Hartree-Fock
+      !! and B3LYP: 7e-8 and 8e-8 on the contact term, 4e-6 and 8e-6 on the
+      !! dipolar one, which either program has as the difference of two
+      !! numbers a hundred times its size, 2e-9 and 1e-8 on the paramagnetic
+      !! one, and 2e-7 on the diamagnetic one, two different quadratures.
    real(dp), parameter :: REL_TOL = 1.0e-5_dp
       !! 4e-8 on the large couplings and 1.5e-6 on the small one, measured;
       !! the small one is where the two response solves' residuals show.
@@ -40,6 +65,9 @@ contains
       testsuite = [ &
                   new_unittest("water_hartree_fock_matches_pyscf", test_hf), &
                   new_unittest("water_b3lyp_matches_pyscf", test_b3lyp), &
+                  new_unittest("each_term_matches_pyscf_at_hartree_fock", test_terms_hf), &
+                  new_unittest("each_term_matches_pyscf_at_b3lyp", test_terms_b3lyp), &
+                  new_unittest("terms_are_computed_only_when_asked", test_terms_asked), &
                   new_unittest("isotopes_and_units", test_units) &
                   ]
    end subroutine collect_mqc_czt_spin_coupling_tests
@@ -122,6 +150,134 @@ contains
       if (allocated(error)) return
       call compare(error, k, K_B3LYP, "B3LYP           ")
    end subroutine test_b3lyp
+
+   subroutine compare_terms(error, terms, reference, tolerance, label)
+      !! Every term of every pair against its reference, each term relative
+      !! to its own largest element
+      type(error_type), allocatable, intent(out) :: error
+      real(dp), intent(in) :: terms(:, :, :), reference(3, N_COUPLING_TERMS)
+      real(dp), intent(in) :: tolerance(N_COUPLING_TERMS)
+      character(len=*), intent(in) :: label
+
+      real(dp) :: got(3), worst
+      integer :: term, iatom
+
+      do term = 1, N_COUPLING_TERMS
+         got = [terms(1, 2, term), terms(1, 3, term), terms(2, 3, term)]
+         worst = maxval(abs(got - reference(:, term)))/maxval(abs(reference(:, term)))
+         write (*, "(4x,a,a24,3es18.10,a,es9.2)") label//" ", COUPLING_TERM_NAMES(term), got, &
+            "   off by ", worst
+         call check(error, maxval(abs(terms(:, :, term) - transpose(terms(:, :, term)))) &
+                    < 1.0e-20_dp, trim(COUPLING_TERM_NAMES(term))//" is not symmetric")
+         if (allocated(error)) return
+         do iatom = 1, 3
+            call check(error, abs(terms(iatom, iatom, term)) < tiny(1.0_dp), &
+                       trim(COUPLING_TERM_NAMES(term))//" couples a nucleus to itself")
+            if (allocated(error)) return
+         end do
+         call check(error, worst < tolerance(term), label//": "// &
+                    trim(COUPLING_TERM_NAMES(term))//" does not match PySCF's")
+         if (allocated(error)) return
+      end do
+   end subroutine compare_terms
+
+   subroutine test_terms_hf(error)
+      !! The four terms at Hartree-Fock, where the orbital term's response is
+      !! all of the exchange
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: terms(:, :, :)
+      logical :: wanted(N_COUPLING_TERMS)
+
+      call water(mol, err)
+      call run_czt_rhf(mol, 10, 200, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error,.not. err%has_error() .and. scf%converged, &
+                 "water must converge: "//err%get_full_trace())
+      if (allocated(error)) return
+      wanted = .true.
+      call czt_spin_spin_coupling(mol, scf%orbitals, scf%orbital_energies, scf%n_occupied, &
+                                  wanted, terms, err)
+      call check(error,.not. err%has_error(), "couplings: "//err%get_full_trace())
+      if (allocated(error)) return
+      call compare_terms(error, terms, TERMS_HF, TERM_TOL, "Hartree-Fock")
+   end subroutine test_terms_hf
+
+   subroutine test_terms_b3lyp(error)
+      !! The same at B3LYP: a fifth of the exchange in the orbital term's
+      !! response, and the functional's spin kernel in the other two
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(xc_context_t) :: xc
+      type(error_t) :: err
+      real(dp), allocatable :: terms(:, :, :)
+      logical :: wanted(N_COUPLING_TERMS)
+
+      if (.not. xc_available()) return
+      call water(mol, err)
+      if (.not. err%has_error()) call xc_context_create(mol, "b3lyp", xc, err)
+      if (.not. err%has_error()) &
+         call run_czt_rhf(mol, 10, 200, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err, xc=xc)
+      call check(error,.not. err%has_error() .and. scf%converged, &
+                 "water must converge: "//err%get_full_trace())
+      if (allocated(error)) return
+      wanted = .true.
+      call czt_spin_spin_coupling(mol, scf%orbitals, scf%orbital_energies, scf%n_occupied, &
+                                  wanted, terms, err, xc=xc, density=scf%density)
+      call check(error,.not. err%has_error(), "couplings: "//err%get_full_trace())
+      if (allocated(error)) return
+      call compare_terms(error, terms, TERMS_B3LYP, TERM_TOL, "B3LYP")
+   end subroutine test_terms_b3lyp
+
+   subroutine test_terms_asked(error)
+      !! A term that was not asked for is zero, and the contact term is the
+      !! same number whether or not the dipolar one is solved beside it
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: terms(:, :, :), alone(:, :), contact(:, :)
+      logical :: wanted(N_COUPLING_TERMS)
+
+      call water(mol, err)
+      call run_czt_rhf(mol, 10, 200, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error,.not. err%has_error() .and. scf%converged, &
+                 "water must converge: "//err%get_full_trace())
+      if (allocated(error)) return
+      call czt_fermi_contact(mol, scf%orbitals, scf%orbital_energies, scf%n_occupied, &
+                             alone, err)
+
+      wanted = .false.
+      wanted(COUPLING_FC) = .true.
+      wanted(COUPLING_SD) = .true.
+      call czt_spin_spin_coupling(mol, scf%orbitals, scf%orbital_energies, scf%n_occupied, &
+                                  wanted, terms, err)
+      call check(error,.not. err%has_error(), "couplings: "//err%get_full_trace())
+      if (allocated(error)) return
+      call check(error, maxval(abs(terms(:, :, COUPLING_FC) - alone)) &
+                 < 1.0e-7_dp*maxval(abs(alone)), "the contact term taken from the "// &
+                 "six-component solves is not the one solved alone")
+      if (allocated(error)) return
+      call check(error, all(terms(:, :, COUPLING_PSO) == 0.0_dp) .and. &
+                 all(terms(:, :, COUPLING_DSO) == 0.0_dp), "a term not asked for is not zero")
+      if (allocated(error)) return
+      contact = terms(:, :, COUPLING_FC)
+
+      wanted = .false.
+      wanted(COUPLING_SD) = .true.
+      call czt_spin_spin_coupling(mol, scf%orbitals, scf%orbital_energies, scf%n_occupied, &
+                                  wanted, terms, err)
+      call check(error, all(terms(:, :, COUPLING_FC) == 0.0_dp) .and. &
+                 maxval(abs(terms(:, :, COUPLING_SD))) > 0.0_dp, "the dipolar term alone "// &
+                 "came back with the contact term, or empty")
+      if (allocated(error)) return
+      call check(error, maxval(abs(contact)) > 0.0_dp, "the contact term is empty")
+   end subroutine test_terms_asked
 
    subroutine test_units(error)
       !! The table and the two conversions, against numbers worked by hand.

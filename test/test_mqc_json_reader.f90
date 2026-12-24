@@ -22,6 +22,7 @@ module test_mqc_json_reader
    use mqc_calculation_defaults, only: DEFAULT_DISPLACEMENT, DEFAULT_TEMPERATURE, &
                                        RAMAN_METHOD_ANALYTIC, RAMAN_METHOD_DISPLACEMENTS, &
                                        RAMAN_METHOD_FIELD, &
+                                       COUPLING_FC, COUPLING_SD, COUPLING_PSO, COUPLING_DSO, &
                                        DEFAULT_COSX_GRID, DEFAULT_GDM_START, &
                                        DEFAULT_GDM_MAX_ROTATION, &
                                        HESSIAN_METHOD_ANALYTIC, HESSIAN_METHOD_SEMI_NUMERICAL, &
@@ -3706,6 +3707,37 @@ contains
       call check(error, config%bonding_no_sharing_ci, "resolve")
       if (allocated(error)) return
       call expect_refused('"raman": {"method": "resp"}', "properties.raman.method is 'resp'")
+      if (allocated(error)) return
+
+      ! The terms of a coupling: all four unless named, by either spelling
+      ! and in any case, and a name that is not one is refused.
+      call read_request('"spin_spin_coupling": {}')
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%spin_spin_coupling .and. all(config%spin_spin_terms), &
+                 "a coupling with no terms named must compute all four")
+      if (allocated(error)) return
+      call read_request('"spin_spin_coupling": {"terms": ["FC", "paramagnetic_spin_orbit"]}')
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%spin_spin_terms(COUPLING_FC) .and. &
+                 config%spin_spin_terms(COUPLING_PSO) .and. &
+                 .not. config%spin_spin_terms(COUPLING_SD) .and. &
+                 .not. config%spin_spin_terms(COUPLING_DSO), &
+                 "the terms named are not the terms kept")
+      if (allocated(error)) return
+      call read_request('"spin_spin_coupling": {"terms": ["sd", "dso"]}')
+      call check(error,.not. parse_error%has_error() .and. &
+                 count(config%spin_spin_terms) == 2 .and. config%spin_spin_terms(COUPLING_SD) &
+                 .and. config%spin_spin_terms(COUPLING_DSO), "the short names were not read")
+      if (allocated(error)) return
+      call expect_refused('"spin_spin_coupling": {"terms": ["fc", "contact"]}', "names 'contact'")
+      if (allocated(error)) return
+      call expect_refused('"spin_spin_coupling": {"terms": []}', "is a list of one or more")
+      if (allocated(error)) return
+      call expect_refused('"spin_spin_coupling": {"terms": "fc"}', "is a list of one or more")
+      if (allocated(error)) return
+      call expect_refused('"spin_spin_coupling": {"term": ["fc"]}', "term")
       if (allocated(error)) return
 
       call expect_refused('"charges": {"scheme": "resp"}', "properties.charges.scheme 'resp'")

@@ -23,6 +23,7 @@ module mqc_json_writer
    use mqc_nmr_summary, only: shielding_summary
    use mqc_nmr_isotopes, only: nmr_isotope, reduced_to_hertz, reduced_to_si, &
                                ISOTOPE_LABEL_LEN
+   use mqc_calculation_defaults, only: N_COUPLING_TERMS, COUPLING_FC, COUPLING_TERM_NAMES
    implicit none
    private
 
@@ -872,25 +873,36 @@ contains
       !! `atoms`. The reduced coupling does not depend on the isotopes; an
       !! element with no isotope in the table has zeros in its row of `j_hz`
       !! and a blank `isotope`.
+      !!
+      !! `terms` lists which of Ramsey's four contributions the two matrices
+      !! are the sum of, and `contributions` has the same two matrices for
+      !! each of them. A backend that has the Fermi-contact term alone writes
+      !! that one name and no `contributions`.
       type(json_core), intent(inout) :: json
       type(json_value), pointer, intent(in) :: parent
       type(json_output_data_t), intent(in) :: data
 
-      type(json_value), pointer :: section, atoms, atom, terms, hz, reduced
+      type(json_value), pointer :: section, atoms, atom, terms, parts, part
       character(len=ISOTOPE_LABEL_LEN) :: label
-      real(dp), allocatable :: g(:), row(:)
-      integer :: natm, ia, ib
+      real(dp), allocatable :: g(:)
+      integer :: natm, ia, term
+      logical :: has(N_COUPLING_TERMS)
 
       if (.not. allocated(data%spin_spin_coupling)) return
       if (.not. allocated(data%atomic_numbers)) return
       natm = size(data%spin_spin_coupling, 1)
       call json%create_object(section, "spin_spin_coupling")
       call json%add(parent, section)
+      has = .false.
+      has(COUPLING_FC) = .true.
+      if (allocated(data%spin_spin_terms)) has = data%spin_spin_has
       call json%create_array(terms, "terms")
       call json%add(section, terms)
-      call json%add(terms, "", "fermi_contact")
+      do term = 1, N_COUPLING_TERMS
+         if (has(term)) call json%add(terms, "", trim(COUPLING_TERM_NAMES(term)))
+      end do
 
-      allocate (g(natm), row(natm))
+      allocate (g(natm))
       call json%create_array(atoms, "atoms")
       call json%add(section, atoms)
       do ia = 1, natm
@@ -903,21 +915,46 @@ contains
          call json%add(atom, "g_factor", g(ia))
       end do
 
+      call add_coupling_matrices(json, section, data%spin_spin_coupling, g)
+      if (.not. allocated(data%spin_spin_terms)) return
+      call json%create_object(parts, "contributions")
+      call json%add(section, parts)
+      do term = 1, N_COUPLING_TERMS
+         if (.not. has(term)) cycle
+         call json%create_object(part, trim(COUPLING_TERM_NAMES(term)))
+         call json%add(parts, part)
+         call add_coupling_matrices(json, part, data%spin_spin_terms(:, :, term), g)
+      end do
+   end subroutine write_coupling_section
+
+   subroutine add_coupling_matrices(json, parent, coupling, g)
+      !! `j_hz` and `reduced_1e19_T2_per_J` of one reduced coupling matrix
+      type(json_core), intent(inout) :: json
+      type(json_value), pointer, intent(in) :: parent
+      real(dp), intent(in) :: coupling(:, :)   !! Reduced, atomic units, (n_atoms, n_atoms)
+      real(dp), intent(in) :: g(:)             !! Each atom's g factor, zero with no isotope
+
+      type(json_value), pointer :: hz, reduced
+      real(dp), allocatable :: row(:)
+      integer :: natm, ia, ib
+
+      natm = size(coupling, 1)
+      allocate (row(natm))
       call json%create_array(hz, "j_hz")
-      call json%add(section, hz)
+      call json%add(parent, hz)
       call json%create_array(reduced, "reduced_1e19_T2_per_J")
-      call json%add(section, reduced)
+      call json%add(parent, reduced)
       do ia = 1, natm
          do ib = 1, natm
-            row(ib) = reduced_to_hertz(data%spin_spin_coupling(ia, ib), g(ia), g(ib))
+            row(ib) = reduced_to_hertz(coupling(ia, ib), g(ia), g(ib))
          end do
          call json%add(hz, "", row)
          do ib = 1, natm
-            row(ib) = reduced_to_si(data%spin_spin_coupling(ia, ib))
+            row(ib) = reduced_to_si(coupling(ia, ib))
          end do
          call json%add(reduced, "", row)
       end do
-   end subroutine write_coupling_section
+   end subroutine add_coupling_matrices
 
    subroutine write_bond_orders_section(json, parent, data)
       !! Bond orders per atom pair, with the valence they sum to

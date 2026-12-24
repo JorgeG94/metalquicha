@@ -316,9 +316,10 @@ this module does for you.
 
 What to keep in mind:
 
-- **Only the Fermi-contact term of each coupling is computed**, and no basis
-  set made for couplings is shipped. The pattern of a multiplet is reliable;
-  its width is good to ten or twenty per cent.
+- **No basis set made for couplings is shipped.** The pattern of a multiplet
+  is reliable; its width is good to ten or twenty per cent. All four terms of
+  a coupling are in ``j_hz`` unless the run was told to leave some out;
+  ``terms`` in the output says which.
 - **The shieldings are closed-shell Hartree-Fock or Kohn-Sham**, which is
   all ``properties.nmr`` computes. A hydroxyl or amine hydrogen is also moved
   by ppm by hydrogen bonding in solution, which a gas-phase molecule knows
@@ -503,9 +504,9 @@ does on an instrument.
 CH\ :sub:`3`, counting the hydrogens on a carbon as those coupled to it by at
 least half of ``j_hz``.
 
-**The couplings are the Fermi-contact term alone.** Across one bond that is
-nearly all of a carbon-hydrogen coupling; across two and three the terms left
-out are a larger share, so read an HMBC as which carbons a hydrogen can see.
+**A coupling across two or three bonds is a few hertz and a sum of terms of
+either sign**, in a basis not made for couplings, so read an HMBC as which
+carbons a hydrogen can see.
 
 DEPT
 ~~~~

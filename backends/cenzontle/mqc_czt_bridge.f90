@@ -67,7 +67,7 @@ module mqc_czt_bridge
    use mqc_czt_raman, only: polarizability_derivatives, polarizability_derivatives_field, &
                             polarizability_derivatives_analytic
    use mqc_czt_nmr, only: czt_nmr_shielding, print_shielding_report
-   use mqc_czt_spin_coupling, only: czt_fermi_contact, print_coupling_report
+   use mqc_czt_spin_coupling, only: czt_spin_spin_coupling, print_coupling_report
    use mqc_czt_sf_tda, only: spin_flip_excitations
    use mqc_czt_cphf, only: static_polarizability
    use mqc_czt_ri_mp2_gradient, only: czt_ri_mp2_gradient
@@ -3061,23 +3061,27 @@ contains
          end block
       end if
 
-      ! Spin-spin couplings: the triplet response of the reference to each
-      ! nucleus's contact field. A warning on failure, and a triplet
+      ! Spin-spin couplings: the reference's response to each nucleus's
+      ! magnetic moment, term by term. A warning on failure, and a triplet
       ! instability of the reference is the usual one.
       if (settings%spin_spin_coupling) then
          block
             type(error_t) :: coupling_error
-            real(dp), allocatable :: reduced(:, :)
+            real(dp), allocatable :: terms(:, :, :)
 
-            call czt_fermi_contact(mol, scf%orbitals, scf%orbital_energies, &
-                                   scf%n_occupied, reduced, coupling_error, xc=xc, &
-                                   density=scf%density)
+            call czt_spin_spin_coupling(mol, scf%orbitals, scf%orbital_energies, &
+                                        scf%n_occupied, settings%spin_spin_terms, terms, &
+                                        coupling_error, xc=xc, density=scf%density)
             if (coupling_error%has_error()) then
                call logger%warning("  spin-spin couplings could not be computed: "// &
                                    coupling_error%get_message())
             else
-               call print_coupling_report(reduced, fragment%element_numbers, symbols)
-               call move_alloc(reduced, result%spin_spin_coupling)
+               result%spin_spin_coupling = sum(terms, dim=3)
+               result%spin_spin_has = settings%spin_spin_terms
+               call print_coupling_report(result%spin_spin_coupling, &
+                                          fragment%element_numbers, symbols, terms=terms, &
+                                          computed=result%spin_spin_has)
+               call move_alloc(terms, result%spin_spin_terms)
             end if
          end block
       end if

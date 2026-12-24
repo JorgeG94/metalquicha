@@ -188,7 +188,10 @@ were assembled. See
 
 Spin-spin couplings are `properties.spin_spin_coupling`, a separate request
 from the shieldings: a deck may want either without the other.
-`mqc_czt_spin_coupling` computes **the Fermi-contact term only**, term for
+`mqc_czt_spin_coupling` computes **all four of Ramsey's terms**, each the
+isotropic part of its tensor, chosen by `properties.spin_spin_coupling.terms`
+and all four by default; `result%spin_spin_coupling` is their sum and
+`spin_spin_terms` each one. The Fermi-contact term is term for
 term `pyscf.prop.ssc`'s `make_fc`: the right-hand side for nucleus `A` is
 `(4 pi / 3) phi_a(R_A) phi_i(R_A)`, from `eval_ao_block` at the nuclei, and
 the response is a *triplet* one, through `cphf_solve(..., triplet=.true.)`.
@@ -201,6 +204,28 @@ not a bug. What is stored is the reduced coupling in atomic units;
 not 12C) and turns it into hertz in the writer. **No basis set made for
 couplings is in `basis_sets/`**, and the contact term is the property most
 sensitive to that. See `mqc_docs/source/spin_spin_coupling.rst`.
+
+**The contact and dipolar terms are one operator per nucleus**, the symmetric
+tensor `dd(1/r) + 4 pi delta I`, which is `ddrinv_matrices` plus the orbital
+values at the nucleus and reproduces PySCF's `int1e_sa01sp` combination to
+1e-13: libfint has no `sa01sp`. Six triplet solves give both, the contact
+part being the trace taken of the right-hand sides and of the responses, and
+the two do not mix in the isotropic coupling. **The spin-dipole term is small
+and is a difference in either program** (`make_fcsd` less `make_fc`), so it
+agrees to 8e-6 of itself where the others agree to 1e-7. The paramagnetic
+term is the imaginary response `solve_field_response` in `mqc_czt_nmr` solves
+for a shielding, with `s1 = 0` and `int1e_prinvxp` about each nucleus; that
+routine took exactly three perturbations and now takes any number, batched by
+the caller so that its Krylov subspaces stay within 500 MB. Its sign and the
+bra-ket order of the integral do not need knowing: the term is bilinear in
+the operator. Exact exchange is all it couples through, so a pure functional
+solves it in one step, and a meta-GGA or a range-separated one is refused for
+it. **libfint has no three-centre one-electron integral**, which is what
+PySCF's diamagnetic term is built from, so that term is a quadrature of
+`rho (r_A . r_B) / (r_A^3 r_B^3)` on a level-5 molecular grid: 2e-7 from
+PySCF's own quadrature. Between hydrogens the two orbital terms are a few
+hertz each and nearly cancel; that is physics, and a sign error in one shows
+as their sum, not as either.
 
 ## NMR spectra from the outputs
 

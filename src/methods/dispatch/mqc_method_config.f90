@@ -10,7 +10,8 @@ module mqc_method_config
    use mqc_method_types, only: METHOD_TYPE_UNKNOWN
    use mqc_cube_config, only: cube_config_t
    use mqc_local_correlation, only: local_correlation_t
-   use mqc_calculation_defaults, only: DEFAULT_DISPLACEMENT, DEFAULT_VDW_SCALE, DEFAULT_DYNAMIC_TOL, &
+   use mqc_calculation_defaults, only: N_COUPLING_TERMS, &
+                                       DEFAULT_DISPLACEMENT, DEFAULT_VDW_SCALE, DEFAULT_DYNAMIC_TOL, &
                                        DEFAULT_DYNAMIC_MAXITER, EFP_RESPONSE_AUTO, HESSIAN_METHOD_ANALYTIC, &
                                        RAMAN_METHOD_ANALYTIC, &
                                        DEFAULT_RESPONSE_BATCH, DEFAULT_RESPONSE_TOL, &
@@ -390,6 +391,8 @@ module mqc_method_config
          !! `properties.nmr` asked for nuclear magnetic shielding tensors.
       logical :: spin_spin_coupling = .false.
          !! `properties.spin_spin_coupling` asked for the J couplings.
+      logical :: spin_spin_terms(N_COUPLING_TERMS) = .true.
+         !! Which of the four terms of a coupling, indexed by `COUPLING_*`.
       logical :: polarizability = .false.
          !! `properties.polarizability` asked for the static polarizability.
       logical :: natural_orbitals = .false.

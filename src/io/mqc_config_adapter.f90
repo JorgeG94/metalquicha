@@ -482,6 +482,7 @@ contains
       driver_config%method_config%properties%nmr_shielding = mqc_config%nmr_shielding
       driver_config%method_config%properties%spin_spin_coupling = &
          mqc_config%spin_spin_coupling
+      driver_config%method_config%properties%spin_spin_terms = mqc_config%spin_spin_terms
       driver_config%method_config%properties%polarizability = mqc_config%polarizability
       if (allocated(mqc_config%bond_order_scheme)) then
          driver_config%method_config%properties%bond_order_scheme = &

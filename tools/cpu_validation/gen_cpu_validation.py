@@ -551,6 +551,11 @@ HAND_MAINTAINED = {
     # property goes end to end. The tensors are pinned against PySCF in
     # test/test_mqc_czt_nmr.f90.
     "cpu/mqc/nmr/cpu_water_6-31g_nmr.json",
+    # Spin-spin couplings, all four of Ramsey's terms. The manifest pins the
+    # total and each term in hertz, this program's own numbers; each term is
+    # held against pyscf.prop.ssc in test/test_mqc_czt_spin_coupling.f90, by
+    # tools/cpu_validation/spin_spin_reference.py.
+    "cpu/mqc/spin_spin_coupling/cpu_water_6-31g_coupling.json",
     # Static polarizabilities, from `properties.polarizability`. The pinned
     # tensors are PySCF's, not this program's: the dipole of an SCF in a
     # uniform field, differenced at 1e-3 and 2e-3 a.u. and extrapolated, on

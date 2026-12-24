@@ -36,7 +36,9 @@ module mqc_json_config_reader
                              CALC_TYPE_UNKNOWN, CALC_TYPE_ENERGY, &
                              CALC_TYPE_INTERACTION_ENERGY, CALC_TYPE_HESSIAN, &
                              CALC_TYPE_GRADIENT
-   use mqc_calculation_defaults, only: EFP_RESPONSE_AUTO, EFP_RESPONSE_DENSE, &
+   use mqc_calculation_defaults, only: N_COUPLING_TERMS, COUPLING_FC, COUPLING_SD, COUPLING_PSO, &
+                                       COUPLING_DSO, &
+                                       EFP_RESPONSE_AUTO, EFP_RESPONSE_DENSE, &
                                        EFP_RESPONSE_MATRIX_FREE, MIN_EXCITED_TOL, &
                                        HESSIAN_METHOD_ANALYTIC, HESSIAN_METHOD_SEMI_NUMERICAL, &
                                        HESSIAN_METHOD_NUMERICAL, RAMAN_METHOD_ANALYTIC, &
@@ -278,6 +280,8 @@ contains
       if (error%has_error()) return
       call json%info("properties.nmr", found=config%nmr_shielding)
       call json%info("properties.spin_spin_coupling", found=config%spin_spin_coupling)
+      call read_coupling_terms(json, config, error)
+      if (error%has_error()) return
       call json%info("properties.polarizability", found=config%polarizability)
       call optional_string(json, "properties.bonding_analysis.type", &
                            config%bonding_analysis)
@@ -1789,6 +1793,51 @@ contains
                         "nuclear positions).")
       end select
    end subroutine read_raman_method
+
+   subroutine read_coupling_terms(json, config, error)
+      !! `properties.spin_spin_coupling.terms`, as a mask over `COUPLING_*`, or a refusal
+      !!
+      !! Absent, every term is computed. Each name has a short form.
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "properties.spin_spin_coupling.terms"
+      character(len=*), parameter :: ACCEPTED = "'fermi_contact' (or 'fc'), 'spin_dipole' "// &
+                                     "('sd'), 'paramagnetic_spin_orbit' ('pso') and "// &
+                                     "'diamagnetic_spin_orbit' ('dso')"
+      character(len=:), allocatable :: name
+      integer :: kind, n, i, term
+      logical :: found
+
+      call json%info(KEY, found=found, var_type=kind, n_children=n)
+      if (.not. found) return
+      if (kind /= json_array .or. n < 1) then
+         call error%set(ERROR_VALIDATION, KEY//" is a list of one or more of "//ACCEPTED// &
+                        ". Leave it out for all four.")
+         return
+      end if
+      config%spin_spin_terms = .false.
+      do i = 1, n
+         call json%get(KEY//"("//int_to_key(i)//")", name, found)
+         if (.not. found .or. .not. allocated(name)) name = ""
+         select case (to_lower(trim(adjustl(name))))
+         case ("fermi_contact", "fc")
+            term = COUPLING_FC
+         case ("spin_dipole", "sd")
+            term = COUPLING_SD
+         case ("paramagnetic_spin_orbit", "pso")
+            term = COUPLING_PSO
+         case ("diamagnetic_spin_orbit", "dso")
+            term = COUPLING_DSO
+         case default
+            call error%set(ERROR_VALIDATION, KEY//" names '"//trim(name)//"'. Accepted: "// &
+                           ACCEPTED//".")
+            return
+         end select
+         config%spin_spin_terms(term) = .true.
+      end do
+   end subroutine read_coupling_terms
 
    subroutine read_hessian_method(json, config, error)
       !! `keywords.hessian.method`, as a `HESSIAN_METHOD_*` code, or a refusal

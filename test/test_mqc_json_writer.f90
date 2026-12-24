@@ -22,6 +22,8 @@ module test_mqc_json_writer
    use mqc_io_helpers, only: set_output_json_filename, get_output_json_filename
    use json_module, only: json_file
    use mqc_program_limits, only: N_EFMO_TERMS
+   use mqc_calculation_defaults, only: N_COUPLING_TERMS, COUPLING_FC, COUPLING_PSO
+   use mqc_nmr_isotopes, only: reduced_to_hertz
    use mqc_result_types, only: STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET, &
                                STATE_SPIN_UNRESTRICTED, STATE_SPIN_UNKNOWN, &
                                STATE_SPIN_SPIN_FLIP, energy_t, N_CORRELATION_PARTS
@@ -59,6 +61,7 @@ contains
                                test_spin_flip_states), &
                   new_unittest("polarizability_section_holds_the_tensor_and_its_invariants", &
                                test_polarizability_section), &
+                  new_unittest("couplings_name_their_terms_and_add_up", test_coupling_terms), &
                   new_unittest("efp_terms_and_fragment_gradients_are_written", &
                                test_efp_section), &
                   new_unittest("bond_matrices_say_whether_they_were_assembled", &
@@ -458,6 +461,83 @@ contains
       call json%initialize()
       call json%load_file(trim(get_output_json_filename()))
    end subroutine written_document
+
+   subroutine test_coupling_terms(error)
+      !! A coupling section says which terms it is the sum of, and holds each
+      !!
+      !! Two terms computed out of four: `terms` lists those two, in the order
+      !! of `COUPLING_*`, and `contributions` has a matrix for each and none
+      !! for the others. A backend with the contact term alone leaves the term
+      !! array unallocated, and the section then says so in one word and has
+      !! no `contributions`: the total is that term.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(json_output_data_t) :: data
+      type(json_file) :: json
+      character(len=:), allocatable :: name
+      real(dp) :: total, part
+      real(dp), parameter :: G_H = 5.5856946893_dp
+      logical :: found
+
+      data%output_mode = OUTPUT_MODE_UNFRAGMENTED
+      data%total_energy = -1.1_dp
+      data%has_energy = .true.
+      data%atomic_numbers = [1, 1]
+      allocate (data%spin_spin_terms(2, 2, N_COUPLING_TERMS))
+      data%spin_spin_terms = 0.0_dp
+      data%spin_spin_terms(1, 2, COUPLING_FC) = 3.0e-9_dp
+      data%spin_spin_terms(2, 1, COUPLING_FC) = 3.0e-9_dp
+      data%spin_spin_terms(1, 2, COUPLING_PSO) = -1.0e-9_dp
+      data%spin_spin_terms(2, 1, COUPLING_PSO) = -1.0e-9_dp
+      data%spin_spin_has(COUPLING_FC) = .true.
+      data%spin_spin_has(COUPLING_PSO) = .true.
+      data%spin_spin_coupling = sum(data%spin_spin_terms, dim=3)
+
+      call written_document(data, json, "jw_coupling_terms.json")
+      call json%get("jw_coupling_terms.spin_spin_coupling.terms(1)", name, found)
+      call check(error, found .and. name == "fermi_contact", "the first term is not named")
+      if (allocated(error)) return
+      call json%get("jw_coupling_terms.spin_spin_coupling.terms(2)", name, found)
+      call check(error, found .and. name == "paramagnetic_spin_orbit", &
+                 "the second term computed is not the second named")
+      if (allocated(error)) return
+      call json%get("jw_coupling_terms.spin_spin_coupling.terms(3)", name, found)
+      call check(error,.not. found, "a term that was not computed is named")
+      if (allocated(error)) return
+
+      call json%get("jw_coupling_terms.spin_spin_coupling.j_hz(1)(2)", total, found)
+      call check(error, found .and. abs(total - reduced_to_hertz(2.0e-9_dp, G_H, G_H)) &
+                 < 1.0e-10_dp, "the total is not the sum of the terms, in hertz")
+      if (allocated(error)) return
+      call json%get("jw_coupling_terms.spin_spin_coupling.contributions."// &
+                    "paramagnetic_spin_orbit.j_hz(2)(1)", part, found)
+      call check(error, found .and. abs(part - reduced_to_hertz(-1.0e-9_dp, G_H, G_H)) &
+                 < 1.0e-10_dp, "a term's own matrix is missing or wrong")
+      if (allocated(error)) return
+      call json%get("jw_coupling_terms.spin_spin_coupling.contributions."// &
+                    "fermi_contact.reduced_1e19_T2_per_J(1)(2)", part, found)
+      call check(error, found .and. part > 0.0_dp, "a term's reduced coupling is missing")
+      if (allocated(error)) return
+      call json%info("jw_coupling_terms.spin_spin_coupling.contributions.spin_dipole", &
+                     found=found)
+      call check(error,.not. found, "a term that was not computed has a matrix")
+      if (allocated(error)) return
+      call json%destroy()
+
+      deallocate (data%spin_spin_terms)
+      data%spin_spin_has = .false.
+      call written_document(data, json, "jw_coupling_contact.json")
+      call json%get("jw_coupling_contact.spin_spin_coupling.terms(1)", name, found)
+      call check(error, found .and. name == "fermi_contact", "a contact-only section "// &
+                 "does not say it is the contact term")
+      if (allocated(error)) return
+      call json%info("jw_coupling_contact.spin_spin_coupling.terms(2)", found=found)
+      call check(error,.not. found, "a contact-only section names a second term")
+      if (allocated(error)) return
+      call json%info("jw_coupling_contact.spin_spin_coupling.contributions", found=found)
+      call check(error,.not. found, "a contact-only section has contributions")
+      call json%destroy()
+   end subroutine test_coupling_terms
 
    subroutine test_unfragmented(error)
       type(error_type), allocatable, intent(out) :: error

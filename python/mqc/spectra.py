@@ -2342,9 +2342,9 @@ def hmbc(
     bonded pair whose coupling is some way from it leaks through, as it does
     on an instrument.
 
-    **The couplings are the Fermi-contact term alone**, and across two and
-    three bonds the terms left out are a larger share than across one. Read
-    the peaks as which carbons a hydrogen can see.
+    **A coupling across two or three bonds is a few hertz**, a sum of terms
+    of either sign in a basis not made for couplings. Read the peaks as
+    which carbons a hydrogen can see.
     """
     _positive(j_hz, "j_hz")
     _positive(one_bond_hz, "one_bond_hz")

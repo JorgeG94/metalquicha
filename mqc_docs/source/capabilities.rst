@@ -206,7 +206,7 @@ is GAMESS. The work is threaded with OpenMP throughout.
   Closed-shell Hartree-Fock, and Kohn-Sham with an LDA, a GGA or a global
   hybrid. ``properties.nmr``; see :doc:`nmr_shielding`.
 - **Spin-spin couplings**: the indirect nuclear coupling constants that split
-  an NMR line, Fermi-contact term, in hertz for the observed isotopes and as
+  an NMR line, all four of Ramsey's terms, in hertz for the observed isotopes and as
   reduced couplings. Closed-shell Hartree-Fock and Kohn-Sham.
   ``properties.spin_spin_coupling``; see :doc:`spin_spin_coupling`.
 - **Static polarizability**: the dipole polarizability tensor, its isotropic

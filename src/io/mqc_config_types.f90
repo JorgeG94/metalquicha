@@ -13,7 +13,8 @@ module mqc_config_types
    use mqc_physical_fragment, only: bond_t
    use mqc_cube_config, only: cube_config_t
    use mqc_local_correlation, only: local_correlation_t
-   use mqc_calculation_defaults, only: DEFAULT_DISPLACEMENT, DEFAULT_TEMPERATURE, &
+   use mqc_calculation_defaults, only: N_COUPLING_TERMS, &
+                                       DEFAULT_DISPLACEMENT, DEFAULT_TEMPERATURE, &
                                        DEFAULT_PRESSURE, DEFAULT_RESPONSE_TOL, &
                                        DEFAULT_RESPONSE_MAX_ITER, DEFAULT_AIMD_DT, &
                                        DEFAULT_STABILITY_TOL, &
@@ -146,7 +147,10 @@ module mqc_config_types
          !! every nucleus, over gauge-including orbitals.
       logical :: spin_spin_coupling = .false.
          !! `properties.spin_spin_coupling` was given: the indirect nuclear
-         !! spin-spin couplings, Fermi-contact term.
+         !! spin-spin couplings.
+      logical :: spin_spin_terms(N_COUPLING_TERMS) = .true.
+         !! `properties.spin_spin_coupling.terms`: which of Ramsey's four terms
+         !! to compute, indexed by `COUPLING_*`. All of them unless given.
       logical :: polarizability = .false.
          !! `properties.polarizability` was given: the static dipole
          !! polarizability tensor, from the coupled-perturbed response.
