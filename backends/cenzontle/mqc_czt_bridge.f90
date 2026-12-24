@@ -6517,8 +6517,9 @@ contains
          call logger%warning("  the bonding analysis is skipped for an open-shell term "// &
                              "of the expansion (charge "//int_to_text(fragment%charge)// &
                              ", multiplicity "//int_to_text(fragment%multiplicity)//"): "// &
-                             "it reads a closed-shell determinant. The term's energy "// &
-                             "is kept.")
+                             "open shells are analysed for a whole molecule only, and "// &
+                             "the terms of an expansion are left out. The term's "// &
+                             "energy is kept.")
          return
       end if
 
