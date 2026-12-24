@@ -18,7 +18,7 @@ module mqc_davidson
    use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_determinants, only: link_table_t
-   use mqc_ci, only: sigma_vector, add_spin_penalty
+   use mqc_ci, only: sigma_vector, add_spin_penalty, exchange_parity
    use, intrinsic :: iso_fortran_env, only: output_unit, int64
    use pic_logger, only: logger => global_logger
    use mqc_convergence_report, only: convergence_header, convergence_footer
@@ -52,6 +52,19 @@ module mqc_davidson
       !! `initial_basis` reaches the same property from the other side, by
       !! measuring what survives against the column's own length, so that a
       !! guess it means to keep is handed on with its arithmetic untouched.
+
+   integer, parameter :: ROW_CHUNK = 4096
+      !! Determinants one thread takes at a time in the subspace arithmetic:
+      !! a few columns of that length stay in its cache.
+
+   integer, parameter :: KEEP_DIVISOR = 2
+      !! The share of the subspace kept when it is collapsed, as the lowest
+      !! Ritz vectors: one in this many.
+
+   integer, parameter :: ROW_GROUPS = 256
+      !! Pieces a sum over determinants is cut into. Each is summed by one
+      !! thread and the pieces are added in order, so the sum is the same
+      !! number whatever the thread count and however the threads are scheduled.
 
    real(dp), parameter :: SPIN_PENALTY = 0.5_dp
       !! Hartree. What `davidson_lowest_singlet` puts on `<S^2>`: a quintet
@@ -161,14 +174,20 @@ contains
       real(dp), intent(out) :: image(:)
       type(error_t), intent(inout) :: error
 
-      real(dp), allocatable :: work(:, :), sigma_work(:, :)
-
-      allocate (work(this%na, this%nb), sigma_work(this%na, this%nb))
-      work = reshape(vector, [this%na, this%nb])
-      call sigma_vector(this%folded, work, this%alpha, this%beta, sigma_work, error)
-      if (.not. error%has_error()) image = reshape(sigma_work, [this%na*this%nb])
-      deallocate (work, sigma_work)
+      call apply_shaped(this, this%na, this%nb, vector, image, error)
    end subroutine cas_apply
+
+   subroutine apply_shaped(operator, na, nb, vector, image, error)
+      !! `cas_apply` with the vector seen as its alpha-by-beta rectangle, so
+      !! that neither it nor its image is copied
+      class(cas_operator_t), intent(inout) :: operator
+      integer, intent(in) :: na, nb
+      real(dp), intent(in) :: vector(na, nb)
+      real(dp), intent(inout) :: image(na, nb)
+      type(error_t), intent(inout) :: error
+
+      call sigma_vector(operator%folded, vector, operator%alpha, operator%beta, image, error)
+   end subroutine apply_shaped
 
    subroutine davidson_lowest(folded, diagonal, alpha, beta, n_roots, result, error, &
                               tolerance, max_iterations, max_subspace, guess, verbose, &
@@ -213,7 +232,7 @@ contains
 
       type(cas_operator_t) :: operator
       real(dp), allocatable :: vectors(:, :), flat_guess(:, :)
-      integer, allocatable :: singlet_na
+      integer, allocatable :: singlet_na, exchange_na
       integer :: na, nb, ndet, iroot
 
       if (error%has_error()) return
@@ -239,6 +258,10 @@ contains
       operator%na = na
       operator%nb = nb
 
+      ! As many electrons of each spin: the two string tables are one table
+      ! and the Hamiltonian commutes with exchanging them.
+      if (na == nb .and. alpha%n_electrons == beta%n_electrons) exchange_na = na
+
       if (present(guess)) then
          allocate (flat_guess(ndet, size(guess, 3)))
          do iroot = 1, size(guess, 3)
@@ -250,7 +273,8 @@ contains
                             result%converged, error, tolerance, max_iterations, &
                             max_subspace, flat_guess, verbose, energy_offset, &
                             singlet_na=singlet_na, collapse_to=collapse_to, &
-                            n_converge=n_converge, guard_tolerance=guard_tolerance)
+                            n_converge=n_converge, guard_tolerance=guard_tolerance, &
+                            exchange_na=exchange_na)
       else
          call davidson_flat(operator, reshape(diagonal, [ndet]), n_roots, &
                             result%values, vectors, result%residuals, &
@@ -259,7 +283,7 @@ contains
                             max_subspace, verbose=verbose, &
                             energy_offset=energy_offset, singlet_na=singlet_na, &
                             collapse_to=collapse_to, n_converge=n_converge, &
-                            guard_tolerance=guard_tolerance)
+                            guard_tolerance=guard_tolerance, exchange_na=exchange_na)
       end if
       if (error%has_error()) return
 
@@ -400,7 +424,7 @@ contains
                             iterations_taken, sigma_products, converged, error, &
                             tolerance, max_iterations, max_subspace, guess, verbose, &
                             energy_offset, label, value_label, singlet_na, collapse_to, &
-                            n_converge, guard_tolerance)
+                            n_converge, guard_tolerance, exchange_na)
       !! The `n_roots` lowest eigenpairs of anything that can multiply a vector
       !!
       !! The method itself, over a flat vector. Everything that knows what a
@@ -471,17 +495,23 @@ contains
          !! root than that residual, which is how far the nearest eigenvalue
          !! can be. Stops a solve from ending on a root that a slower one is
          !! still on its way down past.
+      integer, intent(in), optional :: exchange_na
+         !! Says the vector is an `exchange_na` square rectangle and the
+         !! operator commutes with transposing it. A solve whose starting
+         !! vectors are all even under that, or all odd, is then kept so:
+         !! rounding otherwise puts the other kind back into every correction,
+         !! in a proportion that grows as the residual shrinks.
 
       real(dp), allocatable :: basis(:, :), sigma(:, :), small(:, :), small_values(:)
       character(len=128) :: line, header, name_of_value
       integer(int64) :: tick, last, rate
       real(dp) :: shift
       logical :: loud
-      real(dp), allocatable :: ritz(:, :), hritz(:, :), residual(:), correction(:)
-      real(dp), allocatable :: kept(:, :)
-      real(dp) :: tol, norm, denominator, overlap
-      integer :: ndet, nsub, nmax, nstart, iterations, iroot, i, j, info, added
-      integer :: iteration, pass, keep, nc, n_wait
+      real(dp), allocatable :: ritz(:, :), hritz(:, :), correction(:, :)
+      real(dp), allocatable :: overlaps(:, :)
+      real(dp) :: tol, norm, denominator
+      integer :: ndet, nsub, nmax, nstart, iterations, iroot, i, info, added
+      integer :: iteration, pass, keep, nc, n_wait, sector
       logical, allocatable :: root_converged(:)
 
       if (error%has_error()) return
@@ -522,7 +552,7 @@ contains
 
       allocate (basis(ndet, nmax), sigma(ndet, nmax))
       allocate (ritz(ndet, n_roots), hritz(ndet, n_roots))
-      allocate (residual(ndet), correction(ndet))
+      allocate (correction(ndet, 1))
       allocate (root_converged(n_roots))
       allocate (values(n_roots), residuals(n_roots))
       allocate (vectors(ndet, n_roots))
@@ -548,6 +578,18 @@ contains
       if (error%has_error()) return
       nsub = nstart
 
+      ! The parity every starting vector has, if they have one and it is the
+      ! same one.
+      sector = 0
+      if (present(exchange_na) .and. .not. present(singlet_na)) then
+         if (exchange_na*exchange_na == ndet) then
+            sector = flat_parity(basis(:, 1), exchange_na)
+            do i = 2, nsub
+               if (flat_parity(basis(:, i), exchange_na) /= sector) sector = 0
+            end do
+         end if
+      end if
+
       ! Sigma for the starting vectors, as one block.
       call operator%apply_many(basis(:, 1:nsub), sigma(:, 1:nsub), error)
       if (error%has_error()) return
@@ -558,7 +600,7 @@ contains
 
          ! The Hamiltonian projected into the subspace, and its eigenpairs.
          allocate (small(nsub, nsub), small_values(nsub))
-         call pic_gemm(basis(:, 1:nsub), sigma(:, 1:nsub), small, transa="T")
+         call tall_overlap(basis(:, 1:nsub), sigma(:, 1:nsub), small)
          ! Symmetric to rounding; the average is what a symmetric solver would
          ! read anyway and keeps a drifting subspace from biasing a root.
          small = 0.5_dp*(small + transpose(small))
@@ -571,13 +613,13 @@ contains
 
          ! Ritz vectors and their images, both from the subspace, so no new
          ! sigma products are needed.
-         call pic_gemm(basis(:, 1:nsub), small(:, 1:n_roots), ritz)
-         call pic_gemm(sigma(:, 1:nsub), small(:, 1:n_roots), hritz)
+         call tall_combine(basis(:, 1:nsub), small(:, 1:n_roots), ritz)
+         call tall_combine(sigma(:, 1:nsub), small(:, 1:n_roots), hritz)
          values = small_values(1:n_roots)
 
          do iroot = 1, n_roots
-            residual = hritz(:, iroot) - small_values(iroot)*ritz(:, iroot)
-            residuals(iroot) = sqrt(dot_product(residual, residual))
+            call tall_residual(hritz(:, iroot), ritz(:, iroot), small_values(iroot), correction(:, 1))
+            residuals(iroot) = tall_norm(correction)
             root_converged(iroot) = residuals(iroot) < tol
             if (present(guard_tolerance) .and. iroot > nc) then
                root_converged(iroot) = root_converged(iroot) .or. &
@@ -601,7 +643,7 @@ contains
 
          if (all(root_converged(1:n_wait))) then
             converged = .true.
-            vectors = ritz
+            call tall_copy(ritz, vectors)
             deallocate (small, small_values)
             exit
          end if
@@ -609,21 +651,16 @@ contains
          ! Collapse before growing, so the expansion vectors below are added to
          ! a fresh subspace rather than discarded by it.
          if (nsub + count(.not. root_converged) > nmax) then
-            keep = n_roots
-            if (present(collapse_to)) keep = min(max(collapse_to, n_roots), nmax - n_roots)
+            keep = max(n_roots, nmax/KEEP_DIVISOR)
+            if (present(collapse_to)) keep = collapse_to
+            keep = min(max(keep, n_roots), nmax - n_roots)
             if (keep > n_roots) then
-               ! Through a temporary: the new columns are combinations of the
-               ! old ones they overwrite.
-               allocate (kept(ndet, keep))
-               call pic_gemm(basis(:, 1:nsub), small(:, 1:keep), kept)
-               basis(:, 1:keep) = kept
-               call pic_gemm(sigma(:, 1:nsub), small(:, 1:keep), kept)
-               sigma(:, 1:keep) = kept
-               deallocate (kept)
+               call tall_rotate(basis(:, 1:nsub), small(:, 1:keep))
+               call tall_rotate(sigma(:, 1:nsub), small(:, 1:keep))
             else
                keep = n_roots
-               basis(:, 1:n_roots) = ritz
-               sigma(:, 1:n_roots) = hritz
+               call tall_copy(ritz, basis(:, 1:n_roots))
+               call tall_copy(hritz, sigma(:, 1:n_roots))
             end if
             nsub = keep
          end if
@@ -633,14 +670,16 @@ contains
             if (root_converged(iroot)) cycle
             if (nsub + added >= nmax) exit
 
-            residual = hritz(:, iroot) - small_values(iroot)*ritz(:, iroot)
+            call tall_residual(hritz(:, iroot), ritz(:, iroot), small_values(iroot), correction(:, 1))
+            !$omp parallel do default(shared) schedule(static) private(i, denominator)
             do i = 1, ndet
                denominator = small_values(iroot) - diagonal(i)
                if (abs(denominator) < PRECONDITION_FLOOR) then
                   denominator = sign(PRECONDITION_FLOOR, denominator)
                end if
-               correction(i) = residual(i)/denominator
+               correction(i, 1) = correction(i, 1)/denominator
             end do
+            !$omp end parallel do
 
             ! Excludes odd-S content from the new direction exactly, rather
             ! than trusting that it was never there: the operator conserves
@@ -648,28 +687,34 @@ contains
             ! floating-point sums, and a correction built from a residual with
             ! a little of that noise would otherwise let it back into the
             ! basis. See `symmetrize_singlet_vector`.
-            if (present(singlet_na)) call symmetrize_singlet_vector(correction, singlet_na)
+            if (present(singlet_na)) then
+               call symmetrize_singlet_vector(correction(:, 1), singlet_na)
+            else if (sector /= 0) then
+               call keep_exchange_parity(correction(:, 1), exchange_na, sector)
+            end if
 
             ! Normalise before projecting, so the linear-dependence test below
             ! measures direction rather than magnitude.
-            norm = sqrt(dot_product(correction, correction))
+            norm = tall_norm(correction)
             if (norm < tiny(1.0_dp)) cycle
-            correction = correction/norm
+            call tall_scale(1.0_dp/norm, correction)
 
             ! Twice, because one pass of Gram-Schmidt loses orthogonality when
             ! the new direction is nearly in the subspace already -- which near
-            ! convergence it always is.
+            ! convergence it always is. Each pass takes every overlap from the
+            ! same vector and removes them together.
+            allocate (overlaps(nsub + added, 1))
             do pass = 1, 2
-               do j = 1, nsub + added
-                  overlap = dot_product(basis(:, j), correction)
-                  correction = correction - overlap*basis(:, j)
-               end do
+               call tall_overlap(basis(:, 1:nsub + added), correction, overlaps)
+               call tall_remove(basis(:, 1:nsub + added), overlaps(:, 1), correction(:, 1))
             end do
-            norm = sqrt(dot_product(correction, correction))
+            deallocate (overlaps)
+            norm = tall_norm(correction)
             if (norm < LINEAR_DEPENDENCE) cycle
 
             added = added + 1
-            basis(:, nsub + added) = correction/norm
+            call tall_scale(1.0_dp/norm, correction)
+            call tall_copy(correction, basis(:, nsub + added:nsub + added))
          end do
 
          deallocate (small, small_values)
@@ -697,11 +742,247 @@ contains
       call convergence_footer(loud, converged, iterations_taken, "iterations", 74)
       if (.not. converged) vectors = ritz
 
-      deallocate (basis, sigma, ritz, hritz, residual, correction)
+      deallocate (basis, sigma, ritz, hritz, correction)
       deallocate (root_converged)
    end subroutine davidson_flat
 
-   pure subroutine symmetrize_singlet_vector(v, na)
+   subroutine tall_overlap(a, b, c)
+      !! `c = a^T b` for two arrays with one row per determinant
+      !!
+      !! The rows are split across threads and the small products summed: a
+      !! BLAS does not split the summed index, and a sequential one leaves the
+      !! whole product on one core. Summed as `ROW_GROUPS` describes.
+      real(dp), intent(in) :: a(:, :), b(:, :)   !! (n_determinants, m) and (n_determinants, n)
+      real(dp), intent(out) :: c(:, :)           !! (m, n)
+
+      real(dp), allocatable :: part(:, :), grouped(:, :, :)
+      integer :: n, n_groups, group, low, high, first, last
+
+      n = size(a, 1)
+      c = 0.0_dp
+      if (n < 1 .or. size(c) < 1) return
+      n_groups = min(ROW_GROUPS, (n + ROW_CHUNK - 1)/ROW_CHUNK)
+      allocate (grouped(size(c, 1), size(c, 2), n_groups))
+
+      !$omp parallel default(shared) private(group, low, high, first, last, part)
+      allocate (part(size(c, 1), size(c, 2)))
+      !$omp do schedule(dynamic)
+      do group = 1, n_groups
+         call group_rows(n, n_groups, group, low, high)
+         grouped(:, :, group) = 0.0_dp
+         do first = low, high, ROW_CHUNK
+            last = min(first + ROW_CHUNK - 1, high)
+            call pic_gemm(a(first:last, :), b(first:last, :), part, transa="T")
+            grouped(:, :, group) = grouped(:, :, group) + part
+         end do
+      end do
+      !$omp end do
+      deallocate (part)
+      !$omp end parallel
+
+      do group = 1, n_groups
+         c = c + grouped(:, :, group)
+      end do
+      deallocate (grouped)
+   end subroutine tall_overlap
+
+   pure subroutine group_rows(n, n_groups, group, low, high)
+      !! The rows of one of the pieces `ROW_GROUPS` describes
+      integer, intent(in) :: n, n_groups, group
+      integer, intent(out) :: low, high
+
+      low = int((int(group - 1, int64)*int(n, int64))/int(n_groups, int64)) + 1
+      high = int((int(group, int64)*int(n, int64))/int(n_groups, int64))
+   end subroutine group_rows
+
+   subroutine tall_residual(image, vector, value, residual)
+      !! `residual = image - value vector`, threaded
+      real(dp), intent(in) :: image(:), vector(:)
+      real(dp), intent(in) :: value
+      real(dp), intent(out) :: residual(:)
+
+      integer :: i
+
+      !$omp parallel do default(shared) schedule(static) private(i)
+      do i = 1, size(residual)
+         residual(i) = image(i) - value*vector(i)
+      end do
+      !$omp end parallel do
+   end subroutine tall_residual
+
+   subroutine tall_combine(a, coefficients, out)
+      !! `out = a coefficients`, the rows split across threads
+      real(dp), intent(in) :: a(:, :)              !! (n_determinants, m)
+      real(dp), intent(in) :: coefficients(:, :)   !! (m, n)
+      real(dp), intent(out) :: out(:, :)           !! (n_determinants, n)
+
+      integer :: n, first, last, j, k
+
+      n = size(a, 1)
+      !$omp parallel do default(shared) schedule(static) private(first, last, j, k)
+      do first = 1, n, ROW_CHUNK
+         last = min(first + ROW_CHUNK - 1, n)
+         do k = 1, size(out, 2)
+            out(first:last, k) = 0.0_dp
+            do j = 1, size(a, 2)
+               out(first:last, k) = out(first:last, k) + coefficients(j, k)*a(first:last, j)
+            end do
+         end do
+      end do
+      !$omp end parallel do
+   end subroutine tall_combine
+
+   subroutine tall_rotate(a, coefficients)
+      !! `a(:, 1:n) = a coefficients` in place, the rows split across threads
+      !!
+      !! The first `n` columns become combinations of all `m`, a piece of rows
+      !! at a time through a buffer of that piece, so no second copy of `a` is
+      !! held. The columns past `n` are left as they were.
+      real(dp), intent(inout) :: a(:, :)           !! (n_determinants, m)
+      real(dp), intent(in) :: coefficients(:, :)   !! (m, n), `n <= m`
+
+      real(dp), allocatable :: piece(:, :)
+      integer :: rows, first, last, width, j, k
+
+      rows = size(a, 1)
+      !$omp parallel default(shared) private(first, last, width, j, k, piece)
+      allocate (piece(ROW_CHUNK, size(coefficients, 2)))
+      !$omp do schedule(static)
+      do first = 1, rows, ROW_CHUNK
+         last = min(first + ROW_CHUNK - 1, rows)
+         width = last - first + 1
+         do k = 1, size(coefficients, 2)
+            piece(1:width, k) = 0.0_dp
+            do j = 1, size(a, 2)
+               piece(1:width, k) = piece(1:width, k) + coefficients(j, k)*a(first:last, j)
+            end do
+         end do
+         do k = 1, size(coefficients, 2)
+            a(first:last, k) = piece(1:width, k)
+         end do
+      end do
+      !$omp end do
+      deallocate (piece)
+      !$omp end parallel
+   end subroutine tall_rotate
+
+   subroutine tall_remove(a, overlaps, v)
+      !! `v = v - a overlaps`, the rows split across threads
+      real(dp), intent(in) :: a(:, :)        !! (n_determinants, m)
+      real(dp), intent(in) :: overlaps(:)    !! (m)
+      real(dp), intent(inout) :: v(:)        !! (n_determinants)
+
+      integer :: n, first, last, j
+
+      n = size(a, 1)
+      !$omp parallel do default(shared) schedule(static) private(first, last, j)
+      do first = 1, n, ROW_CHUNK
+         last = min(first + ROW_CHUNK - 1, n)
+         do j = 1, size(a, 2)
+            v(first:last) = v(first:last) - overlaps(j)*a(first:last, j)
+         end do
+      end do
+      !$omp end parallel do
+   end subroutine tall_remove
+
+   subroutine tall_copy(from, to)
+      !! `to = from`, threaded
+      real(dp), intent(in) :: from(:, :)
+      real(dp), intent(out) :: to(:, :)
+
+      integer :: n, first, last, k
+
+      n = size(from, 1)
+      !$omp parallel do default(shared) schedule(static) private(first, last, k)
+      do first = 1, n, ROW_CHUNK
+         last = min(first + ROW_CHUNK - 1, n)
+         do k = 1, size(from, 2)
+            to(first:last, k) = from(first:last, k)
+         end do
+      end do
+      !$omp end parallel do
+   end subroutine tall_copy
+
+   subroutine tall_scale(factor, v)
+      !! `v = factor v`, threaded
+      real(dp), intent(in) :: factor
+      real(dp), intent(inout) :: v(:, :)
+
+      integer :: i, k
+
+      do k = 1, size(v, 2)
+         !$omp parallel do default(shared) schedule(static) private(i)
+         do i = 1, size(v, 1)
+            v(i, k) = factor*v(i, k)
+         end do
+         !$omp end parallel do
+      end do
+   end subroutine tall_scale
+
+   function tall_norm(v) result(norm)
+      !! The Euclidean length of the first column of `v`, from `tall_dot`
+      real(dp), intent(in) :: v(:, :)
+      real(dp) :: norm
+
+      norm = sqrt(tall_dot(v(:, 1), v(:, 1)))
+   end function tall_norm
+
+   function tall_dot(a, b) result(total)
+      !! `a . b` over the determinants, to the last digit
+      !!
+      !! A compensated sum. A CI vector is one coefficient near one and
+      !! millions near nothing, and a plain running sum loses the small squares
+      !! against the large one: the length of an eleven-million-determinant
+      !! vector came out wrong in the eleventh digit, which is a subspace that
+      !! is not orthonormal and a residual that cannot fall below that times
+      !! the energy. Threaded, and summed as `ROW_GROUPS` describes.
+      real(dp), intent(in) :: a(:), b(:)
+      real(dp) :: total
+
+      real(dp), allocatable :: grouped(:)
+      real(dp) :: partial, lost, term, next
+      integer :: n, n_groups, group, low, high, i
+
+      n = size(a)
+      total = 0.0_dp
+      if (n < 1) return
+      n_groups = min(ROW_GROUPS, (n + ROW_CHUNK - 1)/ROW_CHUNK)
+      allocate (grouped(n_groups))
+      !$omp parallel do default(shared) schedule(dynamic) &
+      !$omp   private(group, low, high, i, partial, lost, term, next)
+      do group = 1, n_groups
+         call group_rows(n, n_groups, group, low, high)
+         partial = 0.0_dp
+         lost = 0.0_dp
+         do i = low, high
+            term = a(i)*b(i)
+            next = partial + term
+            if (abs(partial) >= abs(term)) then
+               lost = lost + ((partial - next) + term)
+            else
+               lost = lost + ((term - next) + partial)
+            end if
+            partial = next
+         end do
+         grouped(group) = partial + lost
+      end do
+      !$omp end parallel do
+
+      lost = 0.0_dp
+      do group = 1, n_groups
+         term = grouped(group)
+         next = total + term
+         if (abs(total) >= abs(term)) then
+            lost = lost + ((total - next) + term)
+         else
+            lost = lost + ((term - next) + total)
+         end if
+         total = next
+      end do
+      total = total + lost
+   end function tall_dot
+
+   subroutine symmetrize_singlet_vector(v, na)
       !! `c(ia, ib) -> (c(ia,ib) + c(ib,ia))/2` on a flat `(na*na)` CI vector
       !!
       !! Excludes every odd-`S` component exactly when `na` is both the alpha
@@ -712,17 +993,47 @@ contains
       real(dp), intent(inout) :: v(:)
       integer, intent(in) :: na
 
-      real(dp) :: averaged
-      integer :: ia, ib
+      call keep_exchange_parity(v, na, 1)
+   end subroutine symmetrize_singlet_vector
 
-      do ib = 1, na
-         do ia = 1, ib
-            averaged = 0.5_dp*(v(ia + (ib - 1)*na) + v(ib + (ia - 1)*na))
-            v(ia + (ib - 1)*na) = averaged
-            v(ib + (ia - 1)*na) = averaged
+   subroutine keep_exchange_parity(v, na, parity)
+      !! `c(ia, ib) -> (c(ia,ib) + parity c(ib,ia))/2` on a flat `(na*na)` vector
+      !!
+      !! The part of `v` that is even under exchanging the two spins' strings
+      !! for `parity` +1, the odd part for -1. `v` is addressed as
+      !! `v(ia + (ib-1)*na)`. Each pair of elements is one thread's.
+      real(dp), intent(inout) :: v(:)
+      integer, intent(in) :: na
+      integer, intent(in) :: parity
+
+      integer, parameter :: TILE = 64
+      real(dp) :: averaged, sign_of
+      integer :: ia, ib, i0, j0
+
+      sign_of = real(parity, dp)
+      !$omp parallel do default(shared) schedule(dynamic) private(i0, j0, ia, ib, averaged)
+      do j0 = 1, na, TILE
+         do i0 = j0, na, TILE
+            do ib = j0, min(j0 + TILE - 1, na)
+               do ia = max(i0, ib), min(i0 + TILE - 1, na)
+                  averaged = 0.5_dp*(v(ia + (ib - 1)*na) + sign_of*v(ib + (ia - 1)*na))
+                  v(ia + (ib - 1)*na) = averaged
+                  v(ib + (ia - 1)*na) = sign_of*averaged
+               end do
+            end do
          end do
       end do
-   end subroutine symmetrize_singlet_vector
+      !$omp end parallel do
+   end subroutine keep_exchange_parity
+
+   function flat_parity(v, na) result(parity)
+      !! `exchange_parity` of a flat vector seen as its `na` square rectangle
+      integer, intent(in) :: na
+      real(dp), intent(in) :: v(na, na)
+      integer :: parity
+
+      parity = exchange_parity(v)
+   end function flat_parity
 
    subroutine initial_basis(diagonal, n_start, ndet, basis, error, guess, singlet_na)
       !! Starting vectors: the supplied ones, or the lowest determinants
@@ -775,7 +1086,7 @@ contains
                basis(:, iroot) = 0.0_dp
             end if
             call symmetrize_singlet_vector(basis(:, iroot), singlet_na)
-            length = sqrt(dot_product(basis(:, iroot), basis(:, iroot)))
+            length = sqrt(tall_dot(basis(:, iroot), basis(:, iroot)))
             norm = project_out_earlier(basis, iroot)
             do while (norm <= LINEAR_DEPENDENCE*max(length, tiny(1.0_dp)))
                pick = lowest_free(diagonal, taken)
@@ -791,7 +1102,7 @@ contains
                basis(:, iroot) = 0.0_dp
                basis(pick, iroot) = 1.0_dp
                call symmetrize_singlet_vector(basis(:, iroot), singlet_na)
-               length = sqrt(dot_product(basis(:, iroot), basis(:, iroot)))
+               length = sqrt(tall_dot(basis(:, iroot), basis(:, iroot)))
                norm = project_out_earlier(basis, iroot)
             end do
             basis(:, iroot) = basis(:, iroot)/norm
@@ -810,7 +1121,7 @@ contains
                ! determinants, which is what an absent guess would have done.
                basis(:, iroot) = 0.0_dp
             end if
-            length = sqrt(dot_product(basis(:, iroot), basis(:, iroot)))
+            length = sqrt(tall_dot(basis(:, iroot), basis(:, iroot)))
             norm = project_out_earlier(basis, iroot)
             ! A supplied vector the earlier ones already span leaves nothing
             ! behind to normalise, and a near-null column makes every Ritz
@@ -893,11 +1204,11 @@ contains
 
       do pass = 1, 2
          do j = 1, iroot - 1
-            overlap = dot_product(basis(:, j), basis(:, iroot))
+            overlap = tall_dot(basis(:, j), basis(:, iroot))
             basis(:, iroot) = basis(:, iroot) - overlap*basis(:, j)
          end do
       end do
-      norm = sqrt(dot_product(basis(:, iroot), basis(:, iroot)))
+      norm = sqrt(tall_dot(basis(:, iroot), basis(:, iroot)))
    end function project_out_earlier
 
 end module mqc_davidson

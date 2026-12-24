@@ -36,6 +36,7 @@ module test_mqc_davidson
    use mqc_davidson, only: davidson_lowest, davidson_lowest_singlet, &
                            davidson_result_t, davidson_flat, &
                            sigma_operator_t
+   use omp_lib, only: omp_get_max_threads, omp_set_num_threads
    implicit none
    private
 
@@ -68,6 +69,14 @@ module test_mqc_davidson
       procedure :: apply => dense_apply
    end type dense_operator_t
 
+   type, extends(sigma_operator_t) :: long_operator_t
+      !! A diagonal plus a rank-one term, so a vector long enough to be summed
+      !! in several pieces costs its length to apply and not its square.
+      real(dp), allocatable :: diagonal(:), direction(:)
+   contains
+      procedure :: apply => long_apply
+   end type long_operator_t
+
    type, extends(dense_operator_t) :: blocked_operator_t
       !! The same matrix, with the block product overridden rather than
       !! inherited
@@ -76,6 +85,26 @@ module test_mqc_davidson
    end type blocked_operator_t
 
 contains
+
+   subroutine long_apply(this, vector, image, error)
+      !! `(D + u u^T) v`, in a fixed order of operations
+      class(long_operator_t), intent(inout) :: this
+      real(dp), intent(in) :: vector(:)
+      real(dp), intent(out) :: image(:)
+      type(error_t), intent(inout) :: error
+
+      real(dp) :: along
+      integer :: i
+
+      if (error%has_error()) return
+      along = 0.0_dp
+      do i = 1, size(vector)
+         along = along + this%direction(i)*vector(i)
+      end do
+      do i = 1, size(vector)
+         image(i) = this%diagonal(i)*vector(i) + along*this%direction(i)
+      end do
+   end subroutine long_apply
 
    subroutine dense_apply(this, vector, image, error)
       !! One matrix-vector product, and one more on the counter
@@ -155,6 +184,8 @@ contains
                   new_unittest("guess_scale_is_not_dependence", test_guess_scale), &
                   new_unittest("one_block_call_per_iteration", test_block_calls), &
                   new_unittest("block_matches_loop", test_block_matches_loop), &
+                  new_unittest("thread_count_changes_nothing", test_thread_count), &
+                  new_unittest("dominant_coefficient_does_not_stall", test_dominant_guess), &
                   new_unittest("refusals", test_refusals) &
                   ]
    end subroutine collect_mqc_davidson_tests
@@ -792,6 +823,106 @@ contains
       call check(error, operator%apply_calls, products, &
                  "and the blocks should hold exactly those vectors")
    end subroutine test_block_calls
+
+   subroutine test_thread_count(error)
+      !! The solver gives the same bits on one thread and on three
+      !!
+      !! Its sums over determinants are threaded, and a threaded sum that lets
+      !! the threads decide the order of addition gives a different last digit
+      !! from one run to the next. They are cut into pieces that do not depend
+      !! on the thread count and added in order, which this holds them to: a
+      !! vector of 20,000 is several pieces, and the thread counts are set
+      !! here because the comparison is to the bit.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      integer, parameter :: LONG = 20000
+      type(long_operator_t) :: op
+      real(dp), allocatable :: one_values(:), one_vectors(:, :), one_residuals(:)
+      real(dp), allocatable :: three_values(:), three_vectors(:, :), three_residuals(:)
+      integer :: one_iterations, one_products, three_iterations, three_products
+      logical :: one_converged, three_converged
+      integer :: i, threads_before
+
+      allocate (op%diagonal(LONG), op%direction(LONG))
+      do i = 1, LONG
+         op%diagonal(i) = real(i, dp)/100.0_dp + 0.3_dp*sin(real(i, dp))
+         op%direction(i) = 1.0_dp/real(10 + mod(7*i, 23), dp)
+      end do
+
+      threads_before = omp_get_max_threads()
+      call omp_set_num_threads(1)
+      call davidson_flat(op, op%diagonal, 2, one_values, one_vectors, one_residuals, &
+                         one_iterations, one_products, one_converged, err)
+      call omp_set_num_threads(3)
+      call davidson_flat(op, op%diagonal, 2, three_values, three_vectors, three_residuals, &
+                         three_iterations, three_products, three_converged, err)
+      call omp_set_num_threads(threads_before)
+
+      call check(error,.not. err%has_error(), "both solves should run")
+      if (allocated(error)) return
+      call check(error, one_converged .and. three_converged, "and both converge")
+      if (allocated(error)) return
+      call check(error, one_products > 4, "in more than a step or two")
+      if (allocated(error)) return
+      call check(error, one_products, three_products, &
+                 "the thread count changed the number of sigma products")
+      if (allocated(error)) return
+      call check(error, all(one_values == three_values), &
+                 "the thread count changed an eigenvalue")
+      if (allocated(error)) return
+      call check(error, all(one_vectors == three_vectors), &
+                 "the thread count changed an eigenvector")
+   end subroutine test_thread_count
+
+   subroutine test_dominant_guess(error)
+      !! A guess that is one large coefficient and many tiny ones is
+      !! normalised to the last digit, and so converges
+      !!
+      !! What a CI vector looks like: the reference determinant near one, the
+      !! rest near nothing. A plain sum of squares adds each tiny square to a
+      !! running total that is already one, and a square under half the
+      !! spacing of the numbers there -- 1.1e-16 -- is rounded away. Here every
+      !! one of 200,000 is 4.9e-17, so a plain sum returns a length that is
+      !! short by up to 1e-11. The subspace is then not orthonormal by that
+      !! much, the Ritz value is off by that times the eigenvalue, and the
+      !! residual keeps a component along the vector itself that no correction
+      !! can remove, because a correction is made orthogonal to the vector.
+      !!
+      !! The operator has -1e5 on the first determinant, zero on the rest of
+      !! the diagonal and a weak coupling between all of them, so the answer
+      !! is very nearly that determinant and the floor a wrong length leaves is
+      !! 1e-11 of 1e5, four orders above the tolerance. The coupling is there
+      !! because on an exactly diagonal operator the Davidson correction is
+      !! the vector itself and the solve has nothing to add. That floor was a
+      !! full valence CASSCF spending 200 iterations on every CI after its
+      !! first and stopping unconverged at 4e-10.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      integer, parameter :: LONG = 200000
+      type(long_operator_t) :: op
+      real(dp), allocatable :: guess(:, :), values(:), vectors(:, :), residuals(:)
+      integer :: iterations, products
+      logical :: converged
+
+      allocate (op%diagonal(LONG), op%direction(LONG), guess(LONG, 1))
+      op%diagonal = 0.0_dp
+      op%diagonal(1) = -1.0e5_dp
+      op%direction = 1.0e-3_dp
+      guess = 7.0e-9_dp
+      guess(1, 1) = 1.0_dp
+
+      call davidson_flat(op, op%diagonal, 1, values, vectors, residuals, iterations, &
+                         products, converged, err, max_iterations=30, guess=guess)
+      call check(error,.not. err%has_error(), "the solve should run")
+      if (allocated(error)) return
+      call check(error, converged, "a guess with one dominant coefficient did not converge")
+      if (allocated(error)) return
+      call check(error, values(1), -1.0e5_dp, thr=1.0e-5_dp, &
+                 more="the eigenvalue of the dominant determinant")
+      if (allocated(error)) return
+      call check(error, iterations <= 10, &
+                 "a gap this wide should take a few steps, not stall")
+   end subroutine test_dominant_guess
 
    subroutine test_block_matches_loop(error)
       !! Overriding the block product changes nothing about the answer
