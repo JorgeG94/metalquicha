@@ -11,7 +11,8 @@ It runs no calculation and changes nothing in the Fortran. It reads the JSON a
 run wrote, imports nothing from the rest of the package and needs only the
 Python standard library, so it works on a laptop with no build of the program.
 Only ``plot`` needs matplotlib; ``to_csv`` writes the same curve for any other
-plotting program.
+plotting program. The NMR experiments that are simulated spin by spin need
+numpy and say so when it is missing.
 
 .. code-block:: python
 
@@ -24,6 +25,8 @@ plotting program.
    raman = spectra.raman("output_water.json", laser_nm=532.0)
    uv = spectra.uvvis("output_benzene.json", fwhm_ev=0.4, unit="nm")
    h1 = spectra.nmr("output_ethanol.json", "H", reference="output_tms.json")
+   cosy = spectra.cosy("output_ethanol.json", "H", reference="output_tms.json",
+                       couplings="output_ethanol_j.json")
 
 Each function takes the path of an output file, the dictionary read from one,
 or the ``Result`` of a run made in the same session.
@@ -38,8 +41,11 @@ The same from a shell, with no Python written:
    python3 python/mqc/spectra.py nmr output_ethanol.json --nucleus H \
        --reference output_tms.json --group 5,6,7 --group 8,9 \
        --couplings output_ethanol_j.json --frequency-mhz 400 --plot ethanol_1h.png
+   python3 python/mqc/spectra.py cosy output_ethanol.json --reference output_tms.json \
+       --group 5,6,7 --group 8,9 --couplings output_ethanol_j.json --plot ethanol_cosy.png
 
-The command prints the sticks and writes the curve where ``--csv`` says.
+The command prints the sticks, or the peaks of a two-dimensional spectrum, and
+writes the curve or the peaks where ``--csv`` says.
 ``python/examples/spectra.py`` runs a Hessian and an excited-state deck on water
 and makes both spectra from them.
 
@@ -69,6 +75,12 @@ What each spectrum needs
        compound; see :doc:`nmr_shielding`. For multiplets, also
        ``"properties": {"spin_spin_coupling": {}}``
      - ``isotropic`` and ``element`` of each atom; ``j_hz``
+   * - ``cosy``, ``tocsy``, ``hsqc``, ``hmbc``
+     - both of the above: shieldings and couplings
+     - the same
+   * - ``noesy``, ``roesy``
+     - the shieldings, and the geometry as an xyz file
+     - ``isotropic`` and ``element`` of each atom
 
 An output without the section a spectrum needs is refused with the name of
 what to ask for.
@@ -304,13 +316,210 @@ What to keep in mind:
 - **Only the Fermi-contact term of each coupling is computed**, and no basis
   set made for couplings is shipped. The pattern of a multiplet is reliable;
   its width is good to ten or twenty per cent.
-- **The shieldings are closed-shell Hartree-Fock**, which is all
-  ``properties.nmr`` computes. A hydroxyl or amine hydrogen is also moved by
-  ppm by hydrogen bonding in solution, which a gas-phase molecule knows
+- **The shieldings are closed-shell Hartree-Fock or Kohn-Sham**, which is
+  all ``properties.nmr`` computes. A hydroxyl or amine hydrogen is also moved
+  by ppm by hydrogen bonding in solution, which a gas-phase molecule knows
   nothing about.
 - **A coupling belongs to one geometry.** A vicinal coupling depends on the
   dihedral angle, and a flexible molecule shows the average over its
   conformers, which one calculation does not give.
+
+Two-dimensional NMR
+-------------------
+
+Six experiments are drawn from what the two NMR properties already wrote. None
+is a new calculation, and each takes the arguments ``nmr`` takes for the
+shifts: ``source``, ``nucleus``, ``reference``, ``groups`` and
+``frequency_mhz``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 40 46
+
+   * - Function
+     - A cross peak joins
+     - Besides the shieldings it needs
+   * - ``cosy``
+     - two nuclei that are coupled
+     - ``couplings``
+   * - ``tocsy``
+     - two nuclei of one coupled network, whether or not they are coupled to
+       each other
+     - ``couplings``, and a mixing time
+   * - ``noesy``, ``roesy``
+     - two nuclei close in space
+     - ``geometry``, a tumbling time and a mixing time
+   * - ``hsqc``
+     - a hydrogen and the carbon it is bonded to
+     - ``couplings``, and a reference for each element
+   * - ``hmbc``
+     - a hydrogen and a carbon two or three bonds away
+     - the same
+
+Each returns a ``Spectrum2D``:
+
+- ``x``, ``y``: the directly detected and the indirect shift, in ppm.
+- ``z``: the surface, ``z[k][l]`` at ``(x[l], y[k])``.
+- ``peaks``: one ``Peak2D`` per correlation, strongest first, with ``x``,
+  ``y``, ``strength`` and the atoms at each shift, ``atoms_x`` and
+  ``atoms_y``. ``cross_peaks()`` leaves the diagonal out and
+  ``strength(a, b)`` looks one pair of atoms up.
+- ``peak_label`` says what a strength measures, which differs between
+  experiments; ``warnings`` lists what was dropped or assumed.
+
+``to_csv(path, surface_path=None)`` writes the table of peaks and optionally
+the surface. ``plot(path=None, ax=None, levels=10, floor=0.03)`` draws
+contours spaced by a constant ratio from ``floor`` times the tallest point,
+both shifts falling to the right and to the top, negative contours dashed in
+another colour.
+
+COSY and TOCSY
+~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+   cosy = spectra.cosy("output_ethanol.json", "H", reference="output_tms.json",
+                       groups=[[5, 6, 7], [8, 9]],
+                       couplings="output_ethanol_couplings.json")
+   cosy.plot("ethanol_cosy.png")
+   for peak in cosy.cross_peaks():
+       print(peak.atoms_x, peak.atoms_y, peak.strength)
+
+   tocsy = spectra.tocsy(..., mixing_ms=80.0)
+
+``method="exact"``, the default, simulates the experiment on the spin
+Hamiltonian the one-dimensional spectrum diagonalises: a pulse, the first
+evolution, the mixing, the second evolution. For ``cosy`` the mixing is a
+second pulse of ``mixing_deg`` degrees, 90 unless given and 45 for the
+experiment that thins the diagonal. For ``tocsy`` it is ``mixing_ms``
+milliseconds under the couplings alone, as a spin lock leaves them, which
+hands magnetisation along a chain: the two ends of ``A-M-X`` correlate though
+they are not coupled. What is drawn is the magnitude spectrum, with the line
+shape put on as an instrument puts it on, in the time domain.
+
+Every cross peak therefore has its fine structure. In a COSY it is antiphase
+in the coupling that made it, in both directions, so **a coupling small
+against the line width gives a weak cross peak**: its halves cancel, and what
+is left goes as the coupling squared. A peak's ``strength`` is its height in
+the magnitude spectrum at this line width, the tallest set to one, read with
+no other peak's tail under it and on a grid of its own, so it does not move
+with ``points``.
+
+The simulation needs numpy and holds at most eight nuclei in one coupled
+network, since the work grows sixteenfold with each. A calculation gives a
+coupling between every two nuclei, however small, so a larger molecule is one
+network until ``min_coupling_hz`` sets the couplings below it to zero. That
+is not a loss where it is set below the line width: those are the couplings
+whose cross peaks cancel. Eight chained nuclei take a few seconds.
+
+``method="map"`` needs nothing and has no limit: a mark at every pair with a
+coupling of at least ``min_coupling_hz`` (for ``tocsy``, every pair in one
+network), all at one height, the strength of a cross peak being the coupling
+in hertz.
+
+Pulses are ideal, nothing relaxes, the TOCSY mixing does not depend on how
+far a nucleus is from the lock's frequency, and couplings to other elements
+are left out.
+
+NOESY and ROESY
+~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+   noesy = spectra.noesy("output_ethanol.json", "ethanol.xyz", "H",
+                         reference="output_tms.json", groups=[[5, 6, 7], [8, 9]],
+                         frequency_mhz=400.0, mixing_ms=500.0, correlation_ns=0.05)
+
+A cross peak here comes from two nuclei relaxing each other through space, at
+a rate that falls as the sixth power of their distance. ``geometry`` gives the
+distances: an xyz file in angstrom or a list of ``(element, x, y, z)``, in the
+output's atom order. The peaks are the solution of the relaxation equations
+for all the nuclei at once,
+
+.. math::
+
+   \mathbf{A}(t) = e^{-\mathbf{R} t}, \qquad
+   R_{ij} = \frac{b_{ij}^2}{10}\left[6 J(2\omega) - J(0)\right], \qquad
+   R_{ii} = \sum_{j \ne i} \frac{b_{ij}^2}{10}\left[J(0) + 3 J(\omega) + 6 J(2\omega)\right]
+
+with :math:`b_{ij} = \mu_0 \gamma^2 \hbar / (4\pi r_{ij}^3)` and
+:math:`J(\omega) = \tau_c / (1 + \omega^2 \tau_c^2)`, so magnetisation
+relayed through a third nucleus is in them. A volume is in nuclei: the
+diagonal peak of one nucleus starts at one.
+
+**Two inputs are not computed and decide the answer.** ``correlation_ns`` is
+the time the molecule takes to tumble: tens of picoseconds for a small
+molecule in a thin solvent, nanoseconds for a protein. Cross peaks are
+opposite in sign to the diagonal when it is short and the same sign when it
+is long, and they vanish where :math:`\omega\tau_c = \sqrt{5}/2`.
+``mixing_ms`` is the mixing time of the experiment. ``leakage_per_s`` adds a
+rate at which every nucleus relaxes by other routes.
+
+``roesy`` is the same with the rates of the rotating frame, whose cross peaks
+are opposite in sign to the diagonal at every tumbling time.
+
+A list of geometries is an ensemble of conformers, with ``weights`` their
+populations; the rates are averaged, which is right for conformers that
+interconvert slowly against the tumbling and fast against the mixing.
+
+Every peak is a single line, the molecule tumbles as a rigid sphere with one
+correlation time, a methyl group does not rotate, and nothing exchanges.
+Hydrogen, fluorine and phosphorus only. Needs numpy.
+
+HSQC and HMBC
+~~~~~~~~~~~~~
+
+.. code-block:: python
+
+   hsqc = spectra.hsqc("output_ethanol.json", reference="output_tms.json",
+                       indirect_reference="output_tms.json",
+                       couplings="output_ethanol_couplings.json",
+                       groups=[[5, 6, 7], [8, 9]], edited=True)
+
+The x axis is ``nucleus``, hydrogen unless given, against ``reference``; the y
+axis is ``indirect``, carbon unless given, against ``indirect_reference``.
+Unlike the one-dimensional spectrum these do use the couplings to carbon: the
+experiment detects only the hydrogens on a :sup:`13`\ C.
+
+Magnetisation goes to the carbon and back through delays set for one coupling,
+``j_hz``, so a pair with coupling :math:`J` keeps a share of it:
+
+.. math::
+
+   \text{HSQC: } \sin^2\frac{\pi J}{2 J_0}, \qquad
+   \text{HMBC: } \left|\sin\frac{\pi J}{2 J_0}\,\cos\frac{\pi J}{2 J_1}\right|
+
+with :math:`J_0` 145 Hz for ``hsqc`` and 8 Hz for ``hmbc``, whose filter
+against bonded pairs is set for :math:`J_1`, ``one_bond_hz``, 145 Hz. A peak's
+strength is that share times the number of hydrogens, and pairs that keep
+less than ``floor`` of theirs are left out. The filter is exact only at
+``one_bond_hz``, so a bonded pair some way from it leaks into the HMBC, as it
+does on an instrument.
+
+``edited=True`` gives a CH\ :sub:`2` the opposite sign to a CH and a
+CH\ :sub:`3`, counting the hydrogens on a carbon as those coupled to it by at
+least half of ``j_hz``.
+
+**The couplings are the Fermi-contact term alone.** Across one bond that is
+nearly all of a carbon-hydrogen coupling; across two and three the terms left
+out are a larger share, so read an HMBC as which carbons a hydrogen can see.
+
+Conformers
+~~~~~~~~~~
+
+.. code-block:: python
+
+   mixed = spectra.ensemble(["output_gauche.json", "output_anti.json"],
+                            temperature=298.15)
+   spectra.nmr(mixed, "H", reference="output_tms.json", couplings=mixed)
+
+``ensemble`` averages the shieldings and the couplings of several outputs of
+one molecule into a document every function here reads. A flexible molecule
+shows that average, and a vicinal coupling in particular changes with the
+dihedral angle it spans. ``weights`` are the populations; without them they
+are Boltzmann factors of each output's ``total_energy`` at ``temperature``,
+which is an electronic energy and not a free energy. The outputs have to
+describe the same atoms in the same order.
 
 The line width
 --------------
@@ -325,8 +534,13 @@ each band does not depend on it; the peak height does, inversely.
 What is not here
 ----------------
 
-- **Exchange and conformational averaging in NMR** beyond the averaging of
-  a set of nuclei named in ``groups``.
+- **Chemical exchange in NMR.** A hydrogen that hops between molecules, and
+  the peaks exchange puts in a NOESY, are absent. Conformers are averaged
+  only when their outputs are given to ``ensemble``, and nuclei only when
+  named in ``groups``.
+- **The rest of two-dimensional NMR.** No double-quantum filter, no
+  phase-sensitive line shapes, no heteronuclear multiplets, and no relaxation
+  during a COSY or a TOCSY.
 - **Anharmonicity.** Overtones, combination bands and Fermi resonances are
   absent; the frequencies are harmonic and ``scale`` is the only correction.
 - **Vibronic structure** of electronic bands, emission, and circular dichroism.
