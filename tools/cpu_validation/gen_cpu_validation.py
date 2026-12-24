@@ -984,6 +984,19 @@ MCSCF_CASES = [
     ("water",   "sto-3g",  6,       5,    True,     None),
     ("n2",      "cc-pvdz", 0,       0,    True,     ["N 2p"]),
 ]
+# Single states of a named spin: three with a state of higher spin below them
+# in the same component `M_s = S`, which is what a CI blind to spin returns, and
+# AVAS on a restricted open shell. The space is the full valence one, or AVAS's
+# where labels are given. Bond lengths in bohr. N-He is a 2D nitrogen, 80
+# millihartree above the quartet; the B2 quintet lies 28 below the singlet at
+# one distance and 26 below the triplet at the other.
+SPIN_MCSCF_CASES = [
+    # atoms        distance  basis    multiplicity  ncore, ncas  avas labels
+    (("N", "He"),  3.0,      "6-31g", 2,            (1, 5),      None),
+    (("B", "B"),   3.0236,   "6-31g", 1,            (2, 8),      None),
+    (("B", "B"),   2.3,      "6-31g", 3,            (2, 8),      None),
+    (("O", "O"),   2.282,    "6-31g", 3,            None,        ["O 2p"]),
+]
 # Water's full valence space rather than its cc-pVDZ CAS(4,4), which PySCF
 # converges and this optimiser does not: it stalls on that surface around a
 # gradient of 1e-5, non-reproducibly, and a validation deck that fails one run
@@ -3840,19 +3853,22 @@ def _mcscf_starts(mf, mo0, count, seed, ncore, ncas):
         yield f"rotated-{i}", base @ expm(x - x.T)
 
 
-def _even_spin_solver(mc, mol):
-    """Give a CAS with as many alpha as beta electrons a solver of even spin.
+def _spin_solver(mc, mol):
+    """Give a CAS a solver for the lowest state with `S = M_s`.
 
     PySCF's default solver without point-group symmetry returns the lowest
-    state with `M_s = 0` whatever its spin, a triplet where one lies lowest.
-    metalquicha's single-state CAS solve for a multiplicity of one starts even
-    under exchanging the two spins' strings and stays so -- singlets, and
-    quintets where there are any -- which is `direct_spin0` here.
+    state of that `M_s` whatever its spin, a triplet for a singlet and a
+    quartet for a doublet where one lies lowest. metalquicha returns the spin
+    the multiplicity names, so the reference has `fix_spin_` on it. Over
+    `direct_spin1` for a singlet too: `direct_spin0` stops with "State not
+    singlet" on B2, from the rounding its vector picks up.
     """
     from pyscf import fci
 
-    if mc.nelecas[0] == mc.nelecas[1]:
-        mc.fcisolver = fci.direct_spin0.FCI(mol)
+    n_alpha, n_beta = mc.nelecas
+    spin = 0.5 * (n_alpha - n_beta)
+    mc.fcisolver = fci.addons.fix_spin_(fci.direct_spin1.FCI(mol), shift=0.5,
+                                        ss=spin * (spin + 1.0))
     return mc
 
 
@@ -3872,7 +3888,7 @@ def _best_casscf(mf, mo, mol, nelecas, ncas, basis):
     ncore = (mol.nelectron - _nel) // 2
     for label, guess in _mcscf_starts(mf, mo, MCSCF_STARTS, MCSCF_SEED,
                                       ncore, ncas):
-        mc = _even_spin_solver(mcscf.CASSCF(mf, ncas, nelecas), mol)
+        mc = _spin_solver(mcscf.CASSCF(mf, ncas, nelecas), mol)
         mc.conv_tol = 1e-11
         mc.conv_tol_grad = 1e-7
         mc.fcisolver.conv_tol = 1e-12
@@ -3961,7 +3977,7 @@ def pyscf_mcscf(atoms, basis, nelecas, ncas, optimize=True, avas_labels=None):
         # per case and per basis, and that is a table somebody has to maintain.
         mc, mc_energy, mcscf_note = _best_casscf(mf, mo, mol, nelecas, ncas, basis)
     else:
-        mc = _even_spin_solver(mcscf.CASCI(mf, ncas, nelecas), mol)
+        mc = _spin_solver(mcscf.CASCI(mf, ncas, nelecas), mol)
         mc.fcisolver.conv_tol = 1e-12
         mc.kernel(mo)
         if not mc.converged:
@@ -3978,6 +3994,118 @@ def pyscf_mcscf(atoms, basis, nelecas, ncas, optimize=True, avas_labels=None):
     else:
         total = int(sum(nelecas))
     return mc_energy, total, int(ncas), mcscf_note
+
+
+def pyscf_spin_mcscf(atoms, basis, multiplicity, space, avas_labels):
+    """CASSCF of the lowest state with `2S+1 = multiplicity`.
+
+    Returns the energy, that of the lowest state of the next higher spin in
+    the same orbitals, and the active space as electrons and orbitals. The
+    lowest of ten starts: the restricted open-shell orbitals of the state and
+    of the next higher spin, or AVAS's, and small rotations of them.
+    """
+    import numpy as np
+    from pyscf import gto, scf, mcscf, fci
+    from pyscf.mcscf import avas as avas_mod
+    from scipy.linalg import expm
+
+    def reference(spin):
+        mol = gto.Mole()
+        mol.atom = [(s, (x, y, z)) for s, x, y, z in atoms]
+        mol.unit = "Angstrom"
+        mol.basis = {sym: bse_to_pyscf(basis, sym) for sym in {a[0] for a in atoms}}
+        mol.spin = spin
+        mol.verbose = 0
+        mol.build()
+        mf = scf.RHF(mol) if spin == 0 else scf.ROHF(mol)
+        mf.conv_tol = 1e-12
+        mf.kernel()
+        return mf
+
+    spin = multiplicity - 1
+    mf = reference(spin)
+    if not mf.converged:
+        raise SystemExit(f"PySCF ROHF did not converge for {basis}")
+    if avas_labels:
+        ncas, nelecas, mo = avas_mod.avas(mf, avas_labels, threshold=0.2,
+                                          openshell_option=3)
+        nelecas, starts = int(nelecas), [mo]
+    else:
+        ncore, ncas = space
+        nelecas = mf.mol.nelectron - 2 * ncore
+        starts = [mf.mo_coeff, reference(spin + 2).mo_coeff]
+    rng = np.random.default_rng(MCSCF_SEED)
+    while len(starts) < MCSCF_STARTS:
+        step = 0.03 * rng.standard_normal((mf.mo_coeff.shape[1],) * 2)
+        starts.append(starts[len(starts) % 2 if not avas_labels else 0]
+                      @ expm(step - step.T))
+    counts = ((nelecas + spin) // 2, (nelecas - spin) // 2)
+    best = None
+    for start in starts:
+        mc = _spin_solver(mcscf.CASSCF(mf, ncas, counts), mf.mol)
+        mc.conv_tol, mc.conv_tol_grad = 1e-12, 1e-6
+        mc.fcisolver.conv_tol = 1e-13
+        mc.fcisolver.max_cycle = 300
+        mc.max_cycle_macro = 300
+        mc.verbose = 0
+        mc.kernel(start)
+        if mc.converged and (best is None or mc.e_tot < best.e_tot - 1e-10):
+            best = mc
+    if best is None:
+        raise SystemExit(f"no PySCF CASSCF start converged for {basis}")
+    wanted = 0.25 * spin * (spin + 2)
+    found = float(fci.spin_op.spin_square(best.ci, ncas, counts)[0])
+    if abs(found - wanted) > 1e-6:
+        raise SystemExit(f"PySCF returned <S^2> = {found} and not {wanted}")
+    # Past a singlet that is a quintet: exchanging the two spins' strings rules
+    # the triplets out.
+    above = spin + 2 if spin else 4
+    higher = mcscf.CASCI(mf, ncas, ((nelecas + above) // 2, (nelecas - above) // 2))
+    higher.verbose = 0
+    higher.kernel(best.mo_coeff)
+    return float(best.e_tot), float(higher.e_tot), nelecas, int(ncas)
+
+
+def spin_mcscf_entries(written, dry_run):
+    """Write the decks of SPIN_MCSCF_CASES and return their manifest entries."""
+    entries = []
+    for (first, second), distance, basis, multiplicity, space, labels in SPIN_MCSCF_CASES:
+        atoms = [(first, 0.0, 0.0, 0.0), (second, 0.0, 0.0, distance * ANGSTROM_PER_BOHR)]
+        energy, higher, nelecas, ncas = pyscf_spin_mcscf(
+            atoms, basis, multiplicity, space, labels)
+        label = first + second if first != second else f"{first}2"
+        stem = f"{label}_{distance:g}_bohr".lower().replace(".", "p")
+        mol = Molecule(label=label, element=first, atoms=atoms,
+                       xyz=f"sample_inputs/{stem}.xyz")
+        tag = normalize_basis_name(basis) + ("_avas" if labels else "") \
+            + f"_m{multiplicity}_{nelecas}e{ncas}o"
+        deck = deck_for(f"{CPU_MQC}/mcscf", f"cpu_{stem}_{tag}")
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            write_xyz(INPUTS / mol.xyz, mol)
+            d = deck_json(xyz_for(mol), basis, multiplicity=multiplicity, method="casscf")
+            d["keywords"]["mcscf"] = (
+                {"avas": {"orbitals": labels, "threshold": 0.2}} if labels
+                else {"full_valence": True})
+            d["keywords"]["mcscf"]["max_macro_iter"] = 300
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        theory = "CASSCF" + (" (AVAS " + ", ".join(labels) + ")" if labels else "")
+        entry = {
+            "name": f"{theory} CAS({nelecas},{ncas}) {label} {distance:g} bohr {basis} "
+                    f"multiplicity {multiplicity} (CPU)",
+            "input": deck,
+            "expected_energy": round(energy, 12),
+            "type": "unfragmented",
+        }
+        if higher < energy:
+            entry["reference_note"] = (
+                f"PySCF with fix_spin_. In these orbitals the lowest state of the next "
+                f"spin the solver could mistake for it is at {higher:.6f} Hartree, "
+                f"{1000 * (energy - higher):.1f} millihartree below.")
+        entries.append(entry)
+        print(f"{label:6s} {basis:12s} {theory:24s} 2S+1={multiplicity} "
+              f"CAS({nelecas},{ncas}) E={energy:.12f} next spin {higher:.6f}", flush=True)
+    return entries
 
 
 def pyscf_nevpt2(atoms, basis, nelecas, ncas, optimize):
@@ -4003,7 +4131,7 @@ def pyscf_nevpt2(atoms, basis, nelecas, ncas, optimize):
     if optimize:
         mc, cas_energy, note = _best_casscf(mf, None, mol, nelecas, ncas, basis)
     else:
-        mc = _even_spin_solver(mcscf.CASCI(mf, ncas, nelecas), mol)
+        mc = _spin_solver(mcscf.CASCI(mf, ncas, nelecas), mol)
         mc.fcisolver.conv_tol = 1e-12
         mc.kernel()
         cas_energy, note = float(mc.e_tot), None
@@ -6481,6 +6609,10 @@ def main():
                     help="write only the SC-NEVPT2 decks and splice their "
                          "entries into the existing manifest, leaving every "
                          "other entry and deck untouched")
+    ap.add_argument("--only-spin-mcscf", action="store_true",
+                    help="write only the CASSCF decks of a named spin and "
+                         "splice their entries into the existing manifest, "
+                         "leaving every other entry and deck untouched")
     ap.add_argument("--only-formation", action="store_true",
                     help="write only the formation-resolution decks and print "
                          "their manifest entries, leaving every other entry "
@@ -6706,6 +6838,13 @@ def main():
                              if t["input"] not in new_inputs] + entries
         MANIFEST.write_text(json.dumps(manifest, indent=4) + "\n")
         print(f"\nspliced {len(entries)} entries into {MANIFEST}")
+        return 0
+
+    if args.only_spin_mcscf:
+        entries = spin_mcscf_entries(set(), args.dry_run)
+        if not args.dry_run:
+            splice_entries_in_place(entries)
+            print(f"\nspliced {len(entries)} entries into {MANIFEST}")
         return 0
 
     if args.only_soc:
@@ -7070,6 +7209,8 @@ def main():
         tests.append(entry)
         print(f"{mol.label:6s} {basis:12s} {theory:24s} "
               f"CAS({nelecas_used},{ncas_used}) E={energy:.12f}", flush=True)
+
+    tests.extend(spin_mcscf_entries(written, args.dry_run))
 
     tests.extend(nevpt2_entries(written, args.dry_run))
 

@@ -12913,6 +12913,33 @@
                 ]
             },
             "reference_note": "tools/cpu_validation/ieda_formation_reference.py: the resolution rebuilt in numpy over PySCF integrals, unrestricted Hartree-Fock free atoms. Hartree."
+        },
+        {
+            "name": "CASSCF CAS(7,5) NHe 3 bohr 6-31g multiplicity 2 (CPU)",
+            "input": "inputs/cpu/mqc/mcscf/cpu_nhe_3_bohr_6-31g_m2_7e5o.json",
+            "expected_energy": -57.1023545888,
+            "type": "unfragmented",
+            "reference_note": "PySCF with fix_spin_. In these orbitals the lowest state of the next spin the solver could mistake for it is at -57.180042 Hartree, 77.7 millihartree below."
+        },
+        {
+            "name": "CASSCF CAS(6,8) B2 3.0236 bohr 6-31g multiplicity 1 (CPU)",
+            "input": "inputs/cpu/mqc/mcscf/cpu_b2_3p0236_bohr_6-31g_m1_6e8o.json",
+            "expected_energy": -49.171127239984,
+            "type": "unfragmented",
+            "reference_note": "PySCF with fix_spin_. In these orbitals the lowest state of the next spin the solver could mistake for it is at -49.194427 Hartree, 23.3 millihartree below."
+        },
+        {
+            "name": "CASSCF CAS(6,8) B2 2.3 bohr 6-31g multiplicity 3 (CPU)",
+            "input": "inputs/cpu/mqc/mcscf/cpu_b2_2p3_bohr_6-31g_m3_6e8o.json",
+            "expected_energy": -49.056922172926,
+            "type": "unfragmented",
+            "reference_note": "PySCF with fix_spin_. In these orbitals the lowest state of the next spin the solver could mistake for it is at -49.079833 Hartree, 22.9 millihartree below."
+        },
+        {
+            "name": "CASSCF (AVAS O 2p) CAS(10,7) O2 2.282 bohr 6-31g multiplicity 3 (CPU)",
+            "input": "inputs/cpu/mqc/mcscf/cpu_o2_2p282_bohr_6-31g_avas_m3_10e7o.json",
+            "expected_energy": -149.640584018304,
+            "type": "unfragmented"
         }
     ]
 }
