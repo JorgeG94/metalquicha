@@ -426,9 +426,14 @@ contains
             allocate (sigma(width, count(iatom)))
             sigma = projection(first(k):last(k), &
                                offset(iatom) + 1:offset(iatom) + count(iatom))
-            call atom_adapted_block(sigma, block, error, weights=piece, n_wanted=m)
+            ! With the space cut up an atom's orbital may have nothing at all in
+            ! one of the pieces -- water's out-of-plane lone pair in the
+            ! subspace of its bonds -- and then it makes no claim there.
+            call atom_adapted_block(sigma, block, error, weights=piece, n_wanted=m, &
+                                    skip_absent=n_sub > 1)
             deallocate (sigma)
             if (error%has_error()) return
+            m = size(piece)
             do i = 1, m
                filled = filled + 1
                ! Confined to this subspace's rows, zero elsewhere.
@@ -440,6 +445,7 @@ contains
             deallocate (block, piece)
          end do
       end do
+      n_cand = filled
 
       ! Keep the strongest claims on each subspace until it is full.
       allocate (taken(n_cand), share(natm))
@@ -515,7 +521,7 @@ contains
       deallocate (pool, weight, pool_atom, pool_sub, taken, share)
    end subroutine select_atomic_claims
 
-   subroutine atom_adapted_block(sigma, block, error, weights, n_wanted)
+   subroutine atom_adapted_block(sigma, block, error, weights, n_wanted, skip_absent)
       !! The orbitals of one subspace that best match one atom's free-atom set
       !!
       !! `sigma` is the overlap of an orthonormal set of molecular orbitals with
@@ -533,6 +539,12 @@ contains
          !! How many vectors to return, default all of them. Fewer when the
          !! subspace is smaller than the atom's minimal basis and there are not
          !! that many dimensions to give.
+      logical, intent(in), optional :: skip_absent
+         !! Return only the vectors with a projection at all, rather than
+         !! refusing when one of those wanted has none
+
+      real(dp), parameter :: ABSENT = 1.0e-10_dp
+         !! Squared projection below which a vector is not in the space
 
       real(dp), allocatable :: gram(:, :), values(:), work(:, :)
       integer :: m, i, info, taken
@@ -559,11 +571,19 @@ contains
          return
       end if
       values = -values
+      if (present(skip_absent)) then
+         if (skip_absent) taken = min(taken, count(values >= ABSENT))
+      end if
+      if (taken < 1) then
+         allocate (block(size(sigma, 1), 0))
+         if (present(weights)) allocate (weights(0))
+         return
+      end if
 
       ! Only the vectors actually being taken have to be representable: where
       ! the subspace is smaller than the atom's minimal basis the trailing
       ! projections are legitimately zero.
-      if (values(taken) < 1.0e-10_dp) then
+      if (values(taken) < ABSENT) then
          call error%set(ERROR_VALIDATION, "one of this atom's free-atom orbitals has "// &
                         "no counterpart in the molecular orbital space (projection "// &
                         to_char(values(taken))//"). The orbital basis cannot represent "// &

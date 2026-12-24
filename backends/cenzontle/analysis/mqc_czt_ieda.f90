@@ -29,6 +29,7 @@ module mqc_czt_ieda
    use mqc_czt_integrals, only: czt_molecule_t
    use mqc_aambs, only: aambs_element_counts
    use mqc_determinants, only: generate_strings
+   use mqc_ormas_space, only: ormas_space_t, ormas_strings, determinant_address
    use mqc_czt_quao, only: quao_result_t
    use mqc_physical_constants, only: HARTREE_TO_KCALMOL
    implicit none
@@ -37,6 +38,7 @@ module mqc_czt_ieda
    public :: kinetic_decomposition
    public :: kinetic_total
    public :: project_no_sharing
+   public :: project_no_sharing_restricted
    public :: combine_quao_sets
    public :: quao_interference
    public :: nuclear_attraction_per_atom
@@ -67,6 +69,10 @@ module mqc_czt_ieda
       !! Hartree. Atom pairs contributing less than this are not printed. They
       !! are still counted in the totals, so the printed rows need not add up to
       !! the printed total and the suppressed count says by how much.
+   real(dp), parameter :: NEUTRAL_FLOOR = 1.0e-14_dp
+      !! Squared norm of the neutral part of a wave function below which it is
+      !! rounding, and the wave function has no neutral part. Renormalised
+      !! noise has an energy like any other vector.
 
 contains
 
@@ -242,7 +248,7 @@ contains
          end do
       end do
 
-      if (recovered <= 0.0_dp) then
+      if (recovered <= NEUTRAL_FLOOR) then
          call error%set(ERROR_VALIDATION, "no determinant leaves every atom neutral, "// &
                         "so there is no no-sharing wave function to project onto. A "// &
                         "closed-shell atom with no valence electrons, or an active "// &
@@ -259,6 +265,74 @@ contains
 
       deallocate (alpha, beta, count_alpha, count_beta)
    end subroutine project_no_sharing
+
+   subroutine project_no_sharing_restricted(space, atom_of, n_atoms, neutral, ci, &
+                                            recovered, n_kept, error)
+      !! `project_no_sharing` of an occupation-restricted vector, in its own space
+      !!
+      !! The projection only strikes determinants out, so it never leaves the
+      !! space. A neutral determinant the restriction excluded has no amplitude
+      !! in `Psi` and none in `Psi-0`, and is not counted in `n_kept`.
+      type(ormas_space_t), intent(in) :: space
+      integer, intent(in) :: atom_of(:)
+         !! (n_orbitals) the atom each active orbital belongs to, the orbitals
+         !! in the order the partition counts them
+      integer, intent(in) :: n_atoms
+      integer, intent(in) :: neutral(:)        !! (n_atoms) valence electrons
+      real(dp), intent(inout) :: ci(:)
+         !! (space%n_determinants), overwritten with the projection
+      real(dp), intent(out) :: recovered       !! `|| P Psi ||^2`
+      integer(int64), intent(out) :: n_kept
+      type(error_t), intent(inout) :: error
+
+      integer(int64), allocatable :: alpha(:), beta(:)
+      integer, allocatable :: count_alpha(:, :), count_beta(:, :)
+      integer(int64) :: at
+      integer :: ia, ib, ga, gb
+
+      recovered = 0.0_dp
+      n_kept = 0_int64
+      if (error%has_error()) return
+      if (n_atoms < 1 .or. maxval(atom_of) > n_atoms .or. size(neutral) /= n_atoms .or. &
+          size(atom_of) /= space%n_active_orbitals .or. &
+          size(ci, kind=int64) /= space%n_determinants) then
+         call error%set(ERROR_VALIDATION, "the orbital-to-atom map, the neutral "// &
+                        "electron counts and the restricted space describe different "// &
+                        "molecules.")
+         return
+      end if
+
+      call ormas_strings(space, alpha, beta, error)
+      if (error%has_error()) return
+      allocate (count_alpha(n_atoms, size(alpha)), count_beta(n_atoms, size(beta)))
+      call tally(alpha, atom_of, n_atoms, count_alpha)
+      call tally(beta, atom_of, n_atoms, count_beta)
+
+      do ia = 1, size(alpha)
+         ga = space%alpha_string_class(ia)
+         do ib = 1, size(beta)
+            gb = space%beta_string_class(ib)
+            if (.not. space%compatible(gb, ga)) cycle
+            at = determinant_address(space, ia, ib)
+            if (all(count_alpha(:, ia) + count_beta(:, ib) == neutral)) then
+               n_kept = n_kept + 1
+               recovered = recovered + ci(at)**2
+            else
+               ci(at) = 0.0_dp
+            end if
+         end do
+      end do
+
+      if (recovered <= NEUTRAL_FLOOR) then
+         call error%set(ERROR_VALIDATION, "no determinant of the "// &
+                        "occupation-restricted space leaves every atom neutral, so "// &
+                        "there is no no-sharing wave function to project onto. The "// &
+                        "subspaces have to leave each atom the orbitals its valence "// &
+                        "electrons need.")
+         return
+      end if
+      ci = ci/sqrt(recovered)
+   end subroutine project_no_sharing_restricted
 
    pure subroutine tally(strings, atom_of, n_atoms, counts)
       !! How many electrons each string puts on each atom

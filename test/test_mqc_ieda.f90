@@ -17,7 +17,7 @@ module test_mqc_ieda
    !! leaving a table that still looks entirely reasonable; it is how the first
    !! version of this module was written, and the sum rule is what caught it.
    use testdrive, only: new_unittest, unittest_type, error_type, check
-   use pic_types, only: dp
+   use pic_types, only: dp, int64
    use mqc_error, only: error_t
    use mqc_czt_atomic_guess, only: free_atom_energies
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
@@ -27,7 +27,9 @@ module test_mqc_ieda
                            combine_quao_sets, quao_eris, two_electron_decomposition, &
                            nuclear_repulsion_pairs, active_cumulant, &
                            quao_projection, transform_cumulant, project_no_sharing, &
-                           screened_nucleus_split
+                           project_no_sharing_restricted, screened_nucleus_split
+   use mqc_ormas_space, only: ormas_space_t, build_ormas_space
+   use mqc_ci_transform, only: scatter_restricted_ci
    implicit none
    private
 
@@ -108,6 +110,8 @@ contains
                   new_unittest("classical_share_is_separated_out", classical_share_is_separated_out), &
                   new_unittest("no_sharing_keeps_the_neutral_determinants", no_sharing_keeps_the_neutral_determinants), &
                   new_unittest("no_sharing_is_a_projection_not_a_solve", no_sharing_is_a_projection_not_a_solve), &
+                  new_unittest("no_sharing_stays_in_a_restricted_space", &
+                               no_sharing_stays_in_a_restricted_space), &
                   new_unittest("screened_nucleus_only_relabels", screened_nucleus_only_relabels), &
                   new_unittest("screened_nucleus_reads_the_named_set", &
                                screened_nucleus_reads_the_named_set), &
@@ -1073,6 +1077,57 @@ contains
       call check(error, abs(scale - 1.0_dp) > 1.0e-6_dp, &
                  "nothing was struck out, so this proves nothing")
    end subroutine no_sharing_is_a_projection_not_a_solve
+
+   subroutine no_sharing_stays_in_a_restricted_space(error)
+      !! The projection of a restricted vector, against the complete space's
+      !!
+      !! Water's six valence orbitals cut in two, the oxygen's four split
+      !! between the subspaces. The vector is written out over the complete
+      !! space and projected there; the restricted projection written out
+      !! afterwards has to be the same rectangle and the same norm. And a
+      !! restriction that leaves no neutral determinant is refused.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ormas_space_t) :: space
+      type(error_t) :: err
+      real(dp), allocatable :: flat(:), full(:, :), got(:, :)
+      real(dp) :: recovered, expected
+      integer :: d, n_full
+      integer(int64) :: n_kept
+      integer, parameter :: ATOM_OF(6) = [1, 1, 1, 1, 2, 3]
+      integer, parameter :: NEUTRAL(3) = [6, 1, 1]
+
+      call build_ormas_space([1, 3], 6, 4, 4, [3, 4], [4, 5], space, err)
+      allocate (flat(space%n_determinants))
+      do d = 1, size(flat)
+         flat(d) = sin(real(7*d, dp))
+      end do
+      flat = flat/sqrt(sum(flat**2))
+      call scatter_restricted_ci(space, flat, full, err)
+      call project_no_sharing(ATOM_OF, 3, NEUTRAL, 4, 4, full, expected, n_full, err)
+      call project_no_sharing_restricted(space, ATOM_OF, 3, NEUTRAL, flat, recovered, &
+                                         n_kept, err)
+      call scatter_restricted_ci(space, flat, got, err)
+      call check(error,.not. err%has_error(), "a projection was refused")
+      if (allocated(error)) return
+      call check(error, recovered, expected, thr=1.0e-14_dp, &
+                 more="the norm kept is not the complete space's")
+      if (allocated(error)) return
+      call check(error, maxval(abs(got - full)) < 1.0e-14_dp, &
+                 "the projected vector is not the complete space's")
+      if (allocated(error)) return
+      call check(error, n_kept > 0_int64 .and. n_kept <= int(n_full, int64), &
+                 "more neutral determinants than the complete space has")
+      if (allocated(error)) return
+
+      ! Both hydrogens in a subspace held empty: they can never hold theirs.
+      call space%destroy()
+      call build_ormas_space([1, 5], 6, 4, 4, [8, 0], [8, 0], space, err)
+      flat = [1.0_dp]
+      call project_no_sharing_restricted(space, ATOM_OF, 3, NEUTRAL, flat, recovered, &
+                                         n_kept, err)
+      call check(error, err%has_error(), "a space with no neutral determinant passed")
+   end subroutine no_sharing_stays_in_a_restricted_space
 
    subroutine oxygen_and_hydrogen(quao, density)
       !! One core and one valence orbital on an oxygen, one valence on a hydrogen

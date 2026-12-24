@@ -36,11 +36,13 @@ module mqc_czt_bonding
    use mqc_czt_atomic_guess, only: free_atom_energies
    use mqc_czt_casci, only: active_space_integrals, run_czt_casci, casci_result_t
    use mqc_rdm, only: active_space_rdms, rdm_energy, spin_squared
-   use mqc_determinants, only: link_table_t, build_link_table
+   use mqc_determinants, only: link_table_t, build_link_table, n_strings
    use mqc_ci_transform, only: string_rotation_matrix, transform_ci_vector, &
                                rotation_is_orthogonal, orthogonality_defect, &
-                               scatter_restricted_ci
+                               scatter_restricted_ci, rotation_stays_within, &
+                               transform_restricted_ci, MAX_RECTANGLE
    use mqc_ormas_space, only: ormas_space_t
+   use mqc_ormas_ci, only: ormas_density_matrices
    use mqc_czt_ieda, only: kinetic_decomposition, print_kinetic_decomposition, &
                            nuclear_attraction_per_atom, quao_nuclear_attraction, &
                            nuclear_decomposition, print_nuclear_decomposition, &
@@ -49,7 +51,7 @@ module mqc_czt_bonding
                            print_two_electron_decomposition, &
                            nuclear_repulsion_pairs, print_total_decomposition, &
                            print_interatomic_split, screened_nucleus_split, &
-                           project_no_sharing, &
+                           project_no_sharing, project_no_sharing_restricted, &
                            active_cumulant, quao_projection, transform_cumulant
    use mqc_czt_ieda_formation, only: valence_densities_t, resolve_formation, &
                                      print_formation_resolution
@@ -68,6 +70,7 @@ module mqc_czt_bonding
 
    public :: run_quao_analysis
    public :: check_quao_request
+   public :: check_complete_valence_space
    public :: BONDING_NONE, BONDING_GMS_QUAO
    public :: NO_SHARING_CI_TRANSFORM, NO_SHARING_CI_RESOLVE
    public :: bonding_analysis_kind
@@ -140,10 +143,10 @@ module mqc_czt_bonding
          !! space, which carries `ci_flat` and `ormas` instead.
       real(dp), allocatable :: ci_flat(:)
          !! The coefficients of an occupation-restricted space, whose
-         !! determinants are not a rectangle. Written out over the complete
-         !! space before use -- see `scatter_restricted_ci`: the rotation
-         !! carries such a wave function *out* of its own space, so the complete
-         !! one is the only place the answer fits.
+         !! determinants are not a rectangle. Analysed as it stands when the
+         !! localization was confined to the subspaces. Otherwise the rotation
+         !! carries the wave function *out* of its own space, and it is written
+         !! out over the complete one first -- see `scatter_restricted_ci`.
       type(ormas_space_t) :: ormas
          !! The partition `ci_flat` is addressed by
       real(dp), allocatable :: orbitals(:, :)   !! (n_ao, n_active)
@@ -505,6 +508,17 @@ contains
                ! not have to, because the unconstrained construction plus
                ! writing the wave function out over the complete space reaches
                ! the same answer.
+               if (requests_no_sharing(no_sharing, adaptation_split)) then
+                  call check_complete_valence_space(size(valence_internal, 2), &
+                                                    valence_wavefunction%n_alpha, &
+                                                    valence_wavefunction%n_beta, &
+                                                    "its occupation-restricted "// &
+                                                    "subspaces cannot give every atom "// &
+                                                    "a quasi-atomic orbital, so the "// &
+                                                    "localization cannot be confined "// &
+                                                    "to them", error)
+                  if (error%has_error()) return
+               end if
                call logger%warning("  the occupation-restricted subspaces cannot "// &
                                    "give every atom a quasi-atomic orbital, so the "// &
                                    "localization is left unconstrained and the wave "// &
@@ -1407,6 +1421,48 @@ contains
       end if
    end subroutine check_quao_request
 
+   pure function requests_no_sharing(no_sharing, adaptation_split) result(wanted)
+      !! Whether the no-sharing wave function is going to be built
+      logical, intent(in), optional :: no_sharing, adaptation_split
+      logical :: wanted
+
+      wanted = .false.
+      if (present(no_sharing)) wanted = no_sharing
+      if (present(adaptation_split)) wanted = wanted .or. adaptation_split
+   end function requests_no_sharing
+
+   subroutine check_complete_valence_space(n_active, n_alpha, n_beta, reason, error)
+      !! Refuse a no-sharing analysis that needs a complete space it cannot hold
+      !!
+      !! Everything but a restricted wave function whose localization stayed in
+      !! its subspaces needs the whole determinant rectangle: to solve in, or
+      !! to write a restricted vector out over.
+      integer, intent(in) :: n_active, n_alpha, n_beta
+      character(len=*), intent(in) :: reason
+         !! Why the complete space is needed, as a clause
+      type(error_t), intent(inout) :: error
+
+      real(dp) :: determinants
+      character(len=16) :: text
+
+      if (error%has_error()) return
+      ! In floating point: the product of two string counts overflows an
+      ! integer long before either count does.
+      determinants = real(n_strings(n_active, n_alpha), dp)* &
+                     real(n_strings(n_active, n_beta), dp)
+      if (determinants <= real(MAX_RECTANGLE, dp)) return
+      write (text, "(es9.2)") determinants
+      call error%set(ERROR_VALIDATION, "properties.bonding_analysis no_sharing and "// &
+                     "adaptation_split need the complete valence space here, CAS("// &
+                     to_char(n_alpha + n_beta)//","//to_char(n_active)//") of "// &
+                     trim(adjustl(text))//" determinants, because "//reason// &
+                     ". That is past the "//to_char(MAX_RECTANGLE)//" this holds. An "// &
+                     "occupation-restricted wave function (keywords.mcscf.ormas) over "// &
+                     "the full valence space is analysed in its own space when "// &
+                     "restrict_localization is set and its subspaces leave every atom "// &
+                     "its orbitals.")
+   end subroutine check_complete_valence_space
+
    subroutine resolve_correlating_density(mol, atomic_numbers, element_symbols, &
                                           coordinates, orbitals, occupations, core, &
                                           valence_internal, loud, error, minimal_basis, &
@@ -1714,9 +1770,7 @@ contains
       !! valence space. Four things have to hold, and the third is the one that
       !! cannot be read off a dimension:
       !!
-      !!   1. The vector is a rectangle. A restricted space carries `ci_flat`
-      !!      instead, and its determinants are not closed under a rotation of
-      !!      the active orbitals in any case.
+      !!   1. There is a vector, a rectangle or a restricted space's `ci_flat`.
       !!   2. The counts agree -- same inactive, active and electrons.
       !!   3. The active orbitals **span the same space** as the valence-internal
       !!      set. A CASSCF has moved its orbitals, so equal dimensions prove
@@ -1902,7 +1956,7 @@ contains
       real(dp), allocatable :: dm1(:, :), dm2(:, :, :, :), ci(:, :)
       real(dp), allocatable :: mo_basis(:, :), string_rotation(:, :)
       type(timing_report_t) :: ns
-      real(dp), allocatable :: to_quao(:, :), spread_ci(:, :)
+      real(dp), allocatable :: to_quao(:, :), spread_ci(:, :), flat(:)
       type(casci_result_t) :: cas
       type(link_table_t) :: alpha, beta
       integer, allocatable :: neutral(:)
@@ -1910,8 +1964,13 @@ contains
       character(len=:), allocatable :: declined
       real(dp) :: core_energy, e_psi, e_zero, recovered, e_check, s_squared
       integer :: n_active, n_valence_electrons, na, nb, iatom, core_orbitals_count
-      integer :: valence_orbitals, n_kept, n_total, n_ao
+      integer :: valence_orbitals, n_kept, n_ao
+      integer(int64) :: n_total, n_neutral
       logical :: inherited
+      logical :: contained
+         !! The wave function is a restricted one and the rotation to the
+         !! quasi-atomic orbitals keeps it in its own space, so `flat` holds it
+         !! and nothing is built over the complete one
 
       n_active = valence_quao%n_quao
 
@@ -1939,6 +1998,18 @@ contains
          ",", n_active, ") over the quasi-atomic orbitals"
       call logger%info(trim(line))
 
+      ! Before anything is built: a route that solves in the complete space
+      ! can only do so where the space fits.
+      if (ci_route == NO_SHARING_CI_RESOLVE) then
+         call check_complete_valence_space(n_active, na, nb, "no_sharing_ci is "// &
+                                           "'resolve', which solves a CI in it", error)
+      else if (.not. present(offered)) then
+         call check_complete_valence_space(n_active, na, nb, "the calculation has no "// &
+                                           "multiconfigurational wave function, so "// &
+                                           "one is solved for in it", error)
+      end if
+      if (error%has_error()) return
+
       ! The active-space Hamiltonian in the quasi-atomic basis. Needed on both
       ! routes -- the projected wave function's energy is built against it --
       ! and on the resolve route it is what the CI is solved in as well.
@@ -1949,6 +2020,7 @@ contains
       call ns%lap("active space integrals")
 
       inherited = .false.
+      contained = .false.
       if (ci_route == NO_SHARING_CI_RESOLVE) then
          call logger%info("     CI solved in the quasi-atomic basis")
          call run_czt_casci(mol, full_quao%orbitals, n_core, n_active, na, nb, &
@@ -1956,7 +2028,7 @@ contains
          call check_valence_ci(cas, error)
          if (error%has_error()) return
          e_psi = cas%energy
-         n_total = size(cas%ci_vector)
+         n_total = size(cas%ci_vector, kind=int64)
          ci = cas%ci_vector
          call ns%lap("valence CI")
          s_squared = spin_square(cas%dm2, na + nb)
@@ -1975,12 +2047,31 @@ contains
                                     n_core, n_active, na, nb, to_quao, declined)
             if (allocated(to_quao)) then
                if (allocated(offered%ci_flat)) then
+                  contained = rotation_stays_within(offered%ormas%first_orbital, to_quao)
+               end if
+               if (contained) then
+                  ! No orbital moved between two subspaces, so the rotated wave
+                  ! function is over the same determinants. Its density matrices
+                  ! are wanted below in any case, and give the spin.
+                  call transform_restricted_ci(offered%ormas, to_quao, offered%ci_flat, &
+                                               flat, error)
+                  if (error%has_error()) return
+                  call ns%lap("transform")
+                  call ormas_density_matrices(offered%ormas, flat, dm1, dm2, error)
+                  if (error%has_error()) return
+                  s_squared = spin_square(dm2, na + nb)
+               else if (allocated(offered%ci_flat)) then
                   ! An occupation-restricted wave function, written out over the
                   ! complete space first. It has to be: a restricted space is
-                  ! not closed under rotation of its active orbitals, so the
+                  ! not closed under a rotation that mixes its subspaces, so the
                   ! rotated wave function has amplitude on determinants the
                   ! restriction excluded and there is nowhere in the restricted
                   ! space to put them.
+                  call check_complete_valence_space(n_active, na, nb, "the "// &
+                                                    "localization mixes the "// &
+                                                    "occupation-restricted "// &
+                                                    "subspaces and carries the wave "// &
+                                                    "function out of its own space", error)
                   call scatter_restricted_ci(offered%ormas, offered%ci_flat, spread_ci, &
                                              error)
                   if (error%has_error()) return
@@ -1993,10 +2084,16 @@ contains
                   declined = "it is not a singlet, <S^2> = "//to_char(s_squared)
                   deallocate (to_quao)
                   if (allocated(spread_ci)) deallocate (spread_ci)
+                  if (allocated(dm1)) deallocate (dm1, dm2)
+                  contained = .false.
                end if
             end if
             inherited = allocated(to_quao)
             if (.not. inherited) then
+               call check_complete_valence_space(n_active, na, nb, "the converged "// &
+                                                 "wave function cannot be taken over ("// &
+                                                 declined//")", error)
+               if (error%has_error()) return
                ! A warning and not a note: what follows is a decomposition of a
                ! *different* wave function from the one the calculation
                ! reported -- the full valence one this analysis is defined on,
@@ -2012,14 +2109,19 @@ contains
 
          if (inherited) then
             e_psi = offered%energy
-            if (allocated(offered%ci_flat)) then
-               n_total = size(spread_ci)
+            if (contained) then
+               n_total = offered%ormas%n_determinants
+               write (line, "(a,i0,a)") "     restricted wave function kept in its "// &
+                  "own space of ", n_total, " determinants"
+               call logger%info(trim(line))
+            else if (allocated(offered%ci_flat)) then
+               n_total = size(spread_ci, kind=int64)
                write (line, "(a,i0,a,i0,a)") "     restricted wave function written "// &
                   "out over the complete space (", size(offered%ci_flat), " of ", &
                   n_total, " determinants carried amplitude)"
                call logger%info(trim(line))
             else
-               n_total = size(offered%ci)
+               n_total = size(offered%ci, kind=int64)
             end if
          else
             ! Solve where the reference determinant dominates, then re-expand.
@@ -2032,15 +2134,19 @@ contains
             call check_valence_ci(cas, error)
             if (error%has_error()) return
             e_psi = cas%energy
-            n_total = size(cas%ci_vector)
+            n_total = size(cas%ci_vector, kind=int64)
             to_quao = valence_quao%to_valence_internal
             call ns%lap("valence CI")
          end if
 
-         call string_rotation_matrix(to_quao, na, string_rotation, error)
-         if (error%has_error()) return
-         call ns%lap("string rotation")
-         if (inherited .and. allocated(spread_ci)) then
+         if (.not. contained) then
+            call string_rotation_matrix(to_quao, na, string_rotation, error)
+            if (error%has_error()) return
+            call ns%lap("string rotation")
+         end if
+         if (contained) then
+            continue
+         else if (inherited .and. allocated(spread_ci)) then
             call transform_ci_vector(string_rotation, string_rotation, spread_ci, &
                                      ci, error)
          else if (inherited) then
@@ -2051,8 +2157,12 @@ contains
                                      ci, error)
          end if
          if (error%has_error()) return
-         call ns%lap("transform")
-         if (inherited) then
+         if (.not. contained) call ns%lap("transform")
+         if (contained) then
+            write (line, "(a,i0,a)") "     the converged wave function transformed, "// &
+               "no CI solved here (", offered%ormas%n_subspaces, &
+               " subspaces rotated apart)"
+         else if (inherited) then
             write (line, "(a,i0,a,i0,a)") "     the converged wave function "// &
                "transformed, no CI solved here (", size(string_rotation, 1), " x ", &
                size(string_rotation, 1), " string rotation)"
@@ -2068,16 +2178,18 @@ contains
          ! check the whole route rests on: it tests the string minors, their
          ! signs and the orbital transformation together, and nothing else here
          ! would notice any of them being wrong.
-         call build_link_table(n_active, na, alpha, error)
-         call build_link_table(n_active, nb, beta, error)
-         if (error%has_error()) return
-         call active_space_rdms(ci, alpha, beta, dm1, dm2, error)
-         if (error%has_error()) return
+         if (.not. contained) then
+            call build_link_table(n_active, na, alpha, error)
+            call build_link_table(n_active, nb, beta, error)
+            if (error%has_error()) return
+            call active_space_rdms(ci, alpha, beta, dm1, dm2, error)
+            if (error%has_error()) return
+            call alpha%destroy()
+            call beta%destroy()
+         end if
          e_check = rdm_energy(h_eff, eri_act, dm1, dm2) + core_energy
          s_squared = spin_square(dm2, na + nb)
          call ns%lap("invariance check (density matrices)")
-         call alpha%destroy()
-         call beta%destroy()
          if (present(densities)) then
             ! The wave function's own density matrices over the quasi-atomic
             ! orbitals, already paid for by the check above.
@@ -2092,12 +2204,13 @@ contains
             ! being readable matters most.
             call error%set(ERROR_VALIDATION, "the transformed CI vector has a "// &
                            "different energy from the one it was solved at, by "// &
-                           to_char(e_check - e_psi)//" hartree. A complete active "// &
-                           "space is invariant under rotation of its active "// &
-                           "orbitals, so the transformation is wrong.")
+                           to_char(e_check - e_psi)//" hartree. The state does not "// &
+                           "change under a rotation that stays in the space it is "// &
+                           "expanded in, so the transformation is wrong.")
             return
          end if
-         deallocate (string_rotation, to_quao)
+         if (allocated(string_rotation)) deallocate (string_rotation)
+         deallocate (to_quao)
       end if
 
       if (present(offered) .and. .not. inherited) then
@@ -2128,17 +2241,29 @@ contains
          call logger%info(trim(line))
       end if
 
-      call project_no_sharing(valence_quao%atom_of, natm, neutral, na, nb, ci, &
-                              recovered, n_kept, error)
+      if (contained) then
+         call project_no_sharing_restricted(offered%ormas, valence_quao%atom_of, natm, &
+                                            neutral, flat, recovered, n_neutral, error)
+      else
+         call project_no_sharing(valence_quao%atom_of, natm, neutral, na, nb, ci, &
+                                 recovered, n_kept, error)
+         n_neutral = n_kept
+      end if
       if (error%has_error()) return
       call ns%lap("neutral projection")
 
       ! The energy of the projection, from its own density matrices against the
       ! same active-space Hamiltonian the CI used.
-      call build_link_table(n_active, na, alpha, error)
-      call build_link_table(n_active, nb, beta, error)
-      if (error%has_error()) return
-      call active_space_rdms(ci, alpha, beta, dm1, dm2, error)
+      if (contained) then
+         call ormas_density_matrices(offered%ormas, flat, dm1, dm2, error)
+      else
+         call build_link_table(n_active, na, alpha, error)
+         call build_link_table(n_active, nb, beta, error)
+         if (error%has_error()) return
+         call active_space_rdms(ci, alpha, beta, dm1, dm2, error)
+         call alpha%destroy()
+         call beta%destroy()
+      end if
       if (error%has_error()) return
       e_zero = rdm_energy(h_eff, eri_act, dm1, dm2) + core_energy
       call ns%lap("projected density matrices")
@@ -2153,7 +2278,7 @@ contains
       call ns%finish()
       call ns%report("no-sharing", .true.)
 
-      write (line, "(a,i0,a,i0,a,f8.2,a)") "     neutral determinants ", n_kept, &
+      write (line, "(a,i0,a,i0,a,f8.2,a)") "     neutral determinants ", n_neutral, &
          " of ", n_total, ", holding ", 100.0_dp*recovered, "% of the squared norm"
       call logger%info(trim(line))
       ! Printed to twelve figures because it is checkable: a full valence CI is
@@ -2173,9 +2298,6 @@ contains
       write (line, "(4x,a24,f16.6,a,f12.3,a)") "charge transfer", e_psi - e_zero, &
          " hartree", (e_psi - e_zero)*HARTREE_TO_KCALMOL, " kcal/mol"
       call logger%info(trim(line))
-
-      call alpha%destroy()
-      call beta%destroy()
 
       ! A projection cannot lower a variational energy. If it appears to, the
       ! coefficients being struck out were not this wave function's.
