@@ -72,7 +72,7 @@ contains
       ! Find ".json" suffix
       end_pos = index(output_json_filename, ".json", back=.true.) - 1
 
-      if (end_pos > start_pos) then
+      if (end_pos >= start_pos) then
          basename = output_json_filename(start_pos:end_pos)
       else
          basename = "unknown"
