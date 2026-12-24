@@ -5815,6 +5815,9 @@ contains
                              verbose=settings%verbose, &
                              n_states=settings%mcscf%n_states, &
                              weights=settings%mcscf%state_weights)
+      end if
+      ! Whichever of the two ran: its error, its convergence and its energy.
+      if (settings%mcscf%optimize_orbitals) then
          if (.not. error%has_error() .and. .not. casscf%converged) then
             if (casscf%stalled) then
                ! Distinguished from running out of iterations, because the
@@ -5868,7 +5871,11 @@ contains
             result%mcscf_orbital_space = space
          end if
          if (settings%verbose) then
-            write (line, "(a,f20.12)") "  E(CASSCF)      ", casscf%energy
+            if (allocated(settings%mcscf%ormas_subspaces)) then
+               write (line, "(a,f20.12)") "  E(ORMAS-SCF)   ", casscf%energy
+            else
+               write (line, "(a,f20.12)") "  E(CASSCF)      ", casscf%energy
+            end if
             call logger%info(trim(line))
          end if
       else
@@ -5886,6 +5893,13 @@ contains
             call run_czt_casci(mol, reference, space(1), space(2), space(3), space(4), &
                                casci, error, verbose=settings%verbose, &
                                tolerance=CI_TOLERANCE)
+         end if
+         ! The CI is the answer here, so it has to have converged.
+         if (.not. error%has_error() .and. .not. casci%converged) then
+            call error%set(ERROR_VALIDATION, "the active-space CI did not converge to a "// &
+                           "residual of "//to_real_text(CI_TOLERANCE)//" in "// &
+                           int_to_text(casci%iterations)//" iterations, so its energy is "// &
+                           "not reported.")
          end if
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())

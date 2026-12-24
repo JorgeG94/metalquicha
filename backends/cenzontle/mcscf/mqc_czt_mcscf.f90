@@ -53,7 +53,7 @@ module mqc_czt_mcscf
    use mqc_czt_direct, only: schwarz_bounds, build_fock_direct, direct_stats_t
    use mqc_czt_mp2, only: transform_block
    use mqc_czt_casci, only: run_czt_casci, casci_result_t, &
-                            run_czt_ormas_ci
+                            run_czt_ormas_ci, SPIN_TOL, report_spin_square
    use mqc_determinants, only: link_table_t, build_link_table
    use mqc_rdm, only: active_space_rdms, spin_squared
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
@@ -1204,8 +1204,6 @@ contains
       logical :: loud, have_guess, accepted, saddle, averaged, penalise
 
       integer, parameter :: MAX_BACKTRACKS = 12
-      real(dp), parameter :: AVERAGED_SPIN_TOL = 1.0e-4_dp
-         !! On `<S^2>`: past it a root of a state average is reported
 
       if (error%has_error()) return
 
@@ -1373,6 +1371,9 @@ contains
          end if
          previous = energy
 
+         ! TODO(mqc): this is the orbitals' curvature at a fixed CI vector, and
+         ! the coupling to the CI only lowers it, so a saddle whose way down
+         ! turns both passes for a minimum. C2 at 8 bohr converges on one.
          saddle = lowest < SADDLE_CURVATURE
          if (largest < tol) then
             if (.not. saddle) then
@@ -1445,6 +1446,15 @@ contains
          end if
       end do
 
+      ! A CI that stopped short on the way is only a poorer step. The one whose
+      ! energy and densities are handed out has to have converged.
+      if (result%converged .and. .not. ci%converged) then
+         call error%set(ERROR_VALIDATION, "the orbitals of the active space SCF converged "// &
+                        "and its CI did not, in "//to_char(ci%iterations)//" iterations, so "// &
+                        "the energy is not reported.")
+         return
+      end if
+
       result%energy = energy
       result%core_energy = ci%core_energy
       result%active_energy = ci%active_energy
@@ -1476,10 +1486,9 @@ contains
          write (line, "(a,f22.12)") "    converged energy        ", result%energy
          call logger%info(trim(line))
          if (.not. averaged) then
-            write (line, "(a,f22.8)") "    <S^2> of the CI state   ", abs(result%spin_square)
-            call logger%info(trim(line))
-            if (penalise) call logger%info("    a state of higher spin lies below this one; "// &
-                                           "the CI was solved with a penalty on spin")
+            call report_spin_square(result%spin_square)
+            if (penalise) call logger%info("    the CI was solved with a penalty on spin: "// &
+                                           "without one its root had another")
          end if
          if (averaged) then
             do j = 1, n_roots
@@ -1499,7 +1508,7 @@ contains
          spin_wanted = 0.5_dp*real(abs(n_alpha - n_beta), dp)
          spin_wanted = spin_wanted*(spin_wanted + 1.0_dp)
          do j = 1, n_roots
-            if (abs(result%spins(j) - spin_wanted) <= AVERAGED_SPIN_TOL) cycle
+            if (abs(result%spins(j) - spin_wanted) <= SPIN_TOL) cycle
             write (line, "(a,i0,a,f8.4,a,f8.4)") "    state ", j, &
                " of the average has <S^2> = ", result%spins(j), " and not ", spin_wanted
             call logger%warning(trim(line))
@@ -1634,7 +1643,7 @@ contains
       logical, intent(inout) :: have_guess
       logical, intent(inout) :: penalise
          !! A solve of this run has needed the spin penalty, so every later
-         !! one starts with it. Set here, for one root of a complete space.
+         !! one starts with it. Set here, for one root.
       type(casci_result_t), intent(out) :: ci
       type(error_t), intent(inout) :: error
       integer, intent(in), optional :: subspaces(:), min_electrons(:), max_electrons(:)
@@ -1656,7 +1665,7 @@ contains
             call run_czt_ormas_ci(mol, orbitals, n_inactive, n_active, n_alpha, &
                                   n_beta, subspaces, min_electrons, max_electrons, &
                                   ci, error, tolerance=CI_TOLERANCE, guess=flat_guess, &
-                                  eri_packed=eri_packed)
+                                  eri_packed=eri_packed, spin_penalty=penalise)
          else
             call run_czt_ormas_ci(mol, orbitals, n_inactive, n_active, n_alpha, &
                                   n_beta, subspaces, min_electrons, max_electrons, &
@@ -1669,6 +1678,7 @@ contains
             flat_guess(:, 1) = ci%ci_flat
             have_guess = .true.
          end if
+         penalise = penalise .or. ci%spin_penalised
          return
       end if
 

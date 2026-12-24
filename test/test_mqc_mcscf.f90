@@ -61,6 +61,16 @@ module test_mqc_mcscf
    integer, parameter :: NITROGEN_Z(2) = [7, 7]
    character(len=2), parameter :: NITROGEN_SYM(2) = ["N ", "N "]
 
+   real(dp), parameter :: OXYGEN(3, 2) = reshape( &
+                          [0.0_dp, 0.0_dp, -1.141_dp, &
+                           0.0_dp, 0.0_dp, 1.141_dp], [3, 2])
+   character(len=*), parameter :: OXYGEN_MOLECULE = &
+                                  '"symbols": ["O", "O"], '// &
+                                  '"geometry": [0.0, 0.0, -1.141, 0.0, 0.0, 1.141], '// &
+                                  '"molecular_charge": 0, "molecular_multiplicity": 1'
+   character(len=*), parameter :: OXYGEN_ORMAS = '"subspaces": [1, 6], '// &
+                                  '"min_electrons": [6, 0], "max_electrons": [8, 2]'
+
    character(len=*), parameter :: DECK = "test_mcscf_deck_scratch.json"
       !! Where the end-to-end cases write the input they then read back
 
@@ -86,6 +96,9 @@ contains
                   new_unittest("casscf_improves_on_casci", test_variational), &
                   new_unittest("a_deck_asking_for_casscf_gets_one", test_deck_casscf), &
                   new_unittest("a_deck_asking_for_casci_gets_one", test_deck_casci), &
+                  new_unittest("a_deck_asking_for_ormas_scf_gets_one", test_deck_ormas_scf), &
+                  new_unittest("a_failed_ormas_scf_deck_has_no_energy", &
+                               test_deck_ormas_scf_refused), &
                   new_unittest("zero_macro_iterations_is_refused", test_zero_macro_iterations) &
                   ]
    end subroutine collect_mqc_mcscf_tests
@@ -1005,18 +1018,22 @@ contains
    ! already been checked against the same numbers earlier in this file.
 
    subroutine write_deck(method, n_active_electrons, n_active_orbitals, molecule, &
-                         basis)
+                         basis, ormas, max_macro_iter)
       !! A minimal single-molecule deck asking for a complete active space
       character(len=*), intent(in) :: method
       integer, intent(in) :: n_active_electrons, n_active_orbitals
       character(len=*), intent(in) :: molecule   !! Body of molecules[0]
       character(len=*), intent(in), optional :: basis   !! Default cc-pVDZ
+      character(len=*), intent(in), optional :: ormas   !! Body of keywords.mcscf.ormas
+      integer, intent(in), optional :: max_macro_iter   !! Default 200
 
       integer :: unit
-      character(len=32) :: electrons, orbitals
+      character(len=32) :: electrons, orbitals, macro
 
       write (electrons, "(i0)") n_active_electrons
       write (orbitals, "(i0)") n_active_orbitals
+      macro = "200"
+      if (present(max_macro_iter)) write (macro, "(i0)") max_macro_iter
 
       open (newunit=unit, file=DECK, status="replace", action="write")
       write (unit, "(A)") "{"
@@ -1034,7 +1051,8 @@ contains
       write (unit, "(A)") '    "scf": {"tolerance": 1.0e-12, "maxiter": 300},'
       write (unit, "(A)") '    "mcscf": {"n_active_electrons": '//trim(electrons)//','
       write (unit, "(A)") '              "n_active_orbitals": '//trim(orbitals)//','
-      write (unit, "(A)") '              "max_macro_iter": 200}'
+      if (present(ormas)) write (unit, "(A)") '              "ormas": {'//ormas//'},'
+      write (unit, "(A)") '              "max_macro_iter": '//trim(macro)//'}'
       write (unit, "(A)") "  },"
       write (unit, "(A)") '  "molecules": [{'//molecule//"}]"
       write (unit, "(A)") "}"
@@ -1147,6 +1165,60 @@ contains
       call check(error, energy, WATER_VALENCE_REFERENCE, &
                  "water STO-3G CAS(6,5) from a deck, against PySCF", thr=1.0e-9_dp)
    end subroutine test_deck_casscf
+
+   subroutine test_deck_ormas_scf(error)
+      !! An occupation-restricted CASSCF from a deck, on a singlet with a triplet below
+      !!
+      !! O2 at 2.282 bohr in 6-31G, eight electrons in six orbitals with at
+      !! least six in the first five. On the Hartree-Fock orbitals the lowest
+      !! state of the restricted space is a triplet, -149.579656893 against
+      !! -149.553999016 hartree for the first singlet. The reference is PySCF's
+      !! CASSCF with `internal_rotation` and a dense CI over the same
+      !! determinants, the spin held by a penalty.
+      type(error_type), allocatable, intent(out) :: error
+      real(dp) :: energy
+      logical :: ok
+      character(len=:), allocatable :: message
+
+      real(dp), parameter :: SINGLET = -149.603425510301_dp
+
+      call write_deck("casscf", 8, 6, OXYGEN_MOLECULE, basis="6-31g", ormas=OXYGEN_ORMAS)
+      call run_deck([8, 8], OXYGEN, energy, ok, message)
+      call remove_deck()
+      call check(error, ok, "an ORMAS CASSCF deck should produce an energy: "//message)
+      if (allocated(error)) return
+      call check(error, energy, SINGLET, &
+                 "the restricted O2 singlet from a deck, against PySCF", thr=1.0e-8_dp)
+   end subroutine test_deck_ormas_scf
+
+   subroutine test_deck_ormas_scf_refused(error)
+      !! What stops an occupation-restricted CASSCF reaches the deck's result
+      !!
+      !! Once an optimisation out of iterations, once an error from inside it.
+      type(error_type), allocatable, intent(out) :: error
+      real(dp) :: energy
+      logical :: ok
+      character(len=:), allocatable :: message
+
+      call write_deck("casscf", 8, 6, OXYGEN_MOLECULE, basis="6-31g", ormas=OXYGEN_ORMAS, &
+                      max_macro_iter=2)
+      call run_deck([8, 8], OXYGEN, energy, ok, message)
+      call remove_deck()
+      call check(error,.not. ok, "two iterations do not converge it, and it has no energy")
+      if (allocated(error)) return
+      call check(error, index(message, "did not reach an orbital gradient") > 0, &
+                 "the refusal should say the optimisation did not converge: "//message)
+      if (allocated(error)) return
+
+      call write_deck("casscf", 8, 6, OXYGEN_MOLECULE, basis="6-31g", &
+                      ormas='"subspaces": [1, 6], "min_electrons": [6, 4], '// &
+                      '"max_electrons": [8, 4]')
+      call run_deck([8, 8], OXYGEN, energy, ok, message)
+      call remove_deck()
+      call check(error,.not. ok, "four electrons do not fit in one orbital")
+      if (allocated(error)) return
+      call check(error, len(message) > 0, "and the refusal should say so")
+   end subroutine test_deck_ormas_scf_refused
 
    subroutine test_deck_casci(error)
       !! `"method": "casci"` reaches the same active space with fixed orbitals

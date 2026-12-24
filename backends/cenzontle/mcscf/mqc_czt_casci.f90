@@ -25,7 +25,7 @@ module mqc_czt_casci
    !! The constant is the energy of the inactive electrons in their own field
    !! plus nuclear repulsion, and it is not a detail -- it is most of the total
    !! energy. Only the difference from it is variational here.
-   use pic_types, only: dp
+   use pic_types, only: dp, int64
    use pic_blas_interfaces, only: pic_gemm
    use pic_io, only: to_char
    use pic_logger, only: logger => global_logger
@@ -36,10 +36,11 @@ module mqc_czt_casci
    use mqc_determinants, only: link_table_t, build_link_table, n_strings
    use mqc_ci, only: absorb_one_electron, ci_diagonal
    use mqc_rdm, only: active_space_rdms, spin_square_of_density
-   use mqc_ormas_space, only: ormas_space_t, build_ormas_space
-   use mqc_ormas_ci, only: ormas_solve, ormas_density_matrices
+   use mqc_ormas_space, only: ormas_space_t, build_ormas_space, ormas_strings, &
+                              determinant_address
+   use mqc_ormas_ci, only: ormas_solve, ormas_density_matrices, ormas_diagonal
    use mqc_davidson, only: davidson_lowest, davidson_lowest_of_spin, davidson_result_t, &
-                           starting_vectors
+                           starting_vectors, SPIN_PENALTY
    use mqc_timing, only: timing_report_t
    implicit none
    private
@@ -49,11 +50,17 @@ module mqc_czt_casci
    public :: run_czt_casci
    public :: run_czt_ormas_ci
    public :: casci_result_t
+   public :: SPIN_TOL
+   public :: report_spin_square
 
    real(dp), parameter :: SPIN_TOL = 1.0e-4_dp
-      !! On `<S^2>`, for a root to be the spin asked for. Two spins are two
-      !! apart at least, and what a converged residual leaves of another spin
-      !! goes as its square over the gap's.
+      !! On `<S^2>`, for a root to be the spin asked for
+   ! Two spins are two apart at least, and what a converged residual leaves
+   ! of another spin goes as its square over the gap's.
+
+   integer, parameter :: MAX_CI_ITERATIONS = 400
+      !! Of a Davidson here. Past dissociation a root can sit on one state for
+      !! a hundred of them before it finds the next.
 
    type :: casci_result_t
       !! What a CASCI leaves behind
@@ -267,10 +274,17 @@ contains
       !! of those can lie below: a nitrogen atom's doublet has the quartet
       !! under it. The first solve does not look at the spin beyond what
       !! `symmetrize_singlet` says; its `<S^2>` is then read off `dm2`, and a
-      !! root of another spin is solved for again with a penalty on `S^2`.
-      !! The penalty from the start would cost every CI about twice the time.
+      !! root of another spin is solved for again with a penalty on `S^2`:
+      !! about twice a plain solve's products where `guess` is given and up to
+      !! ten times without, when guard roots are followed as well.
       !! Several roots (`n_roots`) are the lowest whatever their spin, and
       !! nothing here checks it.
+      !!
+      !! **A solve that ran out of iterations is not an error here**: it comes
+      !! back with `converged` false and its spin unchecked, for the caller to
+      !! refuse or, in the middle of an orbital optimisation, to go on from.
+      ! Not penalised from the start: every CI would pay for it, and most have
+      ! the right spin without.
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: orbitals(:, :)
       integer, intent(in) :: n_inactive, n_active
@@ -400,11 +414,13 @@ contains
          call starting_vectors(diagonal, 1, even_spin, start)
          call davidson_lowest(folded, diagonal, alpha, beta, 1, davidson, error, &
                               tolerance=tolerance, guess=start, verbose=loud, &
+                              max_iterations=MAX_CI_ITERATIONS, &
                               energy_offset=result%core_energy, &
                               symmetrize_singlet=even_spin)
       else
          call davidson_lowest(folded, diagonal, alpha, beta, roots, davidson, error, &
                               tolerance=tolerance, guess=guess, verbose=loud, &
+                              max_iterations=MAX_CI_ITERATIONS, &
                               energy_offset=result%core_energy, &
                               symmetrize_singlet=even_spin)
       end if
@@ -421,11 +437,7 @@ contains
          call clk%lap("density matrices")
 
          if (.not. penalised .and. abs(result%spin_square - spin_wanted) > SPIN_TOL) then
-            if (loud) then
-               write (line, "(a,f8.4,a,f8.4)") "    the lowest root has <S^2> = ", &
-                  result%spin_square, "; solving again with a penalty on spin, for ", spin_wanted
-               call logger%info(trim(line))
-            end if
+            if (loud) call report_wrong_spin(result%spin_square, spin_wanted)
             penalised = .true.
             call davidson_lowest_of_spin(folded, diagonal, alpha, beta, davidson, error, &
                                          tolerance=tolerance, verbose=loud, &
@@ -441,17 +453,9 @@ contains
             call clk%lap("density matrices")
          end if
 
-         if (.not. whole_space) then
+         if (.not. whole_space .and. davidson%converged) then
             call check_spin(result%spin_square, spin_wanted, "the active-space CI", error)
             if (error%has_error()) return
-            if (penalised .and. .not. davidson%converged) then
-               call error%set(ERROR_VALIDATION, "the active-space CI did not converge on "// &
-                              "the lowest state with <S^2> = "//to_char(spin_wanted)// &
-                              ", the spin molecular_multiplicity asks for. A state of "// &
-                              "higher spin lies below it, so its energy is not reported "// &
-                              "in its place.")
-               return
-            end if
          end if
       end if
 
@@ -487,8 +491,7 @@ contains
          call logger%large_info(trim(line))
          write (line, "(a,f22.10)") "    total                       ", result%energy
          call logger%info(trim(line))
-         write (line, "(a,f12.8)") "    <S^2> of the CI state       ", abs(result%spin_square)
-         call logger%info(trim(line))
+         call report_spin_square(result%spin_square)
          if (.not. result%converged) then
             call logger%warning("    the CI did not converge to the requested residual")
          end if
@@ -519,9 +522,139 @@ contains
                      "not reported.")
    end subroutine check_spin
 
+   subroutine report_spin_square(spin_square)
+      !! The `<S^2>` line of a CI, a CASCI's and a CASSCF's alike
+      real(dp), intent(in) :: spin_square
+
+      character(len=80) :: line
+
+      ! `abs`, so that rounding below zero does not print as -0.00000000.
+      write (line, "(a,f22.8)") "    <S^2> of the CI state       ", abs(spin_square)
+      call logger%info(trim(line))
+   end subroutine report_spin_square
+
+   subroutine report_wrong_spin(spin_square, wanted)
+      !! Say that the first solve found another spin and a second one follows
+      real(dp), intent(in) :: spin_square, wanted   !! `<S^2>` found and asked for
+
+      character(len=160) :: line
+
+      write (line, "(a,f8.4,a,f8.4)") "    the lowest root has <S^2> = ", spin_square, &
+         "; solving again with a penalty on spin, for ", wanted
+      call logger%info(trim(line))
+   end subroutine report_wrong_spin
+
+   subroutine ormas_starting_vectors(space, h_eff, eri_act, n_start, guess, error)
+      !! `starting_vectors` over a restricted space
+      !!
+      !! With as many alpha as beta electrons every vector is even under the
+      !! exchange of the two spins' strings, as a singlet is.
+      type(ormas_space_t), intent(in) :: space
+      real(dp), intent(in) :: h_eff(:, :), eri_act(:, :, :, :)
+      integer, intent(in) :: n_start            !! No more than the determinants
+      real(dp), allocatable, intent(out) :: guess(:, :)   !! (n_determinants, n_start)
+      type(error_t), intent(inout) :: error
+
+      integer(int64), allocatable :: alpha(:), beta(:)
+      real(dp), allocatable :: diagonal(:), shaped(:, :, :)
+      real(dp) :: mean
+      integer(int64) :: here, there
+      integer :: ia, ib, k
+
+      if (error%has_error()) return
+      call ormas_strings(space, alpha, beta, error)
+      call ormas_diagonal(space, alpha, beta, h_eff, eri_act, diagonal, error)
+      if (error%has_error()) return
+      call starting_vectors(reshape(diagonal, [size(diagonal), 1]), n_start, .false., shaped)
+      guess = shaped(:, 1, :)
+      if (space%n_alpha /= space%n_beta) return
+
+      do ia = 1, size(alpha)
+         do ib = 1, ia - 1
+            if (.not. space%compatible(space%beta_string_class(ib), &
+                                       space%alpha_string_class(ia))) cycle
+            here = determinant_address(space, ia, ib)
+            there = determinant_address(space, ib, ia)
+            do k = 1, n_start
+               mean = 0.5_dp*(guess(here, k) + guess(there, k))
+               guess(here, k) = mean
+               guess(there, k) = mean
+            end do
+         end do
+      end do
+   end subroutine ormas_starting_vectors
+
+   subroutine ormas_solve_of_spin(space, h_eff, eri_act, spin_wanted, energies, vectors, &
+                                  error, tolerance, guess, verbose, energy_offset)
+      !! The lowest state of one spin in a restricted space
+      !!
+      !! `S^2` is the constant `-N(N-4)/4` and the two-electron operator whose
+      !! integrals are minus one at `(pq|qp)`, so a multiple of it is added to
+      !! the integrals and `ormas_solve` is unchanged. Without a guess, a loose
+      !! solve for several roots finds the state and a tight one finishes it.
+      type(ormas_space_t), intent(in) :: space
+      real(dp), intent(in) :: h_eff(:, :), eri_act(:, :, :, :)
+      real(dp), intent(in) :: spin_wanted       !! `S(S+1)`
+      real(dp), allocatable, intent(out) :: energies(:)     !! (1), penalty taken off
+      real(dp), allocatable, intent(out) :: vectors(:, :)   !! (n_determinants, 1)
+      type(error_t), intent(inout) :: error
+      real(dp), intent(in), optional :: tolerance
+      real(dp), intent(in), optional :: guess(:, :)
+         !! (n_determinants, 1), a vector already near the state wanted
+      logical, intent(in) :: verbose
+      real(dp), intent(in) :: energy_offset     !! Added to what is printed
+
+      integer, parameter :: FOLLOWED = 8
+         !! Roots of the loose solve
+      real(dp), parameter :: LOOSE = 1.0e-3_dp
+         !! Its residual norm
+      real(dp), allocatable :: penalised(:, :, :, :), start(:, :), found(:, :)
+      type(error_t) :: unsettled
+      real(dp) :: lift
+      integer :: p, q, n_electrons, n_determinants
+
+      if (error%has_error()) return
+      penalised = eri_act
+      do q = 1, size(h_eff, 1)
+         do p = 1, size(h_eff, 1)
+            penalised(p, q, q, p) = penalised(p, q, q, p) - SPIN_PENALTY
+         end do
+      end do
+      n_electrons = space%n_alpha + space%n_beta
+      lift = SPIN_PENALTY*(spin_wanted + 0.25_dp*real(n_electrons*(n_electrons - 4), dp))
+
+      if (present(guess)) then
+         start = guess
+      else
+         n_determinants = int(space%n_determinants)
+         call ormas_starting_vectors(space, h_eff, penalised, min(2*FOLLOWED, n_determinants), &
+                                     found, error)
+         if (error%has_error()) return
+         call ormas_solve(space, h_eff, penalised, min(FOLLOWED, n_determinants), energies, &
+                          start, unsettled, tolerance=LOOSE, guess=found, verbose=verbose, &
+                          energy_offset=energy_offset - lift)
+         ! Most often one of the higher roots that has not settled, of a
+         ! dissociated molecule's many near one energy. The solve below has to
+         ! converge whatever this one did.
+         if (unsettled%has_error()) then
+            if (.not. allocated(start)) then
+               error = unsettled
+               return
+            end if
+         end if
+      end if
+      call ormas_solve(space, h_eff, penalised, 1, energies, vectors, error, &
+                       tolerance=tolerance, guess=start(:, 1:1), verbose=verbose, &
+                       max_iterations=MAX_CI_ITERATIONS, &
+                       energy_offset=energy_offset - lift)
+      if (error%has_error()) return
+      energies = energies - lift
+   end subroutine ormas_solve_of_spin
+
    subroutine run_czt_ormas_ci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
                                subspaces, min_electrons, max_electrons, result, &
-                               error, n_roots, verbose, tolerance, guess, eri_packed)
+                               error, n_roots, verbose, tolerance, guess, eri_packed, &
+                               spin_penalty)
       !! A CI over an occupation-restricted active space, on converged orbitals
       !!
       !! The same integrals as a CASCI -- a restricted space changes which
@@ -533,8 +666,8 @@ contains
       !! gradient acquires a block a CASSCF is entitled to ignore; the caller is
       !! refused rather than converged to the wrong answer.
       !!
-      !! One root has the spin `S = |n_alpha - n_beta|/2` or is an error:
-      !! `ormas_solve` has no way to ask for a spin, so its root is looked at.
+      !! One root is of spin `S = |n_alpha - n_beta|/2`, found as
+      !! `run_czt_casci` finds it, or an error.
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: orbitals(:, :)
       integer, intent(in) :: n_inactive, n_active
@@ -548,19 +681,26 @@ contains
       real(dp), intent(in), optional :: guess(:, :)   !! (n_determinants, n_roots)
       real(dp), intent(in), optional :: eri_packed(:, :)
          !! `mol%eris_packed`, when the caller already holds it
+      logical, intent(in), optional :: spin_penalty
+         !! One root: penalise other spins from the start instead of looking
+         !! first, for a caller that has seen `spin_penalised` come back set
 
       real(dp), allocatable :: h_eff(:, :), eri_act(:, :, :, :)
-      real(dp), allocatable :: energies(:), vectors(:, :)
+      real(dp), allocatable :: energies(:), vectors(:, :), start(:, :)
       type(ormas_space_t) :: space
       type(timing_report_t) :: clk
       character(len=128) :: line
       real(dp) :: spin_wanted
       integer :: roots, i
-      logical :: loud
+      logical :: loud, penalised
 
       if (error%has_error()) return
       roots = 1
       if (present(n_roots)) roots = n_roots
+      penalised = .false.
+      if (present(spin_penalty)) penalised = spin_penalty .and. roots == 1
+      spin_wanted = 0.5_dp*real(abs(n_alpha - n_beta), dp)
+      spin_wanted = spin_wanted*(spin_wanted + 1.0_dp)
       loud = .false.
       if (present(verbose)) loud = verbose
 
@@ -586,19 +726,47 @@ contains
          return
       end if
 
-      if (present(guess)) then
+      if (penalised) then
+         call ormas_solve_of_spin(space, h_eff, eri_act, spin_wanted, energies, vectors, &
+                                  error, tolerance, guess, loud, result%core_energy)
+      else if (roots == 1 .and. .not. present(guess)) then
+         call ormas_starting_vectors(space, h_eff, eri_act, 1, start, error)
          call ormas_solve(space, h_eff, eri_act, roots, energies, vectors, error, &
-                          tolerance=tolerance, guess=guess, verbose=loud, &
+                          tolerance=tolerance, guess=start, verbose=loud, &
+                          max_iterations=MAX_CI_ITERATIONS, &
                           energy_offset=result%core_energy)
       else
          call ormas_solve(space, h_eff, eri_act, roots, energies, vectors, error, &
-                          tolerance=tolerance, verbose=loud, &
+                          tolerance=tolerance, guess=guess, verbose=loud, &
+                          max_iterations=MAX_CI_ITERATIONS, &
                           energy_offset=result%core_energy)
       end if
       if (error%has_error()) return
       call clk%lap("Davidson")
 
+      call ormas_density_matrices(space, vectors(:, 1), result%dm1, result%dm2, error)
+      if (error%has_error()) return
+      result%spin_square = spin_square_of_density(result%dm2, n_alpha + n_beta)
+      if (roots == 1 .and. .not. penalised .and. &
+          abs(result%spin_square - spin_wanted) > SPIN_TOL) then
+         if (loud) call report_wrong_spin(result%spin_square, spin_wanted)
+         penalised = .true.
+         call ormas_solve_of_spin(space, h_eff, eri_act, spin_wanted, energies, vectors, &
+                                  error, tolerance, guess, loud, result%core_energy)
+         if (error%has_error()) return
+         call ormas_density_matrices(space, vectors(:, 1), result%dm1, result%dm2, error)
+         if (error%has_error()) return
+         result%spin_square = spin_square_of_density(result%dm2, n_alpha + n_beta)
+      end if
+      if (roots == 1) then
+         call check_spin(result%spin_square, spin_wanted, &
+                         "the occupation-restricted CI (keywords.mcscf.ormas)", error)
+         if (error%has_error()) return
+      end if
+      call clk%lap("density matrices")
+
       result%converged = .true.
+      result%spin_penalised = penalised
       result%active_energy = energies(1)
       result%energy = result%core_energy + energies(1)
       allocate (result%energies(roots))
@@ -609,22 +777,6 @@ contains
       ! Deep-copied rather than referenced: the flat coefficients are unreadable
       ! without the addressing that produced them.
       result%ormas = space
-
-      call ormas_density_matrices(space, result%ci_flat, result%dm1, result%dm2, error)
-      if (error%has_error()) return
-      ! A restriction on how many electrons a set of orbitals holds commutes
-      ! with spin, so the eigenvectors have one.
-      ! TODO(mqc): refused, not solved for. `weight*S^2` is a constant plus
-      ! `eri(p,q,q,p) - weight` in the integrals handed to `ormas_solve`, which
-      ! would give it the penalty `run_czt_casci` uses.
-      result%spin_square = spin_square_of_density(result%dm2, n_alpha + n_beta)
-      if (roots == 1) then
-         spin_wanted = 0.5_dp*real(abs(n_alpha - n_beta), dp)
-         call check_spin(result%spin_square, spin_wanted*(spin_wanted + 1.0_dp), &
-                         "the occupation-restricted CI (keywords.mcscf.ormas)", error)
-         if (error%has_error()) return
-      end if
-      call clk%lap("density matrices")
       call clk%finish()
 
       if (loud) then
@@ -652,8 +804,7 @@ contains
          call logger%large_info(trim(line))
          write (line, "(a,f22.10)") "    total                       ", result%energy
          call logger%info(trim(line))
-         write (line, "(a,f12.8)") "    <S^2> of the CI state       ", abs(result%spin_square)
-         call logger%info(trim(line))
+         call report_spin_square(result%spin_square)
       end if
 
       call clk%report("ORMAS-CI", loud)
