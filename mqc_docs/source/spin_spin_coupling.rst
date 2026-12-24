@@ -100,8 +100,17 @@ couplings are not computed and the log names ``terms`` without it as the way
 to the other three.
 
 In a continuum the couplings are those of the solvated orbitals and nothing
-else changes: the contact field polarises the electrons' spin and leaves
-their charge density alone, so the surface charges do not respond to it.
+else changes: the nuclear moments polarise the electrons' spin and drive
+currents, and leave their charge density alone, so the surface charges do not
+respond.
+
+``"backend": "terco"`` runs **the Fermi-contact term alone** on the device,
+for closed-shell Hartree-Fock and LDA, GGA and global-hybrid Kohn-Sham with
+exact integrals in the gas phase, and refuses the rest by name before the
+SCF. The output is the same section with that one name under ``terms`` and no
+``contributions``, and the log warns that the other three are not in the
+numbers unless ``terms`` asked for the contact term only. A ``terms`` without
+it is refused there.
 
 ``"backend": "terco"`` runs the same term on the device, for closed-shell
 Hartree-Fock and LDA, GGA and global-hybrid Kohn-Sham with exact integrals in

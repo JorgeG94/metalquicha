@@ -44,7 +44,8 @@ From it, for each nucleus:
 It runs for closed-shell Hartree-Fock and Kohn-Sham, with any functional,
 with or without density fitting and in a continuum solvent. An open shell, a
 correlated method, an effective core potential, the X2C Hamiltonian and capped
-or ghosted fragments are refused by name, and so is a fragmented run.
+or ghosted fragments are refused by name, and so are a fragmented run and the
+terco backend.
 
 What is written
 ---------------
