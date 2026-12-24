@@ -461,4 +461,5 @@ Limits
 - **CPU and terco backends.** ``"backend": "terco"`` runs the same tensors
   on the device, for closed-shell Hartree-Fock and LDA, GGA and global-hybrid
   Kohn-Sham with exact integrals and shells up to d, and refuses the rest by
-  name before the SCF. cuEST warns and skips it.
+  name before the SCF, ``probes`` among it: the points are the CPU backend's.
+  cuEST warns and skips it.

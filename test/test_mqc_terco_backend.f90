@@ -1433,6 +1433,15 @@ contains
       settings%aux_basis_set = "cc-pvdz-rifit"
       settings%aux_basis_named = .true.
       call expect_property_refusal(error, settings, fragment, "correlated")
+      if (allocated(error)) return
+
+      ! Points off the nuclei are the CPU backend's: dropped on the way to
+      ! the device, the run would finish without them.
+      call property_settings(settings)
+      settings%nmr_shielding = .true.
+      allocate (settings%nmr_probes(3, 1))
+      settings%nmr_probes = 0.0_dp
+      call expect_property_refusal(error, settings, fragment, "properties.nmr.probes")
    end subroutine test_shieldings_refused
 
    subroutine test_couplings_match_cpu(error)
