@@ -6056,15 +6056,19 @@ def nevpt2_entries(written, dry_run):
 #: +17.2 and -18.4 hartree. C2 is the case whose CI, started from its lowest
 #: determinant, converged on a triplet 44.7 millihartree above the lowest
 #: singlet: run by both `no_sharing_ci` routes, which are pinned to one table.
+#: The last two are measured against the multiconfigurational free atoms, in a
+#: basis with a d shell so that the spherical and the Cartesian atom differ.
 #: (molecule, basis, whether the orbitals are optimised, no_sharing_ci or
-#: None for the default)
+#: None for the default, free_atom or None for the default)
 FORMATION_CASES = [
-    ("h2", "6-31g", False, None),
-    ("water", "6-31g", False, None),
-    ("water", "6-31g", True, None),
-    ("kf", "def2-svp", False, None),
-    ("c2", "def2-svp", False, None),
-    ("c2", "def2-svp", False, "resolve"),
+    ("h2", "6-31g", False, None, None),
+    ("water", "6-31g", False, None, None),
+    ("water", "6-31g", True, None, None),
+    ("kf", "def2-svp", False, None, None),
+    ("c2", "def2-svp", False, None, None),
+    ("c2", "def2-svp", False, "resolve", None),
+    ("c2", "def2-svp", False, None, "mcscf"),
+    ("water", "def2-svp", False, None, "mcscf_cartesian"),
 ]
 
 #: The orbital gradient the CASSCF deck converges to. The rows are first order
@@ -6095,20 +6099,23 @@ def formation_entries(written, dry_run):
     steps = ("configurational_promotion", "orbital_modification",
              "antisymmetry_exclusion")
     entries = []
-    for name, basis, optimised, route in FORMATION_CASES:
+    for name, basis, optimised, route, free_atoms in FORMATION_CASES:
         mol = MOLECULES[name]
         atoms = [(s, (x, y, z)) for s, x, y, z in mol.atoms]
         ref = ieda_formation_reference.formation(atoms, basis, verbose=False,
-                                                 unit="Angstrom", casscf=optimised)
+                                                 unit="Angstrom", casscf=optimised,
+                                                 free_atoms=free_atoms or "uhf")
         tag = normalize_basis_name(basis)
         stem = f"cpu_{name}_{tag}_quao_formation" + ("_casscf" if optimised else "") \
-            + (f"_{route}" if route else "")
+            + (f"_{route}" if route else "") + (f"_{free_atoms}" if free_atoms else "")
         deck = deck_for(f"{CPU_MQC}/quao", stem)
         written.add(str((VALIDATION / deck).relative_to(INPUTS)))
         if not dry_run:
             analysis = {"type": "gms_quao", "adaptation_split": True}
             if route:
                 analysis["no_sharing_ci"] = route
+            if free_atoms:
+                analysis["free_atom"] = free_atoms
             d = deck_json(xyz_for(mol), basis,
                           method="casscf" if optimised else "hf",
                           properties={"bonding_analysis": analysis})
@@ -6151,7 +6158,8 @@ def formation_entries(written, dry_run):
         entries.append({
             "name": f"Energy of formation resolved {mol.label} {basis}"
                     f"{' full valence CASSCF' if optimised else ''}"
-                    f"{f' by {route}' if route else ''} (CPU)",
+                    f"{f' by {route}' if route else ''}"
+                    f"{f' from {free_atoms} atoms' if free_atoms else ''} (CPU)",
             "input": deck,
             # What the deck's own method reports: the RHF energy, or the
             # CASSCF one, which is then also the wave function resolved.
@@ -6161,8 +6169,11 @@ def formation_entries(written, dry_run):
             "expected_output": pins,
             "reference_note": (
                 "tools/cpu_validation/ieda_formation_reference.py: the "
-                "resolution rebuilt in numpy over PySCF integrals, unrestricted "
-                "Hartree-Fock free atoms. Hartree."),
+                "resolution rebuilt in numpy over PySCF integrals, "
+                + ("full valence MCSCF free atoms averaged over the ground term"
+                   + (" in Cartesian d functions" if free_atoms == "mcscf_cartesian" else "")
+                   if free_atoms else "unrestricted Hartree-Fock free atoms")
+                + ". Hartree."),
         })
         print(f"{mol.label:6s} {basis:12s} formation "
               f"{'CASSCF' if optimised else 'HF    '} E(Psi)={ref['e_psi']:.12f} "
