@@ -1390,7 +1390,7 @@ valence space was not cleanly separable and the analysis rests on a choice
 rather than on a fact.
 
 Which orbitals are core
-^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~
 
 The chemical core is counted by the minimal basis -- one orbital for
 fluorine, nine for potassium -- and **chosen by where the orbitals lie, not
