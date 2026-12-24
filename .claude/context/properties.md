@@ -571,6 +571,12 @@ What it cost to find out:
   the path's, so the closed orbitals are canonicalised at the end
   (`canonicalize_closed`): without it the Coulombic and interference sharing
   rows sat 1.4e-6 from the reference, opposite ways.
+- **Holes in the lone pairs move the rows by up to 64 mEh, on fixed orbitals.**
+  C2F4 on Hartree-Fock orbitals, one hole (18.4 million determinants) against
+  none, STO-3G: promotion 1106.0 from 1169.5, orbital modification 3034.1 from
+  3029.3, exclusion 2986.6 from 2966.4, Coulombic -2665.7 from -2653.6,
+  interference -6274.5 from -6239.2. In 6-31G: 1132.9 from 1165.3, 3434.0 from
+  3431.1, 2917.6 from 2909.4, -2829.3 from -2826.7, -5979.9 from -5946.9.
 - An ORMAS-SCF through the bridge reported an energy of **zero**, swallowed the
   optimiser's errors and accepted it unconverged, since the branch that took the
   result was the complete space's alone.

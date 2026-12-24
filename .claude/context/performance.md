@@ -43,6 +43,50 @@ Things worth knowing before optimising anything here, all of them measured.
   `g(pq,rs) = g(qp,sr)`: it is a diagonal on the antisymmetric pairs, costs a
   scaling and not a second multiply, and a tensor without even that symmetry
   goes down the old route (`sigma_general`), slowly and correctly.
+* **A restricted (ORMAS) CI is not dense, and what it saves is orbital pairs,
+  not determinants.** The old product (`ormas_sigma_tiled`, still the reference
+  and the route for an unsymmetric tensor) multiplied all 576 ordered pairs of
+  24 orbitals over the whole closure, on one thread. `ormas_product` takes one
+  alpha string by a run of beta strings that agree on every subspace but the
+  last, and most `<K|E_pq|c>` are zero for all of such a piece: a determinant
+  outside the space is reached only by what repairs it. Finding the pairs a
+  piece has, and multiplying the tensor cut down to them, is the whole gain.
+  C2F4 with one lone-pair hole (18.4 million determinants, closure 169 million)
+  is 305 Gflop for an even vector where it was 112 Tflop. Seconds a product,
+  12 and 12 orbitals: no hole, 336 before and 0.3 now on four cores; one hole,
+  3712 before (gather 629, multiply 2424 with the BLAS on four threads, scatter
+  594, on a machine with other work) and now, on four cores, 13 for a general
+  vector and 4.7 for an even one; two holes (169 million, closure 880 million)
+  68 for an even one. One thread takes two and a half to three times as long.
+  Half of it is the multiply, 23 per cent the gather, 19 the
+  scatter. The density matrices went the same way, over ordered pairs: 3.2 s to
+  0.04 on 8 and 8 orbitals with one hole.
+* **Reordering the products so that no intermediate leaves the space was not
+  worth writing.** It was the plan before the pairs of a piece were counted. The
+  outer shell is 151 of those 169 million determinants and 46 of the 305 Gflop,
+  about a third of the time with its gather and scatter, and the reordering
+  would pay for it with ordered pairs beside the symmetric ones and a fallback
+  for windows closed on both sides.
+* **The length of a run does not matter** between 128 and 1024 strings (14 to 17
+  s on one thread, which is the noise), so it is held at 256 for the size of the
+  threads' buffers. Which spin holds the run does: the even half is taken with
+  the string that carries the holes as the single one, which follows from
+  putting the lone pairs in the first subspace, as `lone_pair_holes` does. With
+  the bonds first a run spans the holes and has more pairs; it is right, and
+  slower, and has not been timed.
+* **A small space pays for the threads' meetings, not for arithmetic.** There
+  are two barriers in every run, and on a machine with other work the unit test
+  that applies the product to each determinant of a small space sat in them for
+  minutes. `team_size` starts a thread per 500 determinants.
+* **An ORMAS solve is kept even to the bit, by averaging the diagonal.** The
+  diagonal was even to rounding only. Close to convergence a correction is the
+  small difference of long vectors, that rounding is then a large part of it,
+  and the product finds no parity and works on the whole vector. With the
+  diagonal averaged, everything the solver does is the same operation on both
+  elements. Nothing imposes a parity: a solve that starts from an open-shell
+  determinant has none and takes the general route.
+* **What limits an ORMAS solve now is the Davidson's memory**, 16 vectors and
+  their images and a few more: 5 GB for C2F4 with one hole, 50 GB with two.
 * **Once the product was fast, the Davidson around it was a third of the
   time**: its subspace arithmetic was serial `dot_product`s and whole-vector
   BLAS calls on a sequential BLAS. It is threaded by hand over rows now, with
