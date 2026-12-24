@@ -143,6 +143,7 @@ MOLECULES = {
     # element  species                                    bond lengths are
     #                                                     near-experimental
     "h2": _mol("H2", "H", diatomic("H", "H", 0.7414)),
+    "h2_cation": _mol("H2+", "H", diatomic("H", "H", 1.0570)),
     "lih": _mol("LiH", "Li", diatomic("Li", "H", 1.5957)),
     "beh2": _mol("BeH2", "Be", linear_ah2("Be", "H", 1.3264)),
     "bh3": _mol("BH3", "B", planar_ah3("B", "H", 1.1900)),
@@ -241,7 +242,7 @@ ECP_MOLECULES = ["rbh", "agh", "snh4", "teh2", "hi", "i2", "sr", "csh",
                  "auh", "hgcl2", "pbh4", "iatom", "ch3i"]
 
 ALL = [m for m in MOLECULES
-       if m not in ("oh", "o2", "ch3", "w2dimer", "h2pair", "hcn", "h3op", "c2")
+       if m not in ("oh", "o2", "ch3", "h2_cation", "w2dimer", "h2pair", "hcn", "h3op", "c2")
        and m not in ECP_MOLECULES]
 
 # --------------------------------------------------------------------------
@@ -6087,6 +6088,21 @@ FORMATION_CASES = [
     ("water", "def2-svp", False, None, "mcscf_cartesian"),
 ]
 
+#: The same for open shells: a Hartree-Fock deck is restricted open-shell, a
+#: CASSCF one starts from it. H2+ is measured against H and a bare proton, which
+#: the deck has to say.
+#: (molecule, basis, whether the orbitals are optimised, no_sharing_ci,
+#: free_atom, multiplicity, the charge of each atom or None for all neutral)
+OPEN_FORMATION_CASES = [
+    ("h2_cation", "cc-pvtz", False, None, None, 2, [0, 1]),
+    ("h2_cation", "cc-pvtz", True, None, None, 2, [0, 1]),
+    ("ch3", "def2-svp", False, None, None, 2, None),
+    ("ch3", "6-31g", True, None, None, 2, None),
+    ("oh", "def2-svp", False, "resolve", "mcscf", 2, None),
+    ("o2", "def2-svp", False, None, None, 3, None),
+    ("o2", "6-31g", True, None, None, 3, None),
+]
+
 #: The orbital gradient the CASSCF deck converges to. The rows are first order
 #: in the orbitals, and the rotation that trades the core's 1s for 2s
 #: character is soft in the energy and steep in the kinetic energy by shell.
@@ -6115,13 +6131,17 @@ def formation_entries(written, dry_run):
     steps = ("configurational_promotion", "orbital_modification",
              "antisymmetry_exclusion")
     entries = []
-    for name, basis, optimised, route, free_atoms in FORMATION_CASES:
+    cases = [(*case, 1, None) for case in FORMATION_CASES] + OPEN_FORMATION_CASES
+    for name, basis, optimised, route, free_atoms, multiplicity, charges in cases:
         mol = MOLECULES[name]
         atoms = [(s, (x, y, z)) for s, x, y, z in mol.atoms]
         ref = ieda_formation_reference.formation(atoms, basis, verbose=False,
                                                  unit="Angstrom", casscf=optimised,
-                                                 free_atoms=free_atoms or "uhf")
-        tag = normalize_basis_name(basis)
+                                                 free_atoms=free_atoms or "uhf",
+                                                 spin=multiplicity - 1,
+                                                 atom_charges=charges)
+        tag = normalize_basis_name(basis) \
+            + (f"_m{multiplicity}" if multiplicity > 1 else "")
         stem = f"cpu_{name}_{tag}_quao_formation" + ("_casscf" if optimised else "") \
             + (f"_{route}" if route else "") + (f"_{free_atoms}" if free_atoms else "")
         deck = deck_for(f"{CPU_MQC}/quao", stem)
@@ -6132,9 +6152,14 @@ def formation_entries(written, dry_run):
                 analysis["no_sharing_ci"] = route
             if free_atoms:
                 analysis["free_atom"] = free_atoms
+            if charges:
+                analysis["atom_charges"] = charges
             d = deck_json(xyz_for(mol), basis,
                           method="casscf" if optimised else "hf",
+                          multiplicity=multiplicity, charge=sum(charges or [0]),
                           properties={"bonding_analysis": analysis})
+            if multiplicity > 1 and not optimised:
+                d["model"]["restricted_open"] = True
             if optimised:
                 d["keywords"]["mcscf"] = {
                     "full_valence": True,
@@ -6146,8 +6171,8 @@ def formation_entries(written, dry_run):
         pins = {
             "bonding_formation.energy": round(float(ref["e_psi"]), 10),
             "bonding_formation.energy_no_sharing": round(float(ref["e_zero"]), 10),
-            # Only a singlet is resolved, whatever lies below it.
-            "bonding_formation.s2": 0.0,
+            # The lowest state of the deck's multiplicity, whatever lies below it.
+            "bonding_formation.s2": 0.25 * (multiplicity - 1) * (multiplicity + 1),
             "bonding_formation.neutral_weight": round(float(ref["recovered"]), 10),
             "bonding_formation.energy_of_formation.energy":
                 round(float(ref["total"][0]), 10),
@@ -6173,11 +6198,12 @@ def formation_entries(written, dry_run):
                 round(float(p[2].sum()), 10) for p in parts]
         entries.append({
             "name": f"Energy of formation resolved {mol.label} {basis}"
+                    f"{f' multiplicity {multiplicity}' if multiplicity > 1 else ''}"
                     f"{' full valence CASSCF' if optimised else ''}"
                     f"{f' by {route}' if route else ''}"
                     f"{f' from {free_atoms} atoms' if free_atoms else ''} (CPU)",
             "input": deck,
-            # What the deck's own method reports: the RHF energy, or the
+            # What the deck's own method reports: the SCF energy, or the
             # CASSCF one, which is then also the wave function resolved.
             "expected_energy": round(float(ref["e_psi" if optimised else "e_scf"]), 12),
             "type": "unfragmented",
@@ -6735,7 +6761,7 @@ def main():
         return 0
 
     if args.only_formation:
-        for name in {c[0] for c in FORMATION_CASES}:
+        for name in {c[0] for c in FORMATION_CASES + OPEN_FORMATION_CASES}:
             mol = MOLECULES[name]
             if mol.xyz:
                 mol.atoms = read_xyz(INPUTS / mol.xyz)
