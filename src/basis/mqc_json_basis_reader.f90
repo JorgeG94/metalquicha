@@ -6,7 +6,8 @@ module mqc_json_basis_reader
    use mqc_cgto, only: cgto_type, atomic_basis_type, molecular_basis_type, &
                        ANGULAR_FORM_UNSET, ANGULAR_FORM_SPHERICAL, ANGULAR_FORM_CARTESIAN
    use mqc_elements, only: element_symbol_to_number
-   use mqc_error, only: error_t, ERROR_IO, ERROR_PARSE
+   use mqc_ecp, only: molecular_ecp_type
+   use mqc_error, only: error_t, ERROR_IO, ERROR_PARSE, ERROR_VALIDATION
    use json_module, only: json_file
    use mqc_string_utils, only: int_to_text
    implicit none
@@ -14,6 +15,7 @@ module mqc_json_basis_reader
 
    public :: read_json_basis_element    !! Parse one element from a BSE JSON file
    public :: build_molecular_basis_json  !! Build a molecular basis from a BSE JSON file
+   public :: check_basis_has_its_ecp     !! Refuse a valence-only basis without its potential
 
    type :: cached_basis_t
       !! A basis file, parsed once and kept
@@ -164,6 +166,7 @@ contains
       else
          atom_basis%angular_form = ANGULAR_FORM_UNSET
       end if
+      atom_basis%needs_ecp = element_needs_ecp(json, json_path, atomic_number)
 
       ! ---- fill, splitting combined shells ----------------------------------
       shell_index = 0
@@ -231,6 +234,35 @@ contains
       end do
 
    end subroutine read_json_basis_element
+
+   function element_needs_ecp(json, json_path, atomic_number) result(needs)
+      !! Whether this file's shells for an element leave its core to a potential
+      type(json_file), intent(inout) :: json
+      character(len=*), intent(in) :: json_path
+      integer, intent(in) :: atomic_number
+      logical :: needs
+
+      integer, parameter :: DEF2_ALL_ELECTRON_MAX_Z = 36
+         !! Krypton, the last element the def2 sets treat all-electron
+      integer :: core_electrons, name_start
+      logical :: found
+
+      call json%get("elements."//int_to_text(atomic_number)//".ecp_electrons", &
+                    core_electrons, found)
+      needs = .false.
+      if (found) needs = core_electrons > 0
+      if (needs) return
+
+      ! Basis Set Exchange leaves the potential out of these two, although
+      ! their heavy elements are def2 valence shells like the others'.
+      name_start = index(json_path, "/", back=.true.) + 1
+      select case (json_path(name_start:))
+      case ("def2-mtzvp.json", "def2-mtzvpp.json")
+         needs = atomic_number > DEF2_ALL_ELECTRON_MAX_Z
+      case default
+         ! Every other set that needs a potential says so.
+      end select
+   end function element_needs_ecp
 
    function shell_angular_form(json, element_key, ishell, angular_momenta) result(form)
       !! What one shell entry's `function_type` says about the angular form
@@ -357,6 +389,51 @@ contains
       deallocate (unique_bases, unique_z)
    end subroutine build_molecular_basis_json
 
+   subroutine check_basis_has_its_ecp(basis_name, basis, error, ecp, ghost)
+      !! Refuse a basis that needs an effective core potential and was given none
+      !!
+      !! Without the potential the SCF puts every electron into functions made
+      !! for the valence, and converges to an energy hundreds of Hartree off.
+      character(len=*), intent(in) :: basis_name
+         !! For the message
+      type(molecular_basis_type), intent(in) :: basis
+      type(error_t), intent(inout) :: error
+      type(molecular_ecp_type), intent(in), optional :: ecp
+         !! The potentials attached, one entry per atom; absent for none
+      logical, intent(in), optional :: ghost(:)
+         !! Atoms with basis functions and no electrons, which need no potential
+
+      integer :: iatom
+      logical :: covered
+
+      do iatom = 1, basis%nelements
+         if (.not. basis%elements(iatom)%needs_ecp) cycle
+         if (present(ghost)) then
+            if (ghost(iatom)) cycle
+         end if
+         covered = .false.
+         if (present(ecp)) covered = ecp%atoms(iatom)%has_ecp
+         if (covered) cycle
+
+         if (present(ecp)) then
+            call error%set(ERROR_VALIDATION, "the basis '"//trim(basis_name)// &
+                           "' describes only the valence electrons of "// &
+                           trim(basis%elements(iatom)%element)//" and needs an "// &
+                           "effective core potential, and the one named in model.ecp "// &
+                           "has no entry for that element. Name a potential that "// &
+                           "covers it, or use an all-electron basis.")
+         else
+            call error%set(ERROR_VALIDATION, "the basis '"//trim(basis_name)// &
+                           "' describes only the valence electrons of "// &
+                           trim(basis%elements(iatom)%element)//" and needs an "// &
+                           "effective core potential, and this calculation has none. "// &
+                           "Set model.ecp ('def2-ecp' for the def2 sets), or use an "// &
+                           "all-electron basis.")
+         end if
+         return
+      end do
+   end subroutine check_basis_has_its_ecp
+
    function shell_contractions(json, element_key, ishell, n_angular) result(n)
       !! How many contracted functions one shell entry defines
       !!
@@ -390,6 +467,7 @@ contains
 
       dest%element = source%element
       dest%angular_form = source%angular_form
+      dest%needs_ecp = source%needs_ecp
       call dest%allocate_shells(source%nshells)
       do ishell = 1, source%nshells
          dest%shells(ishell)%ang_mom = source%shells(ishell)%ang_mom

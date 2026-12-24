@@ -2233,7 +2233,7 @@ contains
          call climb_basis_ladder(settings%guess_steps, fragment%element_numbers, symbols, &
                                  fragment%coordinates, nelec, mol, guess_total, &
                                  guess_error, verbose=settings%verbose, &
-                                 scf_in=ladder_scf)
+                                 scf_in=ladder_scf, ecp_name=settings%ecp_set)
          if (guess_error%has_error()) then
             ! A guess that cannot be built is a reason to start somewhere else,
             ! not to fail the calculation. Loud, because the run is now doing
