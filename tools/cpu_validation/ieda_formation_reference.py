@@ -107,6 +107,11 @@ CASES = {
     "water_631g": ([("O", (0.0, 0.0, 0.0)),
                     ("H", (0.0, 1.43, 1.11)),
                     ("H", (0.0, -1.43, 1.11))], "6-31g"),
+    # Its lone pairs turn about the N-F bond almost freely: sweeps of pairwise
+    # rotations have not settled them after thousands. Angstrom.
+    "nh2f_631g": ([("N", (0.0, 0.0, 0.0)), ("F", (0.0, 0.0, 1.43)),
+                   ("H", (0.80, -0.45, -0.35)),
+                   ("H", (-0.80, -0.45, -0.35))], "6-31g", "Angstrom"),
     "methane_sto3g": ([("C", (0.0, 0.0, 0.0))]
                       + [("H", p) for p in tetrahedral(2.05)], "sto-3g"),
     # The fluorine 2s lies below the potassium 3p: a core counted from the

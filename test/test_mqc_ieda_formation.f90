@@ -28,6 +28,7 @@ module test_mqc_ieda_formation
    !! added up by hand from numbers small enough to follow.
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
+   use pic_logger, only: logger => global_logger, warning_level
    use mqc_error, only: error_t
    use mqc_aambs, only: aambs_dimensions, aambs_dimensions_t
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, mixed_basis_overlap
@@ -114,6 +115,26 @@ module test_mqc_ieda_formation
                                                              -1.611857616938_dp, -3.108644081213_dp, 1.496786464276_dp], &
                                                                                  [IEDA_N_COLUMNS, IEDA_N_ROWS])
    real(dp), parameter :: WATER_HOLE_E_ZERO = -74.449015452595_dp
+
+   !! NH2F, whose lone pairs localize along a soft direction
+   integer, parameter :: NH2F_Z(4) = [7, 9, 1, 1]
+   real(dp), parameter :: NH2F_ANGSTROM(3, 4) = reshape([ &
+                                                        0.0_dp, 0.0_dp, 0.0_dp, &
+                                                        0.0_dp, 0.0_dp, 1.43_dp, &
+                                                        0.80_dp, -0.45_dp, -0.35_dp, &
+                                                        -0.80_dp, -0.45_dp, -0.35_dp], [3, 4])
+   !! `ieda_formation_reference.py --lone-pair-holes=0 nh2f_631g`
+   real(dp), parameter :: NH2F_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                               0.492244285299_dp, -0.329469909820_dp, 0.821714195119_dp, &
+                                                                0.557648620861_dp, 0.554733226668_dp, 0.002915394193_dp, &
+                                                               1.108084857608_dp, 3.188741332455_dp, -2.080656474847_dp, &
+                                                              -0.188317910216_dp, 0.000000000000_dp, -0.188317910216_dp, &
+                                                               0.838628393976_dp, 1.390707128401_dp, -0.552078734425_dp, &
+                                                              -0.588502361956_dp, 0.000000000000_dp, -0.588502361956_dp, &
+                                                             -2.449154569699_dp, -4.558429306231_dp, 2.109274736532_dp], &
+                                                                           [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   real(dp), parameter :: NH2F_E_PSI = -154.971701736779_dp
+   real(dp), parameter :: NH2F_E_ZERO = -152.772673199100_dp
 
    !! Methane, the hydrogens tetrahedral at 2.05 bohr
    integer, parameter :: METHANE_Z(5) = [6, 1, 1, 1, 1]
@@ -321,6 +342,18 @@ contains
                                optimised_restricted_space_is_inherited), &
                   new_unittest("restricted_space_too_large_is_refused", &
                                restricted_space_too_large_is_refused), &
+                  new_unittest("soft_lone_pairs_match_the_reference", &
+                               soft_lone_pairs_match_the_reference), &
+                  new_unittest("partition_without_neutral_atoms_is_refused", &
+                               partition_without_neutral_atoms_is_refused), &
+                  new_unittest("resolving_a_restricted_space_is_refused", &
+                               resolving_a_restricted_space_is_refused), &
+                  new_unittest("lone_pairs_need_bonds_beside_them", &
+                               lone_pairs_need_bonds_beside_them), &
+                  new_unittest("counted_lone_pairs_hold_the_partition", &
+                               counted_lone_pairs_hold_the_partition), &
+                  new_unittest("unconverged_restricted_orbitals_are_an_error", &
+                               unconverged_restricted_orbitals_are_an_error), &
                   new_unittest("destroy_releases_every_component", &
                                destroy_releases_every_component) &
                   ]
@@ -2506,6 +2539,310 @@ contains
                                  [character(len=48) :: "CAS(36,24)", "restrict_localization", &
                                   "keywords.mcscf.ormas"], error, mcscf=.true.)
    end subroutine restricted_space_too_large_is_refused
+
+   subroutine lone_pair_settings(settings)
+      !! The confined analysis of a CI on Hartree-Fock orbitals, no lone-pair hole
+      type(cuest_scf_settings_t), intent(out) :: settings
+
+      settings%basis_set = "6-31g"
+      settings%bonding_analysis = "gms_quao"
+      settings%bonding_adaptation_split = .true.
+      settings%bonding_restrict_localization = .true.
+      settings%mcscf%full_valence = .true.
+      settings%mcscf%ormas_lone_pair_holes = 0
+      settings%mcscf%optimize_orbitals = .false.
+   end subroutine lone_pair_settings
+
+   subroutine soft_lone_pairs_match_the_reference(error)
+      !! NH2F, from a localization that sweeps alone do not converge
+      !!
+      !! Stopped at 2000 of them without a word, `E(Psi)` was 5.5e-7 hartree
+      !! from the reference and the rows up to 3.7e-4.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+
+      call lone_pair_settings(settings)
+      settings%max_iter = 200
+      settings%energy_tol = 1.0e-12_dp
+      call small_fragment(NH2F_Z, to_bohr(NH2F_ANGSTROM), 0, 1, fragment)
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error,.not. result%has_error, result%error%get_message())
+      if (allocated(error)) return
+      call check(error, result%formation_resolution%available, "no resolution was made")
+      if (allocated(error)) return
+      call check(error, result%energy%scf, NH2F_E_PSI, thr=1.0e-8_dp, more="E(Psi)")
+      if (allocated(error)) return
+      call check(error, result%formation_resolution%energy_no_sharing, NH2F_E_ZERO, &
+                 thr=TOL_REFERENCE, more="E(Psi0)")
+      if (allocated(error)) return
+      call check_rows(error, result%formation_resolution, NH2F_ROWS, "NH2F, no hole")
+   end subroutine soft_lone_pairs_match_the_reference
+
+   subroutine partition_without_neutral_atoms_is_refused(error)
+      !! Subspaces that take an atom's orbitals are refused by its name, not resolved
+      !!
+      !! Water cut into occupied and virtual orbitals kept 0.30% of the norm and
+      !! printed an orbital modification of 4707 millihartree, where the same
+      !! vector localized freely keeps 26% and gives 316. Beryllium and sodium
+      !! lose the bond to a fluorine or an oxygen that counts it as a lone pair:
+      !! the first has no neutral determinant, the second kept 0.04%.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+      real(dp), parameter :: BEHF(3, 3) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                   0.0_dp, 0.0_dp, 2.589_dp, &
+                                                   0.0_dp, 0.0_dp, -2.513_dp], [3, 3])
+      real(dp), parameter :: NAOH(3, 3) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                   0.0_dp, 0.0_dp, 3.685_dp, &
+                                                   0.0_dp, 0.0_dp, 5.480_dp], [3, 3])
+      real(dp), parameter :: FORMALDEHYDE(3, 4) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                           0.0_dp, 0.0_dp, 2.2866_dp, &
+                                                           0.0_dp, 1.7763_dp, -1.1149_dp, &
+                                                           0.0_dp, -1.7763_dp, -1.1149_dp], &
+                                                          [3, 4])
+
+      call lone_pair_settings(settings)
+      call small_fragment([4, 9, 1], BEHF, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "F2", "to be neutral", &
+                                  "keywords.mcscf.ormas.lone_pairs"], error, mcscf=.true.)
+      if (allocated(error)) return
+
+      ! Counted as one lone pair and three bent bonds to beryllium, fluorine has
+      ! its orbitals back, and the table is made: a small norm is not what is
+      ! refused.
+      settings%mcscf%ormas_lone_pairs = [0, 1, 0]
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error, result%formation_resolution%available, &
+                 "BeHF with one lone pair counted was not resolved")
+      if (allocated(error)) return
+      call check(error, result%formation_resolution%neutral_weight < 0.05_dp, &
+                 "BeHF is ionic, and keeps little of its norm")
+      if (allocated(error)) return
+      deallocate (settings%mcscf%ormas_lone_pairs)
+      call small_fragment([11, 8, 1], NAOH, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "Na1", "to be neutral", &
+                                  "keywords.mcscf.ormas.lone_pairs"], error, mcscf=.true.)
+      if (allocated(error)) return
+
+      settings%mcscf%ormas_lone_pair_holes = -1
+      settings%mcscf%ormas_subspaces = [1, 5]
+      settings%mcscf%ormas_min_electrons = [6, 0]
+      settings%mcscf%ormas_max_electrons = [8, 2]
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "O1", "4, 0 orbitals", &
+                                  "to be neutral"], error, mcscf=.true.)
+      if (allocated(error)) return
+
+      ! Two atoms claiming one combination was reported as two atoms on top of
+      ! each other.
+      settings%mcscf%ormas_subspaces = [1, 6]
+      settings%mcscf%ormas_min_electrons = [8, 0]
+      settings%mcscf%ormas_max_electrons = [10, 4]
+      call small_fragment([6, 8, 1, 1], FORMALDEHYDE, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "occupation-restricted subspaces", &
+                                  "claim the same combination"], error, mcscf=.true.)
+   end subroutine partition_without_neutral_atoms_is_refused
+
+   subroutine resolving_a_restricted_space_is_refused(error)
+      !! `no_sharing_ci: "resolve"` solves the complete space, and is refused at once
+      !!
+      !! An SCF limited to one iteration would fail with another message.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      integer :: k
+
+      call lone_pair_settings(settings)
+      settings%bonding_no_sharing_ci = "resolve"
+      settings%max_iter = 1
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      do k = 1, 2
+         settings%bonding_restrict_localization = k == 1
+         call expect_bridge_refusal(settings, fragment, &
+                                    [character(len=48) :: "no_sharing_ci", "'resolve'", &
+                                     "keywords.mcscf.ormas"], error, mcscf=.true.)
+         if (allocated(error)) return
+      end do
+   end subroutine resolving_a_restricted_space_is_refused
+
+   subroutine lone_pairs_need_bonds_beside_them(error)
+      !! A molecule without a lone pair, and one whose only bond counts as one
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      real(dp), parameter :: LIF(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                  0.0_dp, 0.0_dp, 2.948_dp], [3, 2])
+
+      call lone_pair_settings(settings)
+      call small_fragment(METHANE_Z, METHANE, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "none of this molecule's 4", &
+                                  "no lone pairs"], error, mcscf=.true.)
+      if (allocated(error)) return
+      call small_fragment([3, 9], LIF, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "all 4 of this molecule's", &
+                                  "no bonds", "keywords.mcscf.ormas.lone_pairs"], error, &
+                                 mcscf=.true.)
+   end subroutine lone_pairs_need_bonds_beside_them
+
+   subroutine bh2f_partition(distance, n_pairs, warned, err, lone_pairs)
+      !! How many lone pairs BH2F has at one B-F distance, and what was said of it
+      real(dp), intent(in) :: distance              !! Angstrom
+      integer, intent(out) :: n_pairs
+      logical, intent(out) :: warned
+         !! A share close to the line was warned about, by the key that settles it
+      type(error_t), intent(inout) :: err
+      integer, intent(in), optional :: lone_pairs(:)
+
+      character(len=*), parameter :: LOG_FILE = "test_mqc_ieda_formation_warning.log"
+      character(len=2), parameter :: SYMBOLS(4) = ["B ", "F ", "H ", "H "]
+      integer, parameter :: Z(4) = [5, 9, 1, 1]
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(avas_result_t) :: valence
+      integer, allocatable :: first(:), low(:), high(:)
+      character(len=1024) :: line
+      real(dp) :: at(3, 4)
+      integer :: unit, stat
+
+      n_pairs = -1
+      warned = .false.
+      at = to_bohr(reshape([0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, distance, &
+                            0.0_dp, 1.03_dp, -0.6_dp, 0.0_dp, -1.03_dp, -0.6_dp], [3, 4]))
+      call build_czt_molecule(Z, SYMBOLS, at, "6-31g", mol, err)
+      call run_czt_rhf(mol, 16, 300, 1.0e-12_dp, 1.0e-9_dp, .false., scf, err)
+      call valence_select(mol, Z, SYMBOLS, at, scf%orbitals, 16, valence, err)
+      call logger%configure_file_output(LOG_FILE, level=warning_level)
+      call lone_pair_partition(mol, Z, SYMBOLS, at, 0, valence, first, low, high, err, &
+                               lone_pairs=lone_pairs)
+      call logger%close_log_file()
+      open (newunit=unit, file=LOG_FILE, status="old", action="read", iostat=stat)
+      do while (stat == 0)
+         read (unit, "(a)", iostat=stat) line
+         if (stat == 0) warned = warned .or. index(line, "ormas.lone_pairs") > 0
+      end do
+      close (unit, status="delete")
+      call mol%destroy()
+      if (.not. err%has_error()) n_pairs = first(2) - 1
+   end subroutine bh2f_partition
+
+   subroutine counted_lone_pairs_hold_the_partition(error)
+      !! BH2F's B-F bond crosses the line between a bond and a lone pair at 1.31
+      !!
+      !! Decided by the share, two lone pairs become three over 0.02 Angstrom
+      !! and the energy jumps by nine millihartree; both sides say so. Counted
+      !! by the deck they stay two, and the energy is a curve. Counts that name
+      !! no partition are refused.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+      type(error_t) :: err
+      real(dp), parameter :: AT(3) = [1.30_dp, 1.31_dp, 1.32_dp]
+      real(dp) :: energy(3)
+      real(dp), parameter :: HF(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 1.739_dp], [3, 2])
+      integer :: near, far, k
+      logical :: near_warned, far_warned
+
+      call bh2f_partition(AT(1), near, near_warned, err)
+      call bh2f_partition(AT(3), far, far_warned, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, near == 2 .and. far == 3, "the share crosses the line in between")
+      if (allocated(error)) return
+      call check(error, near_warned .and. far_warned, &
+                 "a share within the margin of the line was not warned about")
+      if (allocated(error)) return
+
+      call bh2f_partition(AT(3), far, far_warned, err, lone_pairs=[0, 2, 0, 0])
+      call check(error, far, 2, "the lone pairs counted are not the ones taken")
+      if (allocated(error)) return
+      call check(error,.not. far_warned, "a counted partition has no line to be near")
+      if (allocated(error)) return
+
+      call lone_pair_settings(settings)
+      settings%bonding_analysis = "none"
+      settings%bonding_adaptation_split = .false.
+      settings%bonding_restrict_localization = .false.
+      settings%mcscf%ormas_lone_pairs = [0, 2, 0, 0]
+      do k = 1, 3
+         call small_fragment([5, 9, 1, 1], &
+                             to_bohr(reshape([0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, AT(k), &
+                                              0.0_dp, 1.03_dp, -0.6_dp, &
+                                              0.0_dp, -1.03_dp, -0.6_dp], [3, 4])), &
+                             0, 1, fragment)
+         call run_czt_mcscf(settings, fragment, result)
+         call check(error,.not. result%has_error, result%error%get_message())
+         if (allocated(error)) return
+         energy(k) = result%energy%scf
+      end do
+      ! The curvature of a bond, 1e-4 over these points, and no step of 9e-3.
+      call check(error, abs(energy(1) - 2.0_dp*energy(2) + energy(3)) < 2.0e-4_dp, &
+                 "the energy is not smooth over one partition")
+      if (allocated(error)) return
+
+      settings%mcscf%ormas_lone_pairs = [0, 2]
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "2 entries for 4 atoms"], error, &
+                                 mcscf=.true.)
+      if (allocated(error)) return
+      settings%mcscf%ormas_lone_pairs = [0, 5, 0, 0]
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "F2 5 lone pairs"], error, &
+                                 mcscf=.true.)
+      if (allocated(error)) return
+      ! Fluorine's three in hydrogen fluoride are one another's images.
+      settings%mcscf%ormas_lone_pairs = [1, 0]
+      call small_fragment([9, 1], HF, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "equivalent by symmetry"], error, &
+                                 mcscf=.true.)
+      if (allocated(error)) return
+      settings%mcscf%ormas_lone_pairs = [0, 0]
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "counts 0 of this molecule's 4"], &
+                                 error, mcscf=.true.)
+   end subroutine counted_lone_pairs_hold_the_partition
+
+   subroutine unconverged_restricted_orbitals_are_an_error(error)
+      !! An ORMAS-SCF that stops short gives no energy, and the right advice
+      !!
+      !! With a hole allowed, more iterations end on another state after two
+      !! thousand of them, so they are not what the message asks for. With none
+      !! the space is a small CASSCF and they are.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      call lone_pair_settings(settings)
+      settings%mcscf%optimize_orbitals = .true.
+      settings%mcscf%max_macro_iter = 2
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      settings%mcscf%ormas_lone_pair_holes = 1
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "known defect", "lone_pair_holes 0", &
+                                  "more iterations are not a remedy"], error, mcscf=.true.)
+      if (allocated(error)) return
+      settings%mcscf%ormas_lone_pair_holes = 0
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "keywords.mcscf.max_macro_iter"], &
+                                 error, mcscf=.true.)
+   end subroutine unconverged_restricted_orbitals_are_an_error
 
    subroutine destroy_releases_every_component(error)
       !! `ieda_formation_t%destroy` leaves nothing allocated, the free atom's name included
