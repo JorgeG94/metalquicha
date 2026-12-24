@@ -225,8 +225,11 @@ that one itself, as it does for the couplings and the Raman activities.
 ## Shieldings at points with no nucleus
 
 `properties.nmr.probes` takes the shielding tensor at points in space, in
-ångström in the frame of the geometry; `nics` in the output is the negative
-of its isotropic part. **A probe is a nucleus to the shielding code**: the
+the unit and frame of the geometry (`schema.units` can make that Bohr, and
+the probes then are too: `deck_in_bohr` in the adapter serves both); `nics`
+in the output is the negative of its isotropic part. **json-fortran reads a
+null as NaN, a logical as one or zero and a string as whatever it parses to
+when asked for a real array**, so the reader checks each entry's type. **A probe is a nucleus to the shielding code**: the
 field response is the molecule's and is solved once, and the nucleus enters
 only as the origin of the last three integrals (`GIAO_A11`, `GIAO_A01GP`,
 `GIAO_PRINVXP`), so the routine loops over atoms and then probes and a probe

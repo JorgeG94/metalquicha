@@ -113,7 +113,8 @@ At a point with no nucleus
 --------------------------
 
 ``probes`` lists points at which to take the shielding as well, each
-``[x, y, z]`` in ångström in the frame of the geometry:
+``[x, y, z]`` in the unit and frame of the geometry, which is ångström unless
+the deck sets ``schema.units`` to ``bohr``:
 
 .. code-block:: json
 
@@ -147,6 +148,12 @@ number ``probe``, ``position_angstrom``, ``isotropic``, ``anisotropy``,
   for the molecule; a point adds three one-electron integrals.
 - **Not in a fragmented run.** A point in space belongs to no fragment, and
   the deck is refused.
+- **Not where the atoms move.** The points are fixed in space, so an
+  optimization, a dynamics run or a conformer search is refused: a ring's
+  centre would be where the ring started. Take the final geometry and run
+  an ``Energy`` deck on it.
+- **One list for the deck.** A deck with several molecules applies the same
+  points to each.
 
 Validation
 ----------

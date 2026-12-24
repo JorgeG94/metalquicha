@@ -78,7 +78,8 @@ contains
                   new_unittest("dft_settings_reach_the_method", test_dft_roundtrip), &
                   new_unittest("mcscf_active_space_reaches_the_method", test_mcscf_roundtrip), &
                   new_unittest("ormas_partition_reaches_the_method", test_ormas_roundtrip), &
-                  new_unittest("pcm_reaches_every_reference", test_pcm_reaches_every_reference) &
+                  new_unittest("pcm_reaches_every_reference", test_pcm_reaches_every_reference), &
+                  new_unittest("probes_are_in_the_unit_of_the_geometry", test_probe_units) &
                   ]
    end subroutine collect_mqc_config_roundtrip_tests
 
@@ -783,6 +784,37 @@ contains
       call check(error,.not. err%has_error(), "an unfragmented run must pass: "// &
                  err%get_message())
    end subroutine test_bonding_correlating_over_fragments
+
+   subroutine test_probe_units(error)
+      !! Probe points reach the method in Bohr whichever unit the deck is in
+      !!
+      !! A deck in ångström has its points converted with its geometry. One
+      !! that sets `schema.units` to bohr has them taken as they are: a point
+      !! one ångström above a ring would otherwise land at 1.89 ångström and
+      !! print a plausible shift for the wrong place.
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(driver_config_t) :: driver
+      real(dp), parameter :: BOHR_PER_ANGSTROM = 1.8897261254578281_dp
+
+      allocate (config%nmr_probes(3, 1))
+      config%nmr_probes(:, 1) = [0.0_dp, -0.5_dp, 1.0_dp]
+      config%nmr_shielding = .true.
+      call config_to_driver(config, driver)
+      call check(error, allocated(driver%method_config%properties%nmr_probes), &
+                 "the probes did not reach the method")
+      if (allocated(error)) return
+      call check(error, maxval(abs(driver%method_config%properties%nmr_probes(:, 1) &
+                                   - BOHR_PER_ANGSTROM*[0.0_dp, -0.5_dp, 1.0_dp])) &
+                 < 1.0e-9_dp, "probes in an angstrom deck were not converted to Bohr")
+      if (allocated(error)) return
+
+      config%units = "bohr"
+      call config_to_driver(config, driver)
+      call check(error, maxval(abs(driver%method_config%properties%nmr_probes(:, 1) &
+                                   - [0.0_dp, -0.5_dp, 1.0_dp])) < 1.0e-14_dp, &
+                 "probes in a bohr deck were converted as if they were angstrom")
+   end subroutine test_probe_units
 
    subroutine test_property_support(error)
       !! Which fragmentations may carry `properties.nmr` and

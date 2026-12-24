@@ -1003,6 +1003,9 @@ class Result:
         and the full ``tensor``, first index the field's direction and second
         the nuclear moment's. A chemical shift is a reference compound's
         isotropic shielding minus this one, at the same level of theory.
+        ``probes``, when the deck asked for points off the nuclei, has for
+        each its ``position_angstrom``, ``isotropic``, ``anisotropy``,
+        ``nics``, ``nics_zz`` and ``tensor``.
         """
         return self._section("nmr_shielding")
 
