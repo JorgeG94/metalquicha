@@ -1122,6 +1122,20 @@ atoms on a diagonal peak. What `strength` measures is the spectrum's
 #: simulation. The work grows sixteenfold with each one added.
 MAX_2D_SPINS = 8
 
+#: Line width of an exact two-dimensional simulation when none is asked for, Hz.
+DEFAULT_2D_FWHM_HZ = 2.0
+
+#: Shifts closer than this share of the line width are one place in a
+#: two-dimensional spectrum: their peaks cannot be told apart.
+SAME_SHIFT = 0.05
+
+#: Spacing of the points a peak's height is read from, as a share of the line
+#: width.
+FINE_STEP = 0.125
+
+#: Detected transitions held before their lines are summed into a spectrum.
+LINES_HELD = 512
+
 #: Nuclear g factors of the isotopes the Overhauser experiments handle: spin
 #: one half and all of their element.
 _G_FACTORS = {"H": 5.5856946893, "F": 5.257736, "P": 2.26320}
@@ -1274,6 +1288,8 @@ def ensemble(sources, weights=None, temperature=298.15):
     Every output has to describe the same atoms in the same order. A section
     is averaged when every output has it and refused when only some do.
     """
+    if isinstance(sources, (str, dict)):
+        raise SpectrumError("ensemble takes a list of outputs, one per conformer")
     documents = [load(source) for source in sources]
     if not documents:
         raise SpectrumError("ensemble needs at least one output")
@@ -1297,7 +1313,7 @@ def ensemble(sources, weights=None, temperature=298.15):
     total = sum(weights)
     weights = [weight / total for weight in weights]
 
-    def averaged(key, same, values):
+    def averaged(key, same):
         blocks = [_find(document, key) for document in documents]
         if all(block is None for block in blocks):
             return None
@@ -1309,18 +1325,17 @@ def ensemble(sources, weights=None, temperature=298.15):
         first = same(blocks[0])
         if any(same(block) != first for block in blocks):
             raise SpectrumError(
-                'the "%s" sections do not describe the same atoms in the same order' % key
+                'the "%s" sections do not describe the same atoms in the same order, '
+                "or the same terms of a coupling" % key
             )
-        return blocks, values
+        return blocks
 
     merged = {"weights": weights}
-    found = averaged(
+    blocks = averaged(
         "nmr_shielding",
         lambda block: [(a.get("atom"), a.get("element", "").strip()) for a in block["atoms"]],
-        None,
     )
-    if found is not None:
-        blocks = found[0]
+    if blocks is not None:
         atoms = []
         for index, entry in enumerate(blocks[0]["atoms"]):
             mean = sum(
@@ -1329,13 +1344,16 @@ def ensemble(sources, weights=None, temperature=298.15):
             )
             atoms.append(dict(entry, isotropic=mean))
         merged["nmr_shielding"] = {"atoms": atoms}
-    found = averaged(
+    # The terms as well as the atoms: a matrix of four terms averaged with
+    # one of the contact term alone would be neither.
+    blocks = averaged(
         "spin_spin_coupling",
-        lambda block: [(a.get("atom"), a.get("element", "").strip()) for a in block["atoms"]],
-        None,
+        lambda block: (
+            [(a.get("atom"), a.get("element", "").strip()) for a in block["atoms"]],
+            sorted(block.get("terms", [])),
+        ),
     )
-    if found is not None:
-        blocks = found[0]
+    if blocks is not None:
         size = len(blocks[0]["atoms"])
         j_hz = [
             [
@@ -1532,6 +1550,29 @@ def _coherence_transfer(np, frequencies, couplings, mixer):
         yield energies[d] - energies[c], nu1, amplitude
 
 
+def _lorentzian_lines(np, offsets, fwhm_hz):
+    """The complex line of unit height `fwhm_hz` wide, at `offsets` hertz from its centre."""
+    return 1.0 / (1.0 - 2j * offsets / fwhm_hz)
+
+
+def _tallest_point(np, spectrum):
+    """The height of a magnitude spectrum sampled finer than its lines are wide.
+
+    The tallest sample, raised by what a parabola through its neighbours along
+    each axis says lies between the samples.
+    """
+    magnitude = np.abs(spectrum)
+    k, l = np.unravel_index(int(np.argmax(magnitude)), magnitude.shape)
+    height = float(magnitude[k, l])
+    for line, at in ((magnitude[:, l], k), (magnitude[k, :], l)):
+        if 0 < at < len(line) - 1:
+            before, here, after = float(line[at - 1]), float(line[at]), float(line[at + 1])
+            bend = before - 2.0 * here + after
+            if bend < 0.0:
+                height -= (before - after) ** 2 / (8.0 * bend)
+    return height
+
+
 def _correlation(
     kind,
     source,
@@ -1643,20 +1684,25 @@ def _correlation(
         raise SpectrumError("points must be at least 16, got %r" % (points,))
     step = (hi - lo) * frequency_mhz / points  # Hz
     if fwhm_hz is None:
-        fwhm_hz = max(1.0, 3.0 * step)
-    elif _positive(fwhm_hz, "fwhm_hz") < 2.0 * step:
+        fwhm_hz = DEFAULT_2D_FWHM_HZ
+    _positive(fwhm_hz, "fwhm_hz")
+    # A line narrower than two steps of the grid cannot be drawn. The surface
+    # is then drawn wider; the strengths in the table are not read off it and
+    # stay at the width asked for.
+    drawn_hz = max(fwhm_hz, 2.0 * step)
+    if drawn_hz > fwhm_hz:
         warnings.append(
-            "the grid's step, %.2f Hz, is more than half the line width asked "
-            "for, %.2f Hz: the lines are drawn wider than that. Raise points or "
-            "narrow the range." % (step, fwhm_hz)
+            "the grid's step is %.2f Hz, so the surface is drawn with lines %.2f Hz "
+            "wide and not %.2f Hz; the strengths in the peak table are at %.2f Hz. "
+            "Raise points or narrow the range to draw them as narrow."
+            % (step, drawn_hz, fwhm_hz, fwhm_hz)
         )
-        fwhm_hz = 2.0 * step
     binned = np.zeros((points, points), dtype=complex)  # [detected, evolved]
 
     def shaped(lines, spacing):
         """Lines on a periodic grid `spacing` hertz apart, given the shape an instrument gives."""
         size = lines.shape[0]
-        decay = np.exp(-math.pi * fwhm_hz * np.arange(size) / (size * spacing))
+        decay = np.exp(-math.pi * drawn_hz * np.arange(size) / (size * spacing))
         decay[0] *= 0.5  # the first point of a sampled decay counts for half
         return np.fft.fft2(np.fft.ifft2(lines) * decay[:, None] * decay[None, :])
 
@@ -1670,85 +1716,129 @@ def _correlation(
         ) + 1j * np.bincount(point[keep], weights=weights.imag[keep], minlength=size)
 
     set_hz = np.asarray(shift_sets) * frequency_mhz
-    set_hz = np.asarray(shift_sets) * frequency_mhz
     origin = lo * frequency_mhz
     max_j = max(max(abs(value) for value in row) for row in j_sets)
     heights = {}
-    lost = False
+    members = {}
+    lost = largest_line = 0.0
     for network in networks:
         spin_set = [index for index in network for _ in sets[index]]
         n = len(spin_set)
         larmor = [shift_sets[q] * frequency_mhz for q in spin_set]
         j_spins = [[j_sets[spin_set[a]][spin_set[b]] for b in range(n)] for a in range(n)]
 
-        # Each pair of sets also gets a window of its own, so that a peak's
-        # height can be read with no other peak's tail under it. A multiplet
-        # is as wide as its couplings add up to.
-        local_hz = set_hz[network]
-        reach = [
-            0.5 * sum(abs(j_sets[q][other]) * len(sets[other]) for other in network) + max_j
-            for q in network
-        ]
-        # Finer than the surface's grid, so that a height does not depend on
-        # how the surface was sampled, and no finer than keeps a window small.
-        fine = max(0.25 * fwhm_hz, max(reach) / 100.0)
-        half = int(math.ceil(max(reach) / fine)) + 2
-        width = 2 * half + 1
-        windows = np.zeros((len(network), len(network), width, width), dtype=complex)
+        # A line belongs to the nuclei whose shift it is nearest. Sets whose
+        # shifts cannot be told apart at this line width share their peaks:
+        # given to one of them, the other would have none.
+        places = []
+        for q in sorted(network, key=lambda index: set_hz[index]):
+            if places and set_hz[q] - set_hz[places[-1][-1]] < SAME_SHIFT * fwhm_hz:
+                places[-1].append(q)
+            else:
+                places.append([q])
+        place_hz = np.array([np.mean(set_hz[place]) for place in places])
+        # Each pair of places also gets a spectrum of its own, so that a
+        # peak's height can be read with no other peak's tail under it: every
+        # line's own shape, summed where the multiplet can stand, as wide as
+        # its couplings add up to. No line is moved to a grid point for it.
+        offsets = []
+        for place in places:
+            reach = max(
+                0.5 * sum(abs(j_sets[q][other]) * len(sets[other]) for other in network) + max_j
+                for q in place
+            ) + 4.0 * fwhm_hz
+            count = int(math.ceil(reach / (FINE_STEP * fwhm_hz)))
+            offsets.append(FINE_STEP * fwhm_hz * np.arange(-count, count + 1))
+        own = {}
+        rows = [[] for _ in places]
+        columns = [[[] for _ in places] for _ in places]
+
+        def gather(d):
+            """Add the lines held for detected place `d` to its spectra."""
+            if not rows[d]:
+                return
+            across = np.array(rows[d]).T
+            for e in range(len(places)):
+                own[(d, e)] = own.get((d, e), 0.0) + across @ np.array(columns[d][e])
+                columns[d][e] = []
+            rows[d] = []
+
+        evolving = None
         for nu2, nu1, amplitude in _coherence_transfer(np, larmor, j_spins, mixer(np, j_spins)):
-            # A line between two points of the grid is shared between them in
-            # proportion, so that two lines of opposite sign closer than a
-            # step leave what an instrument would see and not nothing.
+            # On the surface a line between two points of the grid is shared
+            # between them in proportion, so that two lines of opposite sign
+            # closer than a step leave what an instrument would see and not
+            # nothing.
             place = (nu1 - origin) / step
             column = np.floor(place).astype(int)
             share = place - column
             row = int(math.floor((nu2 - origin) / step))
             row_share = (nu2 - origin) / step - row
-            evolved = np.argmin(np.abs(nu1[:, None] - local_hz[None, :]), axis=1)
-            detected = int(np.argmin(np.abs(nu2 - local_hz)))
-
+            size = np.abs(amplitude)
+            largest_line = max(largest_line, float(size.max()))
+            outside = ~((column >= 0) & (column + 1 < points))
+            if outside.any():
+                lost = max(lost, float(size[outside].max()))
             across = spread(column, share, amplitude, points)
-            lost = lost or not bool(((column >= 0) & (column + 1 < points)).all())
             for target, part in ((row, 1.0 - row_share), (row + 1, row_share)):
                 if 0 <= target < points:
                     binned[target] += part * across
                 else:
-                    lost = True
+                    lost = max(lost, float(size.max()))
 
-            # A line belongs to the set whose shift it is nearest.
-            place = (nu1 - local_hz[evolved]) / fine + half
-            local_column = np.floor(place).astype(int)
-            near = (local_column >= 0) & (local_column + 1 < width)
-            local = spread(
-                evolved[near] * width + local_column[near], (place - local_column)[near],
-                amplitude[near], len(network) * width,
-            ).reshape(len(network), width)
-            place = (nu2 - local_hz[detected]) / fine + half
-            local_row = int(math.floor(place))
-            above = place - local_row
-            for target, part in ((local_row, 1.0 - above), (local_row + 1, above)):
-                if 0 <= target < width:
-                    windows[detected, :, target, :] += part * local
-        padded = 64
-        while padded < width + 32:
-            padded *= 2
-        for d, detected_set in enumerate(network):
-            for e, evolved_set in enumerate(network):
-                if not np.any(windows[d, e]):
-                    continue
-                alone = np.zeros((padded, padded), dtype=complex)
-                alone[:width, :width] = windows[d, e]
-                heights[(detected_set, evolved_set)] = float(np.abs(shaped(alone, fine)).max())
-    if lost:
+            if evolving is None:
+                # The transitions that evolve are the same for every detected
+                # one; only their amplitudes differ.
+                nearest = np.argmin(np.abs(nu1[:, None] - place_hz[None, :]), axis=1)
+                evolving = []
+                for e in range(len(places)):
+                    mine = nearest == e
+                    shapes = _lorentzian_lines(
+                        np, offsets[e][None, :] + place_hz[e] - nu1[mine, None], fwhm_hz
+                    )
+                    evolving.append((mine, shapes))
+            d = int(np.argmin(np.abs(nu2 - place_hz)))
+            rows[d].append(_lorentzian_lines(np, offsets[d] + place_hz[d] - nu2, fwhm_hz))
+            for e, (mine, shapes) in enumerate(evolving):
+                columns[d][e].append(amplitude[mine] @ shapes)
+            if len(rows[d]) >= LINES_HELD:
+                gather(d)
+        for d in range(len(places)):
+            gather(d)
+        for (d, e), spectrum in own.items():
+            height = _tallest_point(np, spectrum)
+            if height > 0.0:
+                key = (tuple(places[d]), tuple(places[e]))
+                heights[key] = height
+                members[key[0]] = members[key[1]] = None
+    for place in members:
+        if len(place) > 1:
+            warnings.append(
+                "nuclei %s have shifts closer than %g of the line width and no "
+                "coupling that tells them apart here: they share their peaks. "
+                "Name them in groups if they are equivalent."
+                % (" and ".join(str(sets[q]) for q in place), SAME_SHIFT)
+            )
+    if lost > 1.0e-3 * largest_line:
         warnings.append("some lines fall outside the range drawn and are left out of the surface.")
 
     surface = np.abs(shaped(binned, step))
+    if not heights or not surface.max() > 0.0:
+        raise SpectrumError(
+            "no line falls in the range drawn, %g to %g ppm: widen xmin and xmax." % (lo, hi)
+        )
     surface /= surface.max()
     grid = [lo + k * step / frequency_mhz for k in range(points)]
 
+    def atoms_of(place):
+        return tuple(atom for q in place for atom in sets[q])
+
+    def shift_of(place):
+        return sum(shift_sets[q] for q in place) / len(place)
+
     tallest = max(heights.values())
     peaks = [
-        Peak2D(shift_sets[a], shift_sets[b], height / tallest, tuple(sets[a]), tuple(sets[b]))
+        Peak2D(shift_of(a), shift_of(b), height / tallest, atoms_of(a), atoms_of(b))
         for (a, b), height in heights.items()
         if height > 1.0e-4 * tallest
     ]
@@ -1803,8 +1893,10 @@ def cosy(
     with a coupling of at least `min_coupling_hz`, its strength the coupling
     in hertz, all drawn at one height.
 
-    `fwhm_hz` is the line width in both directions, three steps of the grid
-    unless given; `points` is the grid along each axis.
+    `fwhm_hz` is the line width in both directions, 2 Hz unless given, and
+    the width the strengths are at; `points` is the grid along each axis. A
+    grid too coarse for that width draws the surface wider and says so, and
+    the strengths do not change.
     """
     return _correlation(
         "cosy", source, nucleus, reference, couplings, groups, frequency_mhz, method,
@@ -1898,6 +1990,8 @@ def dept(
             (_find(load(source), "nmr_shielding") or {"atoms": []})["atoms"]
         )
     }
+    if any(not group for group in groups or []):
+        raise SpectrumError("a group is empty: each names the atoms of one set of nuclei")
     own = [g for g in groups or [] if elements_of.get(g[0]) == nucleus.strip().lower()]
     atoms, shifts, group_of = _shifts(source, nucleus, reference, own, warnings)
     table, elements = _coupling_matrix(couplings)
@@ -1971,6 +2065,8 @@ def _geometries(geometry):
     if isinstance(geometry, str):
         return [one(geometry)]
     items = list(geometry)
+    if not items:
+        raise SpectrumError("the geometry is empty: give an xyz file, or a list of conformers")
     if items and not isinstance(items[0], str) and isinstance(items[0][0], str):
         return [one(items)]
     return [one(item) for item in items]
@@ -2212,7 +2308,7 @@ def _heteronuclear(
     }
     for group in groups or []:
         kinds = {elements_of.get(atom) for atom in group}
-        if len(kinds) != 1 or not kinds <= wanted:
+        if not group or len(kinds) != 1 or not kinds <= wanted:
             raise SpectrumError(
                 "group %r has to be nuclei of one element, %s or %s"
                 % (list(group), nucleus, indirect)
@@ -2236,20 +2332,25 @@ def _heteronuclear(
                 "and their elements differ from the shieldings'."
             )
 
+    # One molecule in a hundred has a given carbon as 13C, and then that
+    # one alone: a peak is the sum over the heavy nuclei of a set of what
+    # each takes from the nuclei coupled to it, with that nucleus's own
+    # couplings and its own count of attached ones. A coupling averaged over
+    # a set of them first would be none of theirs.
     peaks = []
+    every_direct = [atom for group in direct_sets for atom in group]
     for heavy in indirect_sets:
-        bound = [
-            group for group in direct_sets
-            if abs(_mean_coupling(table, group, heavy)) >= 0.5 * one_bond_hz
-        ]
-        attached = sum(len(group) for group in bound) / float(len(heavy))
-        sign = -1.0 if edited and int(round(attached)) % 2 == 0 and attached > 0.5 else 1.0
+        signs = {}
+        for one in heavy:
+            attached = sum(abs(table[(atom, one)]) >= 0.5 * one_bond_hz for atom in every_direct)
+            signs[one] = -1.0 if edited and attached and attached % 2 == 0 else 1.0
         for group in direct_sets:
-            j = _mean_coupling(table, group, heavy)
-            strength = len(group) * efficiency(abs(j))
-            if strength > floor * len(group):
+            strength = sum(
+                signs[one] * efficiency(abs(table[(atom, one)])) for one in heavy for atom in group
+            )
+            if abs(strength) > floor * len(group):
                 peaks.append(
-                    Peak2D(direct_shifts[group[0]], indirect_shifts[heavy[0]], sign * strength,
+                    Peak2D(direct_shifts[group[0]], indirect_shifts[heavy[0]], strength,
                            tuple(group), tuple(heavy))
                 )
     if not peaks:
@@ -2367,10 +2468,10 @@ TWO_DIMENSIONAL = ("cosy", "tocsy", "noesy", "roesy", "hsqc", "hmbc")
 def _two_dimensional(args, reference, indirect_reference, groups):
     """The two-dimensional spectrum the command line asked for."""
     extra = {}
-    if args.points:
+    if args.points is not None:
         extra["points"] = args.points
     if args.kind in ("cosy", "tocsy"):
-        if args.fwhm:
+        if args.fwhm is not None:
             extra["fwhm_hz"] = args.fwhm
         if args.kind == "tocsy" and args.mixing_ms is not None:
             extra["mixing_ms"] = args.mixing_ms
@@ -2387,7 +2488,7 @@ def _two_dimensional(args, reference, indirect_reference, groups):
             xmax=args.xmax,
             **extra
         )
-    if args.fwhm:
+    if args.fwhm is not None:
         extra["fwhm"] = args.fwhm
     if args.kind in ("noesy", "roesy"):
         if not args.geometry:
@@ -2406,6 +2507,11 @@ def _two_dimensional(args, reference, indirect_reference, groups):
             xmin=args.xmin,
             xmax=args.xmax,
             **extra
+        )
+    if args.xmin is not None or args.xmax is not None:
+        raise SpectrumError(
+            "--xmin and --xmax are not taken by %s, whose two axes are different "
+            "nuclei: it draws every peak." % args.kind
         )
     if args.kind == "hsqc":
         extra["edited"] = args.edited

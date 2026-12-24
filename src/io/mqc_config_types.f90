@@ -153,6 +153,9 @@ module mqc_config_types
          !! `properties.spin_spin_coupling` was given: the indirect nuclear
          !! spin-spin couplings.
       logical :: spin_spin_terms(N_COUPLING_TERMS) = .true.
+      logical :: spin_spin_terms_named = .false.
+         !! The deck gave `terms`. A term it named and cannot have is then
+         !! refused, where one of the default four is left out and said so.
          !! `properties.spin_spin_coupling.terms`: which of Ramsey's four terms
          !! to compute, indexed by `COUPLING_*`. All of them unless given.
       logical :: polarizability = .false.

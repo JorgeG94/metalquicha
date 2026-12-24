@@ -1857,6 +1857,7 @@ contains
          return
       end if
       config%spin_spin_terms = .false.
+      config%spin_spin_terms_named = .true.
       do i = 1, n
          call json%get(KEY//"("//int_to_key(i)//")", name, found)
          if (.not. found .or. .not. allocated(name)) name = ""

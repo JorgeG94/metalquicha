@@ -86,8 +86,7 @@ closed form over Gaussians.
 
 **The terms do not cost the same.** The contact term alone is one response
 solve per nucleus; with the dipolar term it is six, and the paramagnetic term
-adds three. For ethanol at B3LYP/6-31G* the four together take 23 seconds
-where the contact term took 14, shieldings included. Between two hydrogens the
+adds three. Between two hydrogens the
 two orbital terms are each a few hertz and nearly cancel; the paramagnetic one
 alone is 11 Hz of the 87 between oxygen and hydrogen in water.
 
@@ -95,9 +94,11 @@ It runs for closed-shell Hartree-Fock and Kohn-Sham with exact integrals, in
 the gas phase or in a continuum solvent. An open shell, a correlated method,
 density fitting, an effective core potential and capped or ghosted fragments
 are refused by name. The paramagnetic term is built for Hartree-Fock, LDA, GGA
-and global hybrids; with a meta-GGA or a range-separated functional the
-couplings are not computed and the log names ``terms`` without it as the way
-to the other three.
+and global hybrids. With a range-separated functional it is left out of the
+default four, the log says so and ``terms`` in the output lists the three
+that were summed; a deck that names it is refused. A meta-GGA has neither it
+nor the triplet response of the contact and dipolar terms, which leaves the
+diamagnetic one.
 
 In a continuum the couplings are those of the solvated orbitals and nothing
 else changes: the nuclear moments polarise the electrons' spin and drive
@@ -108,14 +109,9 @@ respond.
 for closed-shell Hartree-Fock and LDA, GGA and global-hybrid Kohn-Sham with
 exact integrals in the gas phase, and refuses the rest by name before the
 SCF. The output is the same section with that one name under ``terms`` and no
-``contributions``, and the log warns that the other three are not in the
-numbers unless ``terms`` asked for the contact term only. A ``terms`` without
-it is refused there.
-
-``"backend": "terco"`` runs the same term on the device, for closed-shell
-Hartree-Fock and LDA, GGA and global-hybrid Kohn-Sham with exact integrals in
-the gas phase, and refuses the rest by name before the SCF. It is the contact
-term there too, and the output is the same section.
+``contributions``. With no ``terms`` in the deck the log warns that the other
+three are not in the numbers; a ``terms`` that names anything but
+``fermi_contact`` is refused there.
 
 Three things decide whether the numbers are worth having:
 
