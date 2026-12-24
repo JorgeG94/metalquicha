@@ -609,9 +609,12 @@ def test_a_cross_peak_fades_as_its_coupling_falls_below_the_line_width():
 
     Resolved, every line of a two-spin COSY is the same height, so the cross
     peak stands as tall as the diagonal. Unresolved, a cross peak is
-    antiphase in both dimensions and what is left goes as the coupling
-    squared. The heights are read off a grid finer than the surface's, so
-    they do not move with `points`.
+    antiphase in both dimensions and what is left of two weakly coupled
+    spins' is the square of the coupling over the line width: in the limit
+    the diagonal is one in-phase Lorentzian pair and the cross peak its
+    second difference along each axis. The heights are summed from the lines'
+    own shapes, so they do not move with `points`, with a line width given
+    or without.
     """
     if not has_numpy():
         return
@@ -626,9 +629,81 @@ def test_a_cross_peak_fades_as_its_coupling_falls_below_the_line_width():
 
     assert close(ratio(20.0, 1.0, 4096), 1.0, rel=0.05)
     small, smaller = ratio(0.2, 4.0, 2048), ratio(0.1, 4.0, 2048)
-    assert small < 0.002
-    assert close(small / smaller, 4.0, rel=0.05)
+    assert close(small, (0.2 / 4.0) ** 2, rel=1e-4)
+    assert close(smaller, (0.1 / 4.0) ** 2, rel=1e-4)
     assert close(ratio(0.2, 4.0, 4096), small, rel=1e-6)
+    # A grid too coarse to draw the line asked for changes the surface and
+    # says so; the strengths are the same numbers.
+    coarse = spectra.cosy(
+        shieldings, "H", reference=31.0, fwhm_hz=2.0, points=64,
+        couplings=coupling_output(["H", "H"], {(1, 2): 7.0}),
+    )
+    fine = spectra.cosy(
+        shieldings, "H", reference=31.0, fwhm_hz=2.0, points=4096,
+        couplings=coupling_output(["H", "H"], {(1, 2): 7.0}),
+    )
+    assert close(coarse.strength(1, 2), fine.strength(1, 2), rel=1e-9)
+    assert any("drawn with lines" in warning for warning in coarse.warnings)
+    assert not any("drawn with lines" in warning for warning in fine.warnings)
+    # With no line width given it is 2 Hz whatever the grid.
+    default = [
+        spectra.cosy(
+            shieldings, "H", reference=31.0, points=points,
+            couplings=coupling_output(["H", "H"], {(1, 2): 3.0}),
+        ).strength(1, 2)
+        for points in (256, 2048)
+    ]
+    assert close(default[0], default[1], rel=1e-9)
+    assert close(default[0], ratio(3.0, 2.0, 1024), rel=1e-9)
+
+
+def test_nuclei_at_one_shift_share_their_peaks():
+    """Two nuclei with the same shift, not named as a group, both keep their peaks.
+
+    A symmetric molecule's two hydrogens have the same shielding and the user
+    sees no need to group them. Their lines cannot be told apart, so the
+    cross peak to a third nucleus is theirs together: given to the first of
+    them, the second would be missing from the table. The spectrum says that
+    it did this.
+    """
+    if not has_numpy():
+        return
+    shieldings = nmr_output([("H", 30.0), ("H", 30.0), ("H", 25.0)])
+    couplings = coupling_output(["H", "H", "H"], {(1, 3): 7.0, (2, 3): 7.0})
+    result = spectra.cosy(shieldings, "H", reference=31.0, couplings=couplings)
+    assert result.strength(1, 3) > 0.1
+    assert result.strength(2, 3) == result.strength(1, 3)
+    assert result.strength(2, 2) == result.strength(1, 1) > 0.0
+    assert any("share their peaks" in warning for warning in result.warnings)
+    # Named as a group they are one set, and no such note is needed.
+    grouped = spectra.cosy(
+        shieldings, "H", reference=31.0, couplings=couplings, groups=[[1, 2]]
+    )
+    assert not any("share their peaks" in warning for warning in grouped.warnings)
+    assert grouped.strength(2, 3) > 0.1
+
+
+def test_a_range_with_no_line_is_refused_and_small_lines_outside_are_not_news():
+    """An empty range is an error, not a surface of NaN; a combination line is not a warning.
+
+    Three coupled nuclei always have lines at sums and differences of their
+    frequencies, a millionth of the others' size, far outside any range
+    drawn. Those are not worth a warning, which is for a peak cut off.
+    """
+    if not has_numpy():
+        return
+    shieldings = nmr_output([("H", 30.0), ("H", 28.0), ("H", 22.0)])
+    couplings = coupling_output(["H", "H", "H"], {(1, 2): 7.0, (2, 3): 7.0})
+    whole = spectra.cosy(shieldings, "H", reference=31.0, couplings=couplings)
+    assert not any("outside the range" in warning for warning in whole.warnings)
+    cut = spectra.cosy(shieldings, "H", reference=31.0, couplings=couplings, xmin=0.0, xmax=5.0)
+    assert any("outside the range" in warning for warning in cut.warnings)
+    try:
+        spectra.cosy(shieldings, "H", reference=31.0, couplings=couplings, xmin=20.0, xmax=22.0)
+    except spectra.SpectrumError as error:
+        assert "no line falls in the range" in str(error)
+    else:
+        raise AssertionError("an empty range was drawn")
 
 
 def test_tocsy_hands_two_spins_everything_at_half_a_period():
@@ -881,6 +956,88 @@ def test_hsqc_keeps_bonded_pairs_and_hmbc_the_ones_further_off():
         lambda: spectra.hsqc(shieldings, reference=31.0, couplings=couplings),
         lambda: spectra.hsqc(shieldings, 31.0, 31.0, couplings, indirect="H"),
         lambda: spectra.hsqc(shieldings, 31.0, 190.0, couplings, groups=[[1, 3]]),
+    ):
+        try:
+            bad()
+        except spectra.SpectrumError:
+            continue
+        raise AssertionError("a request that cannot be answered was answered")
+
+
+def test_a_set_of_carbons_is_summed_carbon_by_carbon():
+    """Grouping equivalent carbons adds their peaks and changes none of them.
+
+    A molecule has one carbon-13, so each carbon passes magnetisation on
+    through its own couplings and is signed by its own hydrogens. Two
+    equivalent methylenes, each hydrogen 140 Hz from its own carbon and 3 Hz
+    from the other: named as one set of carbons and one of hydrogens, the
+    peak is the two ungrouped peaks added, and an edited spectrum points it
+    down as it does each methylene and as DEPT-135 does. A coupling averaged
+    over both carbons first would be 71.5 Hz, which is neither carbon's, and
+    would count four hydrogens for two carbons.
+
+    Then two equivalent methines whose hydrogens alone are grouped: each
+    carbon has one hydrogen and stays up, where the mean of 160 and 7 Hz
+    counted both hydrogens on each.
+    """
+    shieldings = nmr_output(
+        [("C", 150.0), ("C", 150.0), ("H", 28.0), ("H", 28.0), ("H", 28.0), ("H", 28.0)]
+    )
+    pairs = {}
+    for carbon, own, other in ((1, (3, 4), (5, 6)), (2, (5, 6), (3, 4))):
+        for hydrogen in own:
+            pairs[(carbon, hydrogen)] = 140.0
+        for hydrogen in other:
+            pairs[(carbon, hydrogen)] = 3.0
+    couplings = coupling_output(["C", "C", "H", "H", "H", "H"], pairs)
+    near = math.sin(math.pi * 140.0 / 290.0) ** 2
+    far = math.sin(math.pi * 3.0 / 290.0) ** 2
+
+    def ask(groups, **more):
+        return spectra.hsqc(
+            shieldings, reference=31.0, indirect_reference=190.0, couplings=couplings,
+            groups=groups, **more
+        )
+
+    apart = ask([[3, 4], [5, 6]])
+    assert close(apart.strength(3, 1), 2.0 * near)
+    together = ask([[1, 2], [3, 4, 5, 6]])
+    assert close(together.strength(3, 1), 4.0 * near + 4.0 * far)
+    every = ask([[3, 4], [5, 6]], floor=0.0)
+    assert close(together.strength(3, 1), 2.0 * (every.strength(3, 1) + every.strength(5, 1)))
+    assert close(ask([[1, 2], [3, 4, 5, 6]], edited=True).strength(3, 1), -together.strength(3, 1))
+    assert ask([[3, 4], [5, 6]], edited=True).strength(3, 1) < 0.0
+    down = spectra.dept(shieldings, 190.0, couplings, groups=[[1, 2], [3, 4, 5, 6]])
+    assert len(down.sticks) == 1 and down.sticks[0][1] < 0.0
+
+    methines = nmr_output([("C", 60.0), ("C", 60.0), ("H", 24.0), ("H", 24.0)])
+    aromatic = coupling_output(
+        ["C", "C", "H", "H"], {(1, 3): 160.0, (2, 4): 160.0, (1, 4): 7.0, (2, 3): 7.0}
+    )
+    edited = spectra.hsqc(
+        methines, reference=31.0, indirect_reference=190.0, couplings=aromatic,
+        groups=[[3, 4]], edited=True,
+    )
+    one_bond = math.sin(math.pi * 160.0 / 290.0) ** 2
+    long_range = math.sin(math.pi * 7.0 / 290.0) ** 2
+    assert close(edited.strength(3, 1), one_bond + long_range)
+    assert close(edited.strength(3, 2), one_bond + long_range)
+    # The long-range filter removes most of the one-bond pair from each
+    # carbon's peak, and what stays is the 7 Hz pair's.
+    hmbc = spectra.hmbc(
+        methines, reference=31.0, indirect_reference=190.0, couplings=aromatic, groups=[[3, 4]],
+        one_bond_hz=160.0, floor=0.0,
+    )
+    assert close(
+        abs(hmbc.strength(3, 1)), abs(math.sin(math.pi * 7.0 / 16.0) * math.cos(math.pi * 7.0 / 320.0))
+    )
+
+    # An empty group names nothing, for any of these.
+    for bad in (
+        lambda: ask([[]]),
+        lambda: spectra.dept(shieldings, 190.0, couplings, groups=[[]]),
+        lambda: spectra.ensemble("one.json"),
+        lambda: spectra.noesy(shieldings, [], "H", reference=31.0),
     ):
         try:
             bad()

@@ -331,9 +331,11 @@ Two-dimensional NMR
 -------------------
 
 Six experiments are drawn from what the two NMR properties already wrote. None
-is a new calculation, and each takes the arguments ``nmr`` takes for the
-shifts: ``source``, ``nucleus``, ``reference``, ``groups`` and
-``frequency_mhz``.
+is a new calculation, and each reads its shifts as ``nmr`` does, from
+``source`` with a ``reference`` and optional ``groups``. The four between
+nuclei of one element take the ``nucleus`` and a ``frequency_mhz``; ``hsqc``
+and ``hmbc`` have an axis in ppm for each of two elements and take a
+reference for each.
 
 .. list-table::
    :header-rows: 1
@@ -404,9 +406,15 @@ Every cross peak therefore has its fine structure. In a COSY it is antiphase
 in the coupling that made it, in both directions, so **a coupling small
 against the line width gives a weak cross peak**: its halves cancel, and what
 is left goes as the coupling squared. A peak's ``strength`` is its height in
-the magnitude spectrum at this line width, the tallest set to one, read with
-no other peak's tail under it and on a grid of its own, so it does not move
-with ``points``.
+the magnitude spectrum at the line width ``fwhm_hz`` (2 Hz unless given), the
+tallest set to one, read with no other peak's tail under it from the shapes
+of its own lines, so it does not move with ``points``. The surface is another
+matter: a grid whose step is more than half the line width draws the lines
+wider, which the spectrum's warnings say, and the strengths stay as they are.
+
+Nuclei whose shifts are closer than a twentieth of the line width are one
+place in the spectrum and share their peaks, as the two hydrogens of a
+symmetric molecule do when they were not named in ``groups``.
 
 The simulation needs numpy and holds at most eight nuclei in one coupled
 network, since the work grows sixteenfold with each. A calculation gives a
