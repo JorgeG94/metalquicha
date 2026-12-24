@@ -15,10 +15,9 @@ module test_frg_cases
    use frg_partition, only: partition_tree, partition_greedy, partition_graph, cut_cost
    use frg_structure, only: structure_t
    use frg_paths, only: normalised, path_from_deck
-   use frg_bonding, only: bond_graph_t, chemistry_t, build_bond_graph, assign_chemistry, &
+   use frg_bonding, only: bond_graph_t, chemistry_t, build_bond_graph, assign_chemistry, ring_bonds, &
                           BOND_CC_SP3, BOND_FIXED
-   use frg_fragmenter, only: options_t, fragmentation_t, fragment_structure, limit_cuts_per_atom, &
-                             merge_multiply_joined
+   use frg_fragmenter, only: options_t, fragmentation_t, fragment_structure, limit_cuts_per_atom
    implicit none
    private
    public :: collect_frg_tests
@@ -54,7 +53,8 @@ contains
                   new_unittest("octet_count_still_places_these", test_charges_still_found), &
                   new_unittest("chlorine_trifluoride_is_not_guessed", test_chlorine_trifluoride), &
                   new_unittest("frozen_orbital_cut_names_its_detached_atom", test_frozen_orbitals), &
-                  new_unittest("fragments_meeting_twice_are_merged", test_ring_merge), &
+                  new_unittest("ring_bonds_are_told_from_bridges", test_ring_bonds), &
+                  new_unittest("cuts_are_kept_off_bonded_atoms", test_cuts_apart), &
                   new_unittest("anions_keep_their_lone_pairs", test_anions_stay_negative), &
                   new_unittest("charge_by_difference_needs_a_stated_total", test_difference_needs_total), &
                   new_unittest("two_atoms_across_an_angle_are_not_bonded", test_angle_exclusion), &
@@ -654,42 +654,72 @@ contains
       call check(error, all(frag%multiplicity == 1), "the halves should be singlets")
    end subroutine test_frozen_orbitals
 
-   subroutine test_ring_merge(error)
+   subroutine test_ring_bonds(error)
       type(error_type), allocatable, intent(out) :: error
-      integer(default_int), parameter :: N = 6
+      integer(default_int), parameter :: N = 8
       type(bond_graph_t) :: graph
-      integer(default_int) :: rows(2*N), cols(2*N), fragment(N)
-      integer(default_int) :: k, n_merged
+      integer(default_int) :: rows(2*N), cols(2*N)
+      integer(default_int) :: k
       real(dp) :: vals(2*N)
+      logical, allocatable :: in_ring(:)
 
-      ! A six-ring cut into two halves: the halves meet at two bonds, which is
-      ! a ring cut in two places. A frozen orbital cannot close that, and
-      ! metalquicha refuses such a deck, so the halves become one fragment.
+      ! A six-ring, atoms 1 to 6, with a tail of two, 6-7-8. metalquicha
+      ! refuses a frozen-orbital cut on any bond whose atoms are joined
+      ! another way, so every ring bond must be told from the tail's bridges.
       graph%n_atoms = N
       graph%n_bonds = N
       allocate (graph%bond(2, N))
+      do k = 1, 6
+         graph%bond(:, k) = [k, modulo(k, 6_default_int) + 1]
+      end do
+      graph%bond(:, 7) = [6, 7]
+      graph%bond(:, 8) = [7, 8]
       do k = 1, N
-         graph%bond(:, k) = [k, modulo(k, N) + 1]
-         rows(2*k - 1) = k
-         cols(2*k - 1) = modulo(k, N) + 1
-         rows(2*k) = modulo(k, N) + 1
-         cols(2*k) = k
+         rows(2*k - 1) = graph%bond(1, k)
+         cols(2*k - 1) = graph%bond(2, k)
+         rows(2*k) = graph%bond(2, k)
+         cols(2*k) = graph%bond(1, k)
          vals(2*k - 1:2*k) = real(k, dp)
       end do
       call graph%adjacency%build_from_coo(N, N, rows, cols, vals)
-      fragment = [1, 1, 1, 2, 2, 2]
-      call merge_multiply_joined(graph, fragment, n_merged)
-      call check(error, int(n_merged), 1, "the two halves should have been merged")
+      in_ring = ring_bonds(graph)
+      call check(error, all(in_ring(1:6)), "a bond of the ring was taken for a bridge")
       if (allocated(error)) return
-      call check(error, all(fragment == 1), "every atom should be in one fragment")
+      call check(error,.not. any(in_ring(7:8)), "a bond of the tail was taken for a ring bond")
+   end subroutine test_ring_bonds
+
+   subroutine test_cuts_apart(error)
+      type(error_type), allocatable, intent(out) :: error
+      integer(default_int), parameter :: N = 6
+      type(bond_graph_t) :: graph
+      integer(default_int) :: n_left, n_changed, k
+      integer(default_int) :: fragment(N)
+
+      ! Six atoms in a row cut as 2 + 2 + 2. The middle fragment's two atoms
+      ! are bonded to each other and each carries a cut. With hydrogen caps
+      ! that is allowed: no atom has two cuts.
+      call chain_graph(N, graph)
+      fragment = [1, 1, 2, 2, 3, 3]
+      call limit_cuts_per_atom(graph, [(k, k=1, N)], 4_default_int, fragment, n_left, n_changed)
+      call check(error, n_left == 0 .and. n_changed == 0, "caps should leave 2 + 2 + 2 alone")
       if (allocated(error)) return
 
-      ! Three pieces of two meet each neighbour once: nothing to merge.
-      fragment = [1, 1, 2, 2, 3, 3]
-      call merge_multiply_joined(graph, fragment, n_merged)
-      call check(error, n_merged == 0 .and. all(fragment == [1, 1, 2, 2, 3, 3]), &
-                 "fragments meeting once should be left alone")
-   end subroutine test_ring_merge
+      ! With frozen orbitals it is not: metalquicha's two-body expansion then
+      ! omits a term of the order of a hartree. One atom changes sides, which
+      ! leaves a single cut with nothing beside it.
+      call limit_cuts_per_atom(graph, [(k, k=1, N)], 4_default_int, fragment, n_left, n_changed, apart=.true.)
+      call check(error, int(n_left), 0, "two cuts are still at bonded atoms")
+      if (allocated(error)) return
+      do k = 2, N - 2
+         ! Three atoms in a row in three different fragments would be two cuts in a row.
+         call check(error,.not. (fragment(k) /= fragment(k - 1) .and. fragment(k + 1) /= fragment(k) &
+                                 .and. fragment(k + 2) /= fragment(k + 1)), "cuts on consecutive bonds")
+         if (allocated(error)) return
+         call check(error,.not. (fragment(k) /= fragment(k - 1) .and. fragment(k + 1) == fragment(k) &
+                                 .and. fragment(k + 2) /= fragment(k + 1)), "two cuts at bonded atoms")
+         if (allocated(error)) return
+      end do
+   end subroutine test_cuts_apart
 
    ! ------------------------------------------------------------------
    !  Charges and spins the octet count must not guess

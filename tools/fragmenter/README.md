@@ -95,15 +95,24 @@ expansion with `bond_breaking: "afo"` and not for hydrogen caps. What changes:
 - **Only cuts with an sp3 carbon to detach**: the peptide backbone bond and
   the two other carbon-carbon classes. Si-O and the rest are fixed, since
   nothing here has shown a frozen orbital closes them.
-- **Two fragments share one cut bond at most.** A pair that meets twice is a
-  ring cut in two places, which metalquicha refuses, so the two are merged.
+- **No cut on a ring bond.** metalquicha refuses a cut on any bond whose two
+  atoms are joined another way, so every bond that is not a bridge of the
+  bond graph is fixed. A disulfide closes a ring through the backbone, so a
+  disulfide loop stays whole: crambin, with three, keeps a 303-atom fragment.
+- **No two cuts at bonded atoms.** Two atoms bonded inside a fragment may not
+  both carry a cut, as the alpha and beta carbons of one residue would if its
+  backbone and its side chain were both cut. metalquicha runs such a deck
+  with a warning and its two-body energy is wrong by more than a hartree.
+  Units are moved between fragments until no such pair is left, and the run
+  stops if one remains.
 - **`detached_atoms` is written out**: for each cut its four-coordinate atom,
   and where both ends are, the lower-numbered one. That is the alpha carbon
   on a backbone cut, and it is metalquicha's own default; naming it keeps the
   two programs from disagreeing about a neighbour.
 - **The deck asks for `"method": "fmo"`** and `"embedding": "exact"`
   (`--embedding ptc` or `none` to change it), with `hf` and `sto-3g` unless
-  `--method` and `--basis` say otherwise. A tight-binding method is refused.
+  `--method` and `--basis` say otherwise. A tight-binding or correlated
+  method is refused, and so is `--embedding` without `--afo`.
 
 `fragment_charges` are the same in both modes: each fragment's charge with
 its cut bonds closed.

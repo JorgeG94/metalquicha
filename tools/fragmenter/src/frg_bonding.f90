@@ -17,7 +17,7 @@ module frg_bonding
    private
 
    public :: bond_graph_t, chemistry_t
-   public :: build_bond_graph, assign_chemistry, bond_class_name
+   public :: build_bond_graph, assign_chemistry, bond_class_name, ring_bonds
    public :: BOND_FIXED, BOND_CC_SP3, BOND_CC_SP3_SP2, BOND_SI_O, BOND_SI_C, BOND_SI_SI, BOND_C_HETERO
    public :: BOND_BACKBONE
    public :: N_BOND_CLASSES
@@ -192,6 +192,64 @@ contains
       if (local%has_error()) err = local
    end subroutine build_bond_graph
 
+   function ring_bonds(graph) result(in_ring)
+      !! For each bond, whether its two atoms are also joined by another path.
+      !!
+      !! A bond that is not in a ring is a bridge: removing it splits its
+      !! molecule in two. Found in one depth-first pass, without recursion so
+      !! that a long chain cannot exhaust the stack.
+      type(bond_graph_t), intent(in) :: graph
+      logical, allocatable :: in_ring(:)
+
+      integer(default_int), allocatable :: found(:), low(:), stack(:), via(:), next(:)
+      integer(default_int) :: root, top, clock, u, v, p, b
+
+      allocate (in_ring(graph%n_bonds), found(graph%n_atoms), low(graph%n_atoms))
+      allocate (stack(graph%n_atoms), via(graph%n_atoms), next(graph%n_atoms))
+      in_ring = .true.
+      found = 0
+      clock = 0
+      do root = 1, graph%n_atoms
+         if (found(root) /= 0) cycle
+         top = 1
+         stack(1) = root
+         via(root) = 0
+         next(root) = graph%adjacency%row_ptr(root)
+         clock = clock + 1
+         found(root) = clock
+         low(root) = clock
+         do while (top > 0)
+            u = stack(top)
+            p = next(u)
+            if (p < graph%adjacency%row_ptr(u + 1)) then
+               next(u) = p + 1
+               v = graph%adjacency%col_idx(p)
+               b = nint(graph%adjacency%values(p), default_int)
+               ! Not back along the bond this atom was reached by.
+               if (b == via(u)) cycle
+               if (found(v) /= 0) then
+                  low(u) = min(low(u), found(v))
+               else
+                  clock = clock + 1
+                  found(v) = clock
+                  low(v) = clock
+                  via(v) = b
+                  next(v) = graph%adjacency%row_ptr(v)
+                  top = top + 1
+                  stack(top) = v
+               end if
+            else
+               ! Done with u: nothing below it reaches above it, so the bond
+               ! it was reached by is a bridge.
+               top = top - 1
+               if (via(u) == 0) cycle
+               if (low(u) > found(stack(top))) in_ring(via(u)) = .false.
+               low(stack(top)) = min(low(stack(top)), low(u))
+            end if
+         end do
+      end do
+   end function ring_bonds
+
    subroutine drop_long_bonds_across_an_angle(structure, pair_i, pair_j, distance, keep)
       !! Unmark a stretched bond between two atoms that share a bonded neighbour.
       !!
@@ -256,9 +314,11 @@ contains
          !! Whether a bond of class `BOND_C_HETERO` may be cut
       type(chemistry_t), intent(out) :: chem
       logical, intent(in), optional :: frozen_orbitals
-         !! Keep only the cuts an adjusted frozen orbital can close: those with an sp3 carbon to detach
+         !! Keep only the cuts an adjusted frozen orbital can close: an sp3 carbon to detach, and no ring bond
 
       integer(default_int), allocatable :: deficiency(:), capacity(:)
+      logical, allocatable :: in_ring(:)
+      logical :: only_frozen
       integer(default_int) :: n, i, b, z, nb, need, bond_kind
 
       n = graph%n_atoms
@@ -300,14 +360,18 @@ contains
          end if
       end do
 
+      only_frozen = .false.
+      if (present(frozen_orbitals)) only_frozen = frozen_orbitals
+      if (only_frozen) in_ring = ring_bonds(graph)
       allocate (chem%bond_class(graph%n_bonds), chem%bond_cost(graph%n_bonds))
       do b = 1, graph%n_bonds
          bond_kind = classify_bond(structure, graph, chem%n_pi, deficiency, b)
          if (bond_kind == BOND_C_HETERO .and. .not. allow_polar_cuts) bond_kind = BOND_FIXED
-         if (present(frozen_orbitals)) then
-            if (frozen_orbitals .and. .not. any(bond_kind == [BOND_CC_SP3, BOND_CC_SP3_SP2, BOND_BACKBONE])) then
-               bond_kind = BOND_FIXED
-            end if
+         if (only_frozen) then
+            ! A frozen orbital needs an sp3 carbon to detach, and metalquicha
+            ! refuses a cut on any bond whose atoms are joined another way.
+            if (.not. any(bond_kind == [BOND_CC_SP3, BOND_CC_SP3_SP2, BOND_BACKBONE])) bond_kind = BOND_FIXED
+            if (in_ring(b)) bond_kind = BOND_FIXED
          end if
          chem%bond_class(b) = bond_kind
          chem%bond_cost(b) = 0

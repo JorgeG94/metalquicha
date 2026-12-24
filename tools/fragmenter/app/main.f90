@@ -93,6 +93,10 @@ program mqc_fragmenter
    options%frozen_orbitals = cli%is_set("afo")
    call cli%get("embedding", text, err)
    settings%embedding = char(text)
+   if (cli%occurrences("embedding") > 0 .and. .not. options%frozen_orbitals) then
+      call err%set(ERROR_PARSE, "--embedding is read only with --afo; a deck with hydrogen caps has no field")
+      call fail()
+   end if
    if (options%frozen_orbitals) then
       ! Frozen orbitals are built by the ab initio engine; xTB has none.
       if (cli%occurrences("method") == 0) then
@@ -100,6 +104,11 @@ program mqc_fragmenter
          if (cli%occurrences("basis") == 0) settings%basis = "sto-3g"
       else if (index(to_lower(settings%method), "gfn") > 0 .or. index(to_lower(settings%method), "xtb") > 0) then
          call err%set(ERROR_PARSE, "--afo needs an ab initio method; '"//settings%method//"' is tight binding")
+         call fail()
+      else if (index(to_lower(settings%method), "mp2") > 0 .or. index(to_lower(settings%method), "cc") > 0) then
+         ! metalquicha detaches a bond under Hartree-Fock or Kohn-Sham only.
+         call err%set(ERROR_PARSE, "--afo cuts bonds under Hartree-Fock or Kohn-Sham only; '"// &
+                      settings%method//"' is a correlated method")
          call fail()
       end if
       if (.not. any(settings%embedding == [character(len=5) :: "exact", "ptc", "none"])) then

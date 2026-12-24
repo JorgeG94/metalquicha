@@ -211,10 +211,6 @@ contains
                                     bond_class_name(chem%bond_class(b))//"  "// &
                                     to_string(graph%length(b), "(f0.3)")//" A")
       end do
-      if (frag%n_ring_merges > 0) then
-         call global_logger%info(to_string(frag%n_ring_merges)//" fragments were merged into a neighbour they "// &
-                                 "met at more than one cut bond, which a frozen orbital cannot close")
-      end if
       if (frag%n_oversized > 0) then
          call global_logger%warning(to_string(frag%n_oversized)//" fragments exceed the size bound: "// &
                                     "no allowed cut makes them smaller, or a rule on where cuts may meet grew them")
