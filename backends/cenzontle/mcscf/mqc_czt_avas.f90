@@ -38,18 +38,27 @@ module mqc_czt_avas
    use mqc_aambs, only: aambs_shell_labels, aambs_dimensions, aambs_dimensions_t
    use mqc_czt_integrals, only: czt_molecule_t, mixed_basis_overlap
    use mqc_czt_quao, only: build_aambs_molecule, mo_aambs_overlap, &
-                           valence_virtual_orbitals, vvo_result_t
+                           valence_virtual_orbitals, vvo_result_t, aambs_atom_ranges, &
+                           quasi_atomic_orbitals, quao_result_t
+   use mqc_czt_localize, only: boys_localize
    implicit none
    private
 
    public :: avas_select
    public :: valence_select
+   public :: lone_pair_partition
    public :: avas_result_t
    public :: parse_orbital_label
 
    real(dp), parameter :: DEFAULT_THRESHOLD = 0.2_dp
       !! The published default. Robust because the eigenvalue spectrum of a
       !! sensible request is bimodal, not because 0.2 is special.
+   real(dp), parameter :: LONE_PAIR_WEIGHT = 0.9_dp
+      !! The share of a localized orbital that has to lie on one atom for it to
+      !! be that atom's lone pair. Lone pairs come out above 0.97 and the most
+      !! polar bond met, water's, near 0.7.
+   integer, parameter :: BOYS_SWEEPS = 2000
+      !! Lone pairs turn about their bond almost freely, so the sweeps go slowly
 
    type :: avas_result_t
       !! The active space AVAS chose, and the orbitals to run it in
@@ -232,6 +241,125 @@ contains
 
       call aambs%destroy()
    end subroutine valence_select
+
+   subroutine lone_pair_partition(mol, atomic_numbers, element_symbols, coordinates, &
+                                  max_holes, space, first_orbital, min_electrons, &
+                                  max_electrons, error, verbose)
+      !! Cut a full valence space into its one-centre lone pairs and the rest
+      !!
+      !! The occupied valence orbitals are localized (Foster-Boys) and sorted by
+      !! how much of each lies on a single atom, counted over the quasi-atomic
+      !! orbitals of the same valence space: those are orthonormal, so the
+      !! shares of one orbital add up to one, where its overlaps with the free
+      !! atoms' orbitals overlap each other and put 0.91 of an O-H bond on the
+      !! oxygen. Those above `LONE_PAIR_WEIGHT` are lone pairs and make the first
+      !! subspace; the bonds and every valence-virtual orbital the second. The
+      !! rotation is among doubly occupied orbitals, so the reference
+      !! determinant and the complete space are the ones handed in.
+      !!
+      !! Localized rather than chosen by energy because a subspace has to hold
+      !! whole atomic orbitals: a partition by energy cuts bonds in half, and a
+      !! localization confined to such halves leaves no quasi-atoms. Here an
+      !! atom finds its lone pairs in the first subspace and all its bonding
+      !! hybrids in the second.
+      type(czt_molecule_t), intent(in) :: mol
+      integer, intent(in) :: atomic_numbers(:)
+      character(len=*), intent(in) :: element_symbols(:)
+      real(dp), intent(in) :: coordinates(:, :)
+      integer, intent(in) :: max_holes
+         !! The most electrons the lone pairs may lose between them
+      type(avas_result_t), intent(inout) :: space
+         !! From `valence_select`; its active orbitals are replaced in place
+      integer, allocatable, intent(out) :: first_orbital(:)
+      integer, allocatable, intent(out) :: min_electrons(:), max_electrons(:)
+         !! The partition, as `build_ormas_space` takes it
+      type(error_t), intent(inout) :: error
+      logical, intent(in), optional :: verbose
+
+      type(czt_molecule_t) :: aambs
+      real(dp), allocatable :: mixed(:, :), localized(:, :), centroids(:, :)
+      real(dp), allocatable :: valence(:, :), share(:)
+      type(quao_result_t) :: quao
+      integer, allocatable :: core_off(:), core_n(:), val_off(:), val_n(:), home(:)
+      real(dp) :: weight
+      character(len=160) :: line
+      integer :: n_occ, n_pairs, i, a, pass, at
+      logical :: loud
+
+      if (error%has_error()) return
+      loud = .false.
+      if (present(verbose)) loud = verbose
+      n_occ = space%n_active_occupied
+
+      call boys_localize(mol, space%orbitals(:, space%n_inactive + 1: &
+                                             space%n_inactive + n_occ), n_occ, &
+                         localized, centroids, error, max_sweeps=BOYS_SWEEPS)
+      if (error%has_error()) return
+      call build_aambs_molecule(atomic_numbers, element_symbols, coordinates, aambs, error)
+      call aambs_atom_ranges(atomic_numbers, aambs, core_off, core_n, val_off, val_n, error)
+      if (error%has_error()) return
+      call mixed_basis_overlap(mol, aambs, mixed, error)
+      if (error%has_error()) return
+      valence = space%orbitals(:, space%n_inactive + 1:space%n_inactive + space%n_active)
+      valence(:, 1:n_occ) = localized
+      call quasi_atomic_orbitals(atomic_numbers, valence, n_occ, mixed, val_off, val_n, &
+                                 quao, error)
+      if (error%has_error()) return
+
+      allocate (share(n_occ), home(n_occ))
+      share = 0.0_dp
+      home = 0
+      do a = 1, size(atomic_numbers)
+         do i = 1, n_occ
+            weight = sum(quao%to_valence_internal(i, :)**2, mask=quao%atom_of == a)
+            if (weight > share(i)) then
+               share(i) = weight
+               home(i) = a
+            end if
+         end do
+      end do
+      call aambs%destroy()
+
+      n_pairs = count(share >= LONE_PAIR_WEIGHT)
+      if (loud) then
+         call logger%large_info("")
+         call logger%large_info("  lone pairs of the valence space")
+         do i = 1, n_occ
+            write (line, "(a,i4,a,a,i0,a,f8.4,a)") "    localized orbital ", i, "   ", &
+               trim(adjustl(element_symbols(home(i)))), home(i), "  share ", share(i), &
+               merge("   lone pair", "            ", share(i) >= LONE_PAIR_WEIGHT)
+            call logger%large_info(trim(line))
+         end do
+      end if
+      if (n_pairs == 0 .or. n_pairs == n_occ) then
+         call error%set(ERROR_VALIDATION, "keywords.mcscf.ormas.lone_pair_holes: "// &
+                        to_char(n_pairs)//" of this molecule's "//to_char(n_occ)// &
+                        " localized valence orbitals lie on a single atom, so there "// &
+                        "are no lone pairs to set apart from the bonds. Drop the "// &
+                        "ormas block, or give the subspaces.")
+         return
+      end if
+
+      at = space%n_inactive
+      do pass = 1, 2
+         do i = 1, n_occ
+            if ((share(i) >= LONE_PAIR_WEIGHT) .neqv. (pass == 1)) cycle
+            at = at + 1
+            space%orbitals(:, at) = localized(:, i)
+         end do
+      end do
+
+      first_orbital = [1, n_pairs + 1]
+      min_electrons = [max(0, 2*n_pairs - max_holes), 2*(n_occ - n_pairs)]
+      max_electrons = [2*n_pairs, min(2*(n_occ - n_pairs) + max_holes, &
+                                      2*(space%n_active - n_pairs))]
+      if (loud) then
+         write (line, "(a,i0,a,i0,a,i0)") "    subspaces                   ", n_pairs, &
+            " lone pairs and ", space%n_active - n_pairs, " bonding orbitals, holes "// &
+            "in the pairs up to ", max_holes
+         call logger%large_info(trim(line))
+      end if
+   end subroutine lone_pair_partition
 
    subroutine avas_select(mol, atomic_numbers, element_symbols, coordinates, orbitals, &
                           n_occupied, labels, result, error, threshold, verbose)

@@ -4525,6 +4525,42 @@ contains
       call check(error, parse_error%has_error(), &
                  "a partition with no subspaces should be refused")
       if (allocated(error)) return
+
+      ! The partition the lone pairs make, in place of the lists.
+      call write_deck('"method": "casscf", "basis": "sto-3g"', "Energy", &
+                      '"mcscf": {"full_valence": true, '// &
+                      '"ormas": {"lone_pair_holes": 1}}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%mcscf_ormas_lone_pair_holes, 1, "the holes allowed")
+      if (allocated(error)) return
+      call check(error,.not. allocated(config%mcscf_ormas_subspaces), &
+                 "the lists are for the molecule to fill in")
+      if (allocated(error)) return
+
+      call write_deck('"method": "casscf", "basis": "sto-3g"', "Energy", &
+                      '"mcscf": {"full_valence": true, '// &
+                      '"ormas": {"lone_pair_holes": 1, "subspaces": [1, 4], '// &
+                      '"min_electrons": [4, 0], "max_electrons": [6, 2]}}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "a partition given twice was accepted")
+      if (allocated(error)) return
+
+      call write_deck('"method": "casscf", "basis": "sto-3g"', "Energy", &
+                      '"mcscf": {"n_active_electrons": 6, "n_active_orbitals": 7, '// &
+                      '"ormas": {"lone_pair_holes": 1}}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "lone pairs were to be found in a space that is not the valence shell")
+      if (allocated(error)) return
+
+      call write_deck('"method": "casscf", "basis": "sto-3g"', "Energy", &
+                      '"mcscf": {"full_valence": true, '// &
+                      '"ormas": {"lone_pair_holes": -1}}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "fewer than no holes was accepted")
+      if (allocated(error)) return
    end subroutine test_ormas_keywords
 
    subroutine test_avas_keywords(error)

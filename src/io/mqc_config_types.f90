@@ -343,6 +343,11 @@ module mqc_config_types
       integer, allocatable :: mcscf_ormas_min_electrons(:)
       integer, allocatable :: mcscf_ormas_max_electrons(:)
          !! Electrons allowed in each subspace, both spins together
+      integer :: mcscf_ormas_lone_pair_holes = -1
+         !! `keywords.mcscf.ormas.lone_pair_holes`: cut the full valence space
+         !! into the one-centre lone pairs, which may lose this many electrons
+         !! between them, and everything else. Instead of the three lists; -1
+         !! where it was not given.
       integer :: mcscf_n_active_electrons = 0
       integer :: mcscf_n_active_orbitals = 0
       integer :: mcscf_n_inactive_orbitals = -1

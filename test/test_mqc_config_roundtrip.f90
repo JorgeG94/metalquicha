@@ -1385,6 +1385,25 @@ contains
       call check(error,.not. allocated(driver%method_config%mcscf%ormas_subspaces), &
                  "no ormas block should leave the partition unset")
       if (allocated(error)) return
+      call check(error, driver%method_config%mcscf%ormas_lone_pair_holes, -1, &
+                 "nor ask for the lone pairs")
+      if (allocated(error)) return
+
+      ! The partition made from the lone pairs, over the same hops.
+      call write_mcscf_input("casci", '"full_valence": true, '// &
+                             '"ormas": {"lone_pair_holes": 2}')
+      call read_json_config_file(SCRATCH_FILE, config, parse_error)
+      call remove_input()
+      call config_to_driver(config, driver)
+      allocate (method, source=create_method(driver%method_config))
+      select type (m => method)
+      type is (mcscf_method_t)
+         call check(error, m%options%ormas_lone_pair_holes, 2, &
+                    "lone_pair_holes must reach the MCSCF method")
+      class default
+         call check(error, .false., "an ORMAS deck should build an mcscf_method_t")
+      end select
+      deallocate (method)
    end subroutine test_ormas_roundtrip
 
    subroutine test_mcscf_roundtrip(error)

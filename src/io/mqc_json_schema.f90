@@ -667,6 +667,13 @@ contains
       call require(keys, "max_electrons")
    end function ormas_keys
 
+   function ormas_lone_pair_keys() result(keys)
+      !! The partition the molecule's lone pairs make, in place of the lists
+      type(key_set_t) :: keys
+      call allow(keys, "lone_pair_holes")
+      call require(keys, "lone_pair_holes")
+   end function ormas_lone_pair_keys
+
    function mcscf_keys() result(keys)
       !! The active space, and how hard to work at it
       !!
@@ -1066,7 +1073,7 @@ contains
       type(json_value), pointer, intent(in) :: root
       type(error_t), intent(inout) :: error
 
-      type(json_value), pointer :: keywords, mcscf, ormas
+      type(json_value), pointer :: keywords, mcscf, ormas, entry
       logical :: found
       integer :: n_spaces, n_min, n_max
 
@@ -1077,6 +1084,28 @@ contains
       if (.not. found .or. .not. associated(mcscf)) return
       call core%get(mcscf, "ormas", ormas, found)
       if (.not. found .or. .not. associated(ormas)) return
+
+      call core%get(ormas, "lone_pair_holes", entry, found)
+      if (found .and. associated(entry)) then
+         call core%get(ormas, "subspaces", entry, found)
+         if (found .and. associated(entry)) then
+            call error%set(ERROR_VALIDATION, "keywords.mcscf.ormas gives both "// &
+                           "lone_pair_holes and subspaces. The first finds the "// &
+                           "lone pairs and makes the partition from them, so the "// &
+                           "lists would be discarded. Give one or the other.")
+            return
+         end if
+         call check_object(core, ormas, "keywords.mcscf.ormas", ormas_lone_pair_keys(), &
+                           error)
+         if (error%has_error()) return
+         call core%get(mcscf, "full_valence", entry, found)
+         if (.not. (found .and. associated(entry))) then
+            call error%set(ERROR_VALIDATION, "keywords.mcscf.ormas.lone_pair_holes "// &
+                           "cuts the full valence space in two, and needs "// &
+                           "keywords.mcscf.full_valence to be true.")
+         end if
+         return
+      end if
 
       call check_object(core, ormas, "keywords.mcscf.ormas", ormas_keys(), error)
       if (error%has_error()) return

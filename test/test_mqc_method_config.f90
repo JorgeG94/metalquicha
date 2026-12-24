@@ -65,6 +65,7 @@ contains
       touched%mcscf%optimize_orbitals = .false.
       allocate (touched%mcscf%ormas_subspaces(2))
       touched%mcscf%ormas_subspaces = [1, 3]
+      touched%mcscf%ormas_lone_pair_holes = 1
       touched%mcscf%interstate_pair = [1, 2]
       touched%mcscf%keep_orbitals = .true.
       touched%mcscf%initial_space = [1, 2, 1, 1]
@@ -126,6 +127,9 @@ contains
       ! describes.
       call check(error,.not. allocated(touched%mcscf%ormas_subspaces), &
                  "reset left an ORMAS partition behind")
+      if (allocated(error)) return
+      call check(error, touched%mcscf%ormas_lone_pair_holes, &
+                 fresh%mcscf%ormas_lone_pair_holes, "mcscf%ormas_lone_pair_holes")
       if (allocated(error)) return
       call check(error, len_trim(touched%xtb%solvent) == 0, "xtb%solvent")
       if (allocated(error)) return

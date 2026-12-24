@@ -36,7 +36,11 @@ module test_mqc_ieda_formation
                            valence_virtual_orbitals, vvo_result_t, aambs_atom_ranges, &
                            quasi_atomic_orbitals, quao_result_t, &
                            orient_quasi_atomic_orbitals
-   use mqc_czt_bonding, only: run_quao_analysis
+   use mqc_czt_bonding, only: run_quao_analysis, valence_wavefunction_t
+   use mqc_czt_avas, only: avas_result_t, valence_select, lone_pair_partition
+   use mqc_czt_casci, only: casci_result_t, run_czt_ormas_ci
+   use mqc_czt_mcscf, only: natural_orbitals
+   use mqc_ci_transform, only: scatter_restricted_ci
    use mqc_czt_bridge, only: run_czt_hf, run_czt_mcscf
    use mqc_cuest_iface, only: cuest_scf_settings_t
    use mqc_physical_fragment, only: physical_fragment_t, to_bohr
@@ -86,6 +90,30 @@ module test_mqc_ieda_formation
                                                 0.0_dp, 0.0_dp, 0.0_dp, &
                                                 0.0_dp, 1.43_dp, 1.11_dp, &
                                                 0.0_dp, -1.43_dp, 1.11_dp], [3, 3])
+
+   !! `ieda_formation_reference.py --lone-pair-holes=0 water_631g`
+   real(dp), parameter :: WATER_CLOSED_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                               0.307971289579_dp, -0.230610742163_dp, 0.538582031743_dp, &
+                                                               0.214963670807_dp, -0.232915363814_dp, 0.447879034621_dp, &
+                                                               0.801298807790_dp, 2.186771329910_dp, -1.385472522120_dp, &
+                                                                0.016130323794_dp, 0.000000000000_dp, 0.016130323794_dp, &
+                                                               0.535427843583_dp, 1.658277397932_dp, -1.122849554348_dp, &
+                                                              -0.507348070836_dp, 0.000000000000_dp, -0.507348070836_dp, &
+                                                             -1.614413725770_dp, -3.116576819287_dp, 1.502163093517_dp], &
+                                                                                   [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   real(dp), parameter :: WATER_CLOSED_E_PSI = -76.022745574970_dp
+   real(dp), parameter :: WATER_CLOSED_E_ZERO = -74.436411621948_dp
+   !! `ieda_formation_reference.py --lone-pair-holes=1 water_631g`
+   real(dp), parameter :: WATER_HOLE_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                               0.292103652487_dp, -0.217766000584_dp, 0.509869653071_dp, &
+                                                               0.214941587317_dp, -0.219759190393_dp, 0.434700777710_dp, &
+                                                               0.804909755136_dp, 2.195997729111_dp, -1.391087973975_dp, &
+                                                                0.015805266383_dp, 0.000000000000_dp, 0.015805266383_dp, &
+                                                               0.540566010870_dp, 1.627601807856_dp, -1.087035796986_dp, &
+                                                              -0.503906125999_dp, 0.000000000000_dp, -0.503906125999_dp, &
+                                                             -1.611857616938_dp, -3.108644081213_dp, 1.496786464276_dp], &
+                                                                                 [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   real(dp), parameter :: WATER_HOLE_E_ZERO = -74.449015452595_dp
 
    !! Methane, the hydrogens tetrahedral at 2.05 bohr
    integer, parameter :: METHANE_Z(5) = [6, 1, 1, 1, 1]
@@ -285,6 +313,14 @@ contains
                   new_unittest("oxygen_singlet_is_resolved", oxygen_singlet_is_resolved), &
                   new_unittest("mcscf_bridge_refuses_before_its_reference", &
                                mcscf_bridge_refuses_before_its_reference), &
+                  new_unittest("restricted_wave_function_stays_in_its_space", &
+                               restricted_wave_function_stays_in_its_space), &
+                  new_unittest("restricted_water_matches_the_reference", &
+                               restricted_water_matches_the_reference), &
+                  new_unittest("optimised_restricted_space_is_inherited", &
+                               optimised_restricted_space_is_inherited), &
+                  new_unittest("restricted_space_too_large_is_refused", &
+                               restricted_space_too_large_is_refused), &
                   new_unittest("destroy_releases_every_component", &
                                destroy_releases_every_component) &
                   ]
@@ -2264,6 +2300,212 @@ contains
                                  [character(len=48) :: "properties.density 'relaxed'", &
                                   "multiconfigurational", "ri-mp2"], error, mcscf=.true.)
    end subroutine mcscf_bridge_refuses_before_its_reference
+
+   subroutine analyse_restricted(holes, formation, err, expanded)
+      !! Water's lone-pair partition, its CI, and the confined analysis
+      integer, intent(in) :: holes
+      type(ieda_formation_t), intent(out) :: formation
+      type(error_t), intent(inout) :: err
+      type(ieda_formation_t), intent(out), optional :: expanded
+         !! The same wave function, not another convergence of it, handed over
+         !! as the complete space's rectangle with the partition beside it: the
+         !! localization is then confined exactly as it is for the flat vector,
+         !! and everything after runs on the 225 determinants of the complete
+         !! space.
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(avas_result_t) :: valence
+      type(casci_result_t) :: ci
+      type(valence_wavefunction_t) :: offered
+      real(dp), allocatable :: natural(:, :), occupations(:)
+      integer, allocatable :: first(:), low(:), high(:)
+      integer :: pairs
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "6-31g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
+      call valence_select(mol, WATER_Z, WATER_SYM, WATER, scf%orbitals, 10, valence, err)
+      call lone_pair_partition(mol, WATER_Z, WATER_SYM, WATER, holes, valence, first, low, &
+                               high, err)
+      if (err%has_error()) return
+      pairs = valence%n_active_electrons/2
+      call run_czt_ormas_ci(mol, valence%orbitals, valence%n_inactive, valence%n_active, &
+                            pairs, pairs, first, low, high, ci, err, tolerance=1.0e-10_dp)
+      call natural_orbitals(valence%orbitals, valence%n_inactive, valence%n_active, ci%dm1, &
+                            natural, occupations, err)
+      if (err%has_error()) return
+
+      offered%n_inactive = valence%n_inactive
+      offered%n_active = valence%n_active
+      offered%n_alpha = pairs
+      offered%n_beta = pairs
+      offered%energy = ci%energy
+      offered%orbitals = valence%orbitals(:, valence%n_inactive + 1: &
+                                          valence%n_inactive + valence%n_active)
+      offered%ormas = ci%ormas
+      offered%ci_flat = ci%ci_flat
+      call run_quao_analysis(mol, WATER_Z, WATER_SYM, WATER, natural, 10, err, &
+                             verbose=.false., occupations=occupations, &
+                             valence_wavefunction=offered, restrict_localization=.true., &
+                             adaptation_split=.true., formation_table=formation)
+      if (present(expanded)) then
+         deallocate (offered%ci_flat)
+         call scatter_restricted_ci(ci%ormas, ci%ci_flat, offered%ci, err)
+         call run_quao_analysis(mol, WATER_Z, WATER_SYM, WATER, natural, 10, err, &
+                                verbose=.false., occupations=occupations, &
+                                valence_wavefunction=offered, &
+                                restrict_localization=.true., &
+                                adaptation_split=.true., formation_table=expanded)
+      end if
+      call mol%destroy()
+   end subroutine analyse_restricted
+
+   subroutine restricted_wave_function_stays_in_its_space(error)
+      !! The analysis of a flat restricted vector, against the complete space's
+      !!
+      !! One wave function and one set of quasi-atomic orbitals by two routes.
+      !! In place, the vector is rotated by minors of each subspace, projected
+      !! and contracted on its own determinants; expanded, it goes through the
+      !! string rotation, the projection and the density matrices of the whole
+      !! rectangle. The second is the code every complete active space takes
+      !! and is what the first is held to: both energies, the norm kept and
+      !! every number of the resolution.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ieda_formation_t) :: in_place, expanded
+      type(error_t) :: err
+      integer :: holes
+
+      do holes = 0, 2
+         call analyse_restricted(holes, in_place, err, expanded)
+         call check(error,.not. err%has_error(), err%get_message())
+         if (allocated(error)) return
+         call check(error, in_place%available .and. expanded%available, &
+                    "the resolution did not run")
+         if (allocated(error)) return
+
+         call check(error, in_place%energy, expanded%energy, thr=TOL_IDENTITY, &
+                    more="E(Psi)")
+         if (allocated(error)) return
+         call check(error, in_place%energy_no_sharing, expanded%energy_no_sharing, &
+                    thr=TOL_IDENTITY, more="E(Psi0)")
+         if (allocated(error)) return
+         call check(error, in_place%neutral_weight, expanded%neutral_weight, &
+                    thr=TOL_IDENTITY, more="the squared norm kept")
+         if (allocated(error)) return
+         call check(error, maxval(abs(in_place%rows - expanded%rows)), 0.0_dp, &
+                    thr=TOL_IDENTITY, more="a row of the resolution")
+         if (allocated(error)) return
+         call check(error, maxval(abs(in_place%atom_steps - expanded%atom_steps)), 0.0_dp, &
+                    thr=TOL_IDENTITY, more="a step on an atom")
+         if (allocated(error)) return
+      end do
+   end subroutine restricted_wave_function_stays_in_its_space
+
+   subroutine restricted_water_matches_the_reference(error)
+      !! Water with its two lone pairs held closed, and with one hole allowed,
+      !! against `ieda_formation_reference.py --lone-pair-holes`
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ieda_formation_t) :: formation
+      type(error_t) :: err
+
+      call analyse_restricted(0, formation, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, formation%energy, WATER_CLOSED_E_PSI, thr=TOL_REFERENCE, &
+                 more="E(Psi), no hole")
+      if (allocated(error)) return
+      call check(error, formation%energy_no_sharing, WATER_CLOSED_E_ZERO, &
+                 thr=TOL_REFERENCE, more="E(Psi0), no hole")
+      if (allocated(error)) return
+      call check_rows(error, formation, WATER_CLOSED_ROWS, "water, no hole")
+      if (allocated(error)) return
+
+      call analyse_restricted(1, formation, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, formation%energy_no_sharing, WATER_HOLE_E_ZERO, &
+                 thr=TOL_REFERENCE, more="E(Psi0), one hole")
+      if (allocated(error)) return
+      call check_rows(error, formation, WATER_HOLE_ROWS, "water, one hole")
+   end subroutine restricted_water_matches_the_reference
+
+   subroutine optimised_restricted_space_is_inherited(error)
+      !! An ORMAS-SCF through the bridge: its energy, and its own wave function
+      !!
+      !! The bridge handed over neither the coefficients nor the partition of
+      !! an optimised restricted space, so the analysis solved a full valence
+      !! CI of its own and resolved that; and the energy it reported was zero.
+      !! `E(Psi)` is the calculation's own only if the wave function is.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: fixed, optimised
+
+      settings%basis_set = "6-31g"
+      settings%bonding_analysis = "gms_quao"
+      settings%bonding_adaptation_split = .true.
+      settings%bonding_restrict_localization = .true.
+      settings%mcscf%full_valence = .true.
+      settings%mcscf%ormas_lone_pair_holes = 0
+      settings%mcscf%optimize_orbitals = .false.
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      call run_czt_mcscf(settings, fragment, fixed)
+      settings%mcscf%optimize_orbitals = .true.
+      call run_czt_mcscf(settings, fragment, optimised)
+      call check(error,.not. (fixed%has_error .or. optimised%has_error), &
+                 fixed%error%get_message()//optimised%error%get_message())
+      if (allocated(error)) return
+
+      call check(error, optimised%energy%scf < fixed%energy%scf - 1.0e-3_dp, &
+                 "optimising the orbitals of the restricted space did not lower its energy")
+      if (allocated(error)) return
+      call check(error, optimised%formation_resolution%available, &
+                 "the optimised wave function was not resolved")
+      if (allocated(error)) return
+      call check(error, optimised%formation_resolution%energy, optimised%energy%scf, &
+                 thr=TOL_IDENTITY, more="the wave function resolved is not the one optimised")
+      if (allocated(error)) return
+      ! A lone pair held closed is as inactive as the core. Rotations between
+      ! the two were once parameters, and mixed them: the core shell of the
+      ! orbital modification read seven hartree, and its valence shell minus
+      ! that.
+      call check(error, abs(sum(optimised%formation_resolution%atom_steps( &
+                                :, IEDA_CORE, IEDA_ROW_ORBITAL, 1))) < 0.01_dp, &
+                 "the core was mixed with the closed lone pairs")
+   end subroutine optimised_restricted_space_is_inherited
+
+   subroutine restricted_space_too_large_is_refused(error)
+      !! C2F4's CAS(36,24) is refused by name, and before the reference is run
+      !!
+      !! With the localization left free the restricted wave function would have
+      !! to be written out over 1.8e10 determinants. The basis named here does
+      !! hold every element, so nothing but the size can be what stops it, and
+      !! an SCF limited to one iteration would fail with another message.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      real(dp), parameter :: C2F4(3, 6) = reshape([0.0_dp, 0.0_dp, 1.238_dp, &
+                                                   0.0_dp, 0.0_dp, -1.238_dp, &
+                                                   0.0_dp, 2.080_dp, 2.615_dp, &
+                                                   0.0_dp, -2.080_dp, 2.615_dp, &
+                                                   0.0_dp, 2.080_dp, -2.615_dp, &
+                                                   0.0_dp, -2.080_dp, -2.615_dp], [3, 6])
+
+      settings%basis_set = "sto-3g"
+      settings%bonding_analysis = "gms_quao"
+      settings%bonding_no_sharing = .true.
+      settings%mcscf%full_valence = .true.
+      settings%mcscf%ormas_lone_pair_holes = 0
+      settings%max_iter = 1
+      call small_fragment([6, 6, 9, 9, 9, 9], C2F4, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "CAS(36,24)", "restrict_localization", &
+                                  "keywords.mcscf.ormas"], error, mcscf=.true.)
+   end subroutine restricted_space_too_large_is_refused
 
    subroutine destroy_releases_every_component(error)
       !! `ieda_formation_t%destroy` leaves nothing allocated, the free atom's name included

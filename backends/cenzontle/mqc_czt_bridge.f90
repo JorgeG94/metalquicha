@@ -83,15 +83,18 @@ module mqc_czt_bridge
    use mqc_czt_rcc_triples_terms, only: rcc_triples_terms_t, rccsd_triples_terms
    use mqc_czt_ri_ccsd_gradient, only: czt_ri_ccsd_gradient
    use mqc_cube_config, only: cube_config_t
+   use mqc_aambs, only: aambs_dimensions, aambs_dimensions_t
    use mqc_io_helpers, only: get_basename
    use mqc_czt_free_atom, only: FREE_ATOM_LAST_VERIFIED
    use mqc_czt_bonding, only: valence_wavefunction_t, check_quao_request, &
+                              check_complete_valence_space, &
                               run_quao_analysis, bonding_analysis_kind, &
                               BONDING_GMS_QUAO
    use mqc_czt_casci, only: casci_result_t, run_czt_casci, &
                             run_czt_ormas_ci
    use mqc_czt_iao, only: lowdin_orthonormalize
-   use mqc_czt_avas, only: avas_select, avas_result_t, valence_select
+   use mqc_czt_avas, only: avas_select, avas_result_t, valence_select, &
+                           lone_pair_partition
    use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, &
                             natural_orbitals
    use mqc_czt_mcscf_gradient, only: czt_mcscf_gradient
@@ -5293,7 +5296,24 @@ contains
       type(scf_convergence_t) :: scf_conv
       logical :: conv_ok
       integer :: space(4)
+      integer, allocatable :: ormas_first(:), ormas_min(:), ormas_max(:)
+         !! The partition of a restricted space, from the deck's lists or made
+         !! from the lone pairs. Unallocated for a complete one.
       logical :: is_gradient_request
+
+      if (allocated(settings%mcscf%ormas_subspaces)) then
+         ormas_first = settings%mcscf%ormas_subspaces
+         ormas_min = settings%mcscf%ormas_min_electrons
+         ormas_max = settings%mcscf%ormas_max_electrons
+      end if
+      if (settings%mcscf%ormas_lone_pair_holes >= 0 .and. &
+          .not. settings%mcscf%full_valence) then
+         call result%error%set(ERROR_VALIDATION, "keywords.mcscf.ormas."// &
+                               "lone_pair_holes cuts the full valence space in two, "// &
+                               "and needs keywords.mcscf.full_valence to be true.")
+         result%has_error = .true.
+         return
+      end if
 
       if (settings%pcm%enabled) then
          call result%error%set(ERROR_VALIDATION, "continuum solvation (keywords.pcm) is "// &
@@ -5350,7 +5370,7 @@ contains
       ! occupation-restricted space, and running an ordinary CASSCF while
       ! silently ignoring `n_states` would report a single-state answer under
       ! a deck that asked for several.
-      if (settings%mcscf%n_states > 1 .and. allocated(settings%mcscf%ormas_subspaces)) then
+      if (settings%mcscf%n_states > 1 .and. asks_for_ormas(settings)) then
          call result%error%set(ERROR_VALIDATION, "state-averaged CASSCF "// &
                                "(keywords.mcscf.n_states > 1) is not implemented "// &
                                "together with an occupation-restricted active space "// &
@@ -5436,7 +5456,7 @@ contains
                                   "single-state: NEVPT2 on a state-averaged CASSCF "// &
                                   "(keywords.mcscf.n_states > 1) needs the "// &
                                   "quasi-degenerate variant, which is not implemented.")
-         else if (allocated(settings%mcscf%ormas_subspaces)) then
+         else if (asks_for_ormas(settings)) then
             call result%error%set(ERROR_VALIDATION, "keywords.mcscf.pt2 'nevpt2' needs a "// &
                                   "complete active space; it is not implemented over an "// &
                                   "occupation-restricted one (keywords.mcscf.ormas).")
@@ -5512,6 +5532,7 @@ contains
          call check_bonding_request(settings, fragment, mol, fragment%nelec, .false., error)
          if (.not. error%has_error() .and. .not. is_expansion_term(fragment)) then
             call check_singlet_tables(settings, fragment, error)
+            call check_restricted_analysis(settings, fragment, error)
          end if
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())
@@ -5641,6 +5662,19 @@ contains
             call mol%destroy()
             return
          end if
+         if (settings%mcscf%ormas_lone_pair_holes >= 0) then
+            call lone_pair_partition(mol, fragment%element_numbers, symbols, &
+                                     fragment%coordinates, &
+                                     settings%mcscf%ormas_lone_pair_holes, avas, &
+                                     ormas_first, ormas_min, ormas_max, error, &
+                                     verbose=settings%verbose)
+            if (error%has_error()) then
+               call result%error%set(ERROR_VALIDATION, error%get_message())
+               result%has_error = .true.
+               call mol%destroy()
+               return
+            end if
+         end if
          reference = avas%orbitals
          space = [avas%n_inactive, avas%n_active, avas%n_active_electrons/2, &
                   avas%n_active_electrons/2]
@@ -5699,15 +5733,14 @@ contains
          end if
       end if
 
-      if (settings%mcscf%optimize_orbitals .and. allocated(settings%mcscf%ormas_subspaces)) then
+      if (settings%mcscf%optimize_orbitals .and. asks_for_ormas(settings)) then
          call run_czt_casscf(mol, reference, space(1), space(2), space(3), space(4), &
                              casscf, error, &
                              max_iterations=settings%mcscf%max_macro_iter, &
                              gradient_tol=settings%mcscf%orbital_convergence, &
                              verbose=settings%verbose, &
-                             subspaces=settings%mcscf%ormas_subspaces, &
-                             min_electrons=settings%mcscf%ormas_min_electrons, &
-                             max_electrons=settings%mcscf%ormas_max_electrons)
+                             subspaces=ormas_first, min_electrons=ormas_min, &
+                             max_electrons=ormas_max)
       else if (settings%mcscf%optimize_orbitals) then
          ! `state_weights` is unallocated for a single state, which makes it
          ! an absent optional argument.
@@ -5718,6 +5751,8 @@ contains
                              verbose=settings%verbose, &
                              n_states=settings%mcscf%n_states, &
                              weights=settings%mcscf%state_weights)
+      end if
+      if (settings%mcscf%optimize_orbitals) then
          if (.not. error%has_error() .and. .not. casscf%converged) then
             if (casscf%stalled) then
                ! Distinguished from running out of iterations, because the
@@ -5769,7 +5804,11 @@ contains
             result%mcscf_orbital_space = space
          end if
          if (settings%verbose) then
-            write (line, "(a,f20.12)") "  E(CASSCF)      ", casscf%energy
+            if (asks_for_ormas(settings)) then
+               write (line, "(a,f20.12)") "  E(ORMAS-SCF)   ", casscf%energy
+            else
+               write (line, "(a,f20.12)") "  E(CASSCF)      ", casscf%energy
+            end if
             call logger%info(trim(line))
          end if
       else
@@ -5777,11 +5816,10 @@ contains
          ! nothing to a Davidson, and not a keyword either: the CI is the whole
          ! answer on this path, so there is no reason to solve it loosely. The
          ! same threshold the CASSCF macro loop pins its own CASCI at.
-         if (allocated(settings%mcscf%ormas_subspaces)) then
+         if (asks_for_ormas(settings)) then
             call run_czt_ormas_ci(mol, reference, space(1), space(2), space(3), &
-                                  space(4), settings%mcscf%ormas_subspaces, &
-                                  settings%mcscf%ormas_min_electrons, &
-                                  settings%mcscf%ormas_max_electrons, casci, error, &
+                                  space(4), ormas_first, ormas_min, ormas_max, &
+                                  casci, error, &
                                   verbose=settings%verbose, tolerance=CI_TOLERANCE)
          else
             call run_czt_casci(mol, reference, space(1), space(2), space(3), space(4), &
@@ -5796,7 +5834,7 @@ contains
          end if
          result%energy%scf = casci%energy
          if (settings%verbose) then
-            if (allocated(settings%mcscf%ormas_subspaces)) then
+            if (asks_for_ormas(settings)) then
                write (line, "(a,f20.12)") "  E(ORMAS-CI)    ", casci%energy
             else
                write (line, "(a,f20.12)") "  E(CASCI)       ", casci%energy
@@ -5867,6 +5905,10 @@ contains
             call natural_orbitals(casscf%orbitals, space(1), space(2), casscf%dm1, &
                                   natural, occupations, analysis_error)
             if (allocated(casscf%ci_vector)) converged%ci = casscf%ci_vector
+            if (allocated(casscf%ci_flat)) then
+               converged%ci_flat = casscf%ci_flat
+               converged%ormas = casscf%ormas
+            end if
             converged%orbitals = casscf%orbitals(:, space(1) + 1:space(1) + space(2))
             converged%energy = casscf%energy
          else
@@ -5874,8 +5916,7 @@ contains
                                   natural, occupations, analysis_error)
             ! A restricted space leaves `ci_vector` unallocated and carries
             ! its coefficients in `ci_flat`, addressed by a partition that is
-            ! meaningless without it -- so both go over, and the analysis writes
-            ! them out over the complete space before rotating.
+            ! meaningless without it -- so both go over.
             if (allocated(casci%ci_vector)) converged%ci = casci%ci_vector
             if (allocated(casci%ci_flat)) then
                converged%ci_flat = casci%ci_flat
@@ -6290,6 +6331,43 @@ contains
                      "resolves the lowest singlet of the full valence space, which is "// &
                      "not the state this asks for.")
    end subroutine check_singlet_tables
+
+   pure function asks_for_ormas(settings) result(restricted)
+      !! Whether the deck asked for an occupation-restricted active space
+      type(cuest_scf_settings_t), intent(in) :: settings
+      logical :: restricted
+
+      restricted = allocated(settings%mcscf%ormas_subspaces) .or. &
+                   settings%mcscf%ormas_lone_pair_holes >= 0
+   end function asks_for_ormas
+
+   subroutine check_restricted_analysis(settings, fragment, error)
+      !! Refuse, before the SCF, a restricted wave function the no-sharing
+      !! analysis could only take over a complete space that does not fit
+      !!
+      !! With the localization confined to the subspaces it is analysed in its
+      !! own space, and whether the subspaces allow that is known only once the
+      !! orbitals exist.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(error_t), intent(inout) :: error
+
+      type(aambs_dimensions_t) :: dims
+      character(len=:), allocatable :: reason
+
+      if (error%has_error()) return
+      if (.not. asks_for_ormas(settings)) return
+      if (.not. (settings%bonding_no_sharing .or. settings%bonding_adaptation_split)) return
+      if (settings%bonding_restrict_localization) return
+      call aambs_dimensions(fragment%element_numbers, fragment%nelec, dims, error, &
+                            trim(settings%bonding_minimal_basis))
+      if (error%has_error()) return
+      reason = "restrict_localization is off, and quasi-atomic orbitals that mix the "// &
+               "occupation-restricted subspaces carry the wave function out of its "// &
+               "own space"
+      call check_complete_valence_space(dims%n_valocc + dims%n_vvo, dims%n_valocc, &
+                                        dims%n_valocc, reason, error)
+   end subroutine check_restricted_analysis
 
    subroutine check_bonding_request(settings, fragment, mol, nelec, open_shell, error)
       !! Refuse, before any SCF, a bonding analysis the deck already rules out

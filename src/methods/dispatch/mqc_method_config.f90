@@ -643,6 +643,10 @@ module mqc_method_config
       integer, allocatable :: ormas_min_electrons(:)
       integer, allocatable :: ormas_max_electrons(:)
          !! Electrons allowed in each subspace, both spins together
+      integer :: ormas_lone_pair_holes = -1
+         !! `keywords.mcscf.ormas.lone_pair_holes`: the partition is the
+         !! one-centre lone pairs, short of at most this many electrons, and
+         !! the rest of the full valence space. Negative is not asked for.
    end type mcscf_config_t
 
    !============================================================================
@@ -948,6 +952,7 @@ contains
       if (allocated(this%mcscf%ormas_max_electrons)) then
          deallocate (this%mcscf%ormas_max_electrons)
       end if
+      this%mcscf%ormas_lone_pair_holes = -1
       this%mcscf%full_valence = .false.
       this%mcscf%n_active_electrons = 0
       this%mcscf%n_active_orbitals = 0
