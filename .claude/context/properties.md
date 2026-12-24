@@ -225,8 +225,11 @@ that one itself, as it does for the couplings and the Raman activities.
 ## Shieldings at points with no nucleus
 
 `properties.nmr.probes` takes the shielding tensor at points in space, in
-ångström in the frame of the geometry; `nics` in the output is the negative
-of its isotropic part. **A probe is a nucleus to the shielding code**: the
+the unit and frame of the geometry (`schema.units` can make that Bohr, and
+the probes then are too: `deck_in_bohr` in the adapter serves both); `nics`
+in the output is the negative of its isotropic part. **json-fortran reads a
+null as NaN, a logical as one or zero and a string as whatever it parses to
+when asked for a real array**, so the reader checks each entry's type. **A probe is a nucleus to the shielding code**: the
 field response is the molecule's and is solved once, and the nucleus enters
 only as the origin of the last three integrals (`GIAO_A11`, `GIAO_A01GP`,
 `GIAO_PRINVXP`), so the routine loops over atoms and then probes and a probe
@@ -300,12 +303,18 @@ and is a difference in either program** (`make_fcsd` less `make_fc`), so it
 agrees to 8e-6 of itself where the others agree to 1e-7. The paramagnetic
 term is the imaginary response `solve_field_response` in `mqc_czt_nmr` solves
 for a shielding, with `s1 = 0` and `int1e_prinvxp` about each nucleus; that
-routine took exactly three perturbations and now takes any number, batched by
-the caller so that its Krylov subspaces stay within 500 MB. Its sign and the
+routine takes any number of perturbations, and the caller batches them so
+that its Krylov subspaces stay within a fixed 500 MB, **each batch a call of
+its own that transforms the coupling matrix again** (marked `TODO(mqc)`).
+Its sign and the
 bra-ket order of the integral do not need knowing: the term is bilinear in
 the operator. Exact exchange is all it couples through, so a pure functional
-solves it in one step, and a meta-GGA or a range-separated one is refused for
-it. **libfint has no three-centre one-electron integral**, which is what
+solves it in one step. **Whether the deck named `terms` travels with the
+mask** (`spin_spin_terms_named`): a range-separated functional has no
+paramagnetic term, which is left out of the default four with a warning and
+refused when named, and terco refuses any named list but the contact term
+alone. A meta-GGA has no triplet kernel either, so only the diamagnetic term
+is left to it. **libfint has no three-centre one-electron integral**, which is what
 PySCF's diamagnetic term is built from, so that term is a quadrature of
 `rho (r_A . r_B) / (r_A^3 r_B^3)` on a level-5 molecular grid: 2e-7 from
 PySCF's own quadrature. Between hydrogens the two orbital terms are a few
@@ -334,11 +343,19 @@ lowering operator after the first pulse, a mixer (a pulse, or
 is the square of the number of transitions, sixteenfold a nucleus, hence
 `MAX_2D_SPINS = 8` and networks cut by `min_coupling_hz`. **A line put on its
 nearest grid point makes two antiphase lines closer than a step cancel to
-exactly nothing**, where the truth is small and goes as `J^2`; lines are
-shared between two points in proportion. **A peak's height read off the
-surface carries the dispersive tail of every other peak and moves with
-`points`**: 10 per cent between 1024 and 2048. Each pair of sets is therefore
-shaped alone, in a window at a quarter of the line width. `noesy` and `roesy`
+exactly nothing**, where the truth is small and goes as `J^2`; on the surface
+lines are shared between two points in proportion. **A peak's strength is
+not read off the surface, or off any grid a line was moved to**: off the
+surface it carries the dispersive tail of every other peak and moves 10 per
+cent between 1024 and 2048 points, and off a window binned at a quarter of
+the line width an unresolved antiphase peak came out a third low
+(`(J/fwhm)^2` is the closed form for two weakly coupled spins). Each pair of
+places is therefore summed from its own lines' exact complex Lorentzians on
+points an eighth of a width apart, which gives the closed form to 6e-6.
+**Averaging a coupling over a set of carbons before the transfer function is
+none of their couplings**: `hsqc` and `hmbc` sum over the carbons of a set,
+each with its own couplings and its own count of attached hydrogens, as
+`dept` does. `noesy` and `roesy`
 are `exp(-R t)` of the full relaxation matrix with the tumbling time and the
 mixing time as inputs; their check is the two-spin closed form, the sign
 change at `omega tau = sqrt(5)/2`, and 120.12 kHz for two protons an angstrom

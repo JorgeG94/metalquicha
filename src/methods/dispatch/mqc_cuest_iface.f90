@@ -140,6 +140,9 @@ module mqc_cuest_iface
       logical :: spin_spin_terms(N_COUPLING_TERMS) = .true.
          !! Which of the four terms of a coupling, indexed by `COUPLING_*`.
          !! Read by the CPU backend.
+      logical :: spin_spin_terms_named = .false.
+         !! The deck named the terms. A backend refuses one it named and
+         !! cannot have, and leaves out with a warning one of the default four.
       logical :: polarizability = .false.
          !! Static dipole polarizability from `properties.polarizability`; the
          !! CPU backend only.
@@ -307,6 +310,7 @@ contains
       settings%spin_spin_coupling = properties%spin_spin_coupling
       settings%electric_field_gradient = properties%electric_field_gradient
       settings%spin_spin_terms = properties%spin_spin_terms
+      settings%spin_spin_terms_named = properties%spin_spin_terms_named
       settings%polarizability = properties%polarizability
       if (allocated(properties%charges_scheme)) then
          settings%charges_scheme = properties%charges_scheme

@@ -48,6 +48,7 @@ module test_mqc_czt_nmr
                            0.0_dp, 25.938788_dp, 0.0_dp, &
                            -6.247660_dp, 0.0_dp, 29.677511_dp], [3, 3])
    real(dp), parameter :: PPM_TOL = 5.0e-5_dp
+      !! The references are printed to six decimals.
    ! PySCF's Hartree-Fock tensors at two points with no nucleus, ppm, rows the
    ! field's direction, from tools/cpu_validation/nmr_probe_reference.py. The
    ! points are (0.3, 0.8, 0.2) and (-1.5, 2.0, 1.0) angstrom.
@@ -60,7 +61,6 @@ module test_mqc_czt_nmr
                            -0.0225542890_dp, -1.6291787739_dp, -0.6768359449_dp, &
                            -1.4707602369_dp, 0.6000542887_dp, 0.8392989905_dp, &
                            -0.5434569735_dp, 0.6095892456_dp, -0.7389840791_dp], [3, 3, 2])
-      !! The references are printed to six decimals.
 
    ! The same molecule under two functionals, written as PySCF prints them,
    ! a row per field direction. PBE is a pure GGA, so the field induces no

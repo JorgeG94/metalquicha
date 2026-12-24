@@ -143,7 +143,7 @@ contains
    end subroutine czt_fermi_contact
 
    subroutine czt_spin_spin_coupling(mol, orbitals, orbital_energies, n_occ, wanted, terms, &
-                                     error, xc, density)
+                                     error, xc, density, named, computed)
       !! Ramsey's four terms of the reduced coupling between every pair of nuclei
       !!
       !! Each is the isotropic part, a third of the trace of that term's
@@ -163,11 +163,18 @@ contains
          !! The reference's functional. Absent or inactive is Hartree-Fock.
       real(dp), intent(in), optional :: density(:, :)
          !! The reference density. Required with an active `xc`.
+      logical, intent(in), optional :: named
+         !! The caller named `wanted` term by term. A term that cannot be
+         !! built for this reference is then an error; when absent or false
+         !! it is left out and `computed` says so.
+      logical, intent(out), optional :: computed(N_COUPLING_TERMS)
+         !! The terms `terms` holds: `wanted`, less any left out.
 
       real(dp), allocatable :: contact(:, :)
       real(dp) :: exchange
       integer :: n_mo
-      logical :: kohn_sham
+      logical :: kohn_sham, insist
+      logical :: ask(N_COUPLING_TERMS)
 
       if (error%has_error()) return
       n_mo = size(orbitals, 2)
@@ -180,38 +187,57 @@ contains
       if (present(xc)) kohn_sham = xc%active
       exchange = 1.0_dp
       if (kohn_sham) exchange = xc%exx_fraction
+      ask = wanted
+      insist = .false.
+      if (present(named)) insist = named
       ! The current a nuclear moment drives is seen by exact exchange alone,
       ! and only the whole of it or a fixed fraction is built.
-      if (wanted(COUPLING_PSO) .and. kohn_sham) then
-         if (xc%any_mgga .or. xc%range_separated) then
-            call error%set(ERROR_VALIDATION, "the paramagnetic spin-orbit term of a "// &
-                           "coupling is built for Hartree-Fock, LDA, GGA and global "// &
-                           "hybrids, not for a meta-GGA or a range-separated "// &
-                           "functional. properties.spin_spin_coupling.terms without "// &
-                           "'paramagnetic_spin_orbit' gives the others")
-            return
+      if (ask(COUPLING_PSO) .and. kohn_sham) then
+         if (xc%range_separated .and. .not. xc%any_mgga) then
+            if (insist) then
+               call error%set(ERROR_VALIDATION, "the paramagnetic spin-orbit term of a "// &
+                              "coupling is built for Hartree-Fock, LDA, GGA and global "// &
+                              "hybrids, not for a range-separated functional. "// &
+                              "properties.spin_spin_coupling.terms without "// &
+                              "'paramagnetic_spin_orbit' gives the other three")
+               return
+            end if
+            ask(COUPLING_PSO) = .false.
+         else if (xc%any_mgga) then
+            ! The contact and dipolar terms fail on a meta-GGA too, in the
+            ! triplet kernel, so naming the other three would send the deck
+            ! round again for nothing.
+            if (insist) then
+               call error%set(ERROR_VALIDATION, "the paramagnetic spin-orbit term of a "// &
+                              "coupling is not built for a meta-GGA, and neither is "// &
+                              "the triplet response its contact and dipolar terms "// &
+                              "need: 'diamagnetic_spin_orbit' is the one term available")
+               return
+            end if
+            ask(COUPLING_PSO) = .false.
          end if
       end if
+      if (present(computed)) computed = ask
 
       allocate (terms(mol%natm, mol%natm, N_COUPLING_TERMS))
       terms = 0.0_dp
-      if (wanted(COUPLING_SD)) then
+      if (ask(COUPLING_SD)) then
          call contact_and_dipolar(mol, orbitals, orbital_energies, n_occ, &
                                   terms(:, :, COUPLING_FC), terms(:, :, COUPLING_SD), error, &
                                   xc, density)
-         if (.not. wanted(COUPLING_FC)) terms(:, :, COUPLING_FC) = 0.0_dp
-      else if (wanted(COUPLING_FC)) then
+         if (.not. ask(COUPLING_FC)) terms(:, :, COUPLING_FC) = 0.0_dp
+      else if (ask(COUPLING_FC)) then
          call czt_fermi_contact(mol, orbitals, orbital_energies, n_occ, contact, error, &
                                 xc, density)
          if (.not. error%has_error()) terms(:, :, COUPLING_FC) = contact
       end if
       if (error%has_error()) return
-      if (wanted(COUPLING_PSO)) then
+      if (ask(COUPLING_PSO)) then
          call orbital_paramagnetic(mol, orbitals, orbital_energies, n_occ, exchange, &
                                    terms(:, :, COUPLING_PSO), error)
          if (error%has_error()) return
       end if
-      if (wanted(COUPLING_DSO)) then
+      if (ask(COUPLING_DSO)) then
          call orbital_diamagnetic(mol, orbitals, n_occ, terms(:, :, COUPLING_DSO), error, &
                                   density)
       end if
@@ -347,7 +373,7 @@ contains
 
       real(dp), allocatable :: bounds(:, :), h_ao(:, :, :), h1(:, :, :), s1(:, :, :)
       real(dp), allocatable :: mo1(:, :, :), h_all(:, :, :), u_all(:, :, :), half(:, :)
-      integer :: natm, n_ao, n_mo, n_vir, ia, ib, x, first, last, per_batch, count
+      integer :: natm, n_ao, n_mo, n_vir, ia, ib, x, first, last, per_batch, n_here
 
       natm = mol%natm
       n_ao = size(orbitals, 1)
@@ -359,12 +385,16 @@ contains
       allocate (h_all(n_vir, n_occ, 3*natm), u_all(n_vir, n_occ, 3*natm), half(n_ao, n_occ))
       ! As many nuclei at a time as keep the solver's subspace within budget:
       ! it holds two vectors per iteration for each perturbation.
+      ! TODO(mqc): the budget is a fixed 500 MB and not the machine's or the
+      ! deck's, and every batch is its own call, so the solver's coupling
+      ! matrix is transformed again for each: three times for 120 nuclei's
+      ! worth of perturbations that one transformation would serve.
       per_batch = max(1, int(SUBSPACE_BYTES/(48.0_dp*real(n_vir, dp)*real(n_occ, dp) &
                                              *real(CP_MAX_ITER, dp))))
       do first = 1, natm, per_batch
          last = min(first + per_batch - 1, natm)
-         count = last - first + 1
-         allocate (h1(n_mo, n_occ, 3*count), s1(n_mo, n_occ, 3*count))
+         n_here = last - first + 1
+         allocate (h1(n_mo, n_occ, 3*n_here), s1(n_mo, n_occ, 3*n_here))
          s1 = 0.0_dp
          do ia = first, last
             call giao_one_electron(mol, GIAO_PRINVXP, h_ao, error, origin=mol%coords(:, ia))
@@ -405,11 +435,7 @@ contains
       !!
       !!     K_AB = (2/3) alpha^4 integral rho(r) (r_A . r_B) / (r_A^3 r_B^3) dr
       !!
-      !! `r_A` being `r` from nucleus `A`. Two centres with an inverse cube
-      !! each have no closed form over Gaussians, so the integral is taken on
-      !! a molecular grid, whose spheres about each nucleus are what the two
-      !! singularities need. `pyscf.prop.ssc`'s `make_dso` takes a
-      !! quadrature too, of a Laplace transform.
+      !! `r_A` being `r` from nucleus `A`, by quadrature on a molecular grid.
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: orbitals(:, :)
       integer, intent(in) :: n_occ
@@ -418,6 +444,11 @@ contains
       real(dp), intent(in), optional :: density(:, :)
          !! The reference density; built from the occupied orbitals when absent.
 
+      ! Two centres with an inverse cube each have no closed form over
+      ! Gaussians, and libfint has no three-centre one-electron integral. A
+      ! molecular grid's spheres about each nucleus are what the two
+      ! singularities need. `pyscf.prop.ssc`'s `make_dso` takes a quadrature
+      ! too, of a Laplace transform.
       type(dft_grid_t) :: grid
       real(dp), allocatable :: dens(:, :), ao(:, :), weighted(:, :), field(:, :)
       real(dp) :: r(3)

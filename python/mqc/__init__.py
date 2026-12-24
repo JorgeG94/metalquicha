@@ -1003,6 +1003,9 @@ class Result:
         and the full ``tensor``, first index the field's direction and second
         the nuclear moment's. A chemical shift is a reference compound's
         isotropic shielding minus this one, at the same level of theory.
+        ``probes``, when the deck asked for points off the nuclei, has for
+        each its ``position_angstrom``, ``isotropic``, ``anisotropy``,
+        ``nics``, ``nics_zz`` and ``tensor``.
         """
         return self._section("nmr_shielding")
 
@@ -1010,10 +1013,14 @@ class Result:
     def spin_spin_coupling(self):
         """Indirect nuclear spin-spin couplings from the run, or None.
 
-        ``terms`` lists what was included (the Fermi-contact term), ``atoms``
-        gives each nucleus's ``isotope`` and ``g_factor``, and ``j_hz`` and
+        ``terms`` lists the contributions the couplings are the sum of
+        (``fermi_contact``, ``spin_dipole``, ``paramagnetic_spin_orbit`` and
+        ``diamagnetic_spin_orbit``, or fewer), ``atoms`` gives each nucleus's
+        ``isotope`` and ``g_factor``, and ``j_hz`` and
         ``reduced_1e19_T2_per_J`` are square symmetric matrices in the order
-        of ``atoms``, zero on the diagonal.
+        of ``atoms``, zero on the diagonal. ``contributions`` has the same
+        two matrices for each term, when more than the contact term was
+        computed.
         """
         return self._section("spin_spin_coupling")
 

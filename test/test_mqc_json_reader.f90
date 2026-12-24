@@ -3752,7 +3752,27 @@ contains
       if (allocated(error)) return
       call expect_refused('"nmr": {"probes": []}', "is a list of points")
       if (allocated(error)) return
-      call expect_refused('"nmr": {"probe": [[0.0, 0.0, 1.0]]}', "probe")
+      call expect_refused('"nmr": {"probe": [[0.0, 0.0, 1.0]]}', "Unknown key")
+      if (allocated(error)) return
+      ! What is not a number is not read as one: json-fortran would make a
+      ! null NaN, a logical one or zero, and a string whatever it parses to.
+      call expect_refused('"nmr": {"probes": [[null, 0.0, 1.0]]}', "entry 1 is not three numbers")
+      if (allocated(error)) return
+      call expect_refused('"nmr": {"probes": [[0, 0, 1], [true, false, 1.0]]}', &
+                          "entry 2 is not three numbers")
+      if (allocated(error)) return
+      call expect_refused('"nmr": {"probes": [["1.5", 0.0, 1.0]]}', "is not three numbers")
+      if (allocated(error)) return
+      call expect_refused('"nmr": {"probes": [[[0.0], 0.0, 1.0]]}', "is not three numbers")
+      if (allocated(error)) return
+      ! The points stay where they are while an optimizer moves the atoms.
+      call read_request('"nmr": {"probes": [[0.0, 0.0, 1.0]]}', driver="Optimize")
+      call check(error, parse_error%has_error() .and. &
+                 index(parse_error%get_message(), "properties.nmr.probes needs driver") > 0, &
+                 "probes on an optimization were not refused: "//parse_error%get_message())
+      if (allocated(error)) return
+      call read_request('"nmr": {"probes": [[0.0, 0.0, 1.0]]}', driver="Hessian")
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
       if (allocated(error)) return
 
       ! The terms of a coupling: all four unless named, by either spelling
@@ -3760,11 +3780,14 @@ contains
       call read_request('"spin_spin_coupling": {}')
       call check(error,.not. parse_error%has_error(), parse_error%get_message())
       if (allocated(error)) return
-      call check(error, config%spin_spin_coupling .and. all(config%spin_spin_terms), &
-                 "a coupling with no terms named must compute all four")
+      call check(error, config%spin_spin_coupling .and. all(config%spin_spin_terms) &
+                 .and. .not. config%spin_spin_terms_named, &
+                 "a coupling with no terms named must compute all four, and say none was named")
       if (allocated(error)) return
       call read_request('"spin_spin_coupling": {"terms": ["FC", "paramagnetic_spin_orbit"]}')
       call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%spin_spin_terms_named, "naming terms was not recorded")
       if (allocated(error)) return
       call check(error, config%spin_spin_terms(COUPLING_FC) .and. &
                  config%spin_spin_terms(COUPLING_PSO) .and. &
@@ -3783,7 +3806,7 @@ contains
       if (allocated(error)) return
       call expect_refused('"spin_spin_coupling": {"terms": "fc"}', "is a list of one or more")
       if (allocated(error)) return
-      call expect_refused('"spin_spin_coupling": {"term": ["fc"]}', "term")
+      call expect_refused('"spin_spin_coupling": {"term": ["fc"]}', "Unknown key")
       if (allocated(error)) return
 
       call expect_refused('"charges": {"scheme": "resp"}', "properties.charges.scheme 'resp'")

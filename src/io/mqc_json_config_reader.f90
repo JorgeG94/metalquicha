@@ -66,7 +66,8 @@ module mqc_json_config_reader
    ! -- the parser's procedure-pointer component comes up null and the first
    ! `load` jumps to address zero. gfortran is unaffected.
    use json_module, only: json_file, json_integer, json_string, json_object, &
-                          json_array, json_logical
+                          json_array, json_logical, json_real
+   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
    implicit none
    private
 
@@ -332,6 +333,16 @@ contains
          call error%set(ERROR_VALIDATION, "unknown driver '"//trim(text)// &
                         "'. Accepted: energy, gradient, hessian, optimize, "// &
                         "dynamics, makefp, conformers, interactionenergy")
+         return
+      end if
+      ! The points are fixed in space. A driver that moves the atoms would
+      ! leave a ring's centre where the ring was.
+      if (allocated(config%nmr_probes) .and. config%calc_type /= CALC_TYPE_ENERGY &
+          .and. config%calc_type /= CALC_TYPE_GRADIENT &
+          .and. config%calc_type /= CALC_TYPE_HESSIAN) then
+         call error%set(ERROR_VALIDATION, "properties.nmr.probes needs driver 'Energy', "// &
+                        "'Gradient' or 'Hessian': the points are fixed in space and "// &
+                        "this driver moves the atoms.")
          return
       end if
       ! Raman activities are a column beside the frequencies: without a
@@ -1799,20 +1810,22 @@ contains
    end subroutine read_raman_method
 
    subroutine read_nmr_probes(json, config, error)
-      !! `properties.nmr.probes`, a list of points each `[x, y, z]` in ångström
+      !! `properties.nmr.probes`, a list of points each `[x, y, z]`
       !!
-      !! Left unallocated when the key is absent. A point that is not three
-      !! numbers is refused with its position in the list.
+      !! In the unit the deck writes its geometry in. Left unallocated when
+      !! the key is absent. A point that is not three finite numbers is
+      !! refused with its position in the list: a string, a logical or a
+      !! null would otherwise be read as a number.
       type(json_file), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
       character(len=*), parameter :: KEY = "properties.nmr.probes"
       character(len=*), parameter :: SHAPE = " is a list of points, each [x, y, z] in "// &
-                                     "angstrom in the frame of the geometry"
+                                     "the unit and frame of the geometry"
       real(dp), allocatable :: point(:)
-      integer :: kind, n, i
-      logical :: found
+      integer :: kind, n, i, k, n_here
+      logical :: found, numbers
 
       call json%info(KEY, found=found, var_type=kind, n_children=n)
       if (.not. found) return
@@ -1823,9 +1836,20 @@ contains
       allocate (config%nmr_probes(3, n))
       do i = 1, n
          if (allocated(point)) deallocate (point)
-         call json%get(KEY//"("//int_to_key(i)//")", point, found)
+         call json%info(KEY//"("//int_to_key(i)//")", found=found, var_type=kind, &
+                        n_children=n_here)
+         numbers = found .and. kind == json_array .and. n_here == 3
+         do k = 1, merge(3, 0, numbers)
+            call json%info(KEY//"("//int_to_key(i)//")("//int_to_key(k)//")", found=found, &
+                           var_type=kind)
+            numbers = numbers .and. found .and. (kind == json_real .or. kind == json_integer)
+         end do
+         if (numbers) call json%get(KEY//"("//int_to_key(i)//")", point, found)
          if (json%failed()) call json%clear_exceptions()
-         if (.not. found .or. .not. allocated(point)) allocate (point(0))
+         if (.not. numbers .or. .not. found .or. .not. allocated(point)) allocate (point(0))
+         if (size(point) == 3) then
+            if (.not. all(ieee_is_finite(point))) point = point(:0)
+         end if
          if (size(point) /= 3) then
             call error%set(ERROR_VALIDATION, KEY//SHAPE//"; entry "//int_to_key(i)// &
                            " is not three numbers.")
@@ -1859,6 +1883,7 @@ contains
          return
       end if
       config%spin_spin_terms = .false.
+      config%spin_spin_terms_named = .true.
       do i = 1, n
          call json%get(KEY//"("//int_to_key(i)//")", name, found)
          if (.not. found .or. .not. allocated(name)) name = ""

@@ -146,9 +146,9 @@ module mqc_config_types
          !! `properties.nmr` was given: nuclear magnetic shielding tensors of
          !! every nucleus, over gauge-including orbitals.
       real(dp), allocatable :: nmr_probes(:, :)
-         !! `properties.nmr.probes`, (3, n) in ångström as the deck wrote
-         !! them: points with no nucleus at which to take the shielding as
-         !! well. Unallocated when none were given.
+         !! `properties.nmr.probes`, (3, n) as the deck wrote them, in the
+         !! unit of its geometry: points with no nucleus at which to take the
+         !! shielding as well. Unallocated when none were given.
       logical :: electric_field_gradient = .false.
          !! `properties.electric_field_gradient` was given: the field
          !! gradient at each nucleus and its quadrupole coupling constant.
@@ -156,6 +156,9 @@ module mqc_config_types
          !! `properties.spin_spin_coupling` was given: the indirect nuclear
          !! spin-spin couplings.
       logical :: spin_spin_terms(N_COUPLING_TERMS) = .true.
+      logical :: spin_spin_terms_named = .false.
+         !! The deck gave `terms`. A term it named and cannot have is then
+         !! refused, where one of the default four is left out and said so.
          !! `properties.spin_spin_coupling.terms`: which of Ramsey's four terms
          !! to compute, indexed by `COUPLING_*`. All of them unless given.
       logical :: polarizability = .false.
