@@ -34,6 +34,7 @@ module test_mqc_davidson
    use mqc_ci, only: absorb_one_electron, ci_hamiltonian, ci_diagonal, add_spin_penalty
    use mqc_rdm, only: spin_squared
    use mqc_davidson, only: davidson_lowest, davidson_lowest_singlet, &
+                           davidson_lowest_of_spin, &
                            davidson_result_t, davidson_flat, &
                            sigma_operator_t
    use omp_lib, only: omp_get_max_threads, omp_set_num_threads
@@ -174,6 +175,7 @@ contains
                   new_unittest("ground_state_matches_dense", test_ground_state), &
                   new_unittest("spin_penalty_is_s_squared", test_spin_penalty), &
                   new_unittest("lowest_singlet", test_lowest_singlet), &
+                  new_unittest("lowest_triplet", test_lowest_triplet), &
                   new_unittest("several_roots_match_dense", test_several_roots), &
                   new_unittest("eigenvectors_are_eigenvectors", test_vectors), &
                   new_unittest("subspace_collapse", test_collapse), &
@@ -254,7 +256,7 @@ contains
       deallocate (work)
    end subroutine dense_spectrum
 
-   subroutine high_spin_model(folded, diagonal, alpha, beta, dense, err)
+   subroutine high_spin_model(folded, diagonal, alpha, beta, dense, err, unpaired)
       !! Four electrons in five orbitals, a quintet lowest, and every symmetry apart
       !!
       !! The integrals are `(pp|qq)` and `(pq|pq)` alone, so the number of
@@ -264,11 +266,15 @@ contains
       real(dp), allocatable, intent(out) :: folded(:, :), diagonal(:, :), dense(:, :)
       type(link_table_t), intent(out) :: alpha, beta
       type(error_t), intent(inout) :: err
+      integer, intent(in), optional :: unpaired
+         !! Alpha electrons in excess of the beta ones; none when absent
 
       integer, parameter :: N = 5
       real(dp) :: h1e(N, N), eri(N, N, N, N), exchange
-      integer :: p, q
+      integer :: p, q, excess
 
+      excess = 0
+      if (present(unpaired)) excess = unpaired
       h1e = 0.0_dp
       eri = 0.0_dp
       do p = 1, N
@@ -285,8 +291,8 @@ contains
          end do
       end do
       call absorb_one_electron(h1e, eri, 4, folded, err)
-      call build_link_table(N, 2, alpha, err)
-      call build_link_table(N, 2, beta, err)
+      call build_link_table(N, 2 + excess/2, alpha, err)
+      call build_link_table(N, 2 - excess/2, beta, err)
       call ci_diagonal(h1e, eri, alpha, beta, diagonal, err)
       call ci_hamiltonian(folded, alpha, beta, dense, err)
    end subroutine high_spin_model
@@ -377,6 +383,55 @@ contains
       call alpha%destroy()
       call beta%destroy()
    end subroutine test_lowest_singlet
+
+   subroutine test_lowest_triplet(error)
+      !! The same for a spin above zero, in its component of most alpha electrons
+      !!
+      !! Three alpha and one beta electron hold the triplets and the quintet,
+      !! which lies below them. The penalty lifts the state wanted as well as
+      !! those that are not, so the value has to come back without it.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: FAR = 100.0_dp
+      real(dp), parameter :: TRIPLET = 2.0_dp   !! `S(S+1)`
+      type(error_t) :: err
+      type(davidson_result_t) :: result
+      type(link_table_t) :: alpha, beta
+      real(dp), allocatable :: folded(:, :), diagonal(:, :), dense(:, :), values(:)
+      real(dp), allocatable :: lifted(:, :), lifted_diagonal(:, :), plain(:)
+
+      call high_spin_model(folded, diagonal, alpha, beta, dense, err, unpaired=2)
+      call dense_spectrum(dense, plain)
+      lifted = folded
+      lifted_diagonal = diagonal
+      call add_spin_penalty(alpha, beta, FAR, lifted, lifted_diagonal, err)
+      call ci_hamiltonian(lifted, alpha, beta, dense, err)
+      call check(error,.not. err%has_error(), "the model should build: "//err%get_message())
+      if (allocated(error)) return
+      call dense_spectrum(dense, values)
+      values = values - FAR*TRIPLET
+      call check(error, plain(1) < values(1) - 1.0e-3_dp, &
+                 "the model should have its quintet below its lowest triplet")
+      if (allocated(error)) return
+
+      call davidson_lowest_of_spin(folded, diagonal, alpha, beta, result, err)
+      call check(error,.not. err%has_error(), "the solver should run: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, result%converged, "it should converge")
+      if (allocated(error)) return
+      call check(error, result%values(1), values(1), thr=1.0e-10_dp, &
+                 more="the lowest triplet against the dense spectrum")
+      if (allocated(error)) return
+      call check(error, spin_squared(5, 3, 1, result%vectors(:, :, 1), err), TRIPLET, &
+                 thr=1.0e-10_dp, more="and it should be a triplet")
+      if (allocated(error)) return
+
+      ! The component with more beta electrons is not looked in.
+      call davidson_lowest_of_spin(folded, diagonal, beta, alpha, result, err)
+      call check(error, err%has_error(), "more beta than alpha electrons should be refused")
+      call alpha%destroy()
+      call beta%destroy()
+   end subroutine test_lowest_triplet
 
    subroutine test_ground_state(error)
       !! The lowest eigenvalue, to the residual tolerance asked for

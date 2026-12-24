@@ -38,7 +38,7 @@ module mqc_czt_casci
    use mqc_rdm, only: active_space_rdms
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
    use mqc_ormas_ci, only: ormas_solve, ormas_density_matrices
-   use mqc_davidson, only: davidson_lowest, davidson_lowest_singlet, davidson_result_t
+   use mqc_davidson, only: davidson_lowest, davidson_lowest_of_spin, davidson_result_t
    use mqc_timing, only: timing_report_t
    implicit none
    private
@@ -247,7 +247,7 @@ contains
    subroutine run_czt_casci(mol, orbitals, n_inactive, n_active, &
                             n_alpha, n_beta, result, error, n_roots, verbose, &
                             tolerance, guess, symmetrize_singlet, eri_packed, &
-                            lowest_singlet)
+                            lowest_of_spin)
       !! A complete-active-space CI on converged orbitals
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: orbitals(:, :)
@@ -268,11 +268,11 @@ contains
          !! the space, and for unequal counts, where it is refused.
       real(dp), intent(in), optional :: eri_packed(:, :)
          !! `mol%eris_packed`, when the caller already holds it
-      logical, intent(in), optional :: lowest_singlet
-         !! One root, and the lowest singlet of the whole space rather than the
-         !! lowest root the starting determinant's symmetry reaches
-         !! (`davidson_lowest_singlet`). `n_roots`, `guess` and
-         !! `symmetrize_singlet` are not used then.
+      logical, intent(in), optional :: lowest_of_spin
+         !! One root, and the lowest state of spin `(n_alpha - n_beta)/2` in
+         !! the whole space rather than the lowest root the starting
+         !! determinant's symmetry reaches (`davidson_lowest_of_spin`).
+         !! `n_roots`, `guess` and `symmetrize_singlet` are not used then.
 
       real(dp), allocatable :: h_eff(:, :), eri_act(:, :, :, :)
       real(dp), allocatable :: folded(:, :), diagonal(:, :)
@@ -281,11 +281,11 @@ contains
       type(timing_report_t) :: clk
       character(len=128) :: line
       integer :: roots, i
-      logical :: loud, singlet, even_spin
+      logical :: loud, whole_space, even_spin
 
       if (error%has_error()) return
-      singlet = .false.
-      if (present(lowest_singlet)) singlet = lowest_singlet
+      whole_space = .false.
+      if (present(lowest_of_spin)) whole_space = lowest_of_spin
       ! Decided here and not left to what the starting determinant happens to
       ! be. An open-shell determinant has no parity under exchanging the two
       ! spins' strings; a solve begun on one settles on a triplet or a singlet
@@ -294,7 +294,7 @@ contains
       if (present(n_roots)) even_spin = even_spin .and. n_roots == 1
       if (present(symmetrize_singlet)) even_spin = symmetrize_singlet
       roots = 1
-      if (present(n_roots) .and. .not. singlet) roots = n_roots
+      if (present(n_roots) .and. .not. whole_space) roots = n_roots
       loud = .false.
       if (present(verbose)) loud = verbose
 
@@ -354,8 +354,8 @@ contains
          call logger%large_info(trim(line))
       end if
 
-      if (singlet) then
-         call davidson_lowest_singlet(folded, diagonal, alpha, beta, davidson, error, &
+      if (whole_space) then
+         call davidson_lowest_of_spin(folded, diagonal, alpha, beta, davidson, error, &
                                       tolerance=tolerance, verbose=loud, &
                                       energy_offset=result%core_energy)
       else

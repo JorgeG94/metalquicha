@@ -27,6 +27,7 @@ module mqc_davidson
 
    public :: davidson_lowest
    public :: davidson_lowest_singlet
+   public :: davidson_lowest_of_spin
    public :: davidson_flat
    public :: davidson_result_t
    public :: sigma_operator_t
@@ -362,7 +363,7 @@ contains
       iterations = 2*DEFAULT_MAX_ITERATIONS
       if (present(max_iterations)) iterations = max_iterations
 
-      call singlet_starting_vectors(shifted, n_start, guess)
+      call starting_vectors(shifted, n_start, .true., guess)
       call davidson_lowest(penalised, shifted, alpha, beta, n_roots, all_roots, error, &
                            tolerance=tolerance, max_iterations=iterations, &
                            max_subspace=n_subspace, guess=guess, verbose=verbose, &
@@ -379,35 +380,121 @@ contains
       result%converged = all_roots%converged
    end subroutine davidson_lowest_singlet
 
-   subroutine singlet_starting_vectors(diagonal, n_start, guess)
+   subroutine davidson_lowest_of_spin(folded, diagonal, alpha, beta, result, error, &
+                                      tolerance, max_iterations, verbose, energy_offset)
+      !! The lowest state of spin `S = (n_alpha - n_beta)/2`, whatever its symmetry
+      !!
+      !! `davidson_lowest_singlet` for equal counts, and the same solve for
+      !! `n_alpha > n_beta`: starting vectors with a part of every determinant,
+      !! guard roots, and a penalty on spin. The component `M_S = S` holds no
+      !! lower spin, so a penalty on `S^2` lifts everything but the states
+      !! wanted, and there is no exchange of the two spins' strings to use.
+      real(dp), intent(in) :: folded(:, :)      !! From `absorb_one_electron`
+      real(dp), intent(in) :: diagonal(:, :)    !! From `ci_diagonal`
+      type(link_table_t), intent(in) :: alpha, beta
+      type(davidson_result_t), intent(out) :: result
+         !! One root, its value the energy with the penalty taken off
+      type(error_t), intent(inout) :: error
+      real(dp), intent(in), optional :: tolerance
+      integer, intent(in), optional :: max_iterations
+      logical, intent(in), optional :: verbose
+      real(dp), intent(in), optional :: energy_offset
+
+      type(davidson_result_t) :: all_roots
+      real(dp), allocatable :: penalised(:, :), shifted(:, :), guess(:, :, :)
+      real(dp) :: settled, spin, lift, offset
+      integer :: n_roots, n_start, n_subspace, ndet, iterations
+
+      if (error%has_error()) return
+      if (alpha%n_electrons == beta%n_electrons) then
+         call davidson_lowest_singlet(folded, diagonal, alpha, beta, result, error, &
+                                      tolerance=tolerance, max_iterations=max_iterations, &
+                                      verbose=verbose, energy_offset=energy_offset)
+         return
+      end if
+      if (alpha%n_electrons < beta%n_electrons) then
+         call error%set(ERROR_VALIDATION, "the lowest state of a spin is looked for "// &
+                        "in its component with the most alpha electrons, and this "// &
+                        "active space has "//to_char(alpha%n_electrons)//" alpha and "// &
+                        to_char(beta%n_electrons)//" beta.")
+         return
+      end if
+
+      penalised = folded
+      shifted = diagonal
+      call add_spin_penalty(alpha, beta, SPIN_PENALTY, penalised, shifted, error)
+      if (error%has_error()) return
+      spin = 0.5_dp*real(alpha%n_electrons - beta%n_electrons, dp)
+      lift = SPIN_PENALTY*spin*(spin + 1.0_dp)
+
+      ndet = size(diagonal)
+      if (ndet > LARGE_SPACE) then
+         n_roots = 1 + GUARD_ROOTS_LARGE
+         n_subspace = GUARD_SUBSPACE_LARGE
+         n_start = n_roots
+         settled = GUARD_TOLERANCE_LARGE
+      else
+         n_roots = 1 + GUARD_ROOTS
+         n_subspace = GUARD_SUBSPACE
+         n_start = 2*n_roots
+         settled = GUARD_TOLERANCE
+      end if
+      n_roots = min(n_roots, ndet)
+      n_start = min(n_start, ndet, n_subspace)
+      iterations = 2*DEFAULT_MAX_ITERATIONS
+      if (present(max_iterations)) iterations = max_iterations
+      offset = -lift
+      if (present(energy_offset)) offset = energy_offset - lift
+
+      call starting_vectors(shifted, n_start, .false., guess)
+      call davidson_lowest(penalised, shifted, alpha, beta, n_roots, all_roots, error, &
+                           tolerance=tolerance, max_iterations=iterations, &
+                           max_subspace=n_subspace, guess=guess, verbose=verbose, &
+                           energy_offset=offset, symmetrize_singlet=.false., &
+                           collapse_to=n_start, n_converge=1, &
+                           guard_tolerance=settled)
+      if (error%has_error()) return
+
+      result%values = all_roots%values(1:1) - lift
+      result%residuals = all_roots%residuals(1:1)
+      result%vectors = all_roots%vectors(:, :, 1:1)
+      result%iterations = all_roots%iterations
+      result%sigma_products = all_roots%sigma_products
+      result%converged = all_roots%converged
+   end subroutine davidson_lowest_of_spin
+
+   subroutine starting_vectors(diagonal, n_start, swapped, guess)
       !! The lowest determinants, each with a little of every other one added
       !!
-      !! A determinant and its alpha/beta swap are one vector once symmetrised,
-      !! so only one of the two is taken. The added part is pseudo-random,
-      !! weighted towards determinants of low energy, and the same on every
-      !! run.
-      real(dp), intent(in) :: diagonal(:, :)   !! (n_strings, n_strings)
+      !! The added part is pseudo-random, weighted towards determinants of low
+      !! energy, and the same on every run.
+      real(dp), intent(in) :: diagonal(:, :)   !! (n_alpha_strings, n_beta_strings)
       integer, intent(in) :: n_start
-         !! No more than the determinants with `ia <= ib`
+         !! No more than the determinants, or than those with `ia <= ib` when
+         !! `swapped`
+      logical, intent(in) :: swapped
+         !! A determinant and its alpha/beta swap are one vector, as they are
+         !! once symmetrised, so only one of the two is taken
       real(dp), allocatable, intent(out) :: guess(:, :, :)
-         !! (n_strings, n_strings, n_start)
+         !! (n_alpha_strings, n_beta_strings, n_start)
 
       integer(int64), parameter :: MULTIPLIER = 48271_int64, MODULUS = 2147483647_int64
       logical, allocatable :: taken(:)
       real(dp), allocatable :: flat(:)
       real(dp) :: lowest
       integer(int64) :: state
-      integer :: n, pick, k, ia, ib
+      integer :: na, nb, pick, k, ia, ib
 
-      n = size(diagonal, 1)
-      flat = reshape(diagonal, [n*n])
+      na = size(diagonal, 1)
+      nb = size(diagonal, 2)
+      flat = reshape(diagonal, [na*nb])
       lowest = minval(flat)
-      allocate (taken(n*n), guess(n, n, n_start))
+      allocate (taken(na*nb), guess(na, nb, n_start))
       taken = .false.
       state = 1_int64
       do k = 1, n_start
-         do ib = 1, n
-            do ia = 1, n
+         do ib = 1, nb
+            do ia = 1, na
                state = mod(MULTIPLIER*state, MODULUS)
                guess(ia, ib, k) = (2.0_dp*real(state, dp)/real(MODULUS, dp) - 1.0_dp) &
                                   /(1.0_dp + diagonal(ia, ib) - lowest)
@@ -415,13 +502,13 @@ contains
          end do
          guess(:, :, k) = guess(:, :, k)*GENERIC_SHARE/norm2(guess(:, :, k))
          pick = lowest_free(flat, taken)
-         ia = mod(pick - 1, n) + 1
-         ib = (pick - 1)/n + 1
+         ia = mod(pick - 1, na) + 1
+         ib = (pick - 1)/na + 1
          taken(pick) = .true.
-         taken(ib + (ia - 1)*n) = .true.
+         if (swapped) taken(ib + (ia - 1)*na) = .true.
          guess(ia, ib, k) = guess(ia, ib, k) + 1.0_dp
       end do
-   end subroutine singlet_starting_vectors
+   end subroutine starting_vectors
 
    subroutine davidson_flat(operator, diagonal, n_roots, values, vectors, residuals, &
                             iterations_taken, sigma_products, converged, error, &
