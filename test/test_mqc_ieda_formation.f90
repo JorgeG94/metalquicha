@@ -2821,9 +2821,7 @@ contains
    subroutine unconverged_restricted_orbitals_are_an_error(error)
       !! An ORMAS-SCF that stops short gives no energy, and the right advice
       !!
-      !! With a hole allowed, more iterations end on another state after two
-      !! thousand of them, so they are not what the message asks for. With none
-      !! the space is a small CASSCF and they are.
+      !! The advice is more iterations, with a hole allowed as without one.
       type(error_type), allocatable, intent(out) :: error
 
       type(cuest_scf_settings_t) :: settings
@@ -2835,8 +2833,8 @@ contains
       call small_fragment(WATER_Z, WATER, 0, 1, fragment)
       settings%mcscf%ormas_lone_pair_holes = 1
       call expect_bridge_refusal(settings, fragment, &
-                                 [character(len=48) :: "known defect", "lone_pair_holes 0", &
-                                  "more iterations are not a remedy"], error, mcscf=.true.)
+                                 [character(len=48) :: "keywords.mcscf.max_macro_iter"], &
+                                 error, mcscf=.true.)
       if (allocated(error)) return
       settings%mcscf%ormas_lone_pair_holes = 0
       call expect_bridge_refusal(settings, fragment, &

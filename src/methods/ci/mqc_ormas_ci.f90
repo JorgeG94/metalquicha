@@ -47,6 +47,10 @@ module mqc_ormas_ci
       !! run of alpha strings at a time and consumed before the next, so a
       !! larger space means more runs, not a larger array.
    public :: ormas_density_matrices
+   ! For `mqc_ormas_response`, which takes the closed subspaces out the same way.
+   public :: closed_split_t
+   public :: split_closed_subspaces
+   public :: fold_closed_shell
 
    type, extends(sigma_operator_t) :: ormas_operator_t
       !! The restricted Hamiltonian, as something Davidson can multiply by
@@ -78,6 +82,8 @@ module mqc_ormas_ci
          !! every sign is plus.
       logical :: reduced = .false.
          !! Whether there was a closed subspace to take out
+   contains
+      procedure :: destroy => closed_split_destroy
    end type closed_split_t
 
 contains
@@ -157,6 +163,17 @@ contains
          end do
       end do
    end subroutine split_closed_subspaces
+
+   subroutine closed_split_destroy(this)
+      !! Give back everything the split holds
+      class(closed_split_t), intent(inout) :: this
+
+      call this%open%destroy()
+      if (allocated(this%open_orbital)) deallocate (this%open_orbital)
+      if (allocated(this%full_orbital)) deallocate (this%full_orbital)
+      if (allocated(this%sign)) deallocate (this%sign)
+      this%reduced = .false.
+   end subroutine closed_split_destroy
 
    subroutine fold_closed_shell(split, h1e, eri, h_open, eri_open, closed_energy)
       !! The integrals the open subspaces see, with the full ones' mean field in

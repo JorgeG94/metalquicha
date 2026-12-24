@@ -5770,23 +5770,7 @@ contains
       end if
       if (settings%mcscf%optimize_orbitals) then
          if (.not. error%has_error() .and. .not. casscf%converged) then
-            if (windows_are_open(ormas_min, ormas_max)) then
-               ! No advice to iterate on: what a longer run reaches is known,
-               ! and is not the state asked for.
-               call error%set(ERROR_VALIDATION, "the orbital optimisation of an "// &
-                              "occupation-restricted space did not reach an orbital "// &
-                              "gradient of "// &
-                              to_real_text(settings%mcscf%orbital_convergence)//" in "// &
-                              int_to_text(casscf%iterations)//" macro-iterations (it "// &
-                              "stopped at "//to_real_text(casscf%gradient_norm)//"). This "// &
-                              "is a known defect where the windows let electrons move "// &
-                              "between subspaces, and more iterations are not a remedy: "// &
-                              "water with one lone-pair hole took 1972 and ended on "// &
-                              "orbitals whose inactive one is no longer the core. Fix "// &
-                              "the electrons of each subspace (lone_pair_holes 0), keep "// &
-                              "the reference orbitals ('casci'), or use the complete "// &
-                              "active space.")
-            else if (casscf%stalled) then
+            if (casscf%stalled) then
                ! Distinguished from running out of iterations, because the
                ! advice is the opposite. A stall means no step downhill could be
                ! found at all, and more iterations will do nothing. It happens
@@ -6363,16 +6347,6 @@ contains
                      "resolves the lowest singlet of the full valence space, which is "// &
                      "not the state this asks for.")
    end subroutine check_singlet_tables
-
-   pure function windows_are_open(min_electrons, max_electrons) result(open)
-      !! Whether an occupation-restricted space lets electrons change subspace
-      integer, allocatable, intent(in) :: min_electrons(:), max_electrons(:)
-         !! Unallocated for a complete active space
-      logical :: open
-
-      open = .false.
-      if (allocated(min_electrons)) open = any(min_electrons /= max_electrons)
-   end function windows_are_open
 
    pure function asks_for_ormas(settings) result(restricted)
       !! Whether the deck asked for an occupation-restricted active space
