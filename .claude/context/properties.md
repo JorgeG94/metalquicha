@@ -582,8 +582,8 @@ What it cost to find out:
   result was the complete space's alone.
 - With no hole the ORMAS-SCF is the CASSCF of the bonds with the lone pairs
   inactive, so PySCF checks it: water in 6-31G, CASSCF(4,4), to 3e-12.
-- One or more holes on optimised orbitals does not converge usefully; an open
-  defect, in `methods.md`.
+- One or more holes on optimised orbitals converges, but in water the core is
+  then in the lone pairs' subspace and the analysis refuses it: `methods.md`.
 
 **The MAAOs need each atom's precursors**, the per-atom singular vectors
 `quasi_atomic_orbitals` used to discard after orthogonalising them; they are

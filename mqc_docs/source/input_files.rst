@@ -1861,14 +1861,19 @@ With ``optimize_orbitals`` the orbitals are optimised for the restricted space.
 Rotating one active orbital into another of a different subspace stops being
 redundant once the space is not complete, and those rotations are parameters
 like the rest; a subspace held full or empty is inactive or virtual in all but
-name. The optimiser alternates between the CI and the orbitals, and converges
-slowly where a window does nearly what a rotation does -- a subspace allowed
-one or two holes is the common case. A run that does not reach
-``orbital_convergence`` is an error, not a result. Where the windows let
-electrons move between subspaces, raising ``max_macro_iter`` is not a remedy:
-water in 6-31G with one lone-pair hole converged after 1972 iterations, on
-orbitals whose inactive one was no longer the core, and with two holes it had
-not after 2000. Use ``lone_pair_holes: 0``, or a CI on the reference orbitals.
+name. The optimiser alternates between the CI and the orbitals. Where the
+windows let electrons move between subspaces, its orbital step also carries how
+the CI vector follows the orbitals, since the excitations a window allows do
+nearly what those rotations do; each iteration is then dearer and there are few
+of them. A run that does not reach ``orbital_convergence`` is an error, not a
+result.
+
+The minimum is of the space as given, and an inactive orbital can change places
+with one of a nearly full subspace on the way there. Water in 6-31G with one
+lone-pair hole ends with a lone pair inactive and the oxygen core among the lone
+pairs, which the bonding analysis refuses. ``lone_pair_holes: 0``, or a CI on the
+reference orbitals, keeps the core where it was. A space whose windows exclude
+almost nothing can have several minima within a few microhartree.
 
 Reference: Ivanic, *J. Chem. Phys.* **119**, 9364 (2003). The implementation
 here is checked against GAMESS, which has had ORMAS since that paper: for water
