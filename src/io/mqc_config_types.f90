@@ -215,6 +215,9 @@ module mqc_config_types
          !! From `properties.bonding_analysis.cube`. Which quasi-atomic orbitals
          !! to write as Gaussian cube files, and on what grid. Nothing selected
          !! means no files, which is the default.
+      logical :: bonding_molden = .false.
+         !! From `properties.bonding_analysis.molden`: write the core and
+         !! quasi-atomic orbitals to one Molden file.
 
       ! Model information
       integer(int32) :: method = METHOD_TYPE_GFN2
