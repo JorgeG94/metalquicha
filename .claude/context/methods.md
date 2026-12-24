@@ -342,8 +342,11 @@ The methods:
   energies on the diagonal. **The CI is rotated into those orbitals, never
   re-solved** (`mqc_ci_transform`, from the caller's `cas_reference_t`):
   exact, and a Davidson seeded with the already-converged vector took 364 s
-  at N2 CAS(12,12) against 37 s from nothing, its residual starting at the
-  noise floor of the sigma product. **SC-NEVPT2 is not invariant to a
+  at N2 CAS(12,12) against 37 s from nothing. (That was measured before the
+  Davidson's sums were compensated; a seeded solve stalling is what the
+  uncompensated length of its starting vector did --
+  `.claude/context/performance.md` -- and it has not been timed again.)
+  **SC-NEVPT2 is not invariant to a
   rotation inside a degenerate block of core or virtual orbitals** (one
   contracted function per pair), and with no point-group symmetry here the
   eigensolver picks that basis arbitrarily: N2 CASCI moved by 2e-8 between
