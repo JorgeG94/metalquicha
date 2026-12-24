@@ -73,11 +73,15 @@ module mqc_czt_localize
                                 pair_index
    use mqc_czt_direct, only: schwarz_bounds
    use mqc_czt_multipole, only: multipole_matrices
+   use mqc_orbital_rotation, only: rotation_matrix, level_shifted_step, MAX_ROTATION, &
+                                   MIN_ROTATION, SADDLE_CURVATURE, TRUST_GROWTH
+   use pic_io, only: to_char
    use libcint_fortran, only: libcint_del_optimizer
    implicit none
    private
 
    public :: boys_localize
+   public :: boys_maximum
    public :: er_localize
    public :: occupied_eri
    public :: LOCALIZER_BOYS
@@ -111,6 +115,22 @@ module mqc_czt_localize
    ! in the angle, so a threshold on it stops while the orbitals are still moving
    ! at the square root of that threshold.
    real(dp), parameter :: DEFAULT_ANGLE_TOL = 1.0e-10_dp
+
+   integer, parameter :: STARTING_SWEEPS = 50
+      !! Jacobi sweeps `boys_maximum` starts from. Past them a sweep that is
+      !! still turning is on a soft direction, where Newton steps are quadratic
+      !! and sweeps linear.
+   integer, parameter :: DEFAULT_MAX_NEWTON = 200
+      !! Newton steps `boys_maximum` takes before it gives up
+   real(dp), parameter :: BOYS_GRADIENT_TOL = 1.0e-11_dp
+      !! Largest element of the gradient of L at a maximum, bohr^2 per radian. Tight
+      !! because a soft turn's curvature is a thousandth, and what is computed
+      !! from the orbitals is first order in the angle left
+   real(dp), parameter :: BOYS_ESCAPE = 0.1_dp
+      !! Radians a saddle's downhill direction is displaced by
+   real(dp), parameter :: BOYS_RESOLUTION = 1.0e-11_dp
+      !! Bohr^2. A step the quadratic model says gains less than this is taken
+      !! untested: L cannot show it.
 
 contains
 
@@ -235,6 +255,209 @@ contains
 
       deallocate (dip, d, work)
    end subroutine boys_localize
+
+   subroutine boys_maximum(mol, coefficients, n_occ, localized, centroids, error, &
+                           max_steps, steps_taken)
+      !! Foster-Boys orbitals at a maximum of the functional, or an error
+      !!
+      !! `boys_localize` stops at its sweep limit without saying so, and its
+      !! pairwise rotations converge linearly, thousands of sweeps along the
+      !! soft turn of three lone pairs about their bond. Here they only start
+      !! the search. Newton steps on the exact gradient and Hessian of L over
+      !! all pairs together finish it, and it ends where the gradient vanishes
+      !! **and** no rotation raises L to second order, so a saddle a symmetric
+      !! start leads to is left. A maximum, and not proved the highest one.
+      type(czt_molecule_t), intent(in) :: mol
+      real(dp), intent(in) :: coefficients(:, :)   !! (n_ao, n_mo)
+      integer, intent(in) :: n_occ                 !! Leading columns to localize
+      real(dp), allocatable, intent(out) :: localized(:, :)   !! (n_ao, n_occ)
+      real(dp), allocatable, intent(out) :: centroids(:, :)
+         !! `<i| r |i>`, (3, n_occ), Bohr
+      type(error_t), intent(inout) :: error
+      integer, intent(in), optional :: max_steps   !! Newton steps allowed
+      integer, intent(out), optional :: steps_taken
+
+      real(dp), allocatable :: dip(:, :, :), d(:, :, :), trial(:, :, :), work(:, :)
+      real(dp), allocatable :: gradient(:), hessian(:, :), step(:), kappa(:, :)
+      real(dp), allocatable :: rotation(:, :), moved(:, :)
+      real(dp) :: lowest, predicted, trust, longest, value, trial_value, middle
+      integer :: limit, taken, i, j, k, l
+      logical :: accepted
+
+      if (error%has_error()) return
+      call boys_localize(mol, coefficients, n_occ, localized, centroids, error, &
+                         max_sweeps=STARTING_SWEEPS)
+      if (error%has_error()) return
+      if (present(steps_taken)) steps_taken = 0
+      if (n_occ == 1) return
+      limit = DEFAULT_MAX_NEWTON
+      if (present(max_steps)) limit = max_steps
+
+      call multipole_matrices(mol, [0.0_dp, 0.0_dp, 0.0_dp], 1, dip, error)
+      if (error%has_error()) return
+      allocate (d(n_occ, n_occ, 3), trial(n_occ, n_occ, 3), work(mol%nao, n_occ))
+      allocate (kappa(n_occ, n_occ), moved(mol%nao, n_occ))
+      do k = 1, 3
+         call pic_gemm(dip(:, :, k), localized, work)
+         call pic_gemm(localized, work, d(:, :, k), transa="T")
+         ! About the middle of the orbitals: the origin moves L by a constant,
+         ! and a distant one buries its changes in rounding.
+         middle = sum([(d(i, i, k), i=1, n_occ)])/real(n_occ, dp)
+         do i = 1, n_occ
+            d(i, i, k) = d(i, i, k) - middle
+         end do
+      end do
+      deallocate (work)
+      allocate (work(n_occ, n_occ))
+      value = boys_value(d)
+      trust = MAX_ROTATION
+
+      taken = 0
+      do
+         call boys_derivatives(d, gradient, hessian)
+         ! `level_shifted_step` goes downhill; L goes up.
+         call level_shifted_step(-hessian, -gradient, BOYS_ESCAPE, step, lowest, &
+                                 predicted, error)
+         if (error%has_error()) return
+         if (maxval(abs(gradient)) < BOYS_GRADIENT_TOL .and. lowest > SADDLE_CURVATURE) exit
+         if (taken >= limit) then
+            call error%set(ERROR_VALIDATION, "the Foster-Boys localization did not reach "// &
+                           "a maximum in "//to_char(limit)//" Newton steps: the largest "// &
+                           "gradient is "//to_char(maxval(abs(gradient)))//" bohr^2 per "// &
+                           "radian and the lowest curvature "//to_char(lowest)//".")
+            return
+         end if
+         taken = taken + 1
+
+         accepted = .false.
+         do while (trust > MIN_ROTATION)
+            longest = maxval(abs(step))
+            if (longest > trust) step = step*(trust/longest)
+            kappa = 0.0_dp
+            l = 0
+            do j = 1, n_occ - 1
+               do i = j + 1, n_occ
+                  l = l + 1
+                  kappa(i, j) = step(l)
+                  kappa(j, i) = -step(l)
+               end do
+            end do
+            call rotation_matrix(kappa, rotation)
+            do k = 1, 3
+               call pic_gemm(d(:, :, k), rotation, work)
+               call pic_gemm(rotation, work, trial(:, :, k), transa="T")
+            end do
+            trial_value = boys_value(trial)
+            accepted = trial_value > value .or. abs(predicted) < BOYS_RESOLUTION
+            if (accepted) exit
+            trust = 0.5_dp*min(trust, longest)
+         end do
+         if (.not. accepted) then
+            call error%set(ERROR_VALIDATION, "the Foster-Boys localization stopped at a "// &
+                           "gradient of "//to_char(maxval(abs(gradient)))//" bohr^2 per "// &
+                           "radian, where no step raises its functional.")
+            return
+         end if
+         trust = min(MAX_ROTATION, TRUST_GROWTH*trust)
+         value = trial_value
+         d = trial
+         call pic_gemm(localized, rotation, moved)
+         localized = moved
+      end do
+      if (present(steps_taken)) steps_taken = taken
+
+      do k = 1, 3
+         call pic_gemm(dip(:, :, k), localized, moved)
+         do i = 1, n_occ
+            centroids(k, i) = dot_product(localized(:, i), moved(:, i))
+         end do
+      end do
+   end subroutine boys_maximum
+
+   pure function boys_value(d) result(value)
+      !! `sum_i |d_ii|^2`
+      real(dp), intent(in) :: d(:, :, :)   !! Dipole matrices, (n, n, 3)
+      real(dp) :: value
+
+      integer :: i
+
+      value = 0.0_dp
+      do i = 1, size(d, 1)
+         value = value + sum(d(i, i, :)**2)
+      end do
+   end function boys_value
+
+   subroutine boys_derivatives(d, gradient, hessian)
+      !! Gradient and Hessian of L over the antisymmetric `kappa` of `C exp(kappa)`
+      !!
+      !! One parameter per pair i > j, `kappa(i,j) = -kappa(j,i)`, the first
+      !! index fastest. To second order in kappa
+      !!
+      !!     L = sum_i |d_ii|^2 + 4 sum_i d_ii.x_i
+      !!         + 4 sum_i |x_i|^2 + 2 sum_i d_ii.(d kappa kappa + kappa^T d kappa)_ii
+      !!
+      !! with `x_i = sum_p d_ip kappa_pi`. A column of the Hessian is the
+      !! derivative of the second line at one unit pair.
+      real(dp), intent(in) :: d(:, :, :)   !! Dipole matrices, (n, n, 3)
+      real(dp), allocatable, intent(out) :: gradient(:)     !! (n(n-1)/2)
+      real(dp), allocatable, intent(out) :: hessian(:, :)
+
+      real(dp), allocatable :: a(:, :), slope(:, :)
+      real(dp) :: xp(3), xq(3)
+      integer :: n, n_pair, i, j, k, p, q, l, col
+
+      n = size(d, 1)
+      n_pair = n*(n - 1)/2
+      allocate (gradient(n_pair), hessian(n_pair, n_pair), a(n, n), slope(n, n))
+      a = 0.0_dp
+      do k = 1, 3
+         do j = 1, n
+            do i = 1, n
+               a(i, j) = a(i, j) + d(i, i, k)*d(i, j, k)
+            end do
+         end do
+      end do
+
+      l = 0
+      do j = 1, n - 1
+         do i = j + 1, n
+            l = l + 1
+            gradient(l) = 4.0_dp*(a(j, i) - a(i, j))
+         end do
+      end do
+
+      col = 0
+      do q = 1, n - 1
+         do p = q + 1, n
+            col = col + 1
+            ! kappa(p,q) = 1, kappa(q,p) = -1 and nothing else, so only x_q and
+            ! x_p are there, and every product below has two terms.
+            slope = 0.0_dp
+            xq = d(q, p, :)
+            xp = -d(p, q, :)
+            do i = 1, n
+               slope(i, q) = slope(i, q) + 8.0_dp*sum(xq*d(q, i, :))
+               slope(i, p) = slope(i, p) + 8.0_dp*sum(xp*d(p, i, :))
+               ! transpose of kappa a + a kappa
+               slope(i, p) = slope(i, p) + 2.0_dp*a(q, i)
+               slope(i, q) = slope(i, q) - 2.0_dp*a(p, i)
+               slope(q, i) = slope(q, i) + 2.0_dp*a(i, p)
+               slope(p, i) = slope(p, i) - 2.0_dp*a(i, q)
+               ! kappa^T d kappa
+               slope(i, q) = slope(i, q) + 4.0_dp*sum(d(q, q, :)*d(i, p, :))
+               slope(i, p) = slope(i, p) - 4.0_dp*sum(d(p, p, :)*d(i, q, :))
+            end do
+            l = 0
+            do j = 1, n - 1
+               do i = j + 1, n
+                  l = l + 1
+                  hessian(l, col) = slope(i, j) - slope(j, i)
+               end do
+            end do
+         end do
+      end do
+      hessian = 0.5_dp*(hessian + transpose(hessian))
+   end subroutine boys_derivatives
 
    subroutine er_localize(mol, coefficients, n_occ, localized, centroids, error, &
                           max_sweeps, angle_tol, sweeps_taken, functional, guess, &
