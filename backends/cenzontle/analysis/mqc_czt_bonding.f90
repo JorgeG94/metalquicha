@@ -31,6 +31,8 @@ module mqc_czt_bonding
                            aambs_atom_ranges, quasi_atomic_orbitals, &
                            quao_result_t, orient_quasi_atomic_orbitals, &
                            kinetic_bond_orders
+   use mqc_czt_confinement, only: confinement_t, measure_confinement, &
+                                  check_confinement, report_confinement
    use mqc_physical_constants, only: HARTREE_TO_KCALMOL
    use mqc_timing, only: timing_report_t
    use mqc_czt_atomic_guess, only: free_atom_energies
@@ -71,6 +73,7 @@ module mqc_czt_bonding
    public :: run_quao_analysis
    public :: check_quao_request
    public :: check_complete_valence_space
+   public :: refuse_resolved_restriction
    public :: BONDING_NONE, BONDING_GMS_QUAO
    public :: NO_SHARING_CI_TRANSFORM, NO_SHARING_CI_RESOLVE
    public :: bonding_analysis_kind
@@ -361,7 +364,8 @@ contains
       real(dp), allocatable :: v_atom_ao(:, :, :), v_atom_quao(:, :, :)
       real(dp), allocatable :: nuc_intra(:), nuc_inter(:, :)
       real(dp), allocatable :: full_interference(:, :), h_core(:, :), density_ao(:, :)
-      type(quao_result_t) :: core_quao, full_quao
+      type(quao_result_t) :: core_quao, full_quao, free_quao
+      type(confinement_t) :: confinement
       real(dp) :: one_electron, reference, two_electron, total_energy
       real(dp), allocatable :: eri_ao(:, :, :, :), eri_quao(:, :, :, :)
       real(dp), allocatable :: two_intra(:), two_inter(:, :)
@@ -528,6 +532,18 @@ contains
                call quasi_atomic_orbitals(atomic_numbers, valence_internal, &
                                           dims%n_valocc, mixed, val_off, val_n, quao, &
                                           error, valence_density=valence_density)
+            else
+               ! The same density in orbitals localized freely, which is what
+               ! says how much the confinement took.
+               call quasi_atomic_orbitals(atomic_numbers, valence_internal, &
+                                          dims%n_valocc, mixed, val_off, val_n, free_quao, &
+                                          error, valence_density=valence_density)
+               if (sum(atomic_numbers) == n_electrons) then
+                  call measure_confinement(quao, free_quao, atomic_numbers - 2*core_n, &
+                                           confinement, error)
+               end if
+               if (error%has_error()) return
+               call report_confinement(confinement, element_symbols, loud)
             end if
          else
             call quasi_atomic_orbitals(atomic_numbers, valence_internal, dims%n_valocc, &
@@ -876,6 +892,12 @@ contains
          ! a rearrangement of this one.
          if (want_no_sharing) then
             call clk%lap("energy decomposition")
+            if (confinement%available) then
+               call check_confinement(confinement, element_symbols, &
+                                      valence_wavefunction%ormas%min_electrons, &
+                                      valence_wavefunction%ormas%max_electrons, error)
+               if (error%has_error()) return
+            end if
             if (want_split) then
                call no_sharing_analysis(mol, full_quao, quao, dims%n_core, &
                                         atomic_numbers, natm, &
@@ -1002,6 +1024,12 @@ contains
       if (want_split) then
          if (.not. want_no_sharing) then
             ! Not already run with the tables above.
+            if (confinement%available) then
+               call check_confinement(confinement, element_symbols, &
+                                      valence_wavefunction%ormas%min_electrons, &
+                                      valence_wavefunction%ormas%max_electrons, error)
+               if (error%has_error()) return
+            end if
             call no_sharing_analysis(mol, full_quao, quao, dims%n_core, &
                                      atomic_numbers, natm, &
                                      core_orbitals, valence_internal, &
@@ -2000,6 +2028,12 @@ contains
 
       ! Before anything is built: a route that solves in the complete space
       ! can only do so where the space fits.
+      if (present(offered) .and. ci_route == NO_SHARING_CI_RESOLVE) then
+         if (offered%ormas%n_subspaces > 1) then
+            call refuse_resolved_restriction(error)
+            return
+         end if
+      end if
       if (ci_route == NO_SHARING_CI_RESOLVE) then
          call check_complete_valence_space(n_active, na, nb, "no_sharing_ci is "// &
                                            "'resolve', which solves a CI in it", error)
@@ -2308,6 +2342,22 @@ contains
          return
       end if
    end subroutine no_sharing_analysis
+
+   subroutine refuse_resolved_restriction(error)
+      !! `no_sharing_ci: "resolve"` beside an occupation-restricted wave function
+      !!
+      !! The CI it solves again is the complete space's, whose wave function is
+      !! another one with a lower energy than the calculation's.
+      type(error_t), intent(inout) :: error
+
+      if (error%has_error()) return
+      call error%set(ERROR_VALIDATION, "properties.bonding_analysis.no_sharing_ci "// &
+                     "'resolve' with an occupation-restricted wave function "// &
+                     "(keywords.mcscf.ormas) is not implemented: the CI is solved again "// &
+                     "over the complete space, which drops the restriction and resolves "// &
+                     "another wave function than the calculation's. Use 'transform', "// &
+                     "the default.")
+   end subroutine refuse_resolved_restriction
 
    subroutine check_valence_ci(cas, error)
       !! Refuse a full valence CI that stopped before it converged

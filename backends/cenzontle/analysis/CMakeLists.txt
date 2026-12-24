@@ -8,6 +8,7 @@ target_sources(
           mqc_czt_localize.f90
           mqc_czt_quao.f90
           mqc_czt_quao_report.f90
+          mqc_czt_confinement.f90
           mqc_czt_correlating.f90
           mqc_czt_cube.f90
           mqc_czt_bonding.f90

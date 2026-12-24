@@ -88,10 +88,13 @@ module mqc_czt_bridge
    use mqc_czt_free_atom, only: FREE_ATOM_LAST_VERIFIED
    use mqc_czt_bonding, only: valence_wavefunction_t, check_quao_request, &
                               check_complete_valence_space, &
+                              refuse_resolved_restriction, no_sharing_ci_kind, &
+                              NO_SHARING_CI_RESOLVE, &
                               run_quao_analysis, bonding_analysis_kind, &
                               BONDING_GMS_QUAO
    use mqc_czt_casci, only: casci_result_t, run_czt_casci, &
                             run_czt_ormas_ci
+   use mqc_czt_confinement, only: confinement_t, confine_reference, check_confinement
    use mqc_czt_iao, only: lowdin_orthonormalize
    use mqc_czt_avas, only: avas_select, avas_result_t, valence_select, &
                            lone_pair_partition
@@ -5734,6 +5737,18 @@ contains
          end if
       end if
 
+      ! Known from the reference and the partition alone, so before the CI.
+      if (asks_for_ormas(settings) .and. .not. is_expansion_term(fragment)) then
+         call check_confined_partition(settings, fragment, mol, symbols, reference, space, &
+                                       ormas_first, ormas_min, ormas_max, error)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+      end if
+
       if (settings%mcscf%optimize_orbitals .and. asks_for_ormas(settings)) then
          call run_czt_casscf(mol, reference, space(1), space(2), space(3), space(4), &
                              casscf, error, &
@@ -6344,7 +6359,8 @@ contains
 
    subroutine check_restricted_analysis(settings, fragment, error)
       !! Refuse, before the SCF, a restricted wave function the no-sharing
-      !! analysis could only take over a complete space that does not fit
+      !! analysis would solve again without its restriction, or could only take
+      !! over a complete space that does not fit
       !!
       !! With the localization confined to the subspaces it is analysed in its
       !! own space, and whether the subspaces allow that is known only once the
@@ -6385,6 +6401,10 @@ contains
          !! The reference has two sets of occupied orbitals that differ,
          !! restricted open-shell included. Refused for a molecule. For a term
          !! of an expansion nothing is checked and nothing refused: the
+      if (no_sharing_ci_kind(settings%bonding_no_sharing_ci) == NO_SHARING_CI_RESOLVE) then
+         call refuse_resolved_restriction(error)
+         return
+      end if
          !! analysis of that term is skipped with a warning, the terms that
          !! ran before it and the energy being worth keeping.
       type(error_t), intent(inout) :: error
@@ -6396,6 +6416,59 @@ contains
          ! counting and after the SCF. A triplet with an even count went
          ! through: its alpha orbitals analysed as if each held two electrons.
          call error%set(ERROR_VALIDATION, "properties.bonding_analysis with an "// &
+   subroutine check_confined_partition(settings, fragment, mol, symbols, orbitals, space, &
+                                       subspaces, min_electrons, max_electrons, error)
+      !! Refuse, before the CI, subspaces the confined no-sharing analysis has no
+      !! neutral atoms in
+      !!
+      !! Judged on the reference determinant, which the restricted wave function
+      !! is dominated by. The analysis asks again of the converged one.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(czt_molecule_t), intent(in) :: mol
+      character(len=*), intent(in) :: symbols(:)
+      real(dp), intent(in) :: orbitals(:, :)   !! (n_ao, n_mo), the active ones in place
+      integer, intent(in) :: space(4)
+         !! Inactive and active orbitals, active alpha and beta electrons
+      integer, intent(in) :: subspaces(:), min_electrons(:), max_electrons(:)
+      type(error_t), intent(inout) :: error
+
+      type(aambs_dimensions_t) :: dims
+      type(confinement_t) :: measured
+      character(len=:), allocatable :: message
+
+      if (error%has_error()) return
+      if (bonding_analysis_kind(settings%bonding_analysis) /= BONDING_GMS_QUAO) return
+      if (.not. (settings%bonding_no_sharing .or. settings%bonding_adaptation_split)) return
+      if (.not. settings%bonding_restrict_localization .or. size(subspaces) < 2) return
+      call aambs_dimensions(fragment%element_numbers, fragment%nelec, dims, error, &
+                            trim(settings%bonding_minimal_basis))
+      if (error%has_error()) return
+      ! Another active space than the valence shell is not the one analysed.
+      if (space(1) /= dims%n_core .or. space(2) /= dims%n_valocc + dims%n_vvo) return
+      if (space(3) /= dims%n_valocc .or. space(4) /= dims%n_valocc) return
+
+      call confine_reference(mol, fragment%element_numbers, symbols, fragment%coordinates, &
+                             fragment%nelec, orbitals(:, space(1) + 1:space(1) + space(2)), &
+                             dims%n_valocc, subspaces, trim(settings%bonding_minimal_basis), &
+                             measured, error)
+      if (measured%starved) then
+         call check_complete_valence_space(space(2), space(3), space(4), "its "// &
+                                           "occupation-restricted subspaces cannot give "// &
+                                           "every atom a quasi-atomic orbital, so the "// &
+                                           "localization cannot be confined to them", error)
+      end if
+      call check_confinement(measured, symbols, min_electrons, max_electrons, error)
+      if (error%has_error() .and. settings%mcscf%ormas_lone_pair_holes >= 0) then
+         message = error%get_message()
+         call error%clear()
+         call error%set(ERROR_VALIDATION, message//". A polar bond counted as a lone pair "// &
+                        "does this: count each atom's lone pairs with "// &
+                        "keywords.mcscf.ormas.lone_pairs, or localize over the complete "// &
+                        "space.")
+      end if
+   end subroutine check_confined_partition
+
                         "unrestricted or restricted open-shell reference "// &
                         "(molecular_multiplicity above 1 or an odd electron count): the "// &
                         "quasi-atomic analysis of a Hartree-Fock reference is of a "// &

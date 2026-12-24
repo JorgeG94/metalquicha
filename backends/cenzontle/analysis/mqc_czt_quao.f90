@@ -231,12 +231,15 @@ contains
       call basis%destroy()
    end subroutine build_correlating_molecule
 
-   subroutine inverse_sqrt(matrix, result, error, floor)
+   subroutine inverse_sqrt(matrix, result, error, floor, dependent)
       !! `A^(-1/2)` for a symmetric positive definite matrix
       real(dp), intent(in) :: matrix(:, :)
       real(dp), allocatable, intent(out) :: result(:, :)
       type(error_t), intent(inout) :: error
       real(dp), intent(in), optional :: floor
+      character(len=*), intent(in), optional :: dependent
+         !! What a linearly dependent `matrix` means to the caller, as whole
+         !! sentences. Absent, it is an overlap of the free-atom minimal basis.
 
       real(dp), allocatable :: vectors(:, :), values(:), scaled(:, :)
       real(dp) :: small
@@ -259,6 +262,10 @@ contains
       ! A minimal basis on well-separated atoms is far from linearly dependent,
       ! so a small eigenvalue here is a statement about the geometry rather than
       ! a threshold to be tuned.
+      if (values(1) < small .and. present(dependent)) then
+         call error%set(ERROR_VALIDATION, dependent)
+         return
+      end if
       if (values(1) < small) then
          call error%set(ERROR_VALIDATION, "the free-atom minimal basis is linearly "// &
                         "dependent on this geometry (smallest overlap eigenvalue "// &
@@ -982,7 +989,19 @@ contains
       ! what keeps them atomic.
       allocate (gram(n_val, n_val), orthogonal(n_val, n_val))
       call pic_gemm(claims, claims, gram, transa="T")
-      call inverse_sqrt(gram, half, error)
+      if (present(subspaces)) then
+         call inverse_sqrt(gram, half, error, dependent="the occupation-restricted "// &
+                           "subspaces cannot be divided among the atoms: with each "// &
+                           "atom's orbitals cut to one subspace at a time, two atoms "// &
+                           "claim the same combination of the orbitals in it. The "// &
+                           "subspaces have to hold whole atomic orbitals, each atom's "// &
+                           "lone pairs in one and all its bonding orbitals in another.")
+      else
+         call inverse_sqrt(gram, half, error, dependent="the orbitals the atoms claim "// &
+                           "are linearly dependent, so the orbital space cannot be "// &
+                           "divided among them. It is not the atoms' own shells, or two "// &
+                           "atoms are too close to tell apart.")
+      end if
       if (error%has_error()) return
       call pic_gemm(claims, half, orthogonal)
 
