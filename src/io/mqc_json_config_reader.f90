@@ -318,6 +318,8 @@ contains
       end if
       call read_bonding_cube(json, config, error)
       if (error%has_error()) return
+      call read_bonding_molden(json, config, error)
+      if (error%has_error()) return
 
       ! ---- driver ----------------------------------------------------------
       call require_string(json, "driver", text, error)
@@ -671,7 +673,7 @@ contains
          if (error%has_error()) return
          call check_interaction_energy_run(config, error)
          if (error%has_error()) return
-         call check_bonding_cube_run(config, error)
+         call check_bonding_files_run(config, error)
          return
       end if
       if (.not. found .or. n_mol <= 0) then
@@ -723,7 +725,7 @@ contains
       if (error%has_error()) return
       call check_interaction_energy_run(config, error)
       if (error%has_error()) return
-      call check_bonding_cube_run(config, error)
+      call check_bonding_files_run(config, error)
    end subroutine populate_config
 
    subroutine read_cell(json, config, error)
@@ -1130,16 +1132,45 @@ contains
       end if
    end subroutine read_bonding_cube
 
-   subroutine check_bonding_cube_run(config, error)
-      !! Refuse cube output where it would be wrong or meaningless
+   subroutine read_bonding_molden(json, config, error)
+      !! `properties.bonding_analysis.molden`, whether to write a Molden file
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "properties.bonding_analysis.molden"
+      integer :: kind
+      logical :: found
+
+      call json%info(KEY, found=found, var_type=kind)
+      if (.not. found) return
+      if (kind /= json_logical) then
+         call error%set(ERROR_VALIDATION, KEY//" must be true or false")
+         return
+      end if
+      call optional_logical(json, KEY, config%bonding_molden)
+   end subroutine read_bonding_molden
+
+   subroutine check_bonding_files_run(config, error)
+      !! Refuse cube and Molden output where it would be wrong or meaningless
       type(mqc_config_t), intent(in) :: config
       type(error_t), intent(inout) :: error
 
-      if (config%bonding_cube%selection == CUBE_NONE) return
+      character(len=:), allocatable :: key, word
+
+      if (config%bonding_cube%selection /= CUBE_NONE) then
+         key = "properties.bonding_analysis.cube"
+         word = "cube"
+      else if (config%bonding_molden) then
+         key = "properties.bonding_analysis.molden"
+         word = "molden"
+      else
+         return
+      end if
 
       ! A grid of an orbital only means something with the orbitals to hand.
       if (.not. allocated(config%bonding_analysis)) then
-         call error%set(ERROR_VALIDATION, "properties.bonding_analysis.cube needs a "// &
+         call error%set(ERROR_VALIDATION, key//" needs a "// &
                         "bonding analysis to take the orbitals from; set "// &
                         "properties.bonding_analysis.type to 'gms_quao'")
          return
@@ -1147,7 +1178,7 @@ contains
       select case (trim(adjustl(config%bonding_analysis)))
       case ("gms_quao", "quao")
       case default
-         call error%set(ERROR_VALIDATION, "properties.bonding_analysis.cube needs "// &
+         call error%set(ERROR_VALIDATION, key//" needs "// &
                         "properties.bonding_analysis.type 'gms_quao', which is where "// &
                         "the quasi-atomic orbitals come from, not '"// &
                         trim(adjustl(config%bonding_analysis))//"'")
@@ -1160,25 +1191,25 @@ contains
       ! no way to combine orbitals, so writing them would be writing something
       ! nobody asked for.
       if (is_fragmented(config)) then
-         call error%set(ERROR_VALIDATION, "properties.bonding_analysis.cube cannot be "// &
+         call error%set(ERROR_VALIDATION, key//" cannot be "// &
                         "combined with a fragmented calculation. Every fragment would "// &
                         "write the orbitals of the fragment, in the fragment's own "// &
                         "basis and under its own numbering, and the many-body "// &
                         "expansion has no orbital to sum them into. Run the whole "// &
-                        "system unfragmented, or drop the cube key.")
+                        "system unfragmented, or drop the "//word//" key.")
          return
       end if
 
       ! The analysis runs at every geometry of these, and each would overwrite
       ! the last one's files.
       if (config%calc_type /= CALC_TYPE_ENERGY .and. config%calc_type /= CALC_TYPE_GRADIENT) then
-         call error%set(ERROR_VALIDATION, "properties.bonding_analysis.cube is written "// &
+         call error%set(ERROR_VALIDATION, key//" is written "// &
                         "for a single geometry, so it needs driver 'Energy' or "// &
                         "'Gradient'. Any other driver would repeat the analysis at "// &
                         "every geometry it visits and overwrite the files each time.")
          return
       end if
-   end subroutine check_bonding_cube_run
+   end subroutine check_bonding_files_run
 
    subroutine check_state_averaged_run(config, error)
       !! Refuse `keywords.mcscf.n_states > 1` where it has no implementation:

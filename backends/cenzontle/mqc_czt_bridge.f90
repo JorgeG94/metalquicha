@@ -83,6 +83,7 @@ module mqc_czt_bridge
    use mqc_czt_rcc_triples_terms, only: rcc_triples_terms_t, rccsd_triples_terms
    use mqc_czt_ri_ccsd_gradient, only: czt_ri_ccsd_gradient
    use mqc_cube_config, only: cube_config_t
+   use mqc_czt_molden, only: check_molden_basis
    use mqc_io_helpers, only: get_basename
    use mqc_czt_free_atom, only: FREE_ATOM_LAST_VERIFIED
    use mqc_czt_mcscf_free_atom, only: free_atom_kind, FREE_ATOM_UHF
@@ -113,6 +114,7 @@ module mqc_czt_bridge
    public :: run_czt_mayer_bond_orders
    public :: run_czt_bonding_analysis   !! the terco backend analyses its own orbitals with it
    public :: run_czt_atomic_charges     !! and partitions its own density with it
+   public :: print_polarizability_report   !! and reports its polarizability with it
    public :: run_czt_efp
    public :: run_czt_sapt0
    public :: run_czt_sapt2
@@ -139,13 +141,31 @@ module mqc_czt_bridge
 contains
 
    function cube_file_stem(cube) result(stem)
-      !! What a cube file name starts with: the deck's output stem, so the files
-      !! sit beside `output_<deck>.json`, then the deck's own `prefix`
+      !! What a cube or Molden file name starts with: the deck's output stem, so
+      !! the files sit beside `output_<deck>.json`, then the deck's own `prefix`
       type(cube_config_t), intent(in) :: cube
       character(len=:), allocatable :: stem
 
       stem = "output_"//trim(get_basename())//"_"//trim(cube%prefix)
    end function cube_file_stem
+
+   subroutine check_molden_request(settings, mol, result)
+      !! Refuse, before the SCF, a Molden file the basis cannot be written to
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(czt_molecule_t), intent(in) :: mol
+      type(calculation_result_t), intent(inout) :: result
+
+      type(error_t) :: error
+
+      if (.not. settings%bonding_molden) return
+      if (bonding_analysis_kind(settings%bonding_analysis) /= BONDING_GMS_QUAO) return
+      call check_molden_basis(mol, error)
+      if (error%has_error()) then
+         call result%error%set(ERROR_VALIDATION, "properties.bonding_analysis.molden: "// &
+                               error%get_message())
+         result%has_error = .true.
+      end if
+   end subroutine check_molden_request
 
    pure function ecp_backend_available() result(available)
       !! Whether this build can evaluate an effective core potential
@@ -1885,6 +1905,11 @@ contains
          result%has_error = .true.
          return
       end if
+      call check_molden_request(settings, mol, result)
+      if (result%has_error) then
+         call mol%destroy()
+         return
+      end if
       if (trim(settings%relativistic) == "sfx2c1e") then
          ! From here on `mol%core_hamiltonian` is the X2C one, for the SCF and
          ! for every correlated method that reads it.
@@ -2234,7 +2259,7 @@ contains
          call climb_basis_ladder(settings%guess_steps, fragment%element_numbers, symbols, &
                                  fragment%coordinates, nelec, mol, guess_total, &
                                  guess_error, verbose=settings%verbose, &
-                                 scf_in=ladder_scf)
+                                 scf_in=ladder_scf, ecp_name=settings%ecp_set)
          if (guess_error%has_error()) then
             ! A guess that cannot be built is a reason to start somewhere else,
             ! not to fail the calculation. Loud, because the run is now doing
@@ -4664,6 +4689,7 @@ contains
                                    rows=result%quao_rows, &
                                    cube=settings%bonding_cube, &
                                    cube_stem=cube_file_stem(settings%bonding_cube), &
+                                   molden=settings%bonding_molden, &
                                    minimal_basis=trim(settings%bonding_minimal_basis), &
                                    correlating_summary=result%quao_correlating)
          end if
@@ -5505,6 +5531,12 @@ contains
          return
       end if
 
+      call check_molden_request(settings, mol, result)
+      if (result%has_error) then
+         call mol%destroy()
+         return
+      end if
+
       ! What the deck alone decides about the bonding analysis, before the
       ! reference is spent on. The reference here is always restricted, so an
       ! open-shell state is analysed; what cannot take one is the no-sharing
@@ -5910,6 +5942,7 @@ contains
                                       rows=result%quao_rows, &
                                       cube=settings%bonding_cube, &
                                       cube_stem=cube_file_stem(settings%bonding_cube), &
+                                      molden=settings%bonding_molden, &
                                       valence_wavefunction=converged, &
                                       adaptation_split=settings%bonding_adaptation_split, &
                                       free_atom=trim(settings%bonding_free_atom), &
@@ -5939,6 +5972,7 @@ contains
                                       rows=result%quao_rows, &
                                       cube=settings%bonding_cube, &
                                       cube_stem=cube_file_stem(settings%bonding_cube), &
+                                      molden=settings%bonding_molden, &
                                       valence_wavefunction=converged, &
                                       adaptation_split=settings%bonding_adaptation_split, &
                                       free_atom=trim(settings%bonding_free_atom), &
@@ -6442,6 +6476,7 @@ contains
                              rows=result%quao_rows, &
                              cube=settings%bonding_cube, &
                              cube_stem=cube_file_stem(settings%bonding_cube), &
+                             molden=settings%bonding_molden, &
                              adaptation_split=settings%bonding_adaptation_split, &
                              free_atom=trim(settings%bonding_free_atom), &
                              formation_table=result%formation_resolution, &

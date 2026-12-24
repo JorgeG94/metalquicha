@@ -520,6 +520,9 @@ Limits
   an effective core potential and ghosted fragments are refused by name.
 - **It accompanies the analytic Hessian.** Where the Hessian is taken by
   differences of gradients instead, the activities are skipped with a warning.
+  On terco they are refused there, before the SCF: its activities come with
+  its own analytic Hessian, for closed-shell Hartree-Fock, LDA, GGA and
+  global hybrids, by the analytic method only.
 - **Static polarizability.** The derivative is of the zero-frequency
   polarizability, which is the usual approximation far from an electronic
   absorption and wrong near one: there is no resonance Raman here.

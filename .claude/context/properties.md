@@ -17,6 +17,35 @@ separately. meta-GGA, VV10, density fitting, PCM, capped fragments, a
 correlated reference and cuEST are refused by name rather than approximated.
 See `mqc_docs/source/excited_states.rst`.
 
+**terco has them too** (`set_excited_states` and `run_excited_states` in
+`mqc_terco_driver`): TDA and RPA singlets, triplets or `both` of a closed
+shell, the roots of an unrestricted reference, and spin-flip TDA, over HF,
+LDA, GGA and global hybrids; the closed-shell ones over a density-fitted
+reference as well (`trc_check_tddft` is asked for the functional and the f
+shells before the SCF, so its rules are not copied). `terco_spin_manifold` is
+the one place a deck's `method` and `spin` meet terco's `singlet` argument: 1
+singlets, 0 triplets, 2 both, -2 spin flip, and 1 again for an open shell,
+which has one spectrum and no manifolds. The rules about `spin_set` are the
+CPU backend's, word for word in effect: a `spin` named over an open shell or
+beside `sf-tda` is refused. `trc_tddft_spins` labels each root (1, 3, -1
+unrestricted, -2 spin flip) and the driver refuses a code it does not know.
+A spin-flip root gets `<S^2>` from `trc_tddft_spin_squares` and **no
+transition moment is stored**, as on the CPU. `both` is `n_states` of each
+manifold on either backend. terco normalises to `X.X - Y.Y = 1` with
+`sqrt(2)` in the transition dipole where we have 1/2 and 2: the dipoles and
+strengths are the same numbers and **must not be rescaled**. No velocity
+gauge and no NTO weights come back; those arrays stay unallocated and the
+writer leaves the keys out. terco's own default stops iterating a root its
+guesses may have missed, and returned formaldehyde 6-31+G's fourth root as
+its third: the driver asks for 24 cycles. **After `trc_run_tddft`,
+`trc_run_gradient` is the excited state's**, so a gradient beside the block
+is refused. On a host build of terco, water against the CPU backend: 1e-12
+hartree on TDA triplets, 3e-10 on UHF TDA, 8e-11 on spin-flip roots.
+**The CPU backend's paired RPA solver stagnates on the bent water cation**
+(UHF/cc-pVDZ, worst residual 1.5e-2) though the reference is stable and
+PySCF converges it, so terco's open-shell RPA is held to PySCF in
+`test_mqc_terco_backend`, not to the CPU path.
+
 **A Davidson can converge cleanly onto the wrong roots.** Every root it returns
 is a true, converged eigenpair; a missing lower one leaves no trace in the
 output. Two ways in, both met on real molecules: a guess too narrow to reach a
@@ -184,6 +213,15 @@ times over. The validation manifest can pin shieldings
 were assembled. See
 `mqc_docs/source/nmr_shielding.rst`.
 
+**terco's shieldings** (`run_shieldings` in `mqc_terco_driver`) come back
+from `trc_nmr_shieldings` as `(field, moment, atom)` in Fortran order, which
+is `result%nmr_shielding`'s own, so nothing is transposed; in C the same
+array reads `[atom][moment][field]`. `trc_check_nmr` answers before the SCF
+and its message is passed on, but **it cannot know of a correlated method**,
+which terco only refuses once that method's result is held: the driver names
+that one itself, as it does for the couplings and the Raman activities.
+2e-6 ppm from the CPU backend on water, every tensor element.
+
 ## Spin-spin couplings
 
 Spin-spin couplings are `properties.spin_spin_coupling`, a separate request
@@ -202,6 +240,16 @@ not 12C) and turns it into hertz in the writer. **No basis set made for
 couplings is in `basis_sets/`**, and the contact term is the property most
 sensitive to that. See `mqc_docs/source/spin_spin_coupling.rst`.
 
+**terco's couplings** (`run_spin_coupling`) are the Fermi-contact term too,
+and nothing else: never label them the full `J`. `trc_spin_coupling_matrices`
+returns hertz and the reduced coupling in 10^19 T^2/J; the driver stores the
+reduced one in atomic units, through `reduced_to_si`, because the writer
+makes the hertz from this program's own isotope table. Where terco has an
+isotope for both atoms its hertz are compared with ours and a difference
+warns: that is two isotope tables, not two couplings. Caps and ghosts are
+refused as on the CPU; terco gives a ghost centre no isotope. 3e-9 relative
+from the CPU backend on water.
+
 ## Static polarizability
 
 `properties.polarizability` on an energy deck: `static_polarizability` in
@@ -217,6 +265,14 @@ extrapolated, which shares no formula with the solve: 1e-6 Bohr^3 or better
 on water in cc-pVDZ for HF, PBE, B3LYP, wB97X, TPSS and wB97X-V. Only HF and
 B3LYP are kept as decks. A Raman run fills the same `result%polarizability`,
 so its output carries the section too.
+
+terco's (`run_polarizability` in `mqc_terco_driver`) is HF, restricted or
+unrestricted, and closed-shell LDA, GGA and global hybrids, **in Cartesian
+shells only**: `trc_run_polarizability` refuses a spherical basis, and only
+after the SCF. There is no check function in its ABI for this one, so
+`refuse_polarizability` repeats terco's rules and has to follow them. A basis
+with nothing above p counts as spherical here, so the driver hands it over as
+Cartesian for a polarizability; the two are the same functions.
 
 ## Raman activities
 
@@ -322,6 +378,25 @@ mixes with one differs by 0.1 cm-1 and 0.1 in its activity at a geometry
 that is not a stationary point, which every sample geometry is not. The
 reference is PySCF's Hessian with PySCF's own coupled-perturbed
 polarizability differenced, through `cphf.solve`.
+
+**On terco the activities come with terco's analytic Hessian or not at
+all** (`set_hessian`, `run_hessian`, `run_field_derivatives`).
+`trc_run_field_derivatives(raman)` gives `(3, 3N)` dipole and `(6, 3N)`
+polarizability derivatives in the result's own layouts, xx, yy, zz, xy, xz,
+yz. `trc_check_field_derivatives` answers before the SCF: a refusal is an
+error when `properties.raman` asked, and otherwise only costs the infrared
+intensities, with a line in the log. A Raman request that reaches the driver
+without `want_hessian` -- another `keywords.hessian.method`, or a dispersion
+correction, whose Hessian the dispatch differences without asking -- is
+refused by name, where the CPU backend skips with a warning. 3e-10 bohr^2
+from the CPU backend's analytic derivatives on water. **terco's dipole
+derivatives move a functional's grid with the nuclei and the CPU backend's
+hold it fixed**, so B3LYP infrared intensities differ by the grid's error and
+not by a bug: 1.4e-3 km/mol on water at grid level 3, 8e-5 at 5, 1.5e-5 at 7,
+with the Hessians within 1e-8 throughout. Hartree-Fock has no such gap. **Compare the last
+`3N - 6` modes only**: the six in front are translations and rotations in a
+mixture the diagonaliser chose, and their "intensities" differ by 100 km/mol
+between two backends whose vibrations agree to 1e-4.
 
 ## Analyses on a converged wave function
 
@@ -716,10 +791,10 @@ determinant does not find it.** Proved by diagonalising C2's whole CI matrix
 to an open-shell determinant, `H` connects it to 1216 others, and the lowest
 eigenvalue of that block is the -75.496700438 hartree the default route
 returned, a triplet, against -75.541410625 for the space. The Davidson never
-leaves the starting determinant's symmetry except through rounding (and, for
-a start that is even or odd under exchanging the two spins' strings, no
-longer through rounding to the other parity: `davidson_flat` holds such a
-solve to its own), which is
+leaves the starting determinant's symmetry except through rounding (a
+`casci` or `casscf` solve with as many alpha as beta electrons now starts
+even under exchanging the two spins' strings and stays so, which rules out a
+triplet and nothing else), which is
 also why NiO changed with the thread count (-1581.283641, a higher
 singlet, or -1581.318114, a triplet; the lowest singlet of that space is
 -1581.293905). `davidson_lowest_singlet` differs from `davidson_lowest` in

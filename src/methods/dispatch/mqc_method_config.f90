@@ -424,6 +424,8 @@ module mqc_method_config
       integer :: bonding_max_sweeps = 2000
       type(cube_config_t) :: bonding_cube
          !! Quasi-atomic orbitals to write as cube files; nothing by default.
+      logical :: bonding_molden = .false.
+         !! Write the core and quasi-atomic orbitals to one Molden file.
    end type properties_config_t
 
    !============================================================================

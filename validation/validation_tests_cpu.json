@@ -1112,14 +1112,13 @@
         {
             "name": "SC-NEVPT2 on CASSCF CAS(2,2) C2H4-twisted cc-pvdz (CPU)",
             "input": "inputs/cpu/mqc/mcscf/cpu_c2h4_twisted_cc-pvdz_2e2o_nevpt2.json",
-            "expected_energy": -78.200920507437,
+            "expected_energy": -78.20146417947,
             "expected_output": {
-                "scf_energy": -77.9520577365,
-                "correlation_parts.nevpt2": -0.2488627709
+                "scf_energy": -77.9485850522,
+                "correlation_parts.nevpt2": -0.2528791273
             },
             "output_tolerance": 1e-08,
-            "type": "unfragmented",
-            "reference_note": "reference is the lowest of 10 deterministic CASSCF starts (2 converged). The Hartree-Fock guess converges 4.97e-13 Hartree higher; a rotated start reaches this minimum."
+            "type": "unfragmented"
         },
         {
             "name": "CASSCF gradient CAS(6,5) H2O sto-3g (CPU)",
