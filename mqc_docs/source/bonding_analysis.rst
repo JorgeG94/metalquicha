@@ -40,6 +40,9 @@ with no reference to a Lewis structure anyone drew.
   ``"uhf"`` (default), ``"mcscf"`` or ``"mcscf_cartesian"``, the last being the
   paper's. Refused without ``adaptation_split``. See `The free atom, and which
   one`_.
+- ``atom_charges``: the charge each atom keeps in the no-sharing wave function,
+  one integer an atom. Required for a charged molecule with ``no_sharing`` or
+  ``adaptation_split``, refused without either. See `Open shells and ions`_.
 
 ``properties`` sits beside ``keywords``, not inside it, and the distinction is
 worth keeping. ``keywords`` say how to compute the wave function and change the
@@ -380,17 +383,19 @@ and what remains is renormalised::
 
 Three things are worth knowing about what this is.
 
-**The wave function is the lowest singlet of the full valence space**, which
-is the state a multiplicity of 1 names, and it need not be the lowest state:
+**The wave function is the lowest state of the deck's multiplicity in the full
+valence space**: the lowest singlet for a multiplicity of 1, which is what this
+section describes (`Open shells and ions`_ has the rest). It need not be the
+lowest state of all:
 O\ :sub:`2` given as multiplicity 1 has its triplet 31.8 millihartree lower in
 the same space (def2-SVP, 1.2075 A), and the tables are of the singlet. States
-of higher spin are excluded and not looked for, so nothing says whether one
+of another spin are excluded and not looked for, so nothing says whether one
 lies below; a line of the report repeats this. ``<S^2> of Psi`` is printed, and
-an answer that is not a singlet, or a CI that does not converge, is refused:
+an answer of another spin, or a CI that does not converge, is refused:
 the analysis is dropped with a warning and the energy stands. A wave function
-taken over from a ``casscf`` or ``casci`` run is that run's own and has to be a
-singlet too, but it is not solved for again, so whether it is the *lowest*
-singlet is that run's answer.
+taken over from a ``casscf`` or ``casci`` run is that run's own and has to have
+the spin too, but it is not solved for again, so whether it is the *lowest*
+such state is that run's answer.
 
 The solver starts from several determinants with a part of every other one
 mixed in, and follows several roots until they have settled above the lowest.
@@ -439,11 +444,11 @@ difference is most of the cost::
     Solve a second CI, in the quasi-atomic basis directly. This was the original
     behaviour and is kept because it is an independent route to the same number.
 
-Both find the same state, the lowest singlet, so the choice changes how the
-number is reached and not the number.
+Both find the same state, the lowest of the deck's multiplicity, so the choice
+changes how the number is reached and not the number.
 
-Under ``transform``, if the calculation has *already* converged a singlet
-over this same full valence space -- which a ``casscf`` or ``casci`` deck may
+Under ``transform``, if the calculation has *already* converged a state of that
+multiplicity over this same full valence space -- which a ``casscf`` or ``casci`` deck may
 have -- it is transformed and no CI is solved here at all. That is not assumed:
 the offered wave function has to have the same inactive, active and electron
 counts, and its active orbitals have to span the same space as the valence one,
@@ -699,6 +704,92 @@ The two **changes** are what sharing does to the first two kinds of term, and
 orbitals on different atoms. The claim the paper makes is in the last row and
 its T column: bonding is the kinetic interference.
 
+Open shells and ions
+^^^^^^^^^^^^^^^^^^^^
+
+Radicals, triplets and one-electron bonds are resolved on two kinds of deck::
+
+    "model": {"method": "hf", "basis": "cc-pvtz", "restricted_open": true}
+
+or a ``casscf`` with ``mcscf.full_valence``, whose reference is then restricted
+open-shell Hartree--Fock. The papers work on ethane and state the method for a
+wave function "of a given spin symmetry" and a neutral molecule. What follows is
+how it is applied here, and which parts of it are choices.
+
+**The orbitals** come from one set, never two. The occupied space of a
+restricted open-shell reference is its doubly *and* singly occupied orbitals;
+the valence-virtual ones complete it to the minimal basis, as for a closed
+shell. An unrestricted reference has no such space and is refused. *Choice:*
+the energy of a restricted open shell does not fix a rotation among its doubly
+occupied orbitals, and that rotation decides what is core. They are taken to
+diagonalise the average of the two spins' Fock matrices, Roothaan's choice and
+PySCF's. On a full valence CASSCF the core is optimised and nothing is chosen.
+
+**The state** is the lowest with the spin the multiplicity names,
+``S = (multiplicity - 1)/2``, in the component ``M_S = S``. The component does
+not matter: every density matrix here is summed over spin, and O\ :sub:`2` and
+NH give the same seven rows from ``M_S = 0`` and ``M_S = 1`` to 1e-12 hartree.
+
+**No sharing** still means that each atom holds as many electrons as its nucleus
+has charge, an odd number on some atoms included, with nothing said about their
+spins. Counting electrons on atoms commutes with total spin, so the projection
+has the spin of the wave function. The atoms' own spins stay coupled to the
+molecule's: the quasi-atoms of a stretched triplet O\ :sub:`2` are two 3P atoms
+coupled to a triplet.
+
+**The free atoms** are the ones a closed shell is measured against, each at the
+multiplicity of its own ground term. All seven rows are defined.
+
+**An ion needs the deck to say where the charge is.** No determinant of
+H\ :sub:`2`\ :sup:`+` has both atoms neutral, and the papers do not say what
+replaces it. *Choice:* the deck does::
+
+    "bonding_analysis": {"type": "gms_quao", "adaptation_split": true,
+                         "atom_charges": [0, 1]}
+
+measures H\ :sub:`2`\ :sup:`+` against a hydrogen atom and a proton, and its
+no-sharing wave function has the electron on the first atom. ``[1, 0]`` gives
+the same table, by symmetry, and so does the average of the two, which is the
+quasi-classical state of one-electron bonding with half an electron on each
+atom. Where the atoms are not equivalent the choice changes the rows, and a
+charged molecule without ``atom_charges`` is refused. The charges have to add
+up to the molecule's. The only charged atom is a hydrogen with 1: a bare
+nucleus has no energy to compute, and no other free ion is implemented.
+
+With one electron the table can be written down. Promotion is zero, and so are
+both changes on sharing: ``Psi`` has half an electron on each atom and ``Psi0``
+one on one of them, which is the same energy twice over. All of electron sharing
+is interference. In 6-31G at 2 bohr::
+
+         configurational promotion                     0.000        0.000        0.000
+         orbital modification                         25.947      164.827     -138.880
+         antisymmetry exclusion                       45.177      106.898      -61.721
+         Coulombic interaction                        57.971                    57.971
+         intra-atomic energy change                    0.000        0.000        0.000
+         Coulombic interaction change                  0.000                     0.000
+         interference                               -214.899     -185.222      -29.677
+         energy of formation                         -85.803       86.503     -172.306
+
+``ieda_formation_reference.py --check-h2-cation`` holds the general code to the
+closed one-electron expressions to 1e-12 hartree. Two things to know:
+
+- *the odd orbital is not determined by the energy.* The one electron is in the
+  even one, so a CASSCF of it is its Hartree--Fock and leaves the other where it
+  started: the free atoms' accurate 1s, made orthogonal. At long range that
+  leaves the difference between this 1s and the basis set's in the kinetic
+  parts of orbital modification and interference, with opposite signs: 0.50
+  millihartree in 6-31G, 0.14 in cc-pVTZ and 0.03 in cc-pVQZ. The sums go to
+  zero.
+- *past about 8 Angstrom the even and odd states are degenerate to 1e-6 hartree*,
+  and an SCF may stop with the electron on one atom.
+
+``tools/bond_scan/examples/h2_cation_hf`` has the table from 0.5 to 8 Angstrom.
+``energy_decomposition`` and ``no_sharing`` work on both kinds of deck too.
+Refused: an unrestricted reference, open-shell Kohn--Sham orbitals (the same
+code would take them and nothing has been held to a reference), and on an
+open-shell *term* of an expansion of Hartree--Fock fragments the analysis is
+skipped, as it was.
+
 The molecule-adapted atomic orbitals
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -929,16 +1020,19 @@ the paper -- its own valence-virtual and quasi-atomic orbitals, its own CI and
 projection, its own free atoms, and no orientation step. H\ :sub:`2` and
 water in 6-31G agree with it to 5e-8 hartree in every row and every per-atom
 entry, on a Hartree--Fock deck and, for water, on a full valence CASSCF one.
+H\ :sub:`2`\ :sup:`+`, CH\ :sub:`3`, OH, NH and O\ :sub:`2` agree with it to 1e-7
+on both.
 
 The numbers are also written to the output file, under ``bonding_formation``:
 ``rows`` (name, energy, kinetic, potential), the ``no_sharing``, ``sharing``
 and ``energy_of_formation`` totals, and per atom the three steps with their
 kinetic, ``nuclear_attraction`` and ``electron_repulsion`` parts and
-``shells``. Hartree, atom indices from 0, ``free_atom`` naming the free
+``shells``, and the ``charge`` it was measured with. Hartree, atom indices from
+0, ``free_atom`` naming the free
 atom used, and ``s2`` the ``<S^2>`` of the wave function resolved.
 
-Refused by name, with an error before any SCF runs: a charged molecule (an
-energy of formation from neutral atoms is defined for a neutral one), a
+Refused by name, with an error before any SCF runs: a charged molecule whose
+deck does not say which atoms carry the charge (`Open shells and ions`_), a
 fragmented run, a continuum solvent, chain-of-spheres exchange,
 ``model.relativistic: "sfx2c1e"``, ``properties.density: "relaxed"``, an
 effective core potential, and a basis with Cartesian d or higher functions (a
@@ -1682,14 +1776,12 @@ What is refused, and when
 Whatever the deck alone decides is an **error before any SCF runs**, with the
 keyword named, and the run stops:
 
-- an open-shell Hartree-Fock or Kohn-Sham reference -- a multiplicity above
-  one or an odd electron count. The analysis is of a closed-shell determinant;
-  a triplet's alpha orbitals would be read as doubly occupied. An open-shell
+- an unrestricted open-shell reference, and a restricted open-shell Kohn-Sham
+  one -- a multiplicity above one or an odd electron count, without
+  ``model.restricted_open`` or with a functional. An open-shell
   *term* of a fragment expansion is not an error: its analysis is skipped with
   a warning, its energy is kept, and the whole system's bond index is then not
   assembled, which a second warning says;
-- ``no_sharing`` or ``adaptation_split`` on a multiconfigurational state that
-  is not a singlet;
 - an effective core potential: the minimal basis is all-electron, and its core
   shells would count orbitals a potential has removed;
 - a ``minimal_basis`` that does not exist, does not hold one of the molecule's
@@ -1698,8 +1790,13 @@ keyword named, and the run stops:
 - the energy tables (``energy_decomposition``, ``no_sharing``,
   ``adaptation_split``) under ``keywords.pcm``, chain-of-spheres exchange,
   ``model.relativistic: "sfx2c1e"`` or ``properties.density: "relaxed"``;
-- ``adaptation_split`` on a charged molecule, in a fragmented run, or in a
-  basis with Cartesian d or higher functions;
+- ``adaptation_split`` or ``no_sharing`` on a charged molecule without
+  ``atom_charges``; ``atom_charges`` that do not add up to the molecule's
+  charge, that charge anything but a hydrogen by one, that neither table would
+  read, or in a fragmented run. A charged term of an expansion only loses its
+  no-sharing analysis, with a warning;
+- ``adaptation_split`` in a fragmented run, or in a basis with Cartesian d or
+  higher functions;
 - ``adaptation_split`` with an element past krypton, whose free atom has not
   been verified, and with a ``free_atom`` other than ``"uhf"`` what that atom
   is not implemented for (`The free atom, and which one`_);
@@ -1716,14 +1813,16 @@ stands: an orientation that stalls, a valence space the minimal basis cannot
 separate, occupied orbitals that mix core and valence, a free atom whose
 orbitals do not correspond to its atom's, a molecular basis too small for the
 correlating shells, a decomposition that fails one of its own checks, a full
-valence CI that does not converge on a singlet. So is ``model.unrestricted``
+valence CI that does not converge on a state of the multiplicity asked for, a
+singly occupied orbital that lies in the core. So is ``model.unrestricted``
 where the solution breaks spin symmetry; where it is the closed shell after
 all, the analysis runs and gives the restricted answer.
 
 Limits
 ------
 
-- Closed-shell restricted references only; see above.
+- Restricted references only, closed shell or open-shell Hartree-Fock; see
+  above.
 - A correlated energy decomposition describes only the part of the wave
   function lying inside the quasi-atomic span, and reports the rest rather than
   hiding it. N\ :sub:`2` in cc-pVDZ with a CAS(6,6) accounts for about 89% of

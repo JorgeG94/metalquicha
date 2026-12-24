@@ -409,8 +409,9 @@ decides* is a warning, not an error.
 SCF.** `check_quao_request` in `mqc_czt_bonding` holds every refusal that
 needs the molecule and the request and no orbital: an effective core
 potential, a set that does not exist or lacks an element, a set of another
-Hamiltonian than the molecule's, an energy table under X2C, and for
-`adaptation_split` a charge, a ghost centre and Cartesian d. `run_czt_hf` and
+Hamiltonian than the molecule's, an energy table under X2C, a charge without
+`atom_charges` for the two no-sharing tables, and for `adaptation_split` a
+ghost centre and Cartesian d. `run_czt_hf` and
 `run_czt_mcscf` call it through `check_bonding_request` right after the
 molecule is built, which is the first point where the potential and the
 Cartesian shells are facts, and `run_quao_analysis` calls it again for a
@@ -423,7 +424,7 @@ and the chain-of-spheres refusals**, which tested `energy_decomposition` and
 `adaptation_split` while the analysis switches the tables on for all three;
 **a triplet with an even electron count was analysed as a closed shell**,
 since the counting refuses an odd count and nothing else, and the bridge now
-refuses on the charge and multiplicity; and **an effective core
+refuses an open shell it has two sets of orbitals for; and **an effective core
 potential was not refused at all unless the count happened to go negative**
 -- a molecule with enough light atoms beside one heavy one has more occupied
 orbitals than all-electron cores, and would have had orbitals that are not
@@ -439,6 +440,53 @@ analysis that is optional beside the energy. `is_expansion_term` tells a term
 from a molecule by `local_to_global`, which only a fragment cut from a system
 has. `model.unrestricted` on a closed shell is not the deck's to decide
 either: the analysis runs when the two spins' densities came out the same.
+
+**An open shell is analysed on one set of orbitals: restricted open-shell
+Hartree-Fock, or a full valence CASSCF started from it.** `run_quao_analysis`
+takes `multiplicity`, and without `occupations` reads `orbitals` as the doubly
+occupied ones, then `multiplicity - 1` singly occupied. The definitions and the
+choices behind them are in `bonding_analysis.rst` ("Open shells and ions").
+What cost time or would have:
+
+- *the orbitals `run_czt_uhf` returns for a restricted open shell are not that
+  list.* Each spin's set diagonalises its own Fock matrix, which mixes the
+  doubly and singly occupied ones among alpha's. `restricted_open_orbitals`
+  separates the three blocks and makes each canonical in the spin-averaged Fock
+  matrix, read off the two sets of energies without a Fock build. That average
+  is PySCF's, so the core/valence division and a CASCI over counts agree with it.
+- *`mcscf.full_valence` split its electrons in halves whatever the
+  multiplicity*, so a triplet deck was solved as a singlet and said nothing.
+  `n_alpha - n_beta` comes from the multiplicity now, and `valence_select`
+  counts singly occupied orbitals as occupied.
+- *`no_sharing` on a charged molecule solved for the neutral one's electron
+  count.* The count was the sum of the atoms' neutral valences and nothing
+  compared it with the molecule's; a cation of charge two got a table of
+  another molecule. `atom_charges` settles it, and without it a charge is
+  refused.
+- *an ROHF determinant's two-particle density is the closed-shell expression
+  plus a cumulant*, `-d_ps d_qr/2` over the singly occupied orbitals
+  (`high_spin_cumulant`), so the atom and atom-pair tables go through the
+  correlated route and sum to the SCF energy.
+- *a non-full-valence `casscf` or `casci` of an open shell now counts its
+  singly occupied natural orbitals as occupied when it builds the valence
+  space.* It took the lower half, `N/2`, which for a triplet left one of two
+  equivalent orbitals to be recovered by projection.
+- *`M_S` does not matter* and was checked rather than assumed: every density is
+  spin-summed, and the projection on electron counts commutes with spin.
+- *H2+ has a residue at long range that is not an error*: 0.50 millihartree of
+  kinetic energy in 6-31G in orbital modification and minus that in
+  interference, 0.14 in cc-pVTZ. The empty odd orbital comes from the minimal
+  basis's 1s, not the basis set's. A CASSCF does not touch it, having nothing
+  in it.
+- *a stretched H2+ is the one case where the SCF guess decides*: PySCF from
+  `minao` localised the electron at 40 bohr, and on the proton. The reference
+  diagonalises the core Hamiltonian for one electron.
+
+`davidson_lowest_of_spin` is `davidson_lowest_singlet` for unequal counts: no
+exchange of the two spins' strings to symmetrise under, and none needed, since
+`M_S = S` holds no lower spin; the penalty is taken off the eigenvalue again.
+An odd-electron CASSCF has an energy alone. Its gradient, NEVPT2, ORMAS and AVAS
+are refused by name because nobody has compared them, not for a known defect.
 
 **The chemical core is chosen by projection, not by counting from the
 bottom** (`select_core_orbitals`): of the first `n_occupied` orbitals, the
@@ -801,6 +849,12 @@ The CASSCF's reference SCF always starts from its own guess: `scf.guess`,
 `scf.second_order` and `scf.stability` are accepted beside `casscf` and do
 nothing. HF at 4.2 A, whose DIIS does not converge, does with
 `scf.level_shift` 0.3, and then meets the core mixing above.
+
+**H2+ along its bond** (`h2_cation_hf`, cc-pVTZ, H and H+): the interference's
+kinetic part is negative at every distance from 0.5 to 8 A, its potential part
+negative inside 1.36 A and positive outside, and larger in size than the
+kinetic one only inside 0.69 A. The formation's kinetic part changes sign at
+1.44 A and its potential part at 1.95 A. No kinks.
 
 **The limit of a CASSCF scan is not zero: it is minus the free atoms'
 spin polarisation.** N2 goes to E +5.40, T -27.0, V +32.4 millihartree and F2

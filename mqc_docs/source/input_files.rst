@@ -1658,7 +1658,7 @@ Active Space Options
 ^^^^^^^^^^^^^^^^^^^^
 
 For ``casscf``, ``casci`` and ``mcscf``. A complete active space calculation
-starts from a closed-shell SCF, partitions its orbitals into doubly occupied
+starts from a restricted SCF, partitions its orbitals into doubly occupied
 *inactive*, an *active* set the CI distributes electrons over in every possible
 way, and empty *virtual* ones, and then -- for CASSCF -- optimises the orbitals
 alongside the CI coefficients.
@@ -1707,9 +1707,14 @@ per macro-iteration on 4 threads. There is no keyword for the choice.
 The spin split is not a keyword. ``molecular_multiplicity`` settles it: every
 inactive orbital is doubly occupied and contributes nothing to Ms, so the whole
 of the excess alpha population sits in the active space and
-``n_alpha - n_beta = multiplicity - 1`` exactly. An open-shell *state* on an
-even-electron molecule is reachable this way; an odd electron count is not,
-since the reference SCF is restricted.
+``n_alpha - n_beta = multiplicity - 1`` exactly. The reference is closed-shell
+Hartree-Fock for an even electron count, whatever the multiplicity, and
+restricted open-shell Hartree-Fock for an odd one. An open-shell state of an
+even count starts from the second as well under ``model.restricted_open`` or
+with ``full_valence``. A CASCI's energy depends on which. An odd electron count
+has an energy only, over a complete active space given by counts or by
+``full_valence``: a gradient, ``pt2``, ``ormas`` and ``avas`` are refused with
+it.
 
 Choosing the Active Space Automatically
 """""""""""""""""""""""""""""""""""""""
