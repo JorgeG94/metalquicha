@@ -362,6 +362,9 @@ module mqc_config_types
          !! `keywords.mcscf.optimize_orbitals` override.
       integer :: mcscf_max_macro_iter = 100
       real(dp) :: mcscf_orbital_convergence = 1.0e-6_dp
+      logical :: mcscf_orbital_convergence_set = .false.
+         !! Whether the deck named `keywords.mcscf.orbital_convergence`. Where
+         !! it did not, the energy-of-formation table tightens the default.
       logical :: mcscf_nevpt2 = .false.
          !! `keywords.mcscf.pt2` is "nevpt2": strongly contracted NEVPT2 on the
          !! CASSCF or CASCI wave function

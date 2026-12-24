@@ -1451,6 +1451,9 @@ contains
          call check(error, close_enough(m%options%orbital_tol, 1.0e-7_dp), &
                     "orbital_convergence must reach the MCSCF method")
          if (allocated(error)) return
+         call check(error, m%options%orbital_tol_set, &
+                    "that the deck named orbital_convergence must reach the MCSCF method")
+         if (allocated(error)) return
          call check(error, trim(m%options%basis_set), "cc-pvdz", &
                     "basis must reach the MCSCF method")
          if (allocated(error)) return

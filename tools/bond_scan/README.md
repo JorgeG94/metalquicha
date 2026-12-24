@@ -35,8 +35,9 @@ A failed point keeps the program's message in the `error` column, and the scan
 goes on. That includes a run that exits 0 with its analysis dropped by a
 warning.
 
-**Set `mcscf.orbital_convergence` well below its default**, as the example
-decks do: the rows are first order in the orbitals.
+**Leave `mcscf.orbital_convergence` out, or set it to 1e-8 or below** as the
+example decks do: the rows are first order in the orbitals. Left out it is 1e-8
+for this table; a looser value is used, with a warning.
 
 ## What is checked
 

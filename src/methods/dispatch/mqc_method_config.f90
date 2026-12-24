@@ -628,6 +628,8 @@ module mqc_method_config
          !! Maximum CI iterations per macro
       real(dp) :: orbital_convergence = 1.0e-6_dp
          !! Orbital gradient threshold
+      logical :: orbital_convergence_set = .false.
+         !! The deck named `orbital_convergence`, so it is used as it stands
       real(dp) :: ci_convergence = 1.0e-8_dp
          !! CI energy threshold
 
@@ -969,6 +971,7 @@ contains
       this%mcscf%max_macro_iter = 100
       this%mcscf%max_micro_iter = 50
       this%mcscf%orbital_convergence = 1.0e-6_dp
+      this%mcscf%orbital_convergence_set = .false.
       this%mcscf%ci_convergence = 1.0e-8_dp
       this%mcscf%use_pt2 = .false.
       this%mcscf%pt2_type = "nevpt2"

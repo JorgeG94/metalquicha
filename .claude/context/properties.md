@@ -682,24 +682,27 @@ With the full valence CASSCF, E(Psi) -79.409909, they are 3802.7 / -888.0 /
 913.8 / -6293.1, within 1.2 of the paper in E and 1.9 in any T or V, and the
 energy of formation counted from the paper's MCSCF carbon is its -1005.0. So
 do not read a Hartree-Fock deck's table as the paper's. The millihartree left
-is not convergence (gradient 6e-7 to below 1e-9 moves no entry by 3e-6
-hartree). It may be the geometry, which Table 3 gives to 0.001 A: not checked.
+is not convergence (metalquicha and PySCF, both at a gradient below 1e-9, agree
+to 0.001). It may be the geometry, which Table 3 gives to 0.001 A: not checked.
 The count of neutral determinants, 75,720,
 is the paper's.
 
-**That table is the PySCF reference's, `tools/cpu_validation/ethane_casscf_table.py`,
-not metalquicha's**, and the reference does not finish at this size as it
-stands. Its three-root CI held to a residual of 1e-8 ran past ninety minutes
+**metalquicha and the PySCF reference,
+`tools/cpu_validation/ethane_casscf_table.py`, give that table alike, and only
+at a tight orbital threshold.** At 1e-6 metalquicha's `casscf` deck stops at a
+gradient of 5e-7 after about 15 minutes on four cores, with the energy right and
+rows up to 0.11 millihartree off; at 1e-9 it takes about 25, stops at 6e-10 on
+-79.409908942828 (PySCF -79.409908942827) and has every entry to 0.001. One
+direction does it, the 1s/2s rotation. The reference does not finish at this
+size as it stands. Its three-root CI held to a residual of 1e-8 ran past ninety minutes
 on four cores inside the first step of the orbital polish; one root, checked
 for `<S^2>`, takes a minute, and the polish then converges in two or three steps.
 PySCF's own CASSCF has the energy by macro iteration four and stalls at a
 gradient of 6e-7 for as many iterations as it is given, so the driver stops
 it at six. **The CI is the same size in every basis** -- a trial in STO-3G
 costs what the paper's basis does in the CI and saves only the integrals.
-metalquicha's
-own `casscf` deck of ethane gives the same table: E(Psi) -79.4099089428, and
-with `free_atom: "mcscf_cartesian"` a total of -1005.019 / 1009.343 / -2014.362,
-in 42 minutes on four shared cores. Output to a file is buffered, so the
+With `free_atom: "mcscf_cartesian"` metalquicha's deck has a total of
+-1005.019 / 1009.343 / -2014.362. Output to a file is buffered, so the
 iteration table does not show until the buffer fills; `"level": "Verbose"` is
 not enough to watch a run this long.
 
@@ -781,7 +784,7 @@ last column of its macro-iterations:
   3.2 A, 200 macro-iterations at a lowest curvature of zero to 1e-5 either
   side, the gradient stalled anywhere from 1e-3 to 2e-8.
 - *or it converges on the wrong core, or on a triplet.* The analysis refuses
-  the first by name. With the default `orbital_convergence` F2 at 4, 5 and
+  the first by name. With an `orbital_convergence` of 1e-6 F2 at 4, 5 and
   6 A converges on a triplet; the analysis warns, solves for the singlet over
   those orbitals, and gives orbital modification +5648 and Coulombic -5608 at
   6 A, with every sum closed and an energy of formation that is right. So the
@@ -833,8 +836,14 @@ CASSCF deck that shows.** The inactive-active rotation that trades the core's
 1s for 2s character has a curvature of 0.02 hartree on water and moves the
 kinetic energy by shell at order one, so a CASSCF converged to the default
 orbital gradient reports an energy good to 1e-12 and rows 5e-6 from where
-they settle (per-shell entries 9e-6). The validation deck sets
-`mcscf.orbital_convergence` to 1e-9, and anyone comparing the table between
+they settle (per-shell entries 9e-6). **So a deck that asks for
+`adaptation_split` and names no `mcscf.orbital_convergence` gets 1e-8**
+(`orbital_threshold` in the bridge, `FORMATION_ORBITAL_TOL`), with a line in the
+log; one it names is kept, with a warning if looser. Whether it was named is
+`mcscf%orbital_convergence_set`, carried from the reader. Not reaching it is
+the usual error, on purpose: F2 at 6 A at 1e-6 had rows of +5648 and -5608
+millihartree with every sum closed. The validation deck sets
+1e-9, and anyone comparing the table between
 two programs has to do the same on both. **The same trap caught the
 reference, twice**: PySCF's CASSCF stalls at an orbital gradient near 1e-7,
 and the gradient it then reports is built from a CI vector its Davidson

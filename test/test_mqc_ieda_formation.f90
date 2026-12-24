@@ -259,6 +259,22 @@ module test_mqc_ieda_formation
                                                               0.374957711979_dp, -0.114931309594_dp, 0.000000000000_dp], &
                                                                                 [IEDA_N_SHELLS, IEDA_N_STEPS])
 
+   !! `validation/inputs/sample_inputs/w1.xyz`, Angstrom, and its rows in 6-31G
+   !! on the full valence CASSCF: `ieda_formation_reference.formation` with
+   !! `casscf=True`, the numbers the validation suite pins for that deck
+   real(dp), parameter :: W1_ANGSTROM(3, 3) = reshape([ &
+                                                      0.0_dp, 0.00000000009155_dp, 0.10077199490609_dp, &
+                                                      0.0_dp, 0.77250895271063_dp, -0.46780199741728_dp, &
+                                                      0.0_dp, -0.77250895280218_dp, -0.46780199748881_dp], [3, 3])
+   real(dp), parameter :: W1_CASSCF_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                                     0.3525778717_dp, -0.2658404159_dp, 0.6184182876_dp, &
+                                                                     0.4946705814_dp, 0.9917270764_dp, -0.4970564949_dp, &
+                                                                     1.4970090223_dp, 3.4302300613_dp, -1.9332210390_dp, &
+                                                                    -0.5574715722_dp, 0.0000000000_dp, -0.5574715722_dp, &
+                                                                     0.4778859490_dp, 1.5476918783_dp, -1.0698059294_dp, &
+                                                                    -0.3309947857_dp, 0.0000000000_dp, -0.3309947857_dp, &
+                                      -2.1965797879_dp, -5.3042831701_dp, 3.1077033822_dp], [IEDA_N_COLUMNS, IEDA_N_ROWS])
+
    type, extends(free_atom_provider_t) :: shifted_free_atom_t
       !! The unrestricted free atom with its valence kinetic energy moved
       !!
@@ -310,6 +326,8 @@ contains
                   new_unittest("mcscf_free_atom_refusals", mcscf_free_atom_refusals), &
                   new_unittest("mcscf_free_atom_refuses_an_empty_p_shell", &
                                mcscf_free_atom_refuses_an_empty_p_shell), &
+                  new_unittest("casscf_orbitals_are_tightened_for_the_split", &
+                               casscf_orbitals_are_tightened_for_the_split), &
                   new_unittest("split_runs_on_a_named_set", split_runs_on_a_named_set), &
                   new_unittest("methane_matches_the_reference", methane_matches_the_reference), &
                   new_unittest("hydrogen_matches_the_reference", hydrogen_matches_the_reference), &
@@ -1427,6 +1445,56 @@ contains
       end do
       call mol%destroy()
    end subroutine mcscf_free_atom_refuses_an_empty_p_shell
+
+   subroutine casscf_orbitals_are_tightened_for_the_split(error)
+      !! A CASSCF whose deck names no orbital threshold is converged for the table
+      !!
+      !! Water in 6-31G, the deck of the validation suite less its
+      !! `orbital_convergence`. At the default 1e-6 the rows are 5e-6 hartree
+      !! from the reference with the energy exact, past what `check_rows`
+      !! allows, so the first check fails without the tightening. A threshold
+      !! the deck does name is used as it stands.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: unset, named, tight
+
+      settings%basis_set = "6-31g"
+      settings%energy_tol = 1.0e-12_dp
+      settings%mcscf%full_valence = .true.
+      settings%bonding_analysis = "gms_quao"
+      settings%bonding_adaptation_split = .true.
+      call small_fragment(WATER_Z, to_bohr(W1_ANGSTROM), 0, 1, fragment)
+
+      call run_czt_mcscf(settings, fragment, unset)
+      call check(error,.not. unset%has_error, unset%error%get_message())
+      if (allocated(error)) return
+      call check(error, unset%formation_resolution%available, "the resolution did not run")
+      if (allocated(error)) return
+      call check_rows(error, unset%formation_resolution, W1_CASSCF_ROWS, &
+                      "water, no threshold named")
+      if (allocated(error)) return
+
+      settings%mcscf%orbital_convergence_set = .true.
+      settings%mcscf%orbital_convergence = 1.0e-9_dp
+      call run_czt_mcscf(settings, fragment, tight)
+      call check(error,.not. tight%has_error, tight%error%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(unset%formation_resolution%rows &
+                                   - tight%formation_resolution%rows)), 0.0_dp, &
+                 thr=1.0e-7_dp, more="the rows have not settled at the tightened threshold")
+      if (allocated(error)) return
+
+      ! What the deck names is kept: the rows of this one are the loose ones.
+      settings%mcscf%orbital_convergence = 1.0e-3_dp
+      call run_czt_mcscf(settings, fragment, named)
+      call check(error,.not. named%has_error, named%error%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(named%formation_resolution%rows &
+                                   - tight%formation_resolution%rows)) > 1.0e-6_dp, &
+                 "a threshold the deck names was tightened")
+   end subroutine casscf_orbitals_are_tightened_for_the_split
 
    subroutine free_atom_is_the_ground_state(error)
       !! Carbon in STO-3G: the lowest solution, not the first one found

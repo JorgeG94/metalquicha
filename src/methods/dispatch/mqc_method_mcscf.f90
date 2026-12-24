@@ -78,6 +78,8 @@ module mqc_method_mcscf
          !! the Davidson takes a residual threshold, not an iteration cap.
       real(dp) :: orbital_tol = 1.0e-6_dp
          !! Orbital gradient convergence threshold
+      logical :: orbital_tol_set = .false.
+         !! The deck named it. Unset, the energy-of-formation table may tighten it
       real(dp) :: ci_tol = 1.0e-8_dp
          !! CI energy convergence threshold. Not reachable from a deck; the
          !! macro loop pins its inner CASCI tight on purpose.
@@ -162,6 +164,7 @@ contains
       end if
       settings%mcscf%max_macro_iter = this%options%max_macro_iter
       settings%mcscf%orbital_convergence = this%options%orbital_tol
+      settings%mcscf%orbital_convergence_set = this%options%orbital_tol_set
       settings%mcscf%n_states = this%options%n_states
       settings%mcscf%use_pt2 = this%options%use_pt2
       settings%mcscf%pt2_type = this%options%pt2_type

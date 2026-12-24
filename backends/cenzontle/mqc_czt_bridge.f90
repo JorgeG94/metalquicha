@@ -128,6 +128,12 @@ module mqc_czt_bridge
 
    real(dp), parameter :: CI_TOLERANCE = 1.0e-11_dp
       !! Residual the CASCI Davidson is driven to on the CASCI-only path.
+   real(dp), parameter :: FORMATION_ORBITAL_TOL = 1.0e-8_dp
+      !! Largest element of a CASSCF's orbital gradient under the resolution of
+      !! the energy of formation, unless the deck names its own
+   ! The rows are first order in the orbitals and the energy second. Ethane in
+   ! 6-311++G(3df,3pd) stopped at 5e-7 had rows 0.11 millihartree from where
+   ! they settle. That is linear in the gradient, so about 0.002 here.
    real(dp), parameter :: CC_GRADIENT_ENERGY_TOL = 1.0e-10_dp
       !! The loosest change in the correlation energy a coupled cluster
       !! calculation may stop at when a gradient follows it, hartree
@@ -5309,6 +5315,8 @@ contains
       real(dp), allocatable :: ieda_atom(:), ieda_free(:)
       real(dp), allocatable :: ieda_pair(:, :), ieda_classical(:, :)
       real(dp) :: ieda_formation
+      real(dp) :: orbital_tol
+         !! The orbital gradient the CASSCF is converged to
       logical :: no_sharing
       type(avas_result_t) :: avas
       logical :: use_avas, use_valence
@@ -5732,11 +5740,12 @@ contains
          end if
       end if
 
+      orbital_tol = orbital_threshold(settings)
       if (settings%mcscf%optimize_orbitals .and. allocated(settings%mcscf%ormas_subspaces)) then
          call run_czt_casscf(mol, reference, space(1), space(2), space(3), space(4), &
                              casscf, error, &
                              max_iterations=settings%mcscf%max_macro_iter, &
-                             gradient_tol=settings%mcscf%orbital_convergence, &
+                             gradient_tol=orbital_tol, &
                              verbose=settings%verbose, &
                              subspaces=settings%mcscf%ormas_subspaces, &
                              min_electrons=settings%mcscf%ormas_min_electrons, &
@@ -5747,7 +5756,7 @@ contains
          call run_czt_casscf(mol, reference, space(1), space(2), space(3), space(4), &
                              casscf, error, &
                              max_iterations=settings%mcscf%max_macro_iter, &
-                             gradient_tol=settings%mcscf%orbital_convergence, &
+                             gradient_tol=orbital_tol, &
                              verbose=settings%verbose, &
                              n_states=settings%mcscf%n_states, &
                              weights=settings%mcscf%state_weights)
@@ -5761,19 +5770,21 @@ contains
                call error%set(ERROR_VALIDATION, "the orbital optimisation stopped "// &
                               "improving at a gradient of "// &
                               to_real_text(casscf%gradient_norm)//", short of the "// &
-                              to_real_text(settings%mcscf%orbital_convergence)// &
+                              to_real_text(orbital_tol)// &
                               " asked for, after "//int_to_text(casscf%iterations)// &
                               " macro-iterations. More iterations will not help -- "// &
                               "no step downhill could be found. Ask for a looser "// &
                               "keywords.mcscf.orbital_convergence; on a flat surface "// &
-                              "the energy is converged well before the gradient is.")
+                              "the energy is converged well before the gradient is."// &
+                              tightened_note(settings, orbital_tol))
             else
                call error%set(ERROR_VALIDATION, "the orbital optimisation did not reach an "// &
                               "orbital gradient of "// &
-                              to_real_text(settings%mcscf%orbital_convergence)//" in "// &
+                              to_real_text(orbital_tol)//" in "// &
                               int_to_text(settings%mcscf%max_macro_iter)//" macro-iterations "// &
                               "(it stopped at "//to_real_text(casscf%gradient_norm)// &
-                              "). Raise keywords.mcscf.max_macro_iter.")
+                              "). Raise keywords.mcscf.max_macro_iter."// &
+                              tightened_note(settings, orbital_tol))
             end if
          end if
          if (error%has_error()) then
@@ -6514,6 +6525,58 @@ contains
       result%ieda_formation = formation_energy
       result%has_ieda = .true.
    end subroutine store_decomposition
+
+   function orbital_threshold(settings) result(threshold)
+      !! The orbital gradient a CASSCF is converged to, and a word where that matters
+      !!
+      !! The deck's, or the default. For the resolution of the energy of
+      !! formation a default is tightened to `FORMATION_ORBITAL_TOL`, and a
+      !! looser value the deck names is kept with a warning.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      real(dp) :: threshold
+
+      threshold = settings%mcscf%orbital_convergence
+      if (.not. needs_tight_orbitals(settings)) return
+      if (threshold <= FORMATION_ORBITAL_TOL) return
+      if (settings%mcscf%orbital_convergence_set) then
+         call logger%warning("  keywords.mcscf.orbital_convergence is "// &
+                             to_real_text(threshold)//", and the resolution of the "// &
+                             "energy of formation is first order in the orbitals where "// &
+                             "the energy is second: its rows can be wrong by far more "// &
+                             "than the energy, with every sum in the table still "// &
+                             "closing. Use "//to_real_text(FORMATION_ORBITAL_TOL)// &
+                             " or tighter, or leave the keyword out.")
+      else
+         threshold = FORMATION_ORBITAL_TOL
+         call logger%info("  orbital convergence tightened from "// &
+                          to_real_text(settings%mcscf%orbital_convergence)//" to "// &
+                          to_real_text(threshold)//" for the resolution of the energy "// &
+                          "of formation, whose rows are first order in the orbitals")
+      end if
+   end function orbital_threshold
+
+   pure function needs_tight_orbitals(settings) result(needed)
+      !! Whether an optimised wave function is to be resolved into its energy of formation
+      type(cuest_scf_settings_t), intent(in) :: settings
+      logical :: needed
+
+      needed = settings%mcscf%optimize_orbitals .and. settings%bonding_adaptation_split &
+               .and. bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO
+   end function needs_tight_orbitals
+
+   pure function tightened_note(settings, threshold) result(note)
+      !! Where a threshold the deck did not ask for came from, for an error message
+      type(cuest_scf_settings_t), intent(in) :: settings
+      real(dp), intent(in) :: threshold   !! The one used
+      character(len=:), allocatable :: note
+
+      note = ""
+      if (threshold >= settings%mcscf%orbital_convergence) return
+      note = " The deck names no threshold and this one is the resolution of the "// &
+             "energy of formation's (properties.bonding_analysis.adaptation_split); "// &
+             "without that table the default is "// &
+             to_real_text(settings%mcscf%orbital_convergence)//"."
+   end function tightened_note
 
    pure function to_real_text(value) result(out)
       !! A small real in exponent form, for an error message

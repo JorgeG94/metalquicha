@@ -2788,6 +2788,9 @@ contains
       if (allocated(error)) return
       call check(error, close_enough(config%mcscf_orbital_convergence, 1.0e-7_dp))
       if (allocated(error)) return
+      call check(error, config%mcscf_orbital_convergence_set, &
+                 "a named orbital_convergence should be marked as the deck's own")
+      if (allocated(error)) return
       ! The keyword must beat the method name, which said "casscf".
       call check(error, config%mcscf_optimize_orbitals, .false., &
                  "an explicit optimize_orbitals:false must override the method name")
@@ -2806,6 +2809,9 @@ contains
                  "n_inactive_orbitals defaults to 'derive it'")
       if (allocated(error)) return
       call check(error, config%mcscf_max_macro_iter, 100)
+      if (allocated(error)) return
+      call check(error,.not. config%mcscf_orbital_convergence_set, &
+                 "an absent orbital_convergence is not the deck's own")
       if (allocated(error)) return
       call check(error, config%mcscf_optimize_orbitals, .true., &
                  "casscf without the keyword optimises orbitals")

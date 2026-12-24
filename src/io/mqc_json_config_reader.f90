@@ -468,8 +468,9 @@ contains
       call optional_int(json, "keywords.mcscf.n_inactive_orbitals", &
                         config%mcscf_n_inactive_orbitals)
       call optional_int(json, "keywords.mcscf.max_macro_iter", config%mcscf_max_macro_iter)
-      call optional_real(json, "keywords.mcscf.orbital_convergence", &
-                         config%mcscf_orbital_convergence)
+      call optional_real_seen(json, "keywords.mcscf.orbital_convergence", &
+                              config%mcscf_orbital_convergence, &
+                              config%mcscf_orbital_convergence_set)
       ! Plain `optional_logical` rather than the `_seen` variant the triples
       ! use: the field already holds what the method spelling implied, so
       ! "present wins over the name, absent loses to it" falls out without a
@@ -3257,6 +3258,19 @@ contains
       call json%get(path, found_value, found)
       if (found) value = found_value
    end subroutine optional_real
+
+   subroutine optional_real_seen(json, path, value, seen)
+      !! `optional_real`, and whether the key was there
+      type(json_file), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      real(dp), intent(inout) :: value
+      logical, intent(out) :: seen
+
+      real(dp) :: found_value
+
+      call json%get(path, found_value, seen)
+      if (seen) value = found_value
+   end subroutine optional_real_seen
 
    subroutine optional_real_or_absent(json, path, value)
       !! Fetch a real if present, leaving `value` unallocated otherwise

@@ -592,6 +592,8 @@ contains
       driver_config%method_config%mcscf%max_macro_iter = mqc_config%mcscf_max_macro_iter
       driver_config%method_config%mcscf%orbital_convergence = &
          mqc_config%mcscf_orbital_convergence
+      driver_config%method_config%mcscf%orbital_convergence_set = &
+         mqc_config%mcscf_orbital_convergence_set
       driver_config%method_config%mcscf%n_states = mqc_config%mcscf_n_states
       driver_config%method_config%mcscf%use_pt2 = mqc_config%mcscf_nevpt2
       if (mqc_config%mcscf_nevpt2) driver_config%method_config%mcscf%pt2_type = "nevpt2"

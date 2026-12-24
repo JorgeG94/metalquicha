@@ -900,13 +900,27 @@ diagnostic and not enforced: a fixed-orbital CASCI at an arbitrary geometry
 measured against Hartree-Fock atoms has no reason to satisfy it.
 
 On a ``casscf`` deck with ``mcscf.full_valence`` the wave function resolved
-is the calculation's own, as it is for the no-sharing analysis. **Converge its
-orbitals harder than the energy needs.** Every row is first order in the
+is the calculation's own, as it is for the no-sharing analysis. **Its orbitals
+are converged harder than the energy needs.** Every row is first order in the
 orbitals where the energy is second order, and the rotation that trades the
 core's 1s for 2s character is soft in the energy and steep in the kinetic
-energy by shell: water in 6-31G at the default orbital convergence has an
-energy good to 1e-12 hartree and rows 5e-6 from where they settle.
-``"mcscf": {"full_valence": true, "orbital_convergence": 1e-9}`` removes that.
+energy by shell. At an orbital gradient of 1e-6, the default of
+``mcscf.orbital_convergence`` everywhere else, water in 6-31G has an energy
+good to 1e-12 hartree and rows 5e-6 from where they settle, and ethane in
+6-311++G(3df,3pd) rows 1.1e-4 from it. None of the sums checked above sees
+this: they close at any orbitals.
+
+So a deck that asks for ``adaptation_split`` and does not name
+``mcscf.orbital_convergence`` is converged to **1e-8**, and the log says so::
+
+    orbital convergence tightened from 1.00E-06 to 1.00E-08 for the resolution
+    of the energy of formation, whose rows are first order in the orbitals
+
+A value the deck names is used as it stands, with a warning if it is looser
+than 1e-8. An optimisation that cannot reach the threshold is an error, as with
+any other; the message says where the threshold came from. That happens along
+a stretched bond, where the softest rotation costs nothing and the rows are not
+defined.
 
 No other program available here computes this resolution. The reference is
 ``tools/cpu_validation/ieda_formation_reference.py``, which rebuilds every
@@ -939,8 +953,8 @@ Ethane, beside the paper
 
 The paper's example is ethane in 6-311++G(3df,3pd) at the geometry of its
 Table 3, a full valence CAS(14,14) of 11,778,624 determinants. Two tables of
-it stand beside the paper's Table 4 below, and **only the second is a
-reproduction**.
+it stand beside the paper's Table 4 below, and **only the second, on optimised
+orbitals, is a reproduction**.
 
 - ``validation/inputs/cpu/mqc/quao/cpu_ethane_6-311++g(3df,3pd)_quao_formation.json``
   is that molecule, geometry, basis and determinant space over orbitals that
@@ -948,9 +962,11 @@ reproduction**.
   Hartree--Fock valence orbitals and the valence-virtual ones; the paper's
   wave function is the MCSCF in that space. ``E(Psi)`` is -79.392640 hartree
   against the paper's -79.409900.
-- ``tools/cpu_validation/ethane_casscf_table.py`` optimises the orbitals: the
-  full valence CASSCF, ``E(Psi)`` -79.409909 hartree. It is the PySCF
-  reference this analysis is validated against, not a metalquicha deck.
+- The same deck with ``"method": "casscf"`` and ``mcscf.full_valence``
+  optimises the orbitals: ``E(Psi)`` -79.409909 hartree. metalquicha and the
+  PySCF reference, ``tools/cpu_validation/ethane_casscf_table.py``, give the
+  same table, to 0.001 millihartree in every entry. It is not in the
+  validation suite, which it would hold up for a quarter of an hour or more.
 
 In both the free atoms are unrestricted Hartree--Fock, the default,
 -37.690252 hartree for carbon against the paper's MCSCF -37.703000. The same
@@ -962,7 +978,7 @@ CASSCF measured against the other free atoms follows below.
 
    * - Row
      - Hartree--Fock orbitals (the deck)
-     - Full valence CASSCF (PySCF reference)
+     - Full valence CASSCF (metalquicha and PySCF)
      - Paper, Table 4
    * - Configurational promotion
      - 465.5, -560.0, 1025.5
@@ -992,6 +1008,51 @@ CASSCF measured against the other free atoms follows below.
      - -1013.2, 816.8, -1830.0
      - -1030.5, 1007.5, -2038.0
      - -1005.0, 1008.4, -2013.4
+
+**metalquicha runs this to the end, and the orbital threshold is what it takes
+to agree.** On four cores it needs about 25 minutes at an
+``orbital_convergence`` of 1e-9, and stops at a gradient of 6e-10 on
+-79.409908942828 hartree, the reference on -79.409908942827. In full:
+
+.. list-table:: Ethane on the full valence CASSCF in metalquicha, unrestricted free atoms, millihartree
+   :header-rows: 1
+   :widths: 40 20 20 20
+
+   * - Row
+     - E
+     - T
+     - V
+   * - Configurational promotion
+     - 507.375
+     - -582.289
+     - 1089.665
+   * - Orbital modification
+     - 926.725
+     - 2638.894
+     - -1712.169
+   * - Antisymmetry exclusion
+     - 3802.739
+     - 9466.899
+     - -5664.160
+   * - Coulombic interaction
+     - -888.031
+     -
+     - -888.031
+   * - Interference
+     - -6293.147
+     - -11502.080
+     - 5208.933
+   * - Energy of formation
+     - -1030.496
+     - 1007.512
+     - -2038.008
+
+The two sharing changes together are 913.84, of which the Coulombic one is
+-1497.878. Each entry is within 0.001 millihartree of the reference's.
+At a threshold of 1e-6 the same deck takes about 15 minutes, stops at a gradient
+of 5e-7 with the same energy, and has rows up to 0.11 millihartree off. One soft
+direction does it, the rotation of the 1s into the 2s. That is why the
+threshold is 1e-8 here when a deck does not name one.
 
 **With the orbitals optimised, the rows no free atom enters are the paper's.**
 Exclusion, the Coulombic interaction, sharing and interference agree within
@@ -1160,9 +1221,9 @@ quasi-atomic orbitals are oriented, where every number of this analysis is
 independent of that. ``tools/cpu_validation/ethane_casscf_table.py`` prints
 both.
 
-The millihartree left in rows three to seven is not convergence -- taking the
-orbital gradient from 6e-7 to below 1e-9 moved no entry by more than 3e-6
-hartree -- and has not been traced.
+The millihartree left in rows three to seven is not convergence, since two
+programs at a gradient of 1e-9 or below agree on them to 0.001, and has not
+been traced. It may be the geometry, which Table 3 gives to 0.001 A.
 
 On Hartree--Fock orbitals the structure is already there and the sizes are
 not. Every entry has the paper's sign but one, the potential part of the
@@ -1199,14 +1260,11 @@ the orbital optimisation, moves the same way:
      - -1693.8
      - -2196.6
 
-**metalquicha gives the same table.** A ``casscf`` deck of this molecule with
-``mcscf.full_valence`` and ``"free_atom": "mcscf_cartesian"`` converges in
-eleven macro iterations on -79.4099089428 hartree and has the first two rows
-at 534.585 and 924.976 millihartree and the energy of formation at -1005.019,
-1009.343 and -2014.362, the reference's numbers in the
-``"mcscf_cartesian"`` column above to the digit printed there. It took 42
-minutes on four cores shared with other work; the free atoms are seconds of
-it. On optimised orbitals the suite pins the water deck
+metalquicha's own ``casscf`` deck with ``"free_atom": "mcscf_cartesian"`` has
+the first two rows at 534.585 and 924.976 millihartree and the energy of
+formation at -1005.019, 1009.343 and -2014.362, the ``"mcscf_cartesian"`` column
+above to the digit printed there. The free atoms are seconds of the run. On
+optimised orbitals the suite pins the water deck
 ``cpu_water_6-31g_quao_formation_casscf.json``, and on multiconfigurational
 atoms C\ :sub:`2` and water in def2-SVP.
 

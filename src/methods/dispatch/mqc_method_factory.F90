@@ -449,6 +449,7 @@ contains
       m%options%max_macro_iter = config%mcscf%max_macro_iter
       m%options%max_micro_iter = config%mcscf%max_micro_iter
       m%options%orbital_tol = config%mcscf%orbital_convergence
+      m%options%orbital_tol_set = config%mcscf%orbital_convergence_set
       m%options%ci_tol = config%mcscf%ci_convergence
 
       ! PT2 corrections
