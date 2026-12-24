@@ -538,17 +538,38 @@ blocks separately; where the QUAOs were built against the same free-atom
 orbitals that is exactly the rotation taking an atom's precursors to its
 MAAOs.
 
-**Ethane in the paper's basis has the paper's signs and not its numbers, and
-the orbitals are why.** On a Hartree-Fock deck the CI is over the
-Hartree-Fock valence and valence-virtual orbitals, not the MCSCF's; rows
-three to seven, which no free atom enters, come out at 2489 / -252 / 786 /
--5438 millihartree against the paper's 3801.5 / -887.6 / 914.0 / -6292.0.
-Water in 6-31G moves the same three rows the same way when its orbitals are
-optimised -- exclusion 736 to 1497, Coulombic -1 to -557, interference -1694
-to -2197 -- so do not read a Hartree-Fock deck's table as the paper's. The
-CASSCF of ethane at that size was not run to completion (one CAS(14,14)
-solve per macro iteration, half an hour each), so whether it lands on Table 4
-is open. The count of neutral determinants, 75,720, is the paper's.
+**Ethane on Hartree-Fock orbitals has the paper's signs and not its numbers;
+on CASSCF orbitals it has the numbers.** On a Hartree-Fock deck the CI is
+over the Hartree-Fock valence and valence-virtual orbitals, not the MCSCF's;
+rows three to seven, which no free atom enters, come out at 2489 / -252 / 786
+/ -5438 millihartree against the paper's 3801.5 / -887.6 / 914.0 / -6292.0.
+With the full valence CASSCF, E(Psi) -79.409909, they are 3802.7 / -888.0 /
+913.8 / -6293.1, within 1.2 of the paper in E and 1.9 in any T or V, and the
+energy of formation counted from the paper's MCSCF carbon is its -1005.0. So
+do not read a Hartree-Fock deck's table as the paper's. The millihartree left
+is not convergence (gradient 6e-7 to below 1e-9 moves no entry by 3e-6
+hartree) and has not been traced. The count of neutral determinants, 75,720,
+is the paper's.
+
+**That table is the PySCF reference's, `tools/cpu_validation/ethane_casscf_table.py`,
+not metalquicha's**, and the reference does not finish at this size as it
+stands. Its three-root CI held to a residual of 1e-8 ran past ninety minutes
+on four cores inside the first step of the orbital polish; one root, checked
+for `<S^2>`, takes a minute, and the polish then converges in two or three steps.
+PySCF's own CASSCF has the energy by macro iteration four and stalls at a
+gradient of 6e-7 for as many iterations as it is given, so the driver stops
+it at six. **The CI is the same size in every basis** -- a trial in STO-3G
+costs what the paper's basis does in the CI and saves only the integrals.
+metalquicha's `casscf` deck of ethane has not been run to the end.
+`sigma_vector` calls `pic_gemm` outside its OpenMP regions, so **with a
+sequential BLAS the multiply is on one core**: with `OPENBLAS_NUM_THREADS=1`
+the job used about 1.5 cores of four and had not finished its first
+CAS(14,14) solve after 55 minutes on a shared machine. With
+`OPENBLAS_NUM_THREADS=4` it used all four, 17 to 20 s a CI product, and gave
+-79.392640022 and -79.408738512 in its first two macro iterations in 1 h 40
+min before it was stopped. Output to a file is buffered, so the iteration
+table does not show until the buffer fills; `"level": "Verbose"` is not
+enough to watch a run this long.
 
 **One starting guess does not find a free atom's ground state.** From
 Wolfsberg-Helmholz, unrestricted carbon in STO-3G converges -- aufbau and

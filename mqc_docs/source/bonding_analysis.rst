@@ -878,67 +878,99 @@ Ethane, beside the paper
 ^^^^^^^^^^^^^^^^^^^^^^^^
 
 The paper's example is ethane in 6-311++G(3df,3pd) at the geometry of its
-Table 3, a full valence CAS(14,14) of 11,778,624 determinants.
-``validation/inputs/cpu/mqc/quao/cpu_ethane_6-311++g(3df,3pd)_quao_formation.json``
-is that molecule, geometry, basis and determinant space, and **it is not a
-reproduction of the paper's Table 4**, for two reasons that both show in the
-numbers:
+Table 3, a full valence CAS(14,14) of 11,778,624 determinants. Two tables of
+it stand beside the paper's Table 4 below, and **only the second is a
+reproduction**.
 
-- The orbitals are not optimised. The deck is Hartree--Fock, so the CI is over
-  the Hartree--Fock valence orbitals and the valence-virtual ones; the paper's
+- ``validation/inputs/cpu/mqc/quao/cpu_ethane_6-311++g(3df,3pd)_quao_formation.json``
+  is that molecule, geometry, basis and determinant space over orbitals that
+  are not optimised. The deck is Hartree--Fock, so the CI is over the
+  Hartree--Fock valence orbitals and the valence-virtual ones; the paper's
   wave function is the MCSCF in that space. ``E(Psi)`` is -79.392640 hartree
-  here against the paper's -79.409900.
-- The free atoms are unrestricted Hartree--Fock, -37.690252 hartree for carbon
-  against the paper's MCSCF -37.703000. Hydrogen is the same atom, -0.499818.
+  against the paper's -79.409900.
+- ``tools/cpu_validation/ethane_casscf_table.py`` optimises the orbitals: the
+  full valence CASSCF, ``E(Psi)`` -79.409909 hartree. It is the PySCF
+  reference this analysis is validated against, not a metalquicha deck.
+
+In both the free atoms are unrestricted Hartree--Fock, -37.690252 hartree for
+carbon against the paper's MCSCF -37.703000. Hydrogen is the same atom,
+-0.499818.
 
 .. list-table:: Ethane, millihartree: E, T and V of each row
    :header-rows: 1
-   :widths: 34 33 33
+   :widths: 25 25 25 25
 
    * - Row
-     - This deck
+     - Hartree--Fock orbitals (the deck)
+     - Full valence CASSCF (PySCF reference)
      - Paper, Table 4
    * - Configurational promotion
      - 465.5, -560.0, 1025.5
+     - 507.4, -582.3, 1089.7
      - 621.8, -358.4, 980.3
    * - Orbital modification
      - 935.9, 2165.8, -1229.9
+     - 926.7, 2638.9, -1712.2
      - 837.4, 2417.0, -1579.6
    * - Antisymmetry exclusion
      - 2489.0, 6793.8, -4304.8
+     - 3802.7, 9466.9, -5664.2
      - 3801.5, 9465.0, -5663.6
    * - Coulombic interaction
      - -252.1
+     - -888.0
      - -887.6
    * - Sharing, intra-atomic + Coulombic
      - 786.0, 644.6, 141.4
+     - 913.8, 986.1, -72.2
      - 914.0, 985.0, -71.1
    * - Interference
      - -5437.5, -8227.4, 2789.9
+     - -6293.1, -11502.1, 5208.9
      - -6292.0, -11500.2, 5208.2
    * - Energy of formation
      - -1013.2, 816.8, -1830.0
+     - -1030.5, 1007.5, -2038.0
      - -1005.0, 1008.4, -2013.4
 
-What agrees is the structure. Every entry has the paper's sign but one, the
-potential part of the sharing row, which is a small difference of two large
-numbers on either side. Interference is the largest term and bonding, nearly
-all of it kinetic; exclusion is the largest cost, kinetic against a potential
-gain; the no-sharing wave function keeps 75,720 determinants, the count the
-paper gives. Per carbon the three steps come out at 232.8, 142.4 and 642.5
-millihartree against the paper's 310.9, 153.4 and 819.8, and per hydrogen at
-0, 108.5 and 200.7 against 0, 88.4 and 360.3. By shell, every kinetic,
-nucleus-electron and electron-electron part of carbon's valence, core-valence
-and core has the sign of the corresponding entry of the paper's Table 6
-wherever that entry is not zero; the one the paper has at zero and this does
-not is the promotion of the core, -0.2 millihartree here, which is the spin
-polarisation of the unrestricted free atom.
+**With the orbitals optimised, the rows no free atom enters are the paper's.**
+Exclusion, the Coulombic interaction, sharing and interference agree within
+1.2 millihartree in the energy and 1.9 in any kinetic or potential part, of
+numbers as large as 11,500. It holds atom by atom: exclusion costs 819.8 per
+carbon and 360.5 per hydrogen against the paper's 819.8 and 360.3, and the
+orbital modification of a hydrogen 88.5 against 88.4. The no-sharing wave
+function keeps 75,720 determinants, the count the paper gives.
 
-What does not agree is the size of the rows that have nothing to do with the
-free atom: exclusion is two thirds of the paper's, the Coulombic row less than
-a third, interference 86%. Those three rows depend on the orbitals the CI is
-over, and optimising them moves all three the way the paper's differ. Water
-in 6-31G, the same deck with and without the orbital optimisation:
+The first two rows and the total differ by the free carbon atom. Promotion
+and orbital modification sum to 1434.1 against the paper's 1459.2, and the
+energy of formation is -1030.5 against -1005.0; twice the difference between
+the two carbon atoms is 25.5. Counted from the paper's atoms this wave
+function's energy of formation is -1005.0. How the sum divides between the
+two rows is the free atom's orbitals, and an unrestricted determinant's are
+not an MCSCF's: per carbon the two steps are 253.7 and 197.9 against 310.9
+and 153.4.
+
+The millihartree left in rows three to seven is not convergence -- taking the
+orbital gradient from 6e-7 to below 1e-9 moved no entry by more than 3e-6
+hartree -- and has not been traced.
+
+On Hartree--Fock orbitals the structure is already there and the sizes are
+not. Every entry has the paper's sign but one, the potential part of the
+sharing row, a small difference of two large numbers; interference is the
+largest term and bonding, nearly all of it kinetic; exclusion is the largest
+cost, kinetic against a potential gain. Per carbon the three steps come out
+at 232.8, 142.4 and 642.5 millihartree against the paper's 310.9, 153.4 and
+819.8, and per hydrogen at 0, 108.5 and 200.7 against 0, 88.4 and 360.3. By
+shell, every kinetic, nucleus-electron and electron-electron part of carbon's
+valence, core-valence and core has the sign of the corresponding entry of the
+paper's Table 6 wherever that entry is not zero; the one the paper has at
+zero and this does not is the promotion of the core, -0.2 millihartree here,
+which is the spin polarisation of the unrestricted free atom. But exclusion
+is two thirds of the paper's, the Coulombic row less than a third,
+interference 86%. Those rows
+depend on the orbitals the CI is over, so **do not read a Hartree--Fock
+deck's table as the paper's**. Water in 6-31G, the same deck with and without
+the orbital optimisation, moves the same way:
 
 .. list-table:: Water in 6-31G, millihartree
    :header-rows: 1
@@ -957,10 +989,17 @@ in 6-31G, the same deck with and without the orbital optimisation:
      - -1693.8
      - -2196.6
 
-Whether the optimised wave function of ethane lands on the paper's numbers has
-not been checked. The CASSCF of this deck needs the CAS(14,14) solved once per
-macro iteration, about half an hour each on one core, and was not run to
-completion.
+The ethane CASSCF has not been run to the end in metalquicha itself. A
+``casscf`` deck with ``mcscf.full_valence`` asks for it and starts where the
+reference does: on four cores with a threaded BLAS its first two macro
+iterations gave -79.392640022 and -79.408738512 hartree in an hour and forty
+minutes, at 17 to 20 seconds a CI product, and it was stopped there. **Link a
+threaded BLAS for a CI of this size**: the product is mostly one matrix
+multiply made outside the OpenMP regions, and with a sequential BLAS it runs
+on one core whatever ``OMP_NUM_THREADS`` says. What ties metalquicha to the
+reference on optimised orbitals is the water deck above,
+``cpu_water_6-31g_quao_formation_casscf.json``, pinned in the validation
+suite.
 
 Reading the diagnostics
 -----------------------
