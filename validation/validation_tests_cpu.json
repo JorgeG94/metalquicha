@@ -5706,6 +5706,48 @@
             "reference_note": "A basis made for couplings, read from the Basis Set Exchange bundle under its usual capitalised name, with a functional's kernel in the triplet response. The energy and the couplings are this program's own from the deck, in hertz for 17O and 1H: the total and each of the four terms. On the water of test/test_mqc_czt_spin_coupling.f90 in this basis, tools/cpu_validation/spin_spin_reference.py pcj-1 gives the same energy to 1e-12 hartree and every term to 2e-5 of itself at B3LYP."
         },
         {
+            "name": "RHF electric field gradients and quadrupole couplings, H2O 6-31g (CPU)",
+            "input": "inputs/cpu/mqc/efg/cpu_water_6-31g_efg.json",
+            "expected_energy": -75.984779843967,
+            "expected_output": {
+                "electric_field_gradient.atoms[*].principal": [
+                    [
+                        0.17493522637,
+                        1.799419009807,
+                        -1.974354236177
+                    ],
+                    [
+                        -0.236194966046,
+                        -0.299008759654,
+                        0.5352037257
+                    ],
+                    [
+                        -0.236194965627,
+                        -0.299008759183,
+                        0.53520372481
+                    ]
+                ],
+                "electric_field_gradient.atoms[*].asymmetry": [
+                    0.8227924623,
+                    0.117364268206,
+                    0.117364268304
+                ],
+                "electric_field_gradient.atoms[*].isotope": [
+                    "17O",
+                    "2H",
+                    "2H"
+                ],
+                "electric_field_gradient.atoms[*].quadrupole_coupling_mhz": [
+                    11.866657,
+                    0.359384,
+                    0.359384
+                ]
+            },
+            "output_tolerance": 1e-06,
+            "type": "unfragmented",
+            "reference_note": "The ordinary RHF energy, which asking for the field gradient must not move. The principal values and asymmetries are PySCF's, from tools/cpu_validation/efg_reference.py: pyscf.prop.efg on this repository's 6-31G at the deck's geometry. The coupling constants are the largest principal value times the moment in this program's own table (17O -25.58 mb, 2H 2.85783 mb) at 234.9647 MHz per atomic unit and barn; PySCF's table has no signs and is not used."
+        },
+        {
             "name": "RHF static polarizability H2O cc-pvdz (CPU)",
             "input": "inputs/cpu/mqc/polarizability/cpu_water_cc-pvdz_polarizability.json",
             "expected_energy": -76.026435906898,

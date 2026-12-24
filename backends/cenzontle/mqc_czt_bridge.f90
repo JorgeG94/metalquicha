@@ -68,6 +68,7 @@ module mqc_czt_bridge
                             polarizability_derivatives_analytic
    use mqc_czt_nmr, only: czt_nmr_shielding, print_shielding_report
    use mqc_czt_spin_coupling, only: czt_spin_spin_coupling, print_coupling_report
+   use mqc_czt_efg, only: czt_field_gradient, print_field_gradient_report
    use mqc_czt_sf_tda, only: spin_flip_excitations
    use mqc_czt_cphf, only: static_polarizability
    use mqc_czt_ri_mp2_gradient, only: czt_ri_mp2_gradient
@@ -1473,6 +1474,35 @@ contains
          end block
       end if
 
+      ! The field gradient is an expectation value of the reference's
+      ! density, taken here on the closed-shell path. Each of these would
+      ! run and return a number for a density, a core or a set of charges
+      ! that is not the molecule's.
+      if (settings%electric_field_gradient) then
+         block
+            character(len=:), allocatable :: why
+
+            why = ""
+            if (unrestricted) then
+               why = "it is not computed on the open-shell path"
+            else if (settings%run_mp2 .or. settings%run_cc) then
+               why = "a correlated field gradient needs that method's relaxed density"
+            else if (len_trim(settings%ecp_set) > 0) then
+               why = "an effective core potential removes the core whose "// &
+                     "polarisation is much of the gradient at that nucleus"
+            else if (fragment%n_caps > 0 .or. any(fragment%ghost_mask())) then
+               why = "capped and ghosted fragments are not handled"
+            end if
+            if (len(why) > 0) then
+               call result%error%set(ERROR_VALIDATION, "properties.electric_field_gradient "// &
+                                     "is implemented for closed-shell Hartree-Fock and "// &
+                                     "Kohn-Sham: "//why//".")
+               result%has_error = .true.
+               return
+            end if
+         end block
+      end if
+
       ! The polarizability is the closed-shell coupled-perturbed response to a
       ! uniform field, over exact integrals and in the gas phase. Each of
       ! these would run and return that response for a wave function, an
@@ -1838,6 +1868,9 @@ contains
             if (settings%nmr_shielding .or. settings%spin_spin_coupling) then
                what = "NMR properties (the magnetic operators are not transformed "// &
                       "to the X2C picture)"
+            else if (settings%electric_field_gradient) then
+               what = "the electric field gradient (its operator is not "// &
+                      "transformed to the X2C picture)"
             else if (settings%polarizability .or. settings%raman) then
                what = "the polarizability or Raman activities (not validated with "// &
                       "the X2C Hamiltonian)"
@@ -3035,6 +3068,25 @@ contains
             call run_czt_bonding_analysis(settings, mol, fragment, symbols, scf%orbitals, &
                                           nelec, result)
          end if
+      end if
+
+      ! The field gradient at each nucleus: the density against one
+      ! integral per nucleus. A failure is a warning.
+      if (settings%electric_field_gradient) then
+         block
+            type(error_t) :: efg_error
+            real(dp), allocatable :: field_gradient(:, :, :)
+
+            call czt_field_gradient(mol, scf%density, field_gradient, efg_error)
+            if (efg_error%has_error()) then
+               call logger%warning("  the electric field gradient could not be computed: "// &
+                                   efg_error%get_message())
+            else
+               call print_field_gradient_report(field_gradient, fragment%element_numbers, &
+                                                symbols)
+               call move_alloc(field_gradient, result%electric_field_gradient)
+            end if
+         end block
       end if
 
       ! Nuclear magnetic shieldings: a second derivative of the reference's

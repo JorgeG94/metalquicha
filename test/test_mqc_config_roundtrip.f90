@@ -866,6 +866,22 @@ contains
       call check_property_support(driver, err)
       call check(error,.not. err%has_error(), "probes on an unfragmented run must pass: "// &
                  err%get_message())
+      if (allocated(error)) return
+
+      ! The field gradient is of the whole molecule's field: refused over
+      ! fragments by its own name, and none of this check's business without.
+      deallocate (driver%method_config%properties%nmr_probes)
+      driver%method_config%properties%nmr_shielding = .false.
+      driver%method_config%properties%electric_field_gradient = .true.
+      call check_property_support(driver, err)
+      call check(error,.not. err%has_error(), "a field gradient on an unfragmented run "// &
+                 "must pass: "//err%get_message())
+      if (allocated(error)) return
+      driver%nlevel = 2
+      call check_property_support(driver, err)
+      call check(error, err%has_error() .and. &
+                 index(err%get_message(), "properties.electric_field_gradient") > 0, &
+                 "a field gradient over fragments was not refused by name")
    end subroutine test_property_support
 
    subroutine test_efp_support(error)

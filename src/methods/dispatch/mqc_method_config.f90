@@ -392,6 +392,9 @@ module mqc_method_config
       real(dp), allocatable :: nmr_probes(:, :)
          !! (3, n) Bohr: points with no nucleus at which to take the
          !! shielding too. Unallocated when the deck gave none.
+      logical :: electric_field_gradient = .false.
+         !! `properties.electric_field_gradient` asked for the field
+         !! gradient at each nucleus.
       logical :: spin_spin_coupling = .false.
          !! `properties.spin_spin_coupling` asked for the J couplings.
       logical :: spin_spin_terms(N_COUPLING_TERMS) = .true.

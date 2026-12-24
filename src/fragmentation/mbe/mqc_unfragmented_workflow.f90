@@ -435,6 +435,12 @@ contains
       ! them too, and they were dropped there while only the energy branch
       ! below copied them.
       if (present(json_data)) then
+         if (allocated(result%electric_field_gradient)) then
+            json_data%electric_field_gradient = result%electric_field_gradient
+            if (.not. allocated(json_data%atomic_numbers)) then
+               json_data%atomic_numbers = sys_geom%element_numbers
+            end if
+         end if
          if (allocated(result%nmr_shielding)) then
             json_data%nmr_shielding = result%nmr_shielding
             ! The element travels with each shielding: a spectrum is of one

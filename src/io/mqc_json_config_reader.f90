@@ -285,6 +285,8 @@ contains
       call read_coupling_terms(json, config, error)
       if (error%has_error()) return
       call json%info("properties.polarizability", found=config%polarizability)
+      call json%info("properties.electric_field_gradient", &
+                     found=config%electric_field_gradient)
       call optional_string(json, "properties.bonding_analysis.type", &
                            config%bonding_analysis)
       if (allocated(config%bonding_analysis)) then

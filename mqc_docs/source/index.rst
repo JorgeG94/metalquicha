@@ -48,6 +48,7 @@ The API docs for the code itself can be found here: https://jorgeg94.github.io/m
    charges_and_bond_orders
    nmr_shielding
    spin_spin_coupling
+   electric_field_gradient
    polarizability
    bonding_analysis
    natural_orbitals

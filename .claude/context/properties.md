@@ -204,6 +204,27 @@ PySCF. Probes are refused in a fragmented run, where a point belongs to no
 fragment. `nics_zz` is the zz component of the frame as written, so it is
 the out-of-plane one only for a ring in the xy plane.
 
+## Electric field gradients
+
+`properties.electric_field_gradient` is the field gradient at each nucleus
+(`mqc_czt_efg`), an expectation value of the closed-shell density, and the
+quadrupole coupling constant `e Q Vzz / h` read from it. The electrons' part
+is `ddrinv_matrices` about the nucleus with its trace removed: **that
+derivative carries the density at the nucleus in its trace** (`-4 pi delta`),
+which is the contact interaction's and not this one's, so removing the trace
+does what PySCF does by adding `4 pi/3` of the orbital values there. Sign:
+nuclei less electrons, positive where a positive charge's potential curves
+upward, the convention of `pyscf.prop.efg`. **PySCF's table of quadrupole
+moments has no signs** (17O, 7Li, 33S and 35Cl are negative), so its coupling
+constants are not a reference; its tensors are, to 6e-9 at Hartree-Fock.
+B3LYP agrees to 4e-6 only, the two quadratures under a `1/r^3` weight. The
+isotope is the quadrupolar one (`quadrupolar_isotope` in
+`mqc_nmr_isotopes`): the deuteron and 14N, not the 1H and 15N that the
+couplings in hertz are quoted for. The twelve moments there carry a
+`TODO(mqc)`: they were typed without the paper to hand. Open shells are
+refused only because the property is wired on the closed-shell path; the
+formula needs nothing but the total density.
+
 ## Spin-spin couplings
 
 Spin-spin couplings are `properties.spin_spin_coupling`, a separate request

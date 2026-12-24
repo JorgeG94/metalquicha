@@ -184,6 +184,10 @@ module mqc_result_types
          !! (3, 3, n) ppm, indexed as `nmr_shielding`: the shielding tensor
          !! at each probe. A nucleus-independent chemical shift is the
          !! negative of its isotropic part.
+      real(dp), allocatable :: electric_field_gradient(:, :, :)
+         !! (3, 3, natoms) the electric field gradient at each nucleus in
+         !! atomic units, when `properties.electric_field_gradient` asked.
+         !! Symmetric and traceless.
       real(dp), allocatable :: spin_spin_coupling(:, :)
          !! (n_atoms, n_atoms) reduced indirect spin-spin couplings in atomic
          !! units, from `properties.spin_spin_coupling`: the sum of the terms
@@ -709,6 +713,7 @@ contains
       if (allocated(this%nmr_shielding)) deallocate (this%nmr_shielding)
       if (allocated(this%nmr_diamagnetic)) deallocate (this%nmr_diamagnetic)
       if (allocated(this%nmr_paramagnetic)) deallocate (this%nmr_paramagnetic)
+      if (allocated(this%electric_field_gradient)) deallocate (this%electric_field_gradient)
       if (allocated(this%nmr_probes)) deallocate (this%nmr_probes)
       if (allocated(this%nmr_probe_shielding)) deallocate (this%nmr_probe_shielding)
       if (allocated(this%spin_spin_coupling)) deallocate (this%spin_spin_coupling)

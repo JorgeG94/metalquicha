@@ -3709,6 +3709,23 @@ contains
       call expect_refused('"raman": {"method": "resp"}', "properties.raman.method is 'resp'")
       if (allocated(error)) return
 
+      ! The field gradient is a request by its presence and takes no settings.
+      call read_request('"nmr": {}')
+      call check(error,.not. parse_error%has_error() .and. &
+                 .not. config%electric_field_gradient, &
+                 "the field gradient must be off unless asked for")
+      if (allocated(error)) return
+      call read_request('"electric_field_gradient": {}')
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%electric_field_gradient, &
+                 "properties.electric_field_gradient was not read")
+      if (allocated(error)) return
+      call expect_refused('"electric_field_gradient": {"isotope": "2H"}', "isotope")
+      if (allocated(error)) return
+      call expect_refused('"electric_field_gradient": true', "electric_field_gradient")
+      if (allocated(error)) return
+
       ! Points to take the shielding at: kept as written, in angstrom, a
       ! column per point, and a point that is not three numbers is refused.
       call read_request('"nmr": {}')

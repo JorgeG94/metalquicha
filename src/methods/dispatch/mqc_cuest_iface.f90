@@ -132,6 +132,9 @@ module mqc_cuest_iface
       real(dp), allocatable :: nmr_probes(:, :)
          !! (3, n) Bohr, from `properties.nmr.probes`: points with no nucleus
          !! at which to take the shielding too. Unallocated when none.
+      logical :: electric_field_gradient = .false.
+         !! Field gradients at the nuclei from
+         !! `properties.electric_field_gradient`; the CPU backend only.
       logical :: spin_spin_coupling = .false.
          !! Spin-spin couplings from `properties.spin_spin_coupling`
       logical :: spin_spin_terms(N_COUPLING_TERMS) = .true.
@@ -302,6 +305,7 @@ contains
       end if
       settings%fukui_scf = properties%fukui_scf
       settings%spin_spin_coupling = properties%spin_spin_coupling
+      settings%electric_field_gradient = properties%electric_field_gradient
       settings%spin_spin_terms = properties%spin_spin_terms
       settings%polarizability = properties%polarizability
       if (allocated(properties%charges_scheme)) then
