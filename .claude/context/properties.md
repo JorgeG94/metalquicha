@@ -488,6 +488,13 @@ exchange of the two spins' strings to symmetrise under, and none needed, since
 An odd-electron CASSCF has an energy alone. Its gradient, NEVPT2 and ORMAS
 are refused by name because nobody has compared them, not for a known defect.
 
+**`energy_decomposition` alone on an ion has no energy of formation** unless
+`atom_charges` says which atom is the ion: `ieda_free_atom` comes back
+unallocated, which is what the writer reads for "no such number". It used to
+subtract neutral atoms and print H2+ as unbound by 0.41 hartree. Not refused,
+as `no_sharing` is: the atoms and pairs are right without it, and an anion has
+no `atom_charges` that would be accepted.
+
 **The chemical core is chosen by projection, not by counting from the
 bottom** (`select_core_orbitals`): of the first `n_occupied` orbitals, the
 `n_core` with the most weight in the atoms' core minimal-basis shells, read

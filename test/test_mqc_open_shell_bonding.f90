@@ -138,6 +138,7 @@ contains
                   new_unittest("open_determinant_energy_adds_up", open_determinant_energy), &
                   new_unittest("doublet_casci_energy", doublet_casci_energy), &
                   new_unittest("charges_have_to_be_said", charges_have_to_be_said), &
+                  new_unittest("ion_without_free_atoms", ion_without_free_atoms), &
                   new_unittest("two_sets_of_orbitals_are_refused", two_sets_refused), &
                   new_unittest("odd_electron_mcscf_refusals", odd_electron_mcscf_refusals) &
                   ]
@@ -543,6 +544,54 @@ contains
       call expect_refusal(settings, fragment, [character(len=24) :: "atom_charges", &
                                                "no other free ion"], error)
    end subroutine charges_have_to_be_said
+
+   subroutine ion_without_free_atoms(error)
+      !! `energy_decomposition` of an ion: a formation energy from its own free atoms
+      !!
+      !! H2+ less a hydrogen atom, -0.498232909 hartree in 6-31G, and a proton
+      !! is bound by 0.0858. Measured against two hydrogen atoms it came out
+      !! unbound by 0.4124, which is the electron that left. Which atom is the
+      !! proton is not decided without `atom_charges`, and then there is no
+      !! such number; the atoms and pairs are there either way.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: HYDROGEN = -0.498232909_dp
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result, unsaid
+
+      call split_settings(.false., settings)
+      settings%bonding_adaptation_split = .false.
+      settings%bonding_energy = .true.
+      settings%bonding_atom_charges = [0, 1]
+      call molecule([1, 1], H2P, 1, 2, fragment)
+      call run(settings, fragment, result, error)
+      if (allocated(error)) return
+      call check(error, allocated(result%ieda_free_atom), "the deck said which atom is the ion")
+      if (allocated(error)) return
+      call check(error, maxval(abs(result%ieda_free_atom - [HYDROGEN, 0.0_dp])), 0.0_dp, &
+                 thr=TOL_ENERGY, more="a hydrogen atom and a bare nucleus")
+      if (allocated(error)) return
+      call check(error, result%ieda_formation, H2P_E_SCF - HYDROGEN, thr=TOL_ENERGY, &
+                 more="the energy of formation of H2+")
+      if (allocated(error)) return
+
+      deallocate (settings%bonding_atom_charges)
+      call run(settings, fragment, unsaid, error)
+      if (allocated(error)) return
+      call check(error, unsaid%has_ieda, "the atoms and pairs do not need the charges")
+      if (allocated(error)) return
+      call check(error,.not. allocated(unsaid%ieda_free_atom), &
+                 "free atoms were chosen for an ion that named none")
+      if (allocated(error)) return
+      call check(error, maxval(abs(unsaid%ieda_atom - result%ieda_atom)), 0.0_dp, &
+                 thr=TOL_EXACT, more="the atoms' energies moved with the charges")
+      if (allocated(error)) return
+
+      settings%bonding_atom_charges = [0, 0]
+      call expect_refusal(settings, fragment, [character(len=24) :: "atom_charges", &
+                                               "adds up to 0"], error)
+   end subroutine ion_without_free_atoms
 
    subroutine two_sets_refused(error)
       !! An unrestricted reference, and open-shell Kohn-Sham orbitals

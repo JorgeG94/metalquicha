@@ -1822,10 +1822,18 @@ contains
             end if
          end if
          if (.not. split) then
+            call core%get(analysis, "energy_decomposition", flag, found)
+            if (found .and. associated(flag)) then
+               call core%info(flag, var_type=kind)
+               if (kind == json_logical) call core%get(analysis, "energy_decomposition", split)
+            end if
+         end if
+         if (.not. split) then
             call error%set(ERROR_VALIDATION, "properties.bonding_analysis.atom_charges "// &
-                           "says how many electrons each atom keeps in the no-sharing "// &
-                           "wave function, and neither no_sharing nor adaptation_split "// &
-                           "is on, so nothing would read it.")
+                           "says which free atoms a molecule is measured from and how "// &
+                           "many electrons each keeps in the no-sharing wave function, "// &
+                           "and none of energy_decomposition, no_sharing and "// &
+                           "adaptation_split is on, so nothing would read it.")
             return
          end if
       end if

@@ -4081,6 +4081,15 @@ contains
       if (allocated(error)) return
       call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
                       two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "energy_decomposition": true, '// &
+                      '"atom_charges": [0, 1]}}')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), &
+                 "energy_decomposition measures from free atoms too: "// &
+                 parse_error%get_message())
+      if (allocated(error)) return
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
                       '{"type": "gms_quao", "no_sharing": true, '// &
                       '"atom_charges": [0, 0.5]}}')
       call read_deck(config, parse_error)

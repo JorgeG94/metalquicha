@@ -40,9 +40,11 @@ with no reference to a Lewis structure anyone drew.
   ``"uhf"`` (default), ``"mcscf"`` or ``"mcscf_cartesian"``, the last being the
   paper's. Refused without ``adaptation_split``. See `The free atom, and which
   one`_.
-- ``atom_charges``: the charge each atom keeps in the no-sharing wave function,
-  one integer an atom. Required for a charged molecule with ``no_sharing`` or
-  ``adaptation_split``, refused without either. See `Open shells and ions`_.
+- ``atom_charges``: the charge each atom has free, and keeps in the no-sharing
+  wave function, one integer an atom. Required for a charged molecule with
+  ``no_sharing`` or ``adaptation_split``, needed with ``energy_decomposition``
+  for an energy of formation, refused without any of the three. See `Open shells
+  and ions`_.
 
 ``properties`` sits beside ``keywords``, not inside it, and the distinction is
 worth keeping. ``keywords`` say how to compute the wave function and change the
@@ -755,6 +757,14 @@ atom. Where the atoms are not equivalent the choice changes the rows, and a
 charged molecule without ``atom_charges`` is refused. The charges have to add
 up to the molecule's. The only charged atom is a hydrogen with 1: a bare
 nucleus has no energy to compute, and no other free ion is implemented.
+
+``energy_decomposition`` by itself is not refused, since the atom and atom-pair
+energies do not depend on where the charge is. Only the free atoms do: a
+charged molecule without ``atom_charges`` gets the tables and a warning in place
+of the energy of formation, and its output has no ``energy_of_formation``,
+``free_atom`` or ``adaptation``. Measured from neutral atoms the number would
+carry an ionisation energy: H\ :sub:`2`\ :sup:`+` in 6-31G at 2 bohr, bound by
+0.0858 hartree against H and H\ :sup:`+`, came out unbound by 0.4124.
 
 With one electron the table can be written down. Promotion is zero, and so are
 both changes on sharing: ``Psi`` has half an electron on each atom and ``Psi0``
@@ -1792,9 +1802,9 @@ keyword named, and the run stops:
   ``model.relativistic: "sfx2c1e"`` or ``properties.density: "relaxed"``;
 - ``adaptation_split`` or ``no_sharing`` on a charged molecule without
   ``atom_charges``; ``atom_charges`` that do not add up to the molecule's
-  charge, that charge anything but a hydrogen by one, that neither table would
+  charge, that charge anything but a hydrogen by one, that no table would
   read, or in a fragmented run. A charged term of an expansion only loses its
-  no-sharing analysis, with a warning;
+  no-sharing analysis and its energy of formation, with a warning;
 - ``adaptation_split`` in a fragmented run, or in a basis with Cartesian d or
   higher functions;
 - ``adaptation_split`` with an element past krypton, whose free atom has not

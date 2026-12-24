@@ -307,7 +307,10 @@ contains
          !! The decomposition, for a caller that wants the numbers rather than
          !! the tables. Left unallocated when the energy decomposition did not
          !! run, which is what distinguishes "not asked for" from "came out
-         !! zero".
+         !! zero". `free_atom_energy` is unallocated on its own, and
+         !! `formation_energy` zero, for a charged molecule with no
+         !! `atom_charges`: there are atoms and pairs, and no free atoms to
+         !! measure them against.
          !!
          !! `pair_energy` and `pair_classical` carry the full pair energy in
          !! both (A,B) and (B,A), as everything in the decomposition does, so
@@ -371,7 +374,8 @@ contains
          !! as `restricted_open_orbitals` returns them.
       integer, intent(in), optional :: atom_charges(:)
          !! (n_atoms) the charge each atom has free and in the no-sharing wave
-         !! function. Absent is every atom neutral. See `check_atom_charges`.
+         !! function. Absent is every atom neutral, or, for a charged molecule,
+         !! no free atoms and no energy of formation. See `check_atom_charges`.
 
       real(dp), allocatable :: s_mbs(:, :), mixed(:, :), projection(:, :)
       real(dp), allocatable :: valence_internal(:, :), kinetic(:, :)
@@ -401,7 +405,7 @@ contains
       type(ieda_formation_t) :: resolution
       class(free_atom_provider_t), allocatable :: named_free_atoms
       character(len=:), allocatable :: atom_name, set_name
-      logical :: want_split, want_no_sharing
+      logical :: want_split, want_no_sharing, has_free_atoms
       integer, allocatable :: core_off(:), core_n(:), val_off(:), val_n(:)
       integer, allocatable :: order(:), core_index(:), valence_index(:)
       real(dp), allocatable :: core_orbitals(:, :), core_density(:, :)
@@ -917,25 +921,40 @@ contains
          ! table of large numbers into the energy of formation: what it costs to
          ! prepare each atom in the shape the molecule needs, against what the
          ! pairs give back.
-         call free_atom_energies(mol, free_energy, error)
-         if (error%has_error()) return
-         if (present(atom_charges)) then
-            where (atom_charges /= 0) free_energy = 0.0_dp
+         !
+         ! Which free atoms a charged molecule comes apart into is the deck's
+         ! to say. Neutral ones would put the electron it has lost, an
+         ! ionisation energy, into the number: H2+ came out unbound by 0.41
+         ! hartree.
+         has_free_atoms = sum(atomic_numbers) == n_electrons .or. present(atom_charges)
+         if (has_free_atoms) then
+            call free_atom_energies(mol, free_energy, error)
+            if (error%has_error()) return
+            if (present(atom_charges)) then
+               where (atom_charges /= 0) free_energy = 0.0_dp
+            end if
+            allocate (adaptation(natm))
+            adaptation = tot_intra - free_energy
+            formation = sum(adaptation) + 0.5_dp*sum(tot_inter)
+            if (loud) call print_formation(adaptation, free_energy, tot_intra, tot_inter, &
+                                           element_symbols, formation)
+         else
+            call logger%warning("  no energy of formation for a molecule with a charge "// &
+                                "of "//to_char(sum(atomic_numbers) - n_electrons)// &
+                                ": which free atoms it is measured from is not decided "// &
+                                "without properties.bonding_analysis.atom_charges, one "// &
+                                "integer an atom, as in [0, 1] for H + H+. The atom and "// &
+                                "atom-pair energies do not depend on it.")
          end if
-         allocate (adaptation(natm))
-         adaptation = tot_intra - free_energy
-         formation = sum(adaptation) + 0.5_dp*sum(tot_inter)
-         if (loud) call print_formation(adaptation, free_energy, tot_intra, tot_inter, &
-                                        element_symbols, formation)
 
          ! Handed out here rather than at the end of the routine, so a caller
          ! that asked for the decomposition gets it even if the no-sharing CI it
          ! also asked for turns out to be unaffordable.
          if (present(atom_energy)) atom_energy = tot_intra
-         if (present(free_atom_energy)) free_atom_energy = free_energy
+         if (present(free_atom_energy) .and. has_free_atoms) free_atom_energy = free_energy
          if (present(pair_energy)) pair_energy = tot_inter
          if (present(pair_classical)) pair_classical = classical
-         if (present(formation_energy)) formation_energy = formation
+         if (present(formation_energy) .and. has_free_atoms) formation_energy = formation
 
          ! What the molecule would be if the atoms shared electrons without ever
          ! lending them. Last, because it is a separate calculation rather than
@@ -966,12 +985,14 @@ contains
          ! pieces sum to, so this must equal the total less the free atoms. It
          ! catches a free-atom energy landing on the wrong atom, which nothing
          ! else here would notice.
-         if (abs(formation - (kinetic_total(tot_intra, tot_inter) - sum(free_energy))) &
-             > BALANCE_TOL) then
-            call error%set(ERROR_VALIDATION, "the energy of formation does not match "// &
-                           "the total less the free atoms, so the atomic references "// &
-                           "were not subtracted from the atoms they belong to.")
-            return
+         if (has_free_atoms) then
+            if (abs(formation - (kinetic_total(tot_intra, tot_inter) - sum(free_energy))) &
+                > BALANCE_TOL) then
+               call error%set(ERROR_VALIDATION, "the energy of formation does not match "// &
+                              "the total less the free atoms, so the atomic references "// &
+                              "were not subtracted from the atoms they belong to.")
+               return
+            end if
          end if
 
          one_electron = kinetic_total(kin_intra, kin_inter) + &
@@ -1512,7 +1533,7 @@ contains
                         "centre has no free atom to be measured against.")
          return
       end if
-      if (want_projection) then
+      if (want_projection .or. (want_resolution .and. present(atom_charges))) then
          call check_atom_charges(atomic_numbers, n_electrons, error, atom_charges)
          if (error%has_error()) return
       end if
