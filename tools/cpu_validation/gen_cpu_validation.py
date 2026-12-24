@@ -3801,6 +3801,10 @@ MCSCF_SEED = 20240817
 # starts there (6 of 10 against 3 at 0.05). Amplitude does not decide whether
 # N2 explores -- see `_mcscf_starts`.
 MCSCF_ROTATION = 0.30
+#: Largest element of the orbital gradient `_polish_casscf` stops at, and the
+#: two-step cycles it may take
+POLISHED_GRADIENT = 1e-10
+POLISH_CYCLES = 100
 
 
 def _mcscf_starts(mf, mo0, count, seed, ncore, ncas):
@@ -3914,6 +3918,11 @@ def _best_casscf(mf, mo, mol, nelecas, ncas, basis):
             f"{MCSCF_STARTS} starts")
     results.sort(key=lambda r: r[0])
     best, best_label, best_mc = results[0]
+    # Two starts that reach one minimum differ in the last bits, which are not
+    # what decides that the default guess was not good enough.
+    for energy, label, mc in results:
+        if label in ("rhf", "avas") and energy - best < 1e-9:
+            best, best_label, best_mc = energy, label, mc
     spread = results[-1][0] - best
     print(f"    MCSCF multi-start {basis} CAS({nelecas},{ncas}): "
           f"{len(results)}/{MCSCF_STARTS} converged, lowest from "
@@ -4108,13 +4117,53 @@ def spin_mcscf_entries(written, dry_run):
     return entries
 
 
+def _polish_casscf(mc):
+    """Take a converged CASSCF to an orbital gradient of `POLISHED_GRADIENT`.
+
+    The energy is second order in what is left of the gradient and anything
+    computed from the orbitals is first order: at PySCF's `conv_tol_grad` of
+    1e-7 the SC-NEVPT2 correction still moves by 1.5e-9 with the start and the
+    CI solver. PySCF's own optimisers stall between 1e-8 and 1e-7. So: the CI
+    solved at fixed orbitals, a Newton step on the orbitals, and again.
+    """
+    import numpy as np
+    from pyscf import mcscf
+    from scipy.sparse.linalg import LinearOperator, cg
+
+    mo = mc.mo_coeff
+    step_solver = mcscf.CASSCF(mc._scf, mc.ncas, mc.nelecas)
+    step_solver.verbose = 0
+    fixed = mcscf.CASCI(mc._scf, mc.ncas, mc.nelecas)
+    fixed.fcisolver, fixed.canonicalization, fixed.verbose = mc.fcisolver, False, 0
+    fixed.fcisolver.conv_tol = 1e-14
+    for _ in range(POLISH_CYCLES):
+        energy, _, ci = fixed.kernel(mo)[:3]
+        dm1, dm2 = fixed.fcisolver.make_rdm12(ci, mc.ncas, mc.nelecas)
+        gradient, _, hessian, _ = step_solver.gen_g_hop(
+            mo, 1, dm1, dm2, step_solver.ao2mo(mo))
+        largest = float(np.abs(gradient).max())
+        if largest < POLISHED_GRADIENT:
+            break
+        step, _ = cg(LinearOperator((gradient.size,) * 2, matvec=hessian),
+                     -gradient, rtol=1e-3, maxiter=200)
+        mo = mo @ step_solver.update_rotate_matrix(step)
+    else:
+        raise SystemExit(f"PySCF CASSCF stopped at an orbital gradient of {largest:.1e}")
+    if abs(energy - mc.e_tot) > 1e-9:
+        raise SystemExit("polishing a CASSCF moved it to another solution")
+    mc.mo_coeff, mc.ci, mc.e_tot = mo, ci, float(energy)
+    return mc
+
+
 def pyscf_nevpt2(atoms, basis, nelecas, ncas, optimize):
     """SC-NEVPT2 on a CASCI or a multi-start CASSCF reference.
 
     Returns the CAS energy, the NEVPT2 correlation energy and the multi-start
     note. `mrpt.NEVPT` canonicalises the orbitals and re-solves the CI itself,
     which is what metalquicha does, so the two agree on the reference energy
-    as well as on the correction.
+    as well as on the correction. The correction is first order in the
+    orbitals, so the SCF's and the CASSCF's are both converged further than an
+    energy needs.
     """
     from pyscf import gto, scf, mcscf, mrpt
 
@@ -4124,15 +4173,16 @@ def pyscf_nevpt2(atoms, basis, nelecas, ncas, optimize):
     mol.basis = {sym: bse_to_pyscf(basis, sym) for sym in {a[0] for a in atoms}}
     mol.build()
     mf = scf.RHF(mol)
-    mf.conv_tol = 1e-12
+    mf.conv_tol, mf.conv_tol_grad = 1e-13, 1e-9
     mf.kernel()
     if not mf.converged:
         raise SystemExit(f"PySCF RHF did not converge for {basis}")
     if optimize:
-        mc, cas_energy, note = _best_casscf(mf, None, mol, nelecas, ncas, basis)
+        mc, _, note = _best_casscf(mf, None, mol, nelecas, ncas, basis)
+        cas_energy = _polish_casscf(mc).e_tot
     else:
         mc = _spin_solver(mcscf.CASCI(mf, ncas, nelecas), mol)
-        mc.fcisolver.conv_tol = 1e-12
+        mc.fcisolver.conv_tol = 1e-14
         mc.kernel()
         cas_energy, note = float(mc.e_tot), None
     nev = mrpt.NEVPT(mc)
@@ -6168,6 +6218,10 @@ def nevpt2_entries(written, dry_run):
                 "max_macro_iter": 300,
                 "pt2": "nevpt2",
             }
+            if optimize:
+                # For the reason `_polish_casscf` gives: at the default 1e-6
+                # the correction is 9e-10 from its limit on the ethylene.
+                d["keywords"]["mcscf"]["orbital_convergence"] = 1e-8
             _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
         theory = "CASSCF" if optimize else "CASCI"
         entry = {
@@ -6832,11 +6886,7 @@ def main():
         entries = nevpt2_entries(set(), args.dry_run)
         if args.dry_run:
             return 0
-        manifest = json.loads(MANIFEST.read_text())
-        new_inputs = {e["input"] for e in entries}
-        manifest["tests"] = [t for t in manifest["tests"]
-                             if t["input"] not in new_inputs] + entries
-        MANIFEST.write_text(json.dumps(manifest, indent=4) + "\n")
+        splice_entries_in_place(entries)
         print(f"\nspliced {len(entries)} entries into {MANIFEST}")
         return 0
 
