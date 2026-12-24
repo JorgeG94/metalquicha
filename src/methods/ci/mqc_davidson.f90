@@ -122,6 +122,9 @@ module mqc_davidson
       real(dp), pointer :: folded(:, :) => null()
       type(link_table_t), pointer :: alpha => null(), beta => null()
       integer :: na = 0, nb = 0
+      real(dp), allocatable :: shaped(:, :), shaped_image(:, :)
+         !! (na, nb). The vector and its image as the rectangle
+         !! `sigma_vector` works on, allocated at the first product and kept.
    contains
       procedure :: apply => cas_apply
    end type cas_operator_t
@@ -174,20 +177,25 @@ contains
       real(dp), intent(out) :: image(:)
       type(error_t), intent(inout) :: error
 
-      call apply_shaped(this, this%na, this%nb, vector, image, error)
+      integer :: na, ib
+
+      na = this%na
+      if (.not. allocated(this%shaped)) then
+         allocate (this%shaped(na, this%nb), this%shaped_image(na, this%nb))
+      end if
+      !$omp parallel do default(shared) schedule(static) private(ib)
+      do ib = 1, this%nb
+         this%shaped(:, ib) = vector((ib - 1)*na + 1:ib*na)
+      end do
+      !$omp end parallel do
+      call sigma_vector(this%folded, this%shaped, this%alpha, this%beta, this%shaped_image, error)
+      if (error%has_error()) return
+      !$omp parallel do default(shared) schedule(static) private(ib)
+      do ib = 1, this%nb
+         image((ib - 1)*na + 1:ib*na) = this%shaped_image(:, ib)
+      end do
+      !$omp end parallel do
    end subroutine cas_apply
-
-   subroutine apply_shaped(operator, na, nb, vector, image, error)
-      !! `cas_apply` with the vector seen as its alpha-by-beta rectangle, so
-      !! that neither it nor its image is copied
-      class(cas_operator_t), intent(inout) :: operator
-      integer, intent(in) :: na, nb
-      real(dp), intent(in) :: vector(na, nb)
-      real(dp), intent(inout) :: image(na, nb)
-      type(error_t), intent(inout) :: error
-
-      call sigma_vector(operator%folded, vector, operator%alpha, operator%beta, image, error)
-   end subroutine apply_shaped
 
    subroutine davidson_lowest(folded, diagonal, alpha, beta, n_roots, result, error, &
                               tolerance, max_iterations, max_subspace, guess, verbose, &
@@ -1028,11 +1036,21 @@ contains
 
    function flat_parity(v, na) result(parity)
       !! `exchange_parity` of a flat vector seen as its `na` square rectangle
+      real(dp), intent(in) :: v(:)
       integer, intent(in) :: na
-      real(dp), intent(in) :: v(na, na)
       integer :: parity
 
-      parity = exchange_parity(v)
+      real(dp), allocatable :: square(:, :)
+      integer :: ib
+
+      allocate (square(na, na))
+      !$omp parallel do default(shared) schedule(static) private(ib)
+      do ib = 1, na
+         square(:, ib) = v((ib - 1)*na + 1:ib*na)
+      end do
+      !$omp end parallel do
+      parity = exchange_parity(square)
+      deallocate (square)
    end function flat_parity
 
    subroutine initial_basis(diagonal, n_start, ndet, basis, error, guess, singlet_na)
