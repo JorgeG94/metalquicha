@@ -19,6 +19,18 @@ minutes on four cores):
   by the fourth and stalls at an orbital gradient of 6e-7; the reference's own
   Newton polish takes that to 1e-9 in two or three steps.
 
+The free atoms are the paper's, the ground-term MCSCF in Cartesian d and f
+functions (`mcscf_free_atom` in the reference), unless `--free-atoms=` names
+another: `uhf`, or `mcscf` for the spherical one.
+
+**The paper's division of the first two rows is not the one its text gives.**
+Section 5.2.3 puts the density matrices of the no-sharing wave function on the
+free atom's orbitals "symmetry adapted to the hybridization of the QUAOs",
+which is what the reference and metalquicha do. Table 5 is what comes out with
+the free carbon's 2s and 2p left as they are, the 2s standing for one of the
+three C-H hybrids: `unhybridised` below, printed after the table. The sum of
+the two rows does not depend on it.
+
 About 35 minutes on four cores and 4.2 GB.
 
     OMP_NUM_THREADS=4 python3 tools/cpu_validation/ethane_casscf_table.py
@@ -52,6 +64,11 @@ PAPER = {
 #: The paper's free carbon atom, an MCSCF one, in hartree.
 PAPER_CARBON = -37.703000
 
+#: Table 5, carbon, millihartree: E, T, V, V(n-e) and V(e-e) of the first two
+#: steps.
+PAPER_PROMOTION = (310.9, -179.2, 490.1, 546.7, -56.6)
+PAPER_ORBITAL = (153.4, 713.6, -560.2, -1010.9, 450.7)
+
 last = {}
 
 
@@ -80,11 +97,70 @@ def one_root(h1, eri, norb, nelec, ecore):
     return value + ecore, ci
 
 
+def unhybridised(r):
+    """Carbon's promotion with the free atom's own 2s and 2p, not hybrids of them.
+
+    The density matrices of Psi0 over the oriented quasi-atomic orbitals, one
+    along each bond, put on the free atom's 2s and three 2p: the 2s in the
+    place of a C-H hybrid. How the three 2p are turned among themselves does
+    not show. The 2s in the place of the C-C hybrid instead, or a C-H hybrid
+    pointed along the bond and not orthogonalised to the others, moves the
+    entries by half a millihartree.
+    """
+    atom = r["free_atoms"]["C"]
+    mine = np.where(r["atom_v"] == 0)[0]
+    # The four hybrids: what this carbon's density shares with each of its
+    # neighbours, the three hydrogens it shares most with and the other
+    # carbon, orthogonalised symmetrically. The C-H ones first.
+    def shared_with(a):
+        block = r["g1"][np.ix_(mine, np.where(r["atom_v"] == a)[0])]
+        u, sigma, _ = np.linalg.svd(block)
+        return sigma[0], u[:, 0]
+
+    hydrogens = sorted((shared_with(a) for a, s in enumerate(r["symbols"]) if s == "H"),
+                       key=lambda found: -found[0])[:3]
+    carbon = [shared_with(a) for a, s in enumerate(r["symbols"]) if s == "C" and a > 0]
+    along = np.column_stack([v for _, v in hydrogens + carbon])
+    hybrids = ref.polar(along)
+    valence = atom["orbitals"][:, atom["n_core"]:]
+    # 2s and 2p apart: the one valence kinetic energy that is not threefold.
+    kinetic, vectors = np.linalg.eigh(valence.T @ atom["mol"].intor("int1e_kin") @ valence)
+    single = int(np.argmax(np.abs(kinetic - np.median(kinetic))))
+    order = [single] + [k for k in range(4) if k != single]
+    orbitals = np.hstack([atom["orbitals"][:, :atom["n_core"]],
+                          valence @ vectors[:, order] @ hybrids.T])
+    kin, nuc, eri = ref.orbital_integrals(atom["mol"], orbitals)
+    return ref.intra_atomic(kin, nuc[0], eri, atom["n_core"], 6.0,
+                            r["g1_0"][np.ix_(mine, mine)],
+                            r["g2_0"][np.ix_(mine, mine, mine, mine)]) - atom["parts"]
+
+
+def split_table(r):
+    """Carbon's first two steps, as the text defines them and as Table 5 has them."""
+    def line(label, parts):
+        t, n, e = 1000.0 * parts.sum(axis=1)
+        print(f"  {label:44s}" + "".join(f"{x:9.1f}" for x in (t + n + e, t, n + e, n, e)))
+
+    promotion, both = r["conf"][0], r["conf"][0] + r["orb"][0]
+    other = unhybridised(r)
+    print()
+    print("  one carbon, millihartree" + " " * 26 + "E        T        V   V(n-e)   V(e-e)")
+    line("promotion, on the atom's hybrids (the text)", promotion)
+    line("promotion, on its 2s and 2p", other)
+    print(f"  {'promotion, Table 5':44s}" + "".join(f"{x:9.1f}" for x in PAPER_PROMOTION))
+    line("orbital modification, from the hybrids", r["orb"][0])
+    line("orbital modification, from 2s and 2p", both - other)
+    print(f"  {'orbital modification, Table 5':44s}" + "".join(f"{x:9.1f}" for x in PAPER_ORBITAL))
+
+
 def main():
+    kinds = [a.split("=")[1] for a in sys.argv[1:] if a.startswith("--free-atoms=")]
+    kind = kinds[0] if kinds else "mcscf_cartesian"
     ref.ground_state = one_root
     ref.CASSCF_MACRO_CYCLES = 6
     started = time.time()
-    r = ref.formation(ref.ETHANE, BASIS, unit="Angstrom", casscf=True)
+    r = ref.formation(ref.ETHANE, BASIS, unit="Angstrom", casscf=True,
+                      free_atoms=kind)
     print(f"  wall {time.time() - started:.0f} s")
 
     ours = {name: 1000.0 * np.asarray(row) for name, row in r["rows"].items()}
@@ -101,6 +177,8 @@ def main():
     hydrogens = [e for s, e in zip(r["symbols"], r["free_energy"]) if s == "H"]
     with_paper_atoms = r["e_psi"] - carbons * PAPER_CARBON - sum(hydrogens)
     print(f"  E(Psi) less the paper's free atoms   {1000.0 * with_paper_atoms:9.1f}")
+    if kind != "uhf":
+        split_table(r)
 
 
 if __name__ == "__main__":
