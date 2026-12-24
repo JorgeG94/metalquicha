@@ -932,14 +932,15 @@ three ways and each was needed:
   `E_pq E_qp`, so it goes into the folded tensor and costs nothing;
 - *symmetry*: every starting vector carries a pseudo-random part of all
   determinants, from a fixed generator;
-- *stopping*: seven roots above the wanted one are followed (three past a
-  million determinants) until each has settled above it. A root can
+- *stopping*: three roots above the wanted one are followed (seven at first;
+  "CASCI and CASSCF: which state" in `methods.md` has the comparison) until
+  each has settled above it. A root can
   converge to 1e-10 while a lower one is still coming down. The settings
   past a million determinants, forced on the small cases, gave the same
   energies for C2, BN, O2 and Si2 and no converged answer for NiO, which is
   then refused: sixteen vectors are few for a dense spectrum.
 
-It costs several times the sigma products: ethane's CAS(14,14) takes 95
+It costs several times the sigma products: ethane's CAS(14,14) took 95
 against 26 for one root (141 against 24 before a collapse kept half the
 subspace, with 5.4 GB against 4.0), and the Hartree-Fock deck in the paper's
 basis 5.5 minutes on four cores, E(Psi) -79.392640021094 as before.

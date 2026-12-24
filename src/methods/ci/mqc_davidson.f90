@@ -29,6 +29,7 @@ module mqc_davidson
    public :: davidson_lowest_singlet
    public :: davidson_lowest_of_spin
    public :: starting_vectors
+   public :: SPIN_PENALTY
    public :: davidson_flat
    public :: davidson_result_t
    public :: sigma_operator_t
@@ -72,16 +73,16 @@ module mqc_davidson
       !! Hartree. What `davidson_lowest_singlet` puts on `<S^2>`: a quintet
       !! goes up by 3 hartree and a nonet by 10, which should pass any
       !! singlet it lies below. The caller can tell from `<S^2>`.
-   integer, parameter :: GUARD_ROOTS = 7
-      !! Roots followed above the wanted singlet, so that a state the starting
+   integer, parameter :: GUARD_ROOTS = 3
+      !! Roots followed above the wanted one, so that a state the starting
       !! vectors hold little of comes down past it before the solve ends
-   integer, parameter :: GUARD_ROOTS_LARGE = 3
+   integer, parameter :: STARTS_PER_ROOT = 4
+      !! Starting vectors for each root followed; one in a large space
    integer, parameter :: GUARD_SUBSPACE = 40
    integer, parameter :: GUARD_SUBSPACE_LARGE = 16
    integer, parameter :: LARGE_SPACE = 1000000
-      !! Determinants past which the `_LARGE` numbers are used, and half
-      !! as many starting vectors for each root: a subspace vector is held
-      !! twice, and each root costs a product an iteration
+      !! Determinants past which the `_LARGE` numbers are used, and one
+      !! starting vector for each root: a subspace vector is held twice
    real(dp), parameter :: GUARD_TOLERANCE = 1.0e-3_dp
       !! Residual norm at which a guard root counts as settled
    real(dp), parameter :: GUARD_TOLERANCE_LARGE = 1.0e-2_dp
@@ -348,15 +349,14 @@ contains
       ! What the symmetrisation leaves to start from: a determinant and its
       ! alpha/beta swap are one vector.
       n_symmetric = (ndet - alpha%n_strings)/2 + alpha%n_strings
+      n_roots = 1 + GUARD_ROOTS
       if (ndet > LARGE_SPACE) then
-         n_roots = 1 + GUARD_ROOTS_LARGE
          n_subspace = GUARD_SUBSPACE_LARGE
          n_start = n_roots
          settled = GUARD_TOLERANCE_LARGE
       else
-         n_roots = 1 + GUARD_ROOTS
          n_subspace = GUARD_SUBSPACE
-         n_start = 2*n_roots
+         n_start = STARTS_PER_ROOT*n_roots
          settled = GUARD_TOLERANCE
       end if
       n_roots = min(n_roots, n_symmetric)
@@ -451,15 +451,14 @@ contains
       end if
 
       ndet = size(diagonal)
+      n_roots = 1 + GUARD_ROOTS
       if (ndet > LARGE_SPACE) then
-         n_roots = 1 + GUARD_ROOTS_LARGE
          n_subspace = GUARD_SUBSPACE_LARGE
          n_start = n_roots
          settled = GUARD_TOLERANCE_LARGE
       else
-         n_roots = 1 + GUARD_ROOTS
          n_subspace = GUARD_SUBSPACE
-         n_start = 2*n_roots
+         n_start = STARTS_PER_ROOT*n_roots
          settled = GUARD_TOLERANCE
       end if
       n_roots = min(n_roots, ndet)
@@ -789,8 +788,7 @@ contains
             ! The correction can lie in the subspace while the residual does
             ! not. A Hamiltonian that is nearly its diagonal gives back the
             ! Ritz vector itself, whatever that vector still lacks, and the
-            ! solve would stop there: the quartet of N and He in a minimal
-            ! space did, 2.6 millihartree up. The residual is orthogonal to the
+            ! solve would stop there. The residual is orthogonal to the
             ! subspace by construction, so it always opens a direction.
             if (norm < LINEAR_DEPENDENCE) then
                call tall_residual(hritz(:, iroot), ritz(:, iroot), small_values(iroot), &
