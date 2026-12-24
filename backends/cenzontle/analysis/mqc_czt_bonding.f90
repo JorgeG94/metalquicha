@@ -924,8 +924,7 @@ contains
          !
          ! Which free atoms a charged molecule comes apart into is the deck's
          ! to say. Neutral ones would put the electron it has lost, an
-         ! ionisation energy, into the number: H2+ came out unbound by 0.41
-         ! hartree.
+         ! ionisation energy, into the number.
          has_free_atoms = sum(atomic_numbers) == n_electrons .or. present(atom_charges)
          if (has_free_atoms) then
             call free_atom_energies(mol, free_energy, error)
@@ -940,11 +939,9 @@ contains
                                            element_symbols, formation)
          else
             call logger%warning("  no energy of formation for a molecule with a charge "// &
-                                "of "//to_char(sum(atomic_numbers) - n_electrons)// &
-                                ": which free atoms it is measured from is not decided "// &
-                                "without properties.bonding_analysis.atom_charges, one "// &
-                                "integer an atom, as in [0, 1] for H + H+. The atom and "// &
-                                "atom-pair energies do not depend on it.")
+                                "of "//to_char(sum(atomic_numbers) - n_electrons)//": "// &
+                                missing_free_atoms(atomic_numbers, n_electrons)// &
+                                " The atom and atom-pair energies do not depend on it.")
          end if
 
          ! Handed out here rather than at the end of the routine, so a caller
@@ -1607,6 +1604,27 @@ contains
       end if
    end subroutine check_quao_request
 
+   function missing_free_atoms(atomic_numbers, n_electrons) result(reason)
+      !! Why a charged molecule given no `atom_charges` has no free atoms, and
+      !! what to do about it where `check_atom_charges` would accept an answer
+      integer, intent(in) :: atomic_numbers(:)
+      integer, intent(in) :: n_electrons
+      character(len=:), allocatable :: reason
+
+      integer :: molecule
+
+      molecule = sum(atomic_numbers) - n_electrons
+      if (molecule > 0 .and. molecule <= count(atomic_numbers == 1)) then
+         reason = "which free atoms it is measured from is not decided. If they are "// &
+                  "neutral atoms and "//to_char(molecule)//" bare proton(s), say which "// &
+                  "hydrogens those are in properties.bonding_analysis.atom_charges, one "// &
+                  "integer an atom, as in [0, 1] for H + H+."
+      else
+         reason = "the only free ion implemented is the bare proton, and this "// &
+                  "charge cannot be put on the hydrogens as protons."
+      end if
+   end function missing_free_atoms
+
    subroutine check_atom_charges(atomic_numbers, n_electrons, error, atom_charges)
       !! Refuse a no-sharing wave function whose atoms are not decided
       !!
@@ -1631,9 +1649,8 @@ contains
                         "adaptation_split or no_sharing on a molecule that carries a "// &
                         "charge of "//to_char(molecule)//": the no-sharing wave "// &
                         "function has every atom neutral, and an energy of formation "// &
-                        "from neutral atoms is defined for a neutral molecule. Say "// &
-                        "which atoms are charged in "//KEY//", one integer an atom, "// &
-                        "as in [0, 1] for H + H+.")
+                        "from neutral atoms is defined for a neutral molecule. Here "// &
+                        missing_free_atoms(atomic_numbers, n_electrons))
          return
       end if
       if (size(atom_charges) /= size(atomic_numbers)) then

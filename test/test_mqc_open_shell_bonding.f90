@@ -543,6 +543,13 @@ contains
       settings%bonding_atom_charges = [1, 0]
       call expect_refusal(settings, fragment, [character(len=24) :: "atom_charges", &
                                                "no other free ion"], error)
+      if (allocated(error)) return
+
+      ! OH-, for which there are no charges to say.
+      call molecule([8, 1], OH, -1, 1, fragment)
+      deallocate (settings%bonding_atom_charges)
+      call expect_refusal(settings, fragment, [character(len=24) :: "a charge of -1", &
+                                               "is the bare proton"], error)
    end subroutine charges_have_to_be_said
 
    subroutine ion_without_free_atoms(error)
