@@ -4120,7 +4120,8 @@ def pyscf_rhf(atoms, basis, aux="", multiplicity=1, ecp=""):
 
 
 # Cases whose reference this script cannot compute. ORMAS is not in PySCF, so
-# these two energies come from GAMESS and are transcribed rather than generated.
+# two of these energies come from GAMESS and the one with optimised orbitals from
+# tools/ormas_reference/ormas_scf_reference.py, transcribed rather than generated.
 #
 # They used to live in the manifest by hand, which does not survive: the
 # generator rewrites the manifest wholesale and deletes any deck it did not just
@@ -4464,7 +4465,67 @@ MANUAL_CASES = [
                       "max_electrons": [6, 2]},
         },
     },
+    {
+        "stem": "cpu_n2_sto-3g_ormas_scf_one_hole",
+        "name": "ORMAS-SCF(10,8) N2 STO-3G at 1.6 A, one hole in the first active orbital (CPU)",
+        "expected_energy": -107.541409650819,
+        "tolerance": 1e-9,
+        "reference_note": (
+            "tools/ormas_reference/ormas_scf_reference.py: the determinants the windows "
+            "allow picked out of PySCF's full CI, and the energy minimised over the "
+            "orbitals by SciPy's BFGS, with this repository's basis JSON. Four starting "
+            "points reach this number, and with windows that exclude nothing the same "
+            "script gives PySCF's CASSCF to 3e-12. The window lets an electron change "
+            "subspace, which is what the orbital step needs the CI vector's response for."),
+        "xyz": "n2_stretched.xyz",
+        "basis": "sto-3g",
+        "method": "casscf",
+        "mcscf": {
+            "n_active_electrons": 10,
+            "n_active_orbitals": 8,
+            "ormas": {"subspaces": [1, 2], "min_electrons": [1, 8],
+                      "max_electrons": [2, 9]},
+        },
+    },
 ]
+
+
+def manual_entries(written, dry_run):
+    """Write the transcribed-reference decks and return their manifest entries.
+
+    Written the same way as the rest, so the deck on disk is the one the
+    manifest names.
+    """
+    entries = []
+    for case in MANUAL_CASES:
+        deck = deck_for(f"{CPU_MQC}/mcscf", case["stem"])
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            d = {
+                "schema": {"name": "mqc-frag", "version": "1.0"},
+                "molecules": [{"xyz": f"../../../sample_inputs/{case['xyz']}",
+                               "molecular_charge": 0,
+                               "molecular_multiplicity": 1}],
+                "model": {"method": case.get("method", "casci"), "basis": case["basis"]},
+                "keywords": {"scf": {"maxiter": 200, "tolerance": 1e-12},
+                             "mcscf": case["mcscf"]},
+                "system": {"logger": {"level": "Verbose"}},
+                "driver": "Energy",
+            }
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        entry = {
+            "name": case["name"],
+            "input": deck,
+            "expected_energy": case["expected_energy"],
+            "type": "unfragmented",
+        }
+        for key in ("tolerance", "reference_note"):
+            if key in case:
+                entry[key] = case[key]
+        entries.append(entry)
+        print(f"{case['name']}: transcribed reference "
+              f"E={case['expected_energy']:.12f}", flush=True)
+    return entries
 
 
 # Full-cluster-basis counterpoise (`counterpoise: "ssfc"`) on water clusters.
@@ -6430,6 +6491,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dry-run", action="store_true",
                     help="compute and print, write nothing")
+    ap.add_argument("--only-manual", action="store_true",
+                    help="write only the decks whose references are transcribed "
+                         "(MANUAL_CASES) and splice their entries into the "
+                         "existing manifest as text")
     ap.add_argument("--only-counterpoise", action="store_true",
                     help="write only the counterpoise decks and splice their "
                          "entries into the existing manifest, leaving every "
@@ -6701,6 +6766,13 @@ def main():
                 if not args.dry_run:
                     write_xyz(INPUTS / mol.xyz, mol)
         print(json.dumps(soc_entries(set(), args.dry_run), indent=4))
+        return 0
+
+    if args.only_manual:
+        entries = manual_entries(set(), args.dry_run)
+        if not args.dry_run:
+            splice_entries_in_place(entries)
+            print(f"\nspliced {len(entries)} entries into {MANIFEST}")
         return 0
 
     if args.only_minimal_basis:
@@ -7935,35 +8007,7 @@ def main():
                 tests.append(entry)
                 print(f"kept hand-maintained {deck}", flush=True)
 
-    # The transcribed-reference cases, written the same way as the rest so the
-    # deck on disk is the one the manifest names.
-    for case in MANUAL_CASES:
-        deck = deck_for(f"{CPU_MQC}/mcscf", case["stem"])
-        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
-        if not args.dry_run:
-            d = {
-                "schema": {"name": "mqc-frag", "version": "1.0"},
-                "molecules": [{"xyz": f"../../../sample_inputs/{case['xyz']}",
-                               "molecular_charge": 0,
-                               "molecular_multiplicity": 1}],
-                "model": {"method": "casci", "basis": case["basis"]},
-                "keywords": {"scf": {"maxiter": 200, "tolerance": 1e-12},
-                             "mcscf": case["mcscf"]},
-                "system": {"logger": {"level": "Verbose"}},
-                "driver": "Energy",
-            }
-            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
-        entry = {
-            "name": case["name"],
-            "input": deck,
-            "expected_energy": case["expected_energy"],
-            "type": "unfragmented",
-        }
-        if "tolerance" in case:
-            entry["tolerance"] = case["tolerance"]
-        tests.append(entry)
-        print(f"{case['name']}: transcribed reference "
-              f"E={case['expected_energy']:.12f}", flush=True)
+    tests += manual_entries(written, args.dry_run)
 
     # The entries for hand-maintained decks this script neither generates nor
     # writes. Emitted before the read-back further up would have had a chance to

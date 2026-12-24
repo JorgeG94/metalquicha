@@ -12202,6 +12202,14 @@
             },
             "type": "fragmented",
             "requires": "f12"
+        },
+        {
+            "name": "ORMAS-SCF(10,8) N2 STO-3G at 1.6 A, one hole in the first active orbital (CPU)",
+            "input": "inputs/cpu/mqc/mcscf/cpu_n2_sto-3g_ormas_scf_one_hole.json",
+            "expected_energy": -107.541409650819,
+            "type": "unfragmented",
+            "tolerance": 1e-09,
+            "reference_note": "tools/ormas_reference/ormas_scf_reference.py: the determinants the windows allow picked out of PySCF's full CI, and the energy minimised over the orbitals by SciPy's BFGS, with this repository's basis JSON. Four starting points reach this number, and with windows that exclude nothing the same script gives PySCF's CASSCF to 3e-12. The window lets an electron change subspace, which is what the orbital step needs the CI vector's response for."
         }
     ]
 }
