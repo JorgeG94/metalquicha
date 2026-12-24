@@ -12,7 +12,7 @@ module mqc_cuest_driver
    use mqc_cgto, only: molecular_basis_type
    use mqc_elements, only: element_number_to_symbol
    use mqc_basis_utils, only: find_basis_file
-   use mqc_json_basis_reader, only: build_molecular_basis_json
+   use mqc_json_basis_reader, only: build_molecular_basis_json, check_basis_has_its_ecp
    use mqc_physical_fragment, only: physical_fragment_t
    use mqc_result_types, only: calculation_result_t, SCF_CONVERGED, SCF_NOT_CONVERGED, &
                                scf_not_converged_message, &
@@ -627,6 +627,8 @@ contains
       end if
 
       call check_basis_covers_atoms(basis_name, basis_path, element_symbols, mol_basis, error, role)
+      if (error%has_error()) return
+      call check_basis_has_its_ecp(basis_name, mol_basis, error)
    end subroutine load_basis
 
    subroutine check_basis_covers_atoms(basis_name, basis_path, element_symbols, mol_basis, error, role)
