@@ -490,7 +490,9 @@ the result is still meaningful and the caller is told rather than stopped.
 Occupation-restricted wave functions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-An ORMAS wave function can be inherited too, and needs one extra step::
+An ORMAS wave function is inherited too, on fixed orbitals (``casci``) or
+optimised ones (``casscf``). By default the localization is free, and the wave
+function needs one extra step::
 
     restricted wave function written out over the complete space (93 of 225
     determinants carried amplitude)
@@ -523,8 +525,7 @@ and the right trade. Past roughly 2.7e8 determinants the expansion is refused
 rather than attempted.
 
 For a wave function too large for that, the localization can be constrained
-instead, which keeps the restricted wave function in its own space and needs no
-expansion::
+instead::
 
     "properties": {
       "bonding_analysis": {
@@ -533,6 +534,18 @@ expansion::
         "restrict_localization": true
       }
     }
+
+No orbital then moves between two subspaces, the rotation to the quasi-atomic
+orbitals keeps every occupation class, and the whole analysis -- the rotated
+vector, the neutral projection, ``<S^2>`` and both sets of density matrices --
+stays on the restricted space's own determinants::
+
+    restricted wave function kept in its own space of 853776 determinants
+
+Nothing is allocated at the size of the complete space. A deck that needs the
+complete space where it does not fit, because ``restrict_localization`` is off,
+is refused before the SCF; where the wave function turns out not to be usable
+only once it exists, the analysis is refused and the energy stands.
 
 **Off by default, and the default is a measurement rather than a preference.**
 Constraining the rotations means atomic character is maximised only over
@@ -569,8 +582,137 @@ and when they are not, one strong atom wins every slot -- for water, oxygen
 takes all six and both hydrogens are left with nothing. GAMESS stops there
 (``ISVMOR HAS VALUES LESS THAN 1``, offering a manual override). Here the
 localization falls back to unconstrained and the wave function is expanded
-instead, with a warning saying so, because that route exists and reaches the
-same answer.
+instead, with a warning saying so, wherever the complete space is small enough
+to hold. Where every atom does get an orbital and still not the ones it needs,
+the constrained analysis says so at the end: ethane cut into occupied and
+virtual orbitals leaves carbon with closed shells and the hydrogens empty, no
+determinant with every atom neutral has any amplitude, and there is no
+no-sharing wave function to resolve.
+
+A partition for the constrained analysis therefore has to be made of whole
+atomic orbitals. The one-centre lone pairs against everything else is such a
+partition, and ``keywords.mcscf.ormas`` makes it from the molecule::
+
+    "mcscf": {
+      "full_valence": true,
+      "ormas": {"lone_pair_holes": 0}
+    }
+
+The occupied valence orbitals are localized (Foster--Boys), and those with nine
+tenths of themselves on the quasi-atomic orbitals of one atom are the lone
+pairs. The gap is wide: 0.97 or more for every lone pair in water,
+fluoromethane and tetrafluoroethylene, and 0.70 or less for every bond, C--F
+and O--H included. The lone pairs may lose at most ``lone_pair_holes``
+electrons between them; the bonds and every valence-virtual orbital are the
+other subspace, correlated completely. An atom then finds its lone pairs in the
+first subspace and all its hybrids in the second, and the constraint costs
+little. Water in 6-31G on Hartree--Fock orbitals keeps 25.6% of the norm in
+``Psi-0`` with the two lone pairs closed, against 25.9% for the same wave
+function localized freely.
+
+.. list-table:: Water, 6-31G on Hartree--Fock orbitals, millihartree
+   :header-rows: 1
+   :widths: 32 17 17 17 17
+
+   * - Row
+     - No hole
+     - One hole
+     - Two holes
+     - Complete space
+   * - Configurational promotion
+     - 309.9
+     - 293.7
+     - 288.0
+     - 344.9
+   * - Orbital modification
+     - 215.5
+     - 215.5
+     - 215.6
+     - 315.2
+   * - Antisymmetry exclusion
+     - 801.8
+     - 805.3
+     - 806.3
+     - 736.3
+   * - Coulombic interaction
+     - 11.0
+     - 10.6
+     - 10.2
+     - -1.3
+   * - Sharing, intra-atomic + Coulombic
+     - 24.5
+     - 33.5
+     - 36.6
+     - 48.5
+   * - Interference
+     - -1609.2
+     - -1606.5
+     - -1607.0
+     - -1693.8
+   * - Energy of formation
+     - -246.5
+     - -247.9
+     - -250.3
+     - -250.3
+
+The holes change little and the confinement of the orbitals changes more: at
+two holes the energy is the complete space's to a microhartree and the rows are
+still up to 100 millihartree away, because the quasi-atomic orbitals are not
+the same ones. **Compare tables made with the same partition.**
+
+**Tetrafluoroethylene** is what this is for: 36 valence electrons in 24
+orbitals, 18,116,083,216 determinants. With the twelve fluorine lone pairs
+closed and the six bonds correlated completely it is 853,776. Planar, C=C 1.31,
+C--F 1.32 Angstrom, F--C--F 113 degrees:
+
+.. list-table:: C\ :sub:`2`\ F\ :sub:`4`, no lone-pair hole, millihartree
+   :header-rows: 1
+   :widths: 34 22 22 22
+
+   * - Row
+     - STO-3G, HF orbitals
+     - 6-31G, HF orbitals
+     - 6-31G, optimised
+   * - Configurational promotion
+     - 1169.5
+     - 1165.3
+     - 567.5
+   * - Orbital modification
+     - 3029.3
+     - 3431.1
+     - 3566.4
+   * - Antisymmetry exclusion
+     - 2966.4
+     - 2909.4
+     - 3638.9
+   * - Coulombic interaction
+     - -2653.6
+     - -2826.7
+     - -3337.0
+   * - Sharing, intra-atomic + Coulombic
+     - 1029.1
+     - 675.6
+     - 321.2
+   * - Interference
+     - -6239.2
+     - -5946.9
+     - -5391.3
+   * - Energy of formation
+     - -698.5
+     - -592.2
+     - -634.2
+
+Each fluorine has its four quasi-atomic orbitals, three lone pairs and one
+hybrid toward carbon, and each carbon has four; equivalent atoms agree. The two
+columns on Hartree--Fock orbitals are checked row by row against the PySCF
+reference script, within 1e-6 hartree. The third is this program's alone, and
+an orbital optimisation can have more than one minimum. One hole is 18,417,168
+determinants and past what the solver does in a sitting: its intermediate runs
+over 1.7e8.
+
+Over a complete space there is one more choice, ``no_sharing_ci``: whether the
+vector is carried into the quasi-atomic orbitals (``"transform"``) or solved for
+again in them (``"resolve"``).
 
 The two describe the same wave function, so this chooses how a number is
 computed and not which number it is. Del Angel Cruz, Gordon and Ruedenberg say

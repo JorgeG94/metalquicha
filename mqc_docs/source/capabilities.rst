@@ -228,8 +228,8 @@ is GAMESS. The work is threaded with OpenMP throughout.
   active space can also be cut into subspaces with occupation windows (ORMAS),
   which expresses a truncated CI, a RAS, several non-communicating active spaces
   or a fragment model with limited charge transfer -- and keeps the determinant
-  count down where a complete space would be hopeless. Orbital optimisation is
-  complete-space only; a restricted space runs its CI on the reference orbitals.
+  count down where a complete space would be hopeless. Orbitals are optimised
+  for either kind of space, or left as the reference has them.
   The SCF it starts from is closed-shell, so an odd electron count is refused.
   An open-shell *state* of an even-electron molecule is allowed: set the
   multiplicity and the CI finds it. See :doc:`input_files`.

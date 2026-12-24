@@ -1845,12 +1845,21 @@ of the partition can spare, so a maximum that promises more is reduced, and the
 numbers reported back may not be the numbers written. This removes promises that
 could not have been kept and never changes which determinants exist.
 
-**Orbital optimisation is not implemented for a restricted space** and is
-refused rather than approximated -- set ``optimize_orbitals`` to false and the
-CI runs on the reference orbitals. The reason is not effort: rotating one active
-orbital into another stops being redundant the moment the space is not complete,
-so the orbital gradient acquires a block a CASSCF has no term for, and running
-one anyway converges quietly to something that is not the answer.
+In place of the three lists, ``"ormas": {"lone_pair_holes": n}`` beside
+``"full_valence": true`` makes the partition from the molecule: the one-centre
+lone pairs, which may lose at most ``n`` electrons between them, and the rest
+of the valence space. It is meant for the bonding analysis, which needs
+subspaces of whole atomic orbitals; see :doc:`bonding_analysis`. A molecule
+without lone pairs is refused.
+
+With ``optimize_orbitals`` the orbitals are optimised for the restricted space.
+Rotating one active orbital into another of a different subspace stops being
+redundant once the space is not complete, and those rotations are parameters
+like the rest; a subspace held full or empty is inactive or virtual in all but
+name. The optimiser alternates between the CI and the orbitals, and converges
+slowly where a window does nearly what a rotation does -- a subspace allowed
+one or two holes is the common case. A run that does not reach
+``orbital_convergence`` is an error, not a result.
 
 Reference: Ivanic, *J. Chem. Phys.* **119**, 9364 (2003). The implementation
 here is checked against GAMESS, which has had ORMAS since that paper: for water

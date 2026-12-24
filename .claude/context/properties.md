@@ -510,6 +510,48 @@ everything else refused by name. The result is `result%formation_resolution`
 and the `bonding_formation` section of the output, which the two validation
 decks pin against PySCF.
 
+**A restricted (ORMAS) wave function is analysed in its own space when the
+localization is confined to its subspaces** (`restrict_localization`), and
+only then. `transform_restricted_ci` rotates it by one minor matrix per
+subspace, `project_no_sharing_restricted` projects the flat vector, and
+`ormas_density_matrices` gives the densities and the spin; nothing has the size
+of the rectangle. The reference for that route is the other one: hand
+`run_quao_analysis` the same vector as a rectangle in `ci` with the partition
+beside it and the localization is confined just the same. The two agree to
+2e-13 hartree in every row on ethane in STO-3G with the C-C pair cut apart from
+the C-H bonds (4,669,632 determinants of 11,778,624).
+What it cost to find out:
+
+- **The partition decides whether the table means anything.** Occupied against
+  virtual -- what a deck's `subspaces` by energy usually is -- leaves ethane's
+  carbons with closed shells and its hydrogens empty; the expanded route then
+  reported E(Psi0) -73.73 hartree out of a neutral part of 0.00%, which was
+  renormalised rounding. `NEUTRAL_FLOOR` refuses it. `ormas.lone_pair_holes`
+  makes the partition that works.
+- **Pick lone pairs by their share over quasi-atomic orbitals, not by overlap
+  with the free atoms' orbitals.** Those of different atoms overlap, so 0.91 of
+  water's O-H bond is "on" the oxygen; over the orthonormal set it is 0.68
+  against 0.998 for a lone pair.
+- **A subspace held full is inactive, everywhere.** Taken out of the CI
+  (`split_closed_subspaces`), C2F4 with closed lone pairs is a CAS(12,12) and a
+  two-minute run, where the closure excited out of every pair and one sigma was
+  12 Tflop. Taken as a parameter in the orbital optimisation, the core/lone
+  pair rotation had no curvature and mixed the two: 7 hartree in the core shell
+  of the orbital modification, minus 7 in the valence, and a total that showed
+  nothing. In the natural orbitals it was degenerate with the core and the
+  analysis refused the result. What the optimisation leaves in the two is still
+  the path's, so the closed orbitals are canonicalised at the end
+  (`canonicalize_closed`): without it the Coulombic and interference sharing
+  rows sat 1.4e-6 from the reference, opposite ways.
+- An ORMAS-SCF through the bridge reported an energy of **zero**, swallowed the
+  optimiser's errors and accepted it unconverged, since the branch that took the
+  result was the complete space's alone.
+- With no hole the ORMAS-SCF is the CASSCF of the bonds with the lone pairs
+  inactive, so PySCF checks it: water in 6-31G, CASSCF(4,4), to 3e-12.
+- One or more holes on optimised orbitals does not converge in 100 iterations on
+  water (gradient 1e-3): the two-step optimiser ignores the coupling between
+  the single excitations the window allows and the rotation that does the same.
+
 **The MAAOs need each atom's precursors**, the per-atom singular vectors
 `quasi_atomic_orbitals` used to discard after orthogonalising them; they are
 `quao_result_t%precursors` now, and only each atom's *span* of them means
