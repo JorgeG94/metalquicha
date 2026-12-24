@@ -108,6 +108,7 @@ contains
                   new_unittest("cc_spin_adapted_keyword", test_cc_spin_adapted), &
                   new_unittest("mcscf_keywords", test_mcscf_keywords), &
                   new_unittest("mcscf_pt2", test_mcscf_pt2), &
+                  new_unittest("f12_method_and_keywords", test_f12), &
                   new_unittest("mcscf_state_averaging", test_mcscf_state_averaging), &
                   new_unittest("mcscf_gradient_roots", test_mcscf_gradient_roots), &
                   new_unittest("mcscf_nac_pairs", test_mcscf_nac_pairs), &
@@ -118,6 +119,10 @@ contains
                   new_unittest("cuest_method_allow_list", test_cuest_methods), &
                   new_unittest("pcm_keywords", test_pcm_keywords), &
                   new_unittest("pcm_correlation_scheme", test_pcm_correlation), &
+                  new_unittest("local_correlation_settings", test_local_correlation), &
+                  new_unittest("local_correlation_refusals", test_local_refusals), &
+                  new_unittest("correlation_aux_basis", test_correlation_basis), &
+                  new_unittest("spin_scaling_by_keyword", test_spin_scaling), &
                   new_unittest("natural_orbitals_property", test_natural_orbitals), &
                   new_unittest("intrinsic_orbitals_property", test_intrinsic_orbitals), &
                   new_unittest("terco_keeps_pcm", test_terco_keeps_pcm), &
@@ -870,7 +875,10 @@ contains
 
       call write_deck('"method": "XTB-GFN2"', "Energy", &
                       '"aimd": {"dt": 0.5, "nsteps": 1000, '// &
-                      '"initial_temperature": 350.0, "output_frequency": 10}', &
+                      '"initial_temperature": 350.0, "output_frequency": 10, '// &
+                      '"thermostat": "langevin", "thermostat_temperature": 400.0, '// &
+                      '"relaxation_time": 50.0, "seed": 42, "restart": "a.restart", '// &
+                      '"restart_frequency": 20, "freeze_terms": false}', &
                       "", two_atoms())
       call read_deck(config, parse_error)
 
@@ -883,6 +891,65 @@ contains
       call check(error, close_enough(config%aimd_initial_temperature, 350.0_dp))
       if (allocated(error)) return
       call check(error, config%aimd_output_frequency, 10)
+      if (allocated(error)) return
+      call check(error, config%aimd_thermostat, "langevin")
+      if (allocated(error)) return
+      call check(error, allocated(config%aimd_thermostat_temperature) .and. &
+                 allocated(config%aimd_relaxation_time), "the thermostat settings should be read")
+      if (allocated(error)) return
+      call check(error, close_enough(config%aimd_thermostat_temperature, 400.0_dp))
+      if (allocated(error)) return
+      call check(error, close_enough(config%aimd_relaxation_time, 50.0_dp))
+      if (allocated(error)) return
+      call check(error, config%aimd_seed, 42)
+      if (allocated(error)) return
+      call check(error, config%aimd_restart, "a.restart")
+      if (allocated(error)) return
+      call check(error, config%aimd_restart_frequency, 20)
+      if (allocated(error)) return
+      call check(error,.not. config%aimd_freeze_terms, "freeze_terms should be read")
+      if (allocated(error)) return
+
+      call write_deck('"method": "XTB-GFN2"', "Energy", &
+                      '"aimd": {"steps": 5, "thermostat": "nose-hoover", "chain_length": 4, '// &
+                      '"thermostat_final_temperature": 500.0, "barostat": "mttk", '// &
+                      '"pressure": 100.0, "barostat_time": 700.0, "compressibility": 1e-4, '// &
+                      '"refresh_terms": 25, "confinement_radius": 9.0, '// &
+                      '"confinement_force_constant": 2.5}', "", &
+                      '"cell": [9.0, 10.0, 11.0], '//two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%aimd_barostat == "mttk" .and. config%aimd_chain_length == 4 .and. &
+                 config%aimd_refresh_terms == 25, "the barostat, the chain and the refresh")
+      if (allocated(error)) return
+      call check(error, close_enough(config%aimd_final_temperature, 500.0_dp) .and. &
+                 close_enough(config%aimd_pressure, 100.0_dp) .and. &
+                 close_enough(config%aimd_barostat_time, 700.0_dp) .and. &
+                 close_enough(config%aimd_compressibility, 1.0e-4_dp) .and. &
+                 close_enough(config%aimd_confinement_radius, 9.0_dp) .and. &
+                 close_enough(config%aimd_confinement_force_constant, 2.5_dp), "their numbers")
+      if (allocated(error)) return
+      call check(error, size(config%cell) == 3 .and. close_enough(config%cell(2), 10.0_dp), "cell")
+      if (allocated(error)) return
+
+      ! Not a list, and more than one system to put in the box
+      call write_deck('"method": "XTB-GFN2"', "Energy", "", "", '"cell": "cubic", '//two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "a cell that is not numbers must be refused")
+      if (allocated(error)) return
+      call write_deck('"method": "XTB-GFN2"', "Energy", "", "", &
+                      '"cell": [9.0, 10.0, 11.0], '//two_atoms()//'}, {'//two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "a cell with two molecules must be refused")
+      if (allocated(error)) return
+
+      call write_deck('"method": "XTB-GFN2"', "Energy", '"aimd": {"steps": 5}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. (parse_error%has_error() .or. &
+                              allocated(config%aimd_thermostat_temperature) .or. &
+                              allocated(config%aimd_relaxation_time)), &
+                 "settings the deck leaves out have to read as absent")
    end subroutine test_aimd
 
    subroutine test_fragmentation(error)
@@ -1965,6 +2032,181 @@ contains
                  "a scheme that is not implemented must be refused by the reader")
    end subroutine test_pcm_correlation
 
+   subroutine test_local_correlation(error)
+      !! keywords.correlation.local: the named sets, and a value beside one
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+
+      character(len=*), parameter :: MODEL = &
+                                     '"method": "DLPNO-MP2", "basis": "sto-3g", '// &
+                                     '"aux_basis": "cc-pvdz-rifit"'
+
+      ! The method name is enough, and brings the default thresholds.
+      call write_deck(MODEL, "Energy", "", "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%corr_local%enabled, "dlpno-mp2 should turn the local treatment on")
+      if (allocated(error)) return
+      call check(error, config%corr_density_fitting, "dlpno-mp2 should fit its integrals")
+      if (allocated(error)) return
+      call check(error, config%corr_local%pno_threshold, 1.0e-8_dp)
+      if (allocated(error)) return
+      call check(error, trim(config%corr_local%localization), "boys")
+      if (allocated(error)) return
+
+      call write_deck(MODEL, "Energy", '"correlation": {"local": {"accuracy": "Tight", '// &
+                      '"localization": "IBO", "domain_threshold": 0.25, "pair_threshold": 0.5, '// &
+                      '"pair_overlap_threshold": 0.75, "fitting_threshold": 0.125, '// &
+                      '"fock_threshold": 0.0625, "integral_threshold": 0.03125, '// &
+                      '"convergence": 0.015625, "max_iter": 17}}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      associate (local => config%corr_local)
+         call check(error, local%pno_threshold, 1.0e-9_dp, "the named set should fill the rest")
+         if (allocated(error)) return
+         call check(error, trim(local%localization), "ibo")
+         if (allocated(error)) return
+         call check(error, local%domain_threshold, 0.25_dp)
+         if (allocated(error)) return
+         call check(error, local%pair_threshold, 0.5_dp)
+         if (allocated(error)) return
+         call check(error, local%pair_overlap_threshold, 0.75_dp)
+         if (allocated(error)) return
+         call check(error, local%fitting_threshold, 0.125_dp)
+         if (allocated(error)) return
+         call check(error, local%fock_threshold, 0.0625_dp)
+         if (allocated(error)) return
+         call check(error, local%integral_threshold, 0.03125_dp)
+         if (allocated(error)) return
+         call check(error, local%convergence, 0.015625_dp)
+         if (allocated(error)) return
+         call check(error, local%max_iter, 17)
+         if (allocated(error)) return
+      end associate
+
+      ! A density functional has no local spelling; the block is the request.
+      call write_deck('"method": "dft", "functional": "b2plyp", "basis": "sto-3g", '// &
+                      '"aux_basis": "cc-pvdz-rifit"', "Energy", '"correlation": {"local": {}}', &
+                      "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%corr_local%enabled, "the block should turn it on for a functional")
+   end subroutine test_local_correlation
+
+   subroutine test_local_refusals(error)
+      !! A local block that cannot mean what it says stops the deck, by key
+      type(error_type), allocatable, intent(out) :: error
+
+      call refused('"method": "ri-mp2"', '{"local": {}}', "dlpno-mp2")
+      if (allocated(error)) return
+      call refused('"method": "dlpno-mp2"', '{"density_fitting": false}', "density_fitting")
+      if (allocated(error)) return
+      call refused('"method": "dlpno-mp2"', '{"local": {"accuracy": "good"}}', "accuracy")
+      if (allocated(error)) return
+      call refused('"method": "dlpno-mp2"', '{"local": {"localization": "pipek-mezey"}}', &
+                   "localization")
+      if (allocated(error)) return
+      call refused('"method": "dlpno-mp2"', '{"local": {"localization": "er"}}', "localization")
+      if (allocated(error)) return
+      call refused('"method": "dlpno-mp2"', '{"local": {"pno_threshold": -1e-8}}', &
+                   "pno_threshold")
+      if (allocated(error)) return
+      ! A null arrives as NaN, which compares false with everything.
+      call refused('"method": "dlpno-mp2"', '{"local": {"pno_threshold": null}}', &
+                   "pno_threshold")
+      if (allocated(error)) return
+      call refused('"method": "dlpno-mp2"', '{"local": {"max_iter": 0}}', "max_iter")
+      if (allocated(error)) return
+      call refused('"method": "dlpno-mp2"', '{"local": {"tcutpno": 1e-8}}', "tcutpno")
+      if (allocated(error)) return
+      ! Presence is the request, so a scalar would be read as one.
+      call refused('"method": "dlpno-mp2"', '{"local": "tight"}', "must be an object")
+      if (allocated(error)) return
+      call refused('"method": "dft", "functional": "b2plyp"', '{"local": false}', &
+                   "must be an object")
+
+   contains
+
+      subroutine refused(method, block, says)
+         !! The deck is refused, and the message names what was wrong
+         character(len=*), intent(in) :: method, block, says
+
+         type(mqc_config_t) :: config
+         type(error_t) :: parse_error
+
+         call write_deck(method//', "basis": "sto-3g", "aux_basis": "cc-pvdz-rifit"', "Energy", &
+                         '"correlation": '//block, "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error, parse_error%has_error(), method//" with "//block//" should be refused")
+         if (allocated(error)) return
+         call check(error, index(parse_error%get_message(), says) > 0, &
+                    "the refusal should name "//says//": "//parse_error%get_message())
+      end subroutine refused
+
+   end subroutine test_local_refusals
+
+   subroutine test_correlation_basis(error)
+      !! keywords.correlation.aux_basis: its own set, refused where none fits with it
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+
+      call write_deck('"method": "ri-mp2", "basis": "sto-3g", '// &
+                      '"aux_basis": "def2-universal-jkfit"', "Energy", &
+                      '"scf": {"density_fitting": true}, '// &
+                      '"correlation": {"aux_basis": "cc-pvdz-rifit"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%corr_aux_basis, "cc-pvdz-rifit")
+      if (allocated(error)) return
+      call check(error, config%aux_basis, "def2-universal-jkfit")
+      if (allocated(error)) return
+
+      call write_deck('"method": "mp2", "basis": "sto-3g"', "Energy", &
+                      '"correlation": {"aux_basis": "cc-pvdz-rifit"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a fitting set for a calculation that fits nothing should be refused")
+   end subroutine test_correlation_basis
+
+   subroutine test_spin_scaling(error)
+      !! keywords.correlation.scs brings its factors, whatever the method is called
+      type(error_type), allocatable, intent(out) :: error
+
+      call factors('"scs": true', 1.0_dp/3.0_dp, 1.2_dp, "the key alone")
+      if (allocated(error)) return
+      call factors('"scs": true, "scs_ss": 0.0, "scs_os": 1.3', 0.0_dp, 1.3_dp, &
+                   "the factors given")
+
+   contains
+
+      subroutine factors(block, ss, os, what)
+         !! The two factors a `ri-mp2` deck ends up with
+         character(len=*), intent(in) :: block, what
+         real(dp), intent(in) :: ss, os
+
+         type(mqc_config_t) :: config
+         type(error_t) :: parse_error
+
+         call write_deck('"method": "ri-mp2", "basis": "sto-3g", "aux_basis": "cc-pvdz-rifit"', &
+                         "Energy", '"correlation": {'//block//'}', "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error,.not. parse_error%has_error(), parse_error%get_message())
+         if (allocated(error)) return
+         call check(error, config%corr_scs, what//": scaling should be on")
+         if (allocated(error)) return
+         call check(error, config%corr_scs_ss, ss, what//": same-spin factor")
+         if (allocated(error)) return
+         call check(error, config%corr_scs_os, os, what//": opposite-spin factor")
+      end subroutine factors
+
+   end subroutine test_spin_scaling
+
    subroutine test_terco_keeps_pcm(error)
       !! A continuum asked of terco reaches the driver
       !!
@@ -2567,6 +2809,113 @@ contains
       call check(error, config%mcscf_optimize_orbitals, .true., &
                  "casscf without the keyword optimises orbitals")
    end subroutine test_mcscf_keywords
+
+   subroutine test_f12(error)
+      !! `ri-mp2-f12`, its two keywords, and what stands beside it unsupported
+      type(error_type), allocatable, intent(out) :: error
+      character(len=*), parameter :: MODEL = '"basis": "cc-pvdz-f12", "aux_basis": "aug-cc-pvtz-rifit"'
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+
+      call write_deck('"method": "ri-mp2-f12", '//MODEL, "Energy", "", "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%corr_density_fitting, "the method is density fitted")
+      if (allocated(error)) return
+      call check(error,.not. allocated(config%corr_cabs_basis), "no CABS was named")
+      if (allocated(error)) return
+      call check(error, close_enough(config%corr_f12_exponent, 1.0_dp), "the default exponent")
+      if (allocated(error)) return
+
+      call write_deck('"method": "ri-mp2-f12", '//MODEL, "Energy", &
+                      '"correlation": {"cabs_basis": "cc-pvtz-f12-optri", "f12_exponent": 0.9}', &
+                      "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%corr_cabs_basis, "cc-pvtz-f12-optri")
+      if (allocated(error)) return
+      call check(error, close_enough(config%corr_f12_exponent, 0.9_dp), "the named exponent")
+      if (allocated(error)) return
+
+      call write_deck('"method": "ri-ccsd(t)-f12", '//MODEL, "Energy", &
+                      '"correlation": {"f12_exponent": 0.9}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, close_enough(config%corr_f12_exponent, 0.9_dp), "coupled cluster's too")
+      if (allocated(error)) return
+      call check(error, trim(config%cc_f12_variant), "(2)")
+      if (allocated(error)) return
+
+      call spelled("F12a", "f12a")
+      if (allocated(error)) return
+      call spelled("f12b", "f12b")
+      if (allocated(error)) return
+      call spelled("(F12*)", "f12c")
+      if (allocated(error)) return
+      call spelled("f12c", "f12c")
+      if (allocated(error)) return
+      call refused('"method": "ri-ccsd-f12", '//MODEL, '"cc": {"f12_variant": "f12d"}', "f12d")
+      if (allocated(error)) return
+      call refused('"method": "ri-ccsd-f12", '//MODEL, '"cc": {"f12_variant": ["f12a"]}', "a string")
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2-f12", '//MODEL, '"cc": {"f12_variant": "f12b"}', "'ri-mp2-f12'")
+      if (allocated(error)) return
+
+      call refused('"method": "mp2-f12", '//MODEL, "", "ri-mp2-f12")
+      if (allocated(error)) return
+      call refused('"method": "ccsd(t)-f12", '//MODEL, "", "ri-ccsd(t)-f12")
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2-f12", "basis": "cc-pvdz-f12"', "", "aux_basis")
+      if (allocated(error)) return
+      ! The correlation step's own fitting set is enough.
+      call write_deck('"method": "ri-mp2-f12", "basis": "cc-pvdz-f12"', "Energy", &
+                      '"correlation": {"aux_basis": "aug-cc-pvtz-rifit"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2-f12", '//MODEL, '"correlation": {"f12_exponent": 0.0}', &
+                   "positive")
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2-f12", '//MODEL, '"correlation": {"scs": true}', "scs")
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2-f12", '//MODEL, '"correlation": {"scs": true}', "'ri-mp2-f12'")
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2-f12", '//MODEL, '"correlation": {"density_fitting": false}', &
+                   "density_fitting")
+      if (allocated(error)) return
+      call refused('"method": "ri-mp2", '//MODEL, '"correlation": {"f12_exponent": 0.9}', &
+                   "f12_exponent")
+
+   contains
+
+      subroutine refused(model_text, keywords, says)
+         !! The deck is refused, by a message that names `says`
+         character(len=*), intent(in) :: model_text, keywords, says
+
+         call write_deck(model_text, "Energy", keywords, "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error, parse_error%has_error(), "should be refused: "//model_text//keywords)
+         if (allocated(error)) return
+         call check(error, index(parse_error%get_message(), says) > 0, &
+                    "the refusal should name '"//says//"': "//parse_error%get_message())
+      end subroutine refused
+
+      subroutine spelled(name, variant)
+         !! `keywords.cc.f12_variant` of `name` is read as `variant`
+         character(len=*), intent(in) :: name, variant
+
+         call write_deck('"method": "ri-ccsd(t)-f12", '//MODEL, "Energy", &
+                         '"cc": {"f12_variant": "'//name//'"}', "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error,.not. parse_error%has_error(), parse_error%get_message())
+         if (allocated(error)) return
+         call check(error, trim(config%cc_f12_variant), variant)
+      end subroutine spelled
+
+   end subroutine test_f12
 
    subroutine test_mcscf_pt2(error)
       !! keywords.mcscf.pt2: NEVPT2 read, every other correction refused by name
@@ -3576,6 +3925,65 @@ contains
                  "the CI route did not survive the parse")
       if (allocated(error)) return
 
+      ! Which free-atom minimal basis the analysis projects on is a file stem,
+      ! left unallocated when the deck does not say so that the default -- the
+      ! table transcribed from GAMESS -- stays in one place.
+      call check(error,.not. allocated(config%bonding_minimal_basis), &
+                 "an unmentioned minimal basis should be left for the default to fill")
+      if (allocated(error)) return
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "minimal_basis": "AAMBS-X2C"}}')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, allocated(config%bonding_minimal_basis), &
+                 "the deck named a minimal basis")
+      if (allocated(error)) return
+      call check(error, trim(config%bonding_minimal_basis), "aambs-x2c", &
+                 "the minimal basis should come back lower-cased")
+      if (allocated(error)) return
+
+      ! A name that could not be a file stem is refused by the schema, before
+      ! anything looks for the file.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "minimal_basis": "../sto-3g"}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a minimal basis that is a path should be refused")
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), "minimal_basis") > 0, &
+                 "the refusal should name the key: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+
+      ! And so is a value that is not a string. A number and a null used to be
+      ! read as the names "5" and "null", which then looked like sets that had
+      ! gone missing from basis_sets/aambs/.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "minimal_basis": 5}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a minimal basis that is a number should be refused")
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), "minimal_basis is a string") > 0, &
+                 "the refusal should say it takes a string: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "minimal_basis": null}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), &
+                 "a minimal basis that is null should be refused")
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), "minimal_basis is a string") > 0, &
+                 "the refusal should say it takes a string: "//parse_error%get_message())
+      if (allocated(error)) return
+      call parse_error%clear()
+
       ! Constraining the localization is a separate opt-in, and off by default,
       ! because it changes the orbitals rather than only how they are reached.
       call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
@@ -3587,6 +3995,25 @@ contains
       if (allocated(error)) return
       call check(error, config%bonding_restrict_localization, &
                  "the deck asked to constrain the localization")
+      if (allocated(error)) return
+
+      ! The adaptation split is its own opt-in: off unless asked for, and the
+      ! reader records what the deck said and nothing it implies -- that the
+      ! split needs the no-sharing analysis is the adapter's to act on.
+      call check(error, config%bonding_adaptation_split .eqv. .false., &
+                 "the adaptation split should be off unless asked for")
+      if (allocated(error)) return
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      two_atoms(), '"properties": {"bonding_analysis": '// &
+                      '{"type": "gms_quao", "adaptation_split": true}}')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%bonding_adaptation_split, &
+                 "the deck asked for the adaptation split")
+      if (allocated(error)) return
+      call check(error, config%bonding_no_sharing .eqv. .false., &
+                 "the reader should not switch on what the split implies")
       if (allocated(error)) return
 
       ! A route nobody implements is refused with both spellings named, rather

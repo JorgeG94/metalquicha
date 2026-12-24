@@ -715,7 +715,7 @@ contains
       !!
       !! Zero for a monomer row.
       use pic_types, only: dp
-      use mqc_physical_fragment, only: system_geometry_t, to_angstrom
+      use mqc_physical_fragment, only: system_geometry_t, to_angstrom, calculate_monomer_distance
       integer(default_int), intent(in) :: polymers(:, :)
       integer(int64), intent(in) :: fragment_count
       type(system_geometry_t), intent(in) :: sys_geom
@@ -739,6 +739,8 @@ contains
          if (fragment_size == 1) then
             ! Monomers have distance 0
             distances(ifrag) = 0.0_dp
+         else if (sys_geom%cell%active) then
+            distances(ifrag) = calculate_monomer_distance(sys_geom, polymers(ifrag, 1:fragment_size))
          else
             ! For n-mers, calculate minimal distance between atoms in different monomers
             min_dist = huge(1.0_dp)

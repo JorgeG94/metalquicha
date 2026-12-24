@@ -34,6 +34,10 @@ module mqc_json_schema
       !! is the only cost of a new key. `allow` checks it rather than trusting
       !! this comment.
 
+   integer, parameter :: MAX_MINIMAL_BASIS_NAME = 64
+      !! Longest `properties.bonding_analysis.minimal_basis`, which is a file
+      !! stem and is carried in a field of this length.
+
    type :: key_set_t
       !! The keys one object may contain, and which of them it must
       character(len=32) :: allowed(MAX_KEYS) = ""
@@ -155,6 +159,7 @@ contains
       if (error%has_error()) return
       call check_avas_group(core, root, error)
       call check_ormas_group(core, root, error)
+      call check_local_correlation(core, root, error)
       call check_valence_choice(core, root, error)
       if (error%has_error()) return
       call check_grandchild_object(core, root, "keywords", "hessian", hessian_keys(), error)
@@ -418,6 +423,8 @@ contains
       call allow(keys, "energy_decomposition")
       call allow(keys, "no_sharing")
       call allow(keys, "no_sharing_ci")
+      call allow(keys, "minimal_basis")
+      call allow(keys, "adaptation_split")
       call allow(keys, "restrict_localization")
       call allow(keys, "orientation_max_sweeps")
       call allow(keys, "cube")
@@ -559,17 +566,37 @@ contains
       !! conventional MP2 is a combination someone will ask for, and one
       !! `density_fitting` shared between them could not express it.
       !!
-      !! The auxiliary basis is deliberately *not* here: it is `model.aux_basis`,
-      !! beside the orbital basis it fits. Two places to name one thing let a
-      !! deck name both and silently prefer one.
+      !! `aux_basis` is the correlation step's own fitting set, for a run whose
+      !! reference is fitted with a different one. Left out, both use
+      !! `model.aux_basis`.
       type(key_set_t) :: keys
+      call allow(keys, "aux_basis")
+      call allow(keys, "local")
       call allow(keys, "freeze_core")
       call allow(keys, "n_frozen_core")
       call allow(keys, "density_fitting")
       call allow(keys, "scs")
       call allow(keys, "scs_ss")
       call allow(keys, "scs_os")
+      call allow(keys, "cabs_basis")
+      call allow(keys, "f12_exponent")
    end function correlation_keys
+
+   function local_correlation_keys() result(keys)
+      !! `keywords.correlation.local`: how a DLPNO-MP2 energy is truncated
+      type(key_set_t) :: keys
+      call allow(keys, "accuracy")
+      call allow(keys, "localization")
+      call allow(keys, "pno_threshold")
+      call allow(keys, "domain_threshold")
+      call allow(keys, "fitting_threshold")
+      call allow(keys, "pair_threshold")
+      call allow(keys, "pair_overlap_threshold")
+      call allow(keys, "fock_threshold")
+      call allow(keys, "integral_threshold")
+      call allow(keys, "convergence")
+      call allow(keys, "max_iter")
+   end function local_correlation_keys
 
    function dft_keys() result(keys)
       !! The integration grid, which is the only thing DFT adds to an SCF
@@ -622,6 +649,7 @@ contains
       call allow(keys, "diis")
       call allow(keys, "diis_size")
       call allow(keys, "spin_adapted")
+      call allow(keys, "f12_variant")
    end function cc_keys
 
    function ormas_keys() result(keys)
@@ -711,6 +739,22 @@ contains
       call allow(keys, "temperature")
       call allow(keys, "output_frequency")
       call allow(keys, "output_freq")
+      call allow(keys, "thermostat")
+      call allow(keys, "thermostat_temperature")
+      call allow(keys, "relaxation_time")
+      call allow(keys, "seed")
+      call allow(keys, "restart")
+      call allow(keys, "restart_frequency")
+      call allow(keys, "freeze_terms")
+      call allow(keys, "refresh_terms")
+      call allow(keys, "thermostat_final_temperature")
+      call allow(keys, "chain_length")
+      call allow(keys, "barostat")
+      call allow(keys, "pressure")
+      call allow(keys, "barostat_time")
+      call allow(keys, "compressibility")
+      call allow(keys, "confinement_radius")
+      call allow(keys, "confinement_force_constant")
    end function aimd_keys
 
    function optimization_keys() result(keys)
@@ -817,6 +861,7 @@ contains
       ! this is also how a mixed calculation is spelled.
       call allow(keys, "fragment_potentials")
       call allow(keys, "uniform_system")
+      call allow(keys, "cell")
       call require(keys, "molecular_charge")
       call require(keys, "molecular_multiplicity")
    end function molecule_keys
@@ -991,6 +1036,25 @@ contains
                         "counts would be discarded. Give one or the other.")
       end if
    end subroutine check_valence_choice
+
+   subroutine check_local_correlation(core, root, error)
+      !! The keys of `keywords.correlation.local`, an object three levels down
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: root
+      type(error_t), intent(inout) :: error
+
+      type(json_value), pointer :: keywords, correlation, local
+      logical :: found
+
+      if (error%has_error()) return
+      call core%get(root, "keywords", keywords, found)
+      if (.not. found .or. .not. associated(keywords)) return
+      call core%get(keywords, "correlation", correlation, found)
+      if (.not. found .or. .not. associated(correlation)) return
+      call core%get(correlation, "local", local, found)
+      if (.not. found .or. .not. associated(local)) return
+      call check_object(core, local, "keywords.correlation.local", local_correlation_keys(), error)
+   end subroutine check_local_correlation
 
    subroutine check_ormas_group(core, root, error)
       !! `keywords.mcscf.ormas`, and that it describes a partition
@@ -1534,7 +1598,7 @@ contains
                            "non-relativistic without saying so. Hartree-Fock and DFT, "// &
                            "and the correlated methods built on them, do carry it.")
          case ("mp2-f12", "ri-mp2-f12", "df-mp2-f12", "ccsd-f12", "ri-ccsd-f12", &
-               "ccsd(t)-f12", "ri-ccsd(t)-f12")
+               "df-ccsd-f12", "ccsd(t)-f12", "ri-ccsd(t)-f12", "df-ccsd(t)-f12")
             ! The F12 intermediates are built from the non-relativistic kinetic
             ! operator, so they would mix the two Hamiltonians.
             call error%set(ERROR_VALIDATION, "model.relativistic is set, but the "// &
@@ -1650,6 +1714,7 @@ contains
 
       type(json_value), pointer :: properties, analysis, entry
       character(len=:), allocatable :: name
+      integer :: kind
       logical :: found
 
       if (error%has_error()) return
@@ -1676,6 +1741,34 @@ contains
          call check_object(core, entry, "properties.bonding_analysis.cube", &
                            cube_keys(), error)
          if (error%has_error()) return
+      end if
+
+      call core%get(analysis, "minimal_basis", entry, found)
+      if (found .and. associated(entry)) then
+         ! A number or a null would be read as the names "5" and "null".
+         call core%info(entry, var_type=kind)
+         if (kind /= json_string) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis.minimal_basis "// &
+                           "is a string: the stem of a file under basis_sets/aambs/, "// &
+                           "such as 'aambs' (the default), 'aambs-nr', 'aambs-x2c' or "// &
+                           "'caambs'.")
+            return
+         end if
+         call core%get(analysis, "minimal_basis", name)
+         name = lowered(trim(adjustl(name)))
+         if (len(name) == 0 .or. len(name) > MAX_MINIMAL_BASIS_NAME .or. &
+             verify(name, "abcdefghijklmnopqrstuvwxyz0123456789-_.") /= 0 .or. &
+             index(name, "..") > 0 .or. index(name, ".") == 1) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis.minimal_basis "// &
+                           "is '"//name//"'. It names the free-atom minimal basis the "// &
+                           "analysis projects on by the stem of a file under "// &
+                           "basis_sets/aambs/ -- 'aambs' (the default, transcribed "// &
+                           "from GAMESS), or a set generated by "// &
+                           "tools/aambs/generate_aambs.py such as 'aambs-nr', "// &
+                           "'aambs-x2c' or 'caambs' -- so it may hold letters, "// &
+                           "digits, '-', '_' and '.' only.")
+            return
+         end if
       end if
 
       call core%get(analysis, "no_sharing_ci", entry, found)

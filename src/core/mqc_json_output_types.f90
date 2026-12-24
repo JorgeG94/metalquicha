@@ -4,6 +4,9 @@ module mqc_json_output_types
    use pic_types, only: int64, dp
    use mqc_thermochemistry, only: thermochemistry_result_t
    use mqc_quao_rows, only: quao_rows_t
+   use mqc_ieda_formation_types, only: ieda_formation_t
+   use mqc_quao_correlating_types, only: quao_correlating_t
+   use mqc_rigid_gradient, only: rigid_gradient_t
    use mqc_result_types, only: N_CORRELATION_PARTS, energy_t, correlation_parts
    implicit none
    private
@@ -80,6 +83,8 @@ module mqc_json_output_types
          !! correlation energy. A fragmented run reports its own through the
          !! `*_by_level` arrays below and leaves this false.
       real(dp), allocatable :: gradient(:, :)     !! (3, natoms)
+      real(dp), allocatable :: sigma(:, :)
+         !! (3, 3) dE/d(strain), Hartree. Only for a periodic system.
       real(dp), allocatable :: hessian(:, :)      !! (3*natoms, 3*natoms)
       real(dp), allocatable :: dipole(:)          !! (3)
       logical :: has_energy = .false.
@@ -278,6 +283,12 @@ module mqc_json_output_types
       real(dp), allocatable :: ieda_classical(:, :)
       real(dp) :: ieda_formation = 0.0_dp
       logical :: has_ieda = .false.
+      type(ieda_formation_t) :: formation_resolution
+         !! The energy of formation resolved, copied from
+         !! `calculation_result_t`; written when its `available` is set
+      type(quao_correlating_t) :: quao_correlating
+         !! The quasi-atomic correlating orbitals' electron counts, copied
+         !! from `calculation_result_t`; written when its `available` is set
       real(dp), allocatable :: atomic_charges(:)
       real(dp), allocatable :: spin_populations(:)
       character(len=32) :: analysis_density = ""
@@ -356,6 +367,12 @@ module mqc_json_output_types
          !! its own it is the one number a supermolecular calculation would also
          !! give; the decomposition is what the method was run for.
       logical :: has_sapt = .false.
+
+      real(dp), allocatable :: efp_terms(:)
+         !! An EFP2 interaction energy decomposed, ordered by `EFP_TERM_NAMES`.
+      type(rigid_gradient_t) :: efp_gradient
+         !! What each rigid fragment feels; its arrays are unallocated off a
+         !! Gradient driver.
 
       real(dp), allocatable :: efmo_terms(:)
          !! An EFMO energy broken into its sums, ordered by `EFMO_TERM_NAMES`.
@@ -542,6 +559,7 @@ contains
 
       ! Common data
       if (allocated(this%gradient)) deallocate (this%gradient)
+      if (allocated(this%sigma)) deallocate (this%sigma)
       if (allocated(this%hessian)) deallocate (this%hessian)
       if (allocated(this%dipole)) deallocate (this%dipole)
 
@@ -575,6 +593,8 @@ contains
       if (allocated(this%pie_coefficients)) deallocate (this%pie_coefficients)
       if (allocated(this%pie_energies)) deallocate (this%pie_energies)
       if (allocated(this%sapt_terms)) deallocate (this%sapt_terms)
+      if (allocated(this%efp_terms)) deallocate (this%efp_terms)
+      call this%efp_gradient%destroy()
       if (allocated(this%efmo_terms)) deallocate (this%efmo_terms)
       if (allocated(this%efmo_pair_fragments)) deallocate (this%efmo_pair_fragments)
       if (allocated(this%efmo_pair_distance)) deallocate (this%efmo_pair_distance)
@@ -599,6 +619,8 @@ contains
          deallocate (this%fmo_pair_doubly_cut_neighbor)
       end if
       if (allocated(this%ieda_atom)) deallocate (this%ieda_atom)
+      call this%formation_resolution%destroy()
+      call this%quao_correlating%destroy()
       if (allocated(this%atomic_charges)) deallocate (this%atomic_charges)
       if (allocated(this%spin_populations)) deallocate (this%spin_populations)
       if (allocated(this%bond_orders)) deallocate (this%bond_orders)
@@ -669,7 +691,8 @@ contains
 
       parts = correlation_parts(energy)
       if (all(parts == 0.0_dp)) return
-      this%correlation_energy = energy%mp2%total() + energy%cc%total() + energy%mrpt2
+      this%correlation_energy = energy%mp2%total() + energy%cc%total() &
+                                + energy%f12%total() + energy%mrpt2
       this%correlation_parts = parts
       this%correlation_part_present = parts /= 0.0_dp
       this%has_correlation = .true.

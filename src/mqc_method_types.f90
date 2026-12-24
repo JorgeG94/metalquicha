@@ -30,6 +30,7 @@ module mqc_method_types
    public :: method_spin_scaling
    !! Spin-component scaling a spelling implies
    public :: method_wants_density_fitting
+   public :: method_is_local
    !! Whether a spelling asks for RI
    public :: method_is_casci
    !! Whether a spelling asks for fixed orbitals
@@ -135,7 +136,7 @@ contains
          method_type = METHOD_TYPE_SAPT2
 
          ! Perturbation theory
-      case ("mp2", "ri-mp2", "df-mp2", "scs-mp2", "sos-mp2")
+      case ("mp2", "ri-mp2", "df-mp2", "scs-mp2", "sos-mp2", "dlpno-mp2")
          method_type = METHOD_TYPE_MP2
       case ("mp2-f12", "ri-mp2-f12", "df-mp2-f12")
          method_type = METHOD_TYPE_MP2_F12
@@ -145,9 +146,9 @@ contains
          method_type = METHOD_TYPE_CCSD
       case ("ccsd(t)", "ri-ccsd(t)", "df-ccsd(t)")
          method_type = METHOD_TYPE_CCSD_T
-      case ("ccsd-f12", "ri-ccsd-f12")
+      case ("ccsd-f12", "ri-ccsd-f12", "df-ccsd-f12")
          method_type = METHOD_TYPE_CCSD_F12
-      case ("ccsd(t)-f12", "ri-ccsd(t)-f12")
+      case ("ccsd(t)-f12", "ri-ccsd(t)-f12", "df-ccsd(t)-f12")
          method_type = METHOD_TYPE_CCSD_T_F12
 
       case default
@@ -261,8 +262,29 @@ contains
          end if
       end do
 
-      wants_df = (index(lower_str, "ri-") == 1) .or. (index(lower_str, "df-") == 1)
+      ! The local route has no unfitted form: its integrals are made per pair
+      ! from the three-centre ones.
+      wants_df = (index(lower_str, "ri-") == 1) .or. (index(lower_str, "df-") == 1) &
+                 .or. (index(lower_str, "dlpno-") == 1)
    end function method_wants_density_fitting
+
+   function method_is_local(method_str) result(is_local)
+      !! Whether a method name asks for domains of localised orbitals
+      character(len=*), intent(in) :: method_str
+      logical :: is_local
+
+      character(len=:), allocatable :: lower_str
+      integer :: i
+
+      lower_str = trim(adjustl(method_str))
+      do i = 1, len(lower_str)
+         if (lower_str(i:i) >= "A" .and. lower_str(i:i) <= "Z") then
+            lower_str(i:i) = achar(iachar(lower_str(i:i)) + 32)
+         end if
+      end do
+
+      is_local = (index(lower_str, "dlpno-") == 1)
+   end function method_is_local
 
    function method_is_casci(method_str) result(is_casci)
       !! Whether a method name asks for fixed orbitals

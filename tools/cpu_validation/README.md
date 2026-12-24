@@ -26,6 +26,13 @@ manifest, leaving everything else as it was. An entry already in the manifest
 with the same `input` is replaced rather than duplicated. A full regeneration
 produces the same entries in the same place, after the excited-state ones.
 
+`--only-formation` does the same for the formation-resolution decks
+(`properties.bonding_analysis.adaptation_split`), except that it prints their
+manifest entries instead of splicing them: rewriting the manifest through
+`json.dumps` reflows every compact hand-formatted entry in it. Their pins come
+from `ieda_formation_reference.py`, which rebuilds the whole resolution in
+numpy over PySCF integrals; run it on its own to see the tables.
+
 To change the coverage, edit `MOLECULES` or `SWEEPS` at the top of the script
 and rerun it. Do not edit the manifest or the `cpu_*` decks: the script
 overwrites the manifest and deletes any `cpu_*.json` deck it did not just
@@ -82,6 +89,7 @@ that `hf_water_*.json` already points at.
 | def2-TZVP, all of H-Ar | Karlsruhe, f shells on B-Ne and Al-Ar |
 | 6-31G\*, 6-31G\*\*, all of H-Ar | the Cartesian convention |
 | four density-fitted cases | the three- and two-centre path, both conventions |
+| twelve DLPNO-MP2 cases | the exact limit against canonical DF-MP2, and each threshold against `dlpno_mp2_reference.py`; spliced in with `--only-dlpno-mp2` |
 | nineteen ECP cases | effective core potentials; see below |
 
 Closed-shell singlets and energies only: the libcint CPU path is RHF and has no

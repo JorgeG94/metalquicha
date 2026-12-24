@@ -13,7 +13,11 @@ module test_mqc_aambs
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
    use mqc_error, only: error_t
-   use mqc_aambs, only: aambs_element_counts, aambs_dimensions, aambs_dimensions_t
+   use mqc_aambs, only: aambs_element_counts, aambs_dimensions, aambs_dimensions_t, &
+                        aambs_file, aambs_set_name, aambs_set_hamiltonian, &
+                        aambs_correlating_set, aambs_holds_element, aambs_free_atom, &
+                        aambs_free_atom_t, AAMBS_DEFAULT_SET, &
+                        AAMBS_HAMILTONIAN_NONRELATIVISTIC
    implicit none
    private
 
@@ -28,7 +32,13 @@ contains
                   new_unittest("element_counts_match_gamess", test_element_counts), &
                   new_unittest("paper_one_table_one", test_paper_one_table_one), &
                   new_unittest("core_is_semicore_aware", test_semicore), &
-                  new_unittest("refusals", test_refusals) &
+                  new_unittest("refusals", test_refusals), &
+                  new_unittest("the_default_set_is_the_transcribed_table", &
+                               test_default_set), &
+                  new_unittest("an_unknown_set_is_refused_by_name", test_unknown_set), &
+                  new_unittest("the_correlated_sets_keep_the_minimal_counts", &
+                               test_correlated_sets), &
+                  new_unittest("a_generated_set_records_its_free_atoms", test_free_atom) &
                   ]
    end subroutine collect_mqc_aambs_tests
 
@@ -193,6 +203,185 @@ contains
       call check(error, err%has_error(), "an occupied space larger than the minimal "// &
                  "basis should be refused rather than produce a negative dimension")
    end subroutine test_refusals
+
+   subroutine test_default_set(error)
+      !! Naming no set, or naming `aambs`, is the table transcribed from GAMESS
+      !!
+      !! The generated sets sit beside it as files of their own and are reached
+      !! only by name, so that a deck written before they existed analyses
+      !! against exactly what it did then.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      character(len=:), allocatable :: unnamed, named, hamiltonian, companion
+      integer :: core, valence, core_named, valence_named
+
+      call check(error, aambs_set_name(), AAMBS_DEFAULT_SET, &
+                 "no set named should mean the default")
+      if (allocated(error)) return
+      call check(error, aambs_set_name("  AAMBS-X2C "), "aambs-x2c", &
+                 "a set name is a file stem, trimmed and lower-cased")
+      if (allocated(error)) return
+
+      call aambs_file(unnamed, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call aambs_file(named, err, "aambs")
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, unnamed, named, "naming the default set should find the same file")
+      if (allocated(error)) return
+
+      call aambs_element_counts(26, core, valence, err)
+      call aambs_element_counts(26, core_named, valence_named, err, "aambs")
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, core == core_named .and. valence == valence_named, &
+                 "iron's counts should not depend on whether the default is named")
+      if (allocated(error)) return
+
+      ! The transcribed table is non-relativistic and carries no correlating
+      ! shells; both are read from the file, and both are absent from it.
+      call aambs_set_hamiltonian(hamiltonian, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, hamiltonian, AAMBS_HAMILTONIAN_NONRELATIVISTIC, &
+                 "the transcribed table is non-relativistic")
+      if (allocated(error)) return
+      call aambs_correlating_set(companion, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, len(companion), 0, &
+                 "the transcribed table names no correlating basis")
+   end subroutine test_default_set
+
+   subroutine test_unknown_set(error)
+      !! A set that is not there, and a name that could not be one
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      type(aambs_dimensions_t) :: dims
+      character(len=:), allocatable :: path
+      integer :: core, valence
+
+      call aambs_element_counts(6, core, valence, err, "no-such-set")
+      call check(error, err%has_error(), "a set with no file should be refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "no-such-set") > 0, &
+                 "the refusal should name the set asked for: "//err%get_message())
+      if (allocated(error)) return
+      call err%clear()
+
+      call aambs_dimensions([8, 1, 1], 10, dims, err, "no-such-set")
+      call check(error, err%has_error(), &
+                 "the dimensions of a molecule in a set with no file should be refused")
+      if (allocated(error)) return
+      call err%clear()
+
+      ! A set is a file stem under basis_sets/aambs/ and nothing else, so a
+      ! name with a path in it is refused before any file is looked for.
+      call aambs_file(path, err, "../sto-3g")
+      call check(error, err%has_error(), "a path is not a set name")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "cannot name") > 0, &
+                 "the refusal should say the name is the problem: "//err%get_message())
+   end subroutine test_unknown_set
+
+   subroutine test_correlated_sets(error)
+      !! `caambs-scf` and `caambs`: the same minimal counts, and a companion
+      !!
+      !! A correlated set changes what its valence shells are, or leaves them
+      !! alone, but never how many there are: the core and valence counts of
+      !! every element it holds are the transcribed table's, which is what lets
+      !! the energy resolution read a core count without asking which set is
+      !! in use. It covers hydrogen to argon and names a second file for its
+      !! correlating shells, which holds carbon and not hydrogen -- one valence
+      !! electron has no valence correlation to make a correlating shell from.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      character(len=:), allocatable :: companion, hamiltonian
+      character(len=14), parameter :: SETS(2) = [character(len=14) :: "caambs-scf", &
+                                                                                                                 "caambs"]
+      integer :: iset, z, core, valence, core_ref, valence_ref
+      logical :: holds
+
+      do iset = 1, size(SETS)
+         do z = 1, 18
+            call aambs_element_counts(z, core_ref, valence_ref, err)
+            call aambs_element_counts(z, core, valence, err, trim(SETS(iset)))
+            call check(error,.not. err%has_error(), err%get_message())
+            if (allocated(error)) return
+            call check(error, core == core_ref .and. valence == valence_ref, &
+                       trim(SETS(iset))//": the minimal counts of every element "// &
+                       "should be the transcribed table's")
+            if (allocated(error)) return
+         end do
+
+         ! Potassium is past what the correlated sets were generated for.
+         call aambs_element_counts(19, core, valence, err, trim(SETS(iset)))
+         call check(error, err%has_error(), trim(SETS(iset))//" should not hold potassium")
+         if (allocated(error)) return
+         call check(error, index(err%get_message(), trim(SETS(iset))) > 0, &
+                    "the refusal should name the set: "//err%get_message())
+         if (allocated(error)) return
+         call err%clear()
+
+         call aambs_set_hamiltonian(hamiltonian, err, trim(SETS(iset)))
+         call check(error, hamiltonian, AAMBS_HAMILTONIAN_NONRELATIVISTIC, &
+                    trim(SETS(iset))//" is non-relativistic")
+         if (allocated(error)) return
+
+         call aambs_correlating_set(companion, err, trim(SETS(iset)))
+         call check(error,.not. err%has_error(), err%get_message())
+         if (allocated(error)) return
+         call check(error, companion, trim(SETS(iset))//"-correlating", &
+                    "the correlated set should name its correlating basis")
+         if (allocated(error)) return
+
+         call aambs_holds_element(6, holds, err, companion)
+         call check(error, holds, "carbon should have correlating shells")
+         if (allocated(error)) return
+         call aambs_holds_element(1, holds, err, companion)
+         call check(error,.not. holds, "hydrogen has one valence electron and so "// &
+                    "no correlating shell of its own")
+         if (allocated(error)) return
+         call aambs_holds_element(11, holds, err, companion)
+         call check(error,.not. holds, "sodium likewise")
+         if (allocated(error)) return
+      end do
+   end subroutine test_correlated_sets
+
+   subroutine test_free_atom(error)
+      !! The free atom a generated set was made from travels with the set
+      !!
+      !! Carbon in `caambs-scf` is the 3P ground term at frozen-core UCCSD in the
+      !! augmented primitives, -37.7838845033 hartree: the term-averaged SCF
+      !! energy of the tabulated shells, -37.6883034560, plus a correlation
+      !! energy of -0.0955810473. The number is the generator's
+      !! (`tools/aambs/generate_caambs.py`, PySCF 2.15.1) and is held here to
+      !! the digits the file carries. The transcribed table records no atoms.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      type(aambs_free_atom_t) :: atom
+
+      call aambs_free_atom(6, atom, err, "caambs-scf")
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, atom%available, "caambs-scf should record carbon's free atom")
+      if (allocated(error)) return
+      call check(error, atom%term, "3P", "carbon's ground term")
+      if (allocated(error)) return
+      call check(error, atom%energy, -37.7838845033_dp, thr=1.0e-9_dp, &
+                 message="carbon's frozen-core UCCSD energy in the set's primitives")
+      if (allocated(error)) return
+      call check(error,.not. atom%has_kinetic, &
+                 "no kinetic and potential split is recorded for a correlated atom")
+      if (allocated(error)) return
+
+      call aambs_free_atom(6, atom, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error,.not. atom%available, &
+                 "the transcribed table records no free atoms")
+   end subroutine test_free_atom
 
 end module test_mqc_aambs
 

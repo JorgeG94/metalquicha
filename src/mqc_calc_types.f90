@@ -12,6 +12,7 @@ module mqc_calc_types
    public :: CALC_TYPE_OPTIMIZE
    public :: CALC_TYPE_CONFORMERS
    public :: CALC_TYPE_INTERACTION_ENERGY
+   public :: CALC_TYPE_DYNAMICS
    public :: CALC_TYPE_UNKNOWN
 
    ! Public functions
@@ -37,6 +38,9 @@ module mqc_calc_types
    !! fragment is an energy calculation; what differs from `CALC_TYPE_ENERGY`
    !! is which fragments are computed and what is reported, which is not a
    !! total energy. See `apply_reference_closure`.
+   integer(int32), parameter :: CALC_TYPE_DYNAMICS = 8
+   !! Propagate the nuclei in time, one gradient calculation per step. Driven
+   !! above `run_calculation`, like OPTIMIZE.
 
 contains
 
@@ -72,6 +76,8 @@ contains
       case ("optimize", "optimization", "opt", "optimise", "optimisation")
          ! "optimize" is the QCSchema driver name the decks here use; "optimise" is the British spelling.
          calc_type = CALC_TYPE_OPTIMIZE
+      case ("dynamics", "moleculardynamics", "molecular_dynamics", "md", "aimd")
+         calc_type = CALC_TYPE_DYNAMICS
       case ("conformers", "conformer", "crest")
          calc_type = CALC_TYPE_CONFORMERS
       case ("interactionenergy", "interaction_energy")
@@ -104,6 +110,8 @@ contains
          calc_type_str = "conformers"
       case (CALC_TYPE_INTERACTION_ENERGY)
          calc_type_str = "interactionenergy"
+      case (CALC_TYPE_DYNAMICS)
+         calc_type_str = "dynamics"
       case default
          calc_type_str = "unknown"
       end select

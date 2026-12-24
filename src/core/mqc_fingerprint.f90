@@ -4,7 +4,7 @@ module mqc_fingerprint
    !! energy can be matched against the calculation asking to reuse it.
    !!
    !! In, because they change the number: coordinates, elements, charge and
-   !! multiplicity; the monomer partition, since a term names monomers by index;
+   !! multiplicity; the periodic cell, if there is one; the monomer partition, since a term names monomers by index;
    !! the bonds, since they decide where caps go; the method, basis, functional
    !! and the thresholds the SCF converges to; and, when a counterpoise scheme
    !! is in use, which scheme and at what MBE level. Out: log level, output
@@ -17,7 +17,11 @@ module mqc_fingerprint
    use mqc_physical_fragment, only: system_geometry_t
    use mqc_method_config, only: method_config_t
    use mqc_method_types, only: METHOD_TYPE_GFN1, METHOD_TYPE_GFN2, &
-                               METHOD_TYPE_HF, METHOD_TYPE_DFT
+                               METHOD_TYPE_DFT, METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD, &
+                               METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12, &
+                               METHOD_TYPE_CCSD_T
+   use mqc_error, only: error_t
+   use mqc_xc_spec, only: xc_spec_t, xc_spec_from_name
    use mqc_combinatorics, only: COUNTERPOISE_NONE
    implicit none
    private
@@ -111,6 +115,11 @@ contains
       if (allocated(sys%element_numbers)) call h%int_array(sys%element_numbers)
       if (allocated(sys%coordinates)) call h%real_array(reshape(sys%coordinates, &
                                                                 [size(sys%coordinates)]))
+      ! Guarded, so a system without one hashes as it did before cells existed.
+      if (sys%cell%active) then
+         call h%text("cell")
+         call h%real_array(reshape(sys%cell%vectors, [9]))
+      end if
 
       ! The partition. A term list names monomers by index, so term (1,2) is a
       ! different dimer under a different grouping of the same atoms.
@@ -209,6 +218,20 @@ contains
             call h%int(config%dft%radial_points)
             call h%int(config%dft%angular_points)
          end if
+         ! Tagged and guarded, so an exact reference hashes as it always did.
+         if (config%scf%density_fitting) then
+            call h%text("fitted reference")
+            call h%flag(config%scf%cosx)
+            if (config%scf%cosx) then
+               call h%int(config%scf%cosx_grid)
+               call h%flag(config%scf%cosx_final_grid)
+            end if
+         end if
+         if (runs_correlation(config)) call add_correlation(h, config)
+         ! TODO(mqc): `ecp_set`, `relativistic`, `dft%grid_level` and
+         ! `dft%use_dispersion`/`dispersion_type` are hashed nowhere, so two
+         ! decks differing only in one of them share a fingerprint and a
+         ! restart would splice their energies.
          ! The continuum. Without these a checkpoint written in the gas phase
          ! would satisfy a deck that asked for solvent.
          if (config%pcm%enabled) then
@@ -247,6 +270,82 @@ contains
          call h%real(config%excited%tolerance)
       end if
    end subroutine add_method
+
+   function runs_correlation(config) result(correlated)
+      !! Whether `keywords.correlation` reaches this calculation's energy
+      !!
+      !! MP2, coupled cluster, and a double hybrid. A name `xc_spec_from_name`
+      !! rejects is no double hybrid here; the backend reports it.
+      type(method_config_t), intent(in) :: config
+      logical :: correlated
+
+      type(xc_spec_t) :: spec
+      type(error_t) :: error
+
+      select case (config%method_type)
+      case (METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD, METHOD_TYPE_CCSD_T, &
+            METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12)
+         correlated = .true.
+      case (METHOD_TYPE_DFT)
+         call xc_spec_from_name(config%dft%functional, spec, error)
+         correlated = .false.
+         if (.not. error%has_error()) correlated = spec%is_double_hybrid()
+      case default
+         correlated = .false.
+      end select
+   end function runs_correlation
+
+   subroutine add_correlation(h, config)
+      !! The `keywords.correlation` settings that move a correlated energy
+      type(hasher_t), intent(inout) :: h
+      type(method_config_t), intent(in) :: config
+
+      call h%text("correlation")
+      call h%flag(config%corr%freeze_core)
+      call h%int(config%corr%n_frozen_core)
+      call h%flag(config%corr%use_df)
+      call h%flag(config%corr%use_scs)
+      if (config%corr%use_scs) then
+         call h%real(config%corr%scs_ss)
+         call h%real(config%corr%scs_os)
+      end if
+      if (len_trim(config%corr%aux_basis_set) > 0) then
+         call h%text(trim(config%corr%aux_basis_set))
+      end if
+      ! The name of the accuracy is left out: it is where the thresholds came
+      ! from, and two decks with the same thresholds have the same energy.
+      if (config%corr%local%enabled) then
+         call h%text("local")
+         call h%text(trim(config%corr%local%localization))
+         call h%real(config%corr%local%pno_threshold)
+         call h%real(config%corr%local%domain_threshold)
+         call h%real(config%corr%local%fitting_threshold)
+         call h%real(config%corr%local%pair_threshold)
+         call h%real(config%corr%local%pair_overlap_threshold)
+         call h%real(config%corr%local%fock_threshold)
+         call h%real(config%corr%local%integral_threshold)
+         call h%real(config%corr%local%convergence)
+         call h%int(config%corr%local%max_iter)
+      end if
+      select case (config%method_type)
+      case (METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12)
+         call h%text("f12")
+         call h%real(config%f12%geminal_exponent)
+         call h%text(trim(config%f12%cabs_basis))
+      case default
+         ! Not a setting this method reads.
+      end select
+      select case (config%method_type)
+      case (METHOD_TYPE_CCSD, METHOD_TYPE_CCSD_T, METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12)
+         call h%flag(config%cc%include_triples)
+         if (config%method_type == METHOD_TYPE_CCSD_F12 .or. &
+             config%method_type == METHOD_TYPE_CCSD_T_F12) call h%text(trim(config%f12%cc_variant))
+         call h%int(config%cc%max_iter)
+         call h%real(config%cc%amplitude_convergence)
+      case default
+         ! Not a setting this method reads.
+      end select
+   end subroutine add_correlation
 
    ! ==========================================================================
    !  The hasher

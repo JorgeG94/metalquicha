@@ -11,12 +11,14 @@ module mqc_cuest_iface
    use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, DEFAULT_COSX_GRID, &
                                        RAMAN_METHOD_ANALYTIC
    use mqc_cube_config, only: cube_config_t
+   use mqc_local_correlation, only: local_correlation_t
    use mqc_method_config, only: pcm_config_t, mcscf_config_t, scf_options_t, &
                                 properties_config_t, excited_config_t
    implicit none
    private
 
    public :: cuest_scf_settings_t
+   public :: pt2_is_fitted, correlation_fitting_set
    public :: apply_scf_settings
    public :: apply_properties_settings
    public :: BACKEND_AUTO, BACKEND_CUEST, BACKEND_CZT, BACKEND_TERCO
@@ -60,6 +62,14 @@ module mqc_cuest_iface
       ! `density_fitting` and `corr_density_fitting` are separate flags on
       ! purpose: they have to be able to disagree.
       logical :: run_mp2 = .false.
+      logical :: run_f12 = .false.
+         !! Add the F12 correction and the CABS singles to a fitted MP2 or CC. CPU
+         !! backend only.
+      real(dp) :: f12_exponent = 1.0_dp          !! Slater geminal's, 1/Bohr
+      character(len=32) :: cabs_basis_set = ""
+         !! Complementary basis; empty means `<basis_set>-optri`
+      character(len=8) :: cc_f12_variant = "(2)"
+         !! How the geminals enter coupled cluster. See `f12_config_t`.
       logical :: aux_basis_named = .false.
          !! Whether `aux_basis_set` was asked for or merely defaulted. The
          !! default exists because cuEST needs one, so its presence says nothing.
@@ -67,6 +77,10 @@ module mqc_cuest_iface
          !! Matches `correlation_config_t`; see `scf_options_t`.
       integer :: n_frozen_core = -1     !! -1 means count it from the elements
       logical :: corr_density_fitting = .false.  !! RI for the correlation step
+      character(len=32) :: corr_aux_basis_set = ""
+         !! The correlation step's own fitting basis; blank takes `aux_basis_set`
+      type(local_correlation_t) :: local
+         !! Domains of localised pair natural orbitals, off unless `enabled`
       real(dp) :: scs_ss = 1.0_dp       !! Spin-component scaling, one for plain MP2
       real(dp) :: scs_os = 1.0_dp
       ! Coupled cluster. CPU backend only; cuEST refuses it rather than
@@ -131,8 +145,12 @@ module mqc_cuest_iface
          !! `properties.bond_orders`, unallocated when none were asked for.
       logical :: bonding_energy = .false.
       logical :: bonding_no_sharing = .false.
+      logical :: bonding_adaptation_split = .false.
+         !! `properties.bonding_analysis.adaptation_split`
       logical :: bonding_restrict_localization = .false.
       character(len=32) :: bonding_no_sharing_ci = "transform"
+      character(len=64) :: bonding_minimal_basis = "aambs"
+         !! The free-atom minimal basis the bonding analysis projects on
       real(dp) :: bonding_threshold = 1.0_dp
          !! kcal/mol; pairs weaker than this are counted rather than printed.
       integer :: bonding_max_sweeps = 2000
@@ -260,7 +278,9 @@ contains
       settings%bonding_threshold = properties%bonding_threshold
       settings%bonding_energy = properties%bonding_energy
       settings%bonding_no_sharing = properties%bonding_no_sharing
+      settings%bonding_adaptation_split = properties%bonding_adaptation_split
       settings%bonding_no_sharing_ci = properties%bonding_no_sharing_ci
+      settings%bonding_minimal_basis = properties%bonding_minimal_basis
       settings%bonding_restrict_localization = properties%bonding_restrict_localization
       settings%bonding_max_sweeps = properties%bonding_max_sweeps
       settings%bonding_cube = properties%bonding_cube
@@ -309,6 +329,8 @@ contains
       settings%cosx_final_grid = options%cosx_final_grid
       settings%freeze_core = options%freeze_core
       settings%n_frozen_core = options%n_frozen_core
+      settings%corr_aux_basis_set = options%corr_aux_basis_set
+      settings%local = options%local
       settings%unrestricted = options%unrestricted
       settings%restricted_open = options%restricted_open
       settings%guess = options%guess
@@ -393,5 +415,29 @@ contains
       offloadable = (method_type == METHOD_TYPE_HF .or. &
                      method_type == METHOD_TYPE_DFT)
    end function method_runs_on_cuest
+
+   pure function pt2_is_fitted(settings) result(fitted)
+      !! Whether a double hybrid's perturbative term is density-fitted
+      !!
+      !! It is when the deck named a set to fit it with, and exact otherwise.
+      !! The energy and everything differentiated from it have to agree, so
+      !! each asks here.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      logical :: fitted
+
+      fitted = settings%aux_basis_named .or. len_trim(settings%corr_aux_basis_set) > 0
+   end function pt2_is_fitted
+
+   pure function correlation_fitting_set(settings) result(name)
+      !! The basis the correlation is fitted in, blank when there is none
+      !!
+      !! `keywords.correlation.aux_basis` when it was given, `model.aux_basis`,
+      !! the reference's, when it was not.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      character(len=:), allocatable :: name
+
+      name = trim(settings%aux_basis_set)
+      if (len_trim(settings%corr_aux_basis_set) > 0) name = trim(settings%corr_aux_basis_set)
+   end function correlation_fitting_set
 
 end module mqc_cuest_iface

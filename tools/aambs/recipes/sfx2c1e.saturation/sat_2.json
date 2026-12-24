@@ -1,0 +1,45 @@
+{
+ "Z": 2,
+ "added_exponents": {
+  "s": [
+   1482.2960578,
+   4549.6112937,
+   13964.121954
+  ]
+ },
+ "saturation": {
+  "criterion_hartree": 1e-06,
+  "master_sequence": {
+   "N": 8,
+   "beta": 3.0693000022720476,
+   "gamma": 0.0,
+   "delta": 1.0,
+   "max_log_residual": 3.3875693361551384e-09
+  },
+  "tight": {
+   "s": [
+    {
+     "exponent": 1482.2960578309687,
+     "gain": -7.431e-05,
+     "kept": true
+    },
+    {
+     "exponent": 4549.611293668439,
+     "gain": -1.419e-05,
+     "kept": true
+    },
+    {
+     "exponent": 13964.121953993474,
+     "gain": -2.653e-06,
+     "kept": true
+    },
+    {
+     "exponent": 42860.07954511932,
+     "gain": -5.095e-07,
+     "kept": false
+    }
+   ]
+  },
+  "shells": {}
+ }
+}

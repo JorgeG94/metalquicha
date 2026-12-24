@@ -57,6 +57,9 @@ contains
       options%ecp_set = "def2-ecp"
       options%relativistic = "sfx2c1e"
       options%aux_basis_set = "cc-pvdz-jkfit"
+      options%corr_aux_basis_set = "cc-pvtz-rifit"
+      options%local%enabled = .true.
+      options%local%pno_threshold = 0.375_dp
       options%aux_basis_named = .true.
       options%cartesian = .true.
       options%spherical = .false.
@@ -114,6 +117,12 @@ contains
       call check(error, settings%ecp_set == options%ecp_set, "ecp_set")
       if (allocated(error)) return
       call check(error, settings%relativistic == options%relativistic, "relativistic")
+      if (allocated(error)) return
+      call check(error, settings%corr_aux_basis_set == options%corr_aux_basis_set, &
+                 "corr_aux_basis_set")
+      if (allocated(error)) return
+      call check(error, settings%local%enabled .and. &
+                 settings%local%pno_threshold == options%local%pno_threshold, "local")
       if (allocated(error)) return
       call check(error, settings%aux_basis_set == options%aux_basis_set, "aux_basis_set")
       if (allocated(error)) return
@@ -237,6 +246,7 @@ contains
       properties%bonding_energy = .true.
       properties%bonding_no_sharing = .true.
       properties%bonding_no_sharing_ci = "project"
+      properties%bonding_adaptation_split = .true.
       properties%bonding_restrict_localization = .true.
       properties%fukui_population = "mulliken"
       properties%charges_scheme = "chelpg"
@@ -272,6 +282,9 @@ contains
       if (allocated(error)) return
       call check(error, settings%bonding_no_sharing_ci == properties%bonding_no_sharing_ci, &
                  "bonding_no_sharing_ci")
+      if (allocated(error)) return
+      call check(error, settings%bonding_adaptation_split .eqv. &
+                 properties%bonding_adaptation_split, "bonding_adaptation_split")
       if (allocated(error)) return
       call check(error, settings%bonding_restrict_localization .eqv. &
                  properties%bonding_restrict_localization, "bonding_restrict_localization")

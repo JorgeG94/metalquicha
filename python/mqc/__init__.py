@@ -677,13 +677,37 @@ class System:
 # ---------------------------------------------------------------------------
 
 
+def _fragment_gradients():
+    """The last run's rigid-fragment gradient, or None if it had none."""
+    empty = _ffi.doubles([])
+    n = _ffi.run_fragment_gradient(0, empty, empty, empty)
+    if n <= 0:
+        return None
+    buffers = [_ffi.doubles([0.0] * (3 * n)) for _ in range(3)]
+    _ffi.run_fragment_gradient(n, *buffers)
+    names = ("translational_gradient", "rotational_gradient", "reference_point")
+    return [
+        {name: list(buffer[3 * k : 3 * k + 3]) for name, buffer in zip(names, buffers)}
+        for k in range(n)
+    ]
+
+
 class Result:
     """What came back, and where the rest of it was written."""
 
-    def __init__(self, energy, label, wrote):
+    def __init__(self, energy, label, wrote, fragment_gradients=None):
         self.energy = energy
         self.label = label
         self.wrote = wrote
+        #: What each rigid fragment feels, after a ``method="efp2",
+        #: driver="gradient"`` run, else None. One dict per monomer:
+        #: ``translational_gradient`` (dE/dX, Hartree/Bohr),
+        #: ``rotational_gradient`` (dE/dw, Hartree/radian, axes fixed in
+        #: space) and the ``reference_point`` it is turned about, the
+        #: monomer's centre of mass in Bohr. **Gradients, not forces**: the
+        #: force and the torque are minus these. Handed over in memory, so it
+        #: is here whether or not the run wrote its output.
+        self.fragment_gradients = fragment_gradients
 
     @property
     def fingerprint(self):
@@ -739,6 +763,17 @@ class Result:
         return dict(terms) if isinstance(terms, dict) else None
 
     @property
+    def efp(self):
+        """The EFP2 interaction energy term by term, or None.
+
+        ``electrostatics``, ``polarization``, ``exchange_repulsion``,
+        ``dispersion``, ``charge_transfer`` and their ``total``, in Hartree.
+        After a gradient run ``fragments`` holds what `fragment_gradients`
+        does. Read from the run's output, so None without one.
+        """
+        return self._section("efp")
+
+    @property
     def bonding(self):
         """The intrinsic energy decomposition, or None.
 
@@ -778,6 +813,85 @@ class Result:
         if not document:
             return None
         return document.get("bonding_energy")
+
+    @property
+    def bonding_formation(self):
+        """The energy of formation, resolved into seven contributions, or None.
+
+        Present after a ``properties={"bonding_analysis": {"type": "gms_quao",
+        "adaptation_split": True}}`` run that wrote its output. Hartree
+        throughout, atom indices 0-based.
+
+        ``rows``
+            The seven contributions of Del Angel Cruz, Gordon and Ruedenberg,
+            J. Am. Chem. Soc. 147, 42262 (2025), Table 1, in the paper's
+            order. Each has a ``name`` (``configurational_promotion``,
+            ``orbital_modification``, ``antisymmetry_exclusion``,
+            ``coulombic_interaction``, ``sharing_intra_atomic``,
+            ``sharing_coulombic``, ``interference``) and its ``energy``,
+            ``kinetic`` and ``potential`` part.
+        ``no_sharing``, ``sharing``, ``energy_of_formation``
+            Rows one to four, rows five to seven, and all seven, each with
+            the same three parts.
+        ``atoms``
+            Per atom: the ``free_atom`` and ``quasi_atom`` energies and the
+            three intra-atomic steps between them, each with ``energy``,
+            ``kinetic``, ``nuclear_attraction``, ``electron_repulsion`` and
+            the same again by ``shells`` (``valence``, ``core_valence``,
+            ``core``).
+        ``energy``, ``energy_no_sharing``, ``neutral_weight``
+            The full valence wave function the table resolves, its
+            projection on the determinants that leave every atom neutral, and
+            that projection's squared norm.
+        ``s2``
+            ``<S^2>`` of that full valence wave function: zero to rounding,
+            since only a singlet is resolved.
+        ``free_atom``
+            Which free atom the molecule was measured against, in words.
+
+        **The rows sum to** ``energy_of_formation`` **exactly**, and that is
+        ``energy`` less the atoms' ``free_atom`` energies: the identities to
+        assert when using this. The first three rows and the total depend on
+        the free atom, so compare them only between runs whose ``free_atom``
+        reads the same; rows four to seven do not.
+
+        On a Hartree-Fock run the wave function resolved is a full valence CI
+        over the Hartree-Fock orbitals, so ``energy`` is not `energy`.
+        """
+        return self._section("bonding_formation")
+
+    @property
+    def bonding_correlating(self):
+        """Where a correlated density sits outside the valence space, or None.
+
+        Present after a bonding analysis of a correlated density -- a CASSCF
+        or CASCI wave function, or closed-shell RI-MP2 with
+        ``properties={"density": "relaxed", ...}`` -- on a ``minimal_basis``
+        that carries atomic correlating shells (``"caambs"``,
+        ``"caambs-scf"``). Electrons throughout, atom indices 0-based.
+
+        ``electrons``
+            The trace of the density analysed.
+        ``quasi_atomic_electrons``, ``correlating_electrons``, ``remainder``
+            The electrons in the quasi-atomic orbitals, in the quasi-atomic
+            correlating orbitals, and in neither. **The three sum to**
+            ``electrons``; ``remainder`` is how complete the resolution is.
+        ``atoms``
+            One entry per atom: how many correlating ``orbitals`` it has, the
+            ``electrons`` in them, and the ``weakest_overlap`` any of them
+            was claimed with -- how much of that orbital lies in the atom's
+            own correlating shells. An atom whose element the set has no
+            correlating shells for (hydrogen, lithium, sodium) has
+            ``has_shells`` false, no orbitals and zeros; what it would have
+            held is in ``remainder``.
+        ``correlating_basis``
+            The set the correlating shells came from.
+
+        None for a Hartree-Fock reference, which has nothing outside the
+        quasi-atomic orbitals to assign, and when the molecule's basis is too
+        small to hold the correlating orbitals, which the log says.
+        """
+        return self._section("bonding_correlating")
 
     @property
     def gradient_norm(self):
@@ -1525,7 +1639,10 @@ class MBE:
                 1 if write_to_file else 0, ctypes.byref(energy),
             )
             _check(status, _ffi.run_last_error)
-            return Result(energy.value, str(label), bool(write_to_file))
+            return Result(
+                energy.value, str(label), bool(write_to_file),
+                fragment_gradients=_fragment_gradients(),
+            )
         finally:
             if handle:
                 _ffi.fraglist_free(handle)

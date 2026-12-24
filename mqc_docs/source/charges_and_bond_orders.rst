@@ -588,7 +588,8 @@ Which density: the reference's, or the correlated one
 Charges and bond orders partition a density, and after a correlated method
 there are two. By default it is the reference's -- the Hartree-Fock density
 under an MP2 deck -- and both sections of the output say so in a ``density``
-field. ``properties.density`` chooses:
+field. ``properties.density`` chooses, for these and for the quasi-atomic
+bonding analysis alike:
 
 .. code-block:: json
 
@@ -638,10 +639,22 @@ where a plausible wrong one is not. Whenever the relaxed density is built --
 for this, for :doc:`natural_orbitals`, or for PTD solvation
 (:doc:`continuum_solvation`) -- its dipole is the right one and is reported.
 
+**The bonding analysis follows it too.** With ``"relaxed"``,
+``properties.bonding_analysis`` runs on the natural orbitals of the relaxed
+density instead of on the reference determinant: its populations, bond orders
+and kinetic bond orders are then the correlated ones, and with a minimal basis
+that carries correlating shells the density outside the valence space is
+assigned to atoms. A deck that asks for charges and the bonding analysis gets
+both from the same density; there is no way to point one at the reference and
+the other at the relaxed density in one run. The energy tables of the bonding
+analysis need a two-particle density and are refused with it. See
+:doc:`bonding_analysis`.
+
 ``"relaxed"`` exists for closed-shell ``ri-mp2`` only. Conventional,
 spin-scaled and unrestricted MP2 and coupled cluster build no relaxed density
 on this path and are refused, as is a deck with no correlated method at all,
-and MP2 under ``keywords.pcm.correlation: "pte"``.
+a multiconfigurational method (``casscf``, ``casci``), whose own density the
+analyses already use, and MP2 under ``keywords.pcm.correlation: "pte"``.
 
 Requirements
 ------------

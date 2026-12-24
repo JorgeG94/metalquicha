@@ -25,7 +25,8 @@ contains
       !! Asked of the backends rather than of preprocessor symbols: each call
       !! resolves to a real module or to its stub at link time, so the answer
       !! describes the binary that exists.
-      use mqc_czt_bridge, only: czt_backend_available, xc_available, ecp_backend_available
+      use mqc_czt_bridge, only: czt_backend_available, xc_available, ecp_backend_available, &
+                                f12_backend_available
       use mqc_method_factory, only: method_backend_built
       use mqc_method_types, only: METHOD_TYPE_GFN2
       use mqc_cuest_bridge, only: cuest_backend_available
@@ -45,6 +46,7 @@ contains
                        " terco="//available(terco_backend_available())// &
                        " dlfind="//available(dlfind_available())// &
                        " ecp="//available(ecp_backend_available())// &
+                       " f12="//available(f12_backend_available())// &
                        " dftd3="//available(dispersion_available())// &
                        " dftd4="//available(dispersion_d4_available()))
       ! How it was built, on the line after what it can do. A timing is only

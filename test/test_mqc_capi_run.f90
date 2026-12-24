@@ -12,7 +12,7 @@ module test_mqc_capi_run
    use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_int, c_double, &
                                                                              c_char, c_null_char
    use testdrive, only: new_unittest, unittest_type, error_type, check
-   use mqc_capi_run, only: mqc_run, mqc_run_last_error
+   use mqc_capi_run, only: mqc_run, mqc_run_last_error, mqc_run_fragment_gradient
    use mqc_capi_system, only: mqc_system_new, mqc_system_free, &
                               mqc_system_set_geometry, mqc_system_set_monomers, &
                               mqc_system_set_bonds
@@ -31,7 +31,8 @@ contains
       testsuite = [ &
                   new_unittest("null_system_is_refused", test_null_system), &
                   new_unittest("undeclared_cut_is_refused", test_undeclared_cut), &
-                  new_unittest("no_session_is_refused", test_no_session) &
+                  new_unittest("no_session_is_refused", test_no_session), &
+                  new_unittest("no_fragment_gradient_without_a_run", test_no_fragment_gradient) &
                   ]
    end subroutine collect_mqc_capi_run_tests
 
@@ -112,6 +113,22 @@ contains
 
       call mqc_system_free(handle)
    end subroutine test_no_session
+
+   subroutine test_no_fragment_gradient(error)
+      !! With no EFP2 gradient behind it the accessor reports none and writes nothing
+      type(error_type), allocatable, intent(out) :: error
+      real(c_double) :: shift(3, 1), turn(3, 1), about(3, 1)
+      integer(c_int) :: n
+
+      shift = 7.0_c_double
+      turn = 7.0_c_double
+      about = 7.0_c_double
+      n = mqc_run_fragment_gradient(1_c_int, shift, turn, about)
+      call check(error, int(n), 0, "there is no fragment gradient to report")
+      if (allocated(error)) return
+      call check(error, all(shift == 7.0_c_double) .and. all(turn == 7.0_c_double) &
+                 .and. all(about == 7.0_c_double), "the caller's arrays were written to")
+   end subroutine test_no_fragment_gradient
 
    ! ---- helpers ------------------------------------------------------------
 

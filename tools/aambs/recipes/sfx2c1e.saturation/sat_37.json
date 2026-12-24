@@ -1,0 +1,183 @@
+{
+ "Z": 37,
+ "added_exponents": {
+  "s": [
+   183511402.21,
+   1380133169.6,
+   12667907694.0
+  ],
+  "p": [
+   0.006994845,
+   0.0135234409,
+   0.0261454629,
+   0.0505481882,
+   352085.683,
+   1313586.99,
+   5724039.43,
+   29578233.2
+  ],
+  "d": [
+   0.0036180035011,
+   0.006994845,
+   0.0135234409,
+   0.0261454629,
+   0.0505481882,
+   0.0977272237,
+   0.188941909,
+   5953.08343
+  ]
+ },
+ "saturation": {
+  "criterion_hartree": 1e-06,
+  "master_sequence": {
+   "N": 28,
+   "beta": 1.9333439002343602,
+   "gamma": 1.6727633016907482,
+   "delta": 7.925125614597906,
+   "max_log_residual": 2.87400492293699e-09
+  },
+  "tight": {
+   "s": [
+    {
+     "exponent": 183511402.21231443,
+     "gain": -0.001027,
+     "kept": true
+    },
+    {
+     "exponent": 1380133169.6275272,
+     "gain": -0.0001717,
+     "kept": true
+    },
+    {
+     "exponent": 12667907693.59347,
+     "gain": -2.356e-05,
+     "kept": true
+    },
+    {
+     "exponent": 142534889801.6889,
+     "gain": null,
+     "kept": false,
+     "why": "above the exponent cap"
+    }
+   ],
+   "p": [
+    {
+     "exponent": 352085.683,
+     "gain": -0.0001783,
+     "kept": true
+    },
+    {
+     "exponent": 1313586.99,
+     "gain": -3.997e-05,
+     "kept": true
+    },
+    {
+     "exponent": 5724039.43,
+     "gain": -8.237e-06,
+     "kept": true
+    },
+    {
+     "exponent": 29578233.2,
+     "gain": -1.569e-06,
+     "kept": true
+    },
+    {
+     "exponent": 183511402.21231443,
+     "gain": -2.579e-07,
+     "kept": false
+    }
+   ],
+   "d": [
+    {
+     "exponent": 5953.08343,
+     "gain": -3.508e-06,
+     "kept": true
+    },
+    {
+     "exponent": 14356.7332,
+     "gain": -3.636e-07,
+     "kept": false
+    }
+   ]
+  },
+  "shells": {
+   "4d": {
+    "seed": [],
+    "tight": [],
+    "diffuse": [
+     {
+      "exponent": 0.188941909,
+      "gain": -0.1578,
+      "kept": true
+     },
+     {
+      "exponent": 0.0977272237,
+      "gain": -0.07539,
+      "kept": true
+     },
+     {
+      "exponent": 0.0505481882,
+      "gain": -0.03801,
+      "kept": true
+     },
+     {
+      "exponent": 0.0261454629,
+      "gain": -0.01572,
+      "kept": true
+     },
+     {
+      "exponent": 0.0135234409,
+      "gain": -0.00392,
+      "kept": true
+     },
+     {
+      "exponent": 0.006994845,
+      "gain": -0.0003136,
+      "kept": true
+     },
+     {
+      "exponent": 0.003618003501142418,
+      "gain": -1.323e-06,
+      "kept": true
+     },
+     {
+      "exponent": 0.0018713708930438312,
+      "gain": -1.78e-09,
+      "kept": false
+     }
+    ]
+   },
+   "5p": {
+    "seed": [],
+    "tight": [],
+    "diffuse": [
+     {
+      "exponent": 0.0505481882,
+      "gain": -0.07422,
+      "kept": true
+     },
+     {
+      "exponent": 0.0261454629,
+      "gain": -0.01751,
+      "kept": true
+     },
+     {
+      "exponent": 0.0135234409,
+      "gain": -0.002094,
+      "kept": true
+     },
+     {
+      "exponent": 0.006994845,
+      "gain": -3.88e-05,
+      "kept": true
+     },
+     {
+      "exponent": 0.003618003501142418,
+      "gain": -1.247e-10,
+      "kept": false
+     }
+    ]
+   }
+  }
+ }
+}

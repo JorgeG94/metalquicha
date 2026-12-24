@@ -86,6 +86,7 @@ addtest(mqc_tensor_contract)
 addtest(mqc_xyz_reader)
 addtest(mqc_xyz_reader_detailed)
 addtest(mqc_config_roundtrip)
+addtest(mqc_rigid_gradient)
 addtest(mqc_json_config)
 addtest(mqc_json_reader)
 addtest(mqc_terco_backend)
@@ -141,6 +142,14 @@ if(MQC_ENABLE_CZT)
   # The quasi-atomic orbitals themselves, and the density in their basis.
   addtest(mqc_quao)
   target_link_libraries(test_mqc_quao PRIVATE ${MQC_INTEGRALS_LIBS})
+  # The quasi-atomic correlating orbitals: the part of a correlated density
+  # outside the minimal-basis span, assigned to atoms.
+  addtest(mqc_correlating)
+  target_link_libraries(test_mqc_correlating PRIVATE ${MQC_INTEGRALS_LIBS})
+  # Every atom of every generated minimal basis, built as the analysis builds
+  # it: orthonormal shells, correlating shells orthogonal to minimal ones.
+  addtest(mqc_aambs_sets)
+  target_link_libraries(test_mqc_aambs_sets PRIVATE ${MQC_INTEGRALS_LIBS})
   # The grid, the cube writer, and the quasi-atomic orbitals written through it.
   addtest(mqc_czt_cube)
   target_link_libraries(test_mqc_czt_cube PRIVATE ${MQC_INTEGRALS_LIBS})
@@ -237,6 +246,15 @@ if(MQC_ENABLE_CZT)
   # Regrouping the kinetic energy onto atoms and atom pairs.
   addtest(mqc_ieda)
   target_link_libraries(test_mqc_ieda PRIVATE ${MQC_INTEGRALS_LIBS})
+  # The energy of formation resolved: molecule-adapted orbitals, the free atom,
+  # and the seven-row table against an independent PySCF reference.
+  addtest(mqc_ieda_formation)
+  target_link_libraries(test_mqc_ieda_formation PRIVATE ${MQC_INTEGRALS_LIBS})
+  # Every free atom the adaptation split accepts, hydrogen to krypton in two
+  # basis sets, against an independent search for its lowest solution. LONG:
+  # seventy-one atoms, each some tens of SCFs.
+  addlongtest(mqc_free_atoms)
+  target_link_libraries(test_mqc_free_atoms PRIVATE ${MQC_INTEGRALS_LIBS})
   # CASCI on real molecules: the seam between the CI machinery and a basis set.
   addtest(mqc_casci)
   target_link_libraries(test_mqc_casci PRIVATE ${MQC_INTEGRALS_LIBS})
@@ -385,6 +403,17 @@ if(MQC_ENABLE_CZT)
   # none counted twice, dispersion totalled damped rather than undamped.
   addtest(mqc_czt_efp_energy)
   target_link_libraries(test_mqc_czt_efp_energy PRIVATE ${MQC_INTEGRALS_LIBS})
+
+  # What each rigid fragment feels. The differences are held to the invariances
+  # of the energy and a finite screw motion made independently of them, and each
+  # analytic term to the differences.
+  addtest(mqc_czt_efp_gradient)
+  target_link_libraries(test_mqc_czt_efp_gradient PRIVATE ${MQC_INTEGRALS_LIBS})
+
+  # The same as a caller gets it: a deck's atoms in, the gradient about each
+  # centre of mass out, through the backend's entry point and through a live C
+  # session. A program of its own because the session starts and ends MPI.
+  addtest(mqc_czt_efp_run)
 
   # The five pieces EFMO is assembled from, each on its own: the SCF MAKEFP
   # hands back, a potential converted to a fragment in memory, the pair
@@ -548,6 +577,20 @@ if(MQC_ENABLE_CZT)
   # chiefly that the four-index transform keeps (ia|jb) == (jb|ia).
   addtest(mqc_czt_mp2)
   target_link_libraries(test_mqc_czt_mp2 PRIVATE ${MQC_INTEGRALS_LIBS})
+
+  # RI-MP2-F12 against tools/cpu_validation/ri_f12_reference.py. Without
+  # MQC_ENABLE_F12 it checks that the method is refused by name.
+  addtest(mqc_czt_ri_f12)
+  target_link_libraries(test_mqc_czt_ri_f12 PRIVATE ${MQC_INTEGRALS_LIBS})
+
+  # Local MP2 against canonical RI-MP2: equal with every threshold at zero, and
+  # converging to it as each threshold is lowered by itself.
+  addtest(mqc_czt_dlpno_mp2)
+  target_link_libraries(test_mqc_czt_dlpno_mp2 PRIVATE ${MQC_INTEGRALS_LIBS})
+  # The same as a deck reaches it: over each kind of reference, inside a double
+  # hybrid, and refused by name where there are no equations for it.
+  addtest(mqc_czt_dlpno_bridge)
+  target_link_libraries(test_mqc_czt_dlpno_bridge PRIVATE ${MQC_INTEGRALS_LIBS})
 
   # The unrestricted RI-MP2 gradient, against central differences of the energy
   # it differentiates and against the restricted gradient.
@@ -909,12 +952,17 @@ addtest(mqc_acknowledgements)
 # compiled whether or not MQC_ENABLE_DLFIND is on, so this runs in CI, where the
 # optimizer backend is off.
 addtest(mqc_optimizer_types)
+# The integrator on springs, and its files. No quantum chemistry.
+addtest(mqc_molecular_dynamics)
 # Conical intersection search on a two-state model with a known answer. The pure
 # functions run on any build; the searches themselves need DL-FIND.
 addtest(mqc_conical_intersection)
 # The term list a frozen optimization is built on. Fragment layer, so this runs
 # regardless of MQC_ENABLE_DLFIND.
 addtest(mqc_term_list)
+# Periodic cells: nearest images, and an expansion with its virial against
+# finite differences. Fragment layer, no integrals.
+addtest(mqc_periodic_cell)
 # Which counterpoise scheme a term list belongs to and which rows each sums.
 # Fragment layer, no integrals: the energies are made up.
 addtest(mqc_counterpoise_schemes)
@@ -1014,6 +1062,64 @@ if(MQC_ENABLE_CZT
   mqc_add_mpi_run(mqc_hessian_mpi 2 w1_hessian "${water_modes}")
   mqc_add_mpi_run(mqc_hessian_mpi_doublet 2 oh_hessian
                   "thermal \\(G\\): +-74\\.37202")
+
+  # Molecular dynamics, on one rank and two and then stopped and continued. The
+  # first two have to agree, so they share an expression: the last row of the
+  # table, whose potential is the whole trajectory's to seven figures. The third
+  # stops at step 5, the fourth carries its restart file to step 10, and the
+  # fifth goes to step 10 without stopping, under a thermostat so that the
+  # random numbers have to be carried too.
+  set(md_done
+      "conserved energy.* 5\\.00 +-149\\.93992[0-9]+ +368\\.6.*Total processing time"
+  )
+  mqc_add_mpi_run(mqc_dynamics_one_rank 1 w2_md_nve "${md_done}")
+  mqc_add_mpi_run(mqc_dynamics_mpi 2 w2_md_nve "${md_done}")
+  # Starts with a compressed O-H bond that opens towards the other water, just
+  # outside the cutoff. The pair comes inside and the frozen list lacks it.
+  mqc_add_mpi_run(mqc_dynamics_stale_terms 1 w2_md_approach
+                  "1 fragment pair.*now inside the cutoff.*stopped at step 8")
+  set(md_continued
+      " 5\\.00 +-149\\.93976[0-9]+ +399\\.3.*Total processing time")
+  mqc_add_mpi_run(mqc_dynamics_stop 1 w2_md_nvt_first
+                  "Dynamics stopped at step 5.*Total processing time")
+  mqc_add_mpi_run(mqc_dynamics_continue 1 w2_md_nvt_resumed "${md_continued}")
+  mqc_add_mpi_run(mqc_dynamics_whole 1 w2_md_nvt_whole "${md_continued}")
+  set_tests_properties(${project_name}/mqc_dynamics_stop
+                       PROPERTIES FIXTURES_SETUP md_restart)
+  set_tests_properties(${project_name}/mqc_dynamics_continue
+                       PROPERTIES FIXTURES_REQUIRED md_restart)
+
+  # The same for a periodic cell that changes size, whose fragments are chosen
+  # again on the way: on one rank and two under stochastic cell rescaling, then
+  # stopped and continued under Nose-Hoover chains and an MTTK piston. That run
+  # is hot, so that the fragments chosen again at the step it stops on are
+  # different ones.
+  set(md_npt
+      " 5\\.00 +-299\\.82603[0-9]+ +399\\.6.*volume +527\\.41.*Total processing time"
+  )
+  mqc_add_mpi_run(mqc_dynamics_npt_one_rank 1 w4_md_npt "${md_npt}")
+  mqc_add_mpi_run(mqc_dynamics_npt_mpi 2 w4_md_npt "${md_npt}")
+  set(md_mttk
+      " 5\\.00 +-299\\.82947[0-9]+ +1509\\.0.*volume +602\\.94.*Total processing time"
+  )
+  mqc_add_mpi_run(mqc_dynamics_mttk_stop 1 w4_md_mttk_first
+                  "Dynamics stopped at step 5.*Total processing time")
+  mqc_add_mpi_run(mqc_dynamics_mttk_continue 2 w4_md_mttk_resumed "${md_mttk}")
+  mqc_add_mpi_run(mqc_dynamics_mttk_whole 1 w4_md_mttk_whole "${md_mttk}")
+  set_tests_properties(${project_name}/mqc_dynamics_mttk_stop
+                       PROPERTIES FIXTURES_SETUP mttk_restart)
+  set_tests_properties(${project_name}/mqc_dynamics_mttk_continue
+                       PROPERTIES FIXTURES_REQUIRED mttk_restart)
+  # A barostat that takes the cell below twice the cutoff, and at constant
+  # volume two waters that come to reach each other on both sides
+  mqc_add_mpi_run(mqc_dynamics_squeezed 1 w4_md_squeezed
+                  "more than half the width of the cell.*Total processing time")
+  mqc_add_mpi_run(
+    mqc_dynamics_two_copies 1 w4_md_two_copies
+    "within the dimer cutoff of each other in two.*Total processing time")
+  # Refused on every rank, and before the workers wait for a geometry.
+  mqc_add_mpi_run(mqc_dynamics_barostat_vacuum 2 w4_md_barostat_vacuum
+                  "barostat needs a periodic system")
 
   if(MQC_ENABLE_DLFIND)
     set(converged "Optimization converged.*Final energy: ")

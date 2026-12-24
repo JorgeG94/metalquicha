@@ -30,6 +30,7 @@ chemistry program built around fragment methods: the many-body expansion
 | `src/io/` | the deck: `mqc_json_schema.f90` validates it, `mqc_json_config_reader.f90` reads it into `mqc_config_t` (`mqc_config_types.f90`); `mqc_json_writer.f90` writes the output |
 | `src/fragmentation/` | `mqc_mbe.f90` (MBE), `mqc_gmbe_utils.f90` (overlapping fragments), `mqc_physical_fragment.f90` (fragments, hydrogen caps) |
 | `src/methods/` | `dispatch/` (what `model.method` resolves to), `scf/`, `dft/`, `ci/`, `stubs/` (the compiled-out twin of each backend) |
+| `src/stepping/`, `src/optimization/`, `src/dynamics/` | `mqc_step_engine.f90`, the MPI loop that computes at one geometry after another; the optimizer and molecular dynamics, which both drive it |
 | `src/vibrational/`, `src/parallel/`, `src/basis/`, `src/utils/` | frequencies and thermochemistry; MPI; basis sets; errors and finite differences |
 | `backends/cenzontle/` | CPU ab initio. `mqc_czt_bridge.f90` is the **only** way in; nothing reaches past it |
 | `backends/terco/`, `backends/cuest/` | GPU backends; `crest/`, `dlfind/`, `hdf5/` are thin adapters |
@@ -228,6 +229,7 @@ already made once. Read the one that matches the code you are about to change.
 |---|---|
 | MBE, GMBE, cutting bonds, caps, result and fragment types, MPI distribution, the JSON output | `.claude/context/fragmentation.md` |
 | HF, ROHF, DFT, MP2, coupled cluster, their gradients and Hessians, ECPs, NEO, terco, solvation | `.claude/context/methods.md` |
+| RI-MP2-F12, RI-CCSD(T)-F12, the geminal integrals | `.claude/context/f12.md` |
 | Excited states, NMR shieldings and couplings, Raman, charges, bond orders, natural and intrinsic orbitals | `.claude/context/properties.md` |
 | Initial guess, RIJCOSX, stability analysis, second-order SCF, direct minimisation | `.claude/context/scf.md` |
 | Validation decks, manifests, the runner, pinning a property | `.claude/context/validation.md` |

@@ -190,6 +190,15 @@ contains
       ! whatever is left. The active block comes out contiguous from
       ! `n_inactive + 1` without any reordering, because that is already the
       ! order the three pieces are in.
+      ! TODO(mqc): that takes the lowest `n_core` orbitals for the chemical
+      ! core, and they are not always it. In KF the fluorine 2s lies below
+      ! the potassium 3p, so `mcscf.full_valence` leaves a fluorine 2s
+      ! inactive and puts a potassium 3p in the active space: a full valence
+      ! CASSCF of the wrong valence space. `select_core_orbitals` in
+      ! `mqc_czt_bonding` chooses the core by its weight in the atoms' core
+      ! shells, and the bonding analysis refuses to adopt an active space
+      ! whose inactive orbitals are not those, so such a run is told; the
+      ! energy itself is still that of the wrong space.
       allocate (result%orbitals(n_ao, n_mo))
       result%orbitals(:, 1:dims%n_occupied) = orbitals(:, 1:dims%n_occupied)
       filled = dims%n_occupied

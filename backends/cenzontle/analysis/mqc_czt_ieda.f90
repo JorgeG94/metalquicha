@@ -313,6 +313,14 @@ contains
       combined%orbitals(:, 1:nc) = core%orbitals
       combined%orbitals(:, nc + 1:n) = valence%orbitals
 
+      ! The per-atom precursors travel with the orbitals they belong to. A
+      ! set assembled by hand may carry none, and then neither does this one.
+      if (allocated(core%precursors) .and. allocated(valence%precursors)) then
+         allocate (combined%precursors(size(core%orbitals, 1), n))
+         combined%precursors(:, 1:nc) = core%precursors
+         combined%precursors(:, nc + 1:n) = valence%precursors
+      end if
+
       allocate (combined%atom_of(n))
       combined%atom_of(1:nc) = core%atom_of
       combined%atom_of(nc + 1:n) = valence%atom_of
@@ -991,7 +999,7 @@ contains
 
    subroutine screened_nucleus_split(quao, density, v_atom_quao, n_core_quao, &
                                      atomic_numbers, n_atoms, intra_core, intra_valence, &
-                                     error)
+                                     error, minimal_basis)
       !! Divide an atom's own-nucleus attraction between its core and its valence
       !!
       !! A valence electron does not see the bare nucleus; it sees a nucleus
@@ -1023,6 +1031,9 @@ contains
       integer, intent(in) :: n_atoms
       real(dp), allocatable, intent(out) :: intra_core(:), intra_valence(:)
       type(error_t), intent(inout) :: error
+      character(len=*), intent(in), optional :: minimal_basis
+         !! The atomic minimal basis the orbitals were built on, which is
+         !! where the core counts are read; absent is the default set
 
       real(dp), allocatable :: z_core(:)
       real(dp) :: term, cross, share
@@ -1041,7 +1052,7 @@ contains
       allocate (z_core(n_atoms))
       do a = 1, n_atoms
          call aambs_element_counts(atomic_numbers(a), core_orbitals, valence_orbitals, &
-                                   error)
+                                   error, minimal_basis)
          if (error%has_error()) return
          z_core(a) = 2.0_dp*real(core_orbitals, dp)
       end do

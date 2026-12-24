@@ -109,6 +109,8 @@ contains
                   new_unittest("no_sharing_keeps_the_neutral_determinants", no_sharing_keeps_the_neutral_determinants), &
                   new_unittest("no_sharing_is_a_projection_not_a_solve", no_sharing_is_a_projection_not_a_solve), &
                   new_unittest("screened_nucleus_only_relabels", screened_nucleus_only_relabels), &
+                  new_unittest("screened_nucleus_reads_the_named_set", &
+                               screened_nucleus_reads_the_named_set), &
                   new_unittest("screened_nucleus_refuses_a_soft_core", screened_nucleus_refuses_a_soft_core) &
                   ]
    end subroutine collect_mqc_ieda_tests
@@ -1134,6 +1136,42 @@ contains
       call check(error, valence_share(2), 0.8_dp, thr=1.0e-12_dp, &
                  more="the hydrogen term did not survive intact")
    end subroutine screened_nucleus_only_relabels
+
+   subroutine screened_nucleus_reads_the_named_set(error)
+      !! The core charge comes from the minimal basis the orbitals were built on
+      !!
+      !! The chemical core is the same in every shipped set, so the shares do
+      !! not move with the set; what does is which elements a set holds. A
+      !! correlated set stops at argon, and potassium on it is refused rather
+      !! than read from the default table.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(quao_result_t) :: quao
+      type(error_t) :: err
+      real(dp) :: density(3, 3), v(3, 3, 2)
+      real(dp), allocatable :: core_share(:), valence_share(:)
+
+      call oxygen_and_hydrogen(quao, density)
+      v = 1.0_dp
+      call screened_nucleus_split(quao, density, v, 1, [8, 1], 2, &
+                                  core_share, valence_share, err, &
+                                  minimal_basis="caambs")
+      call check(error,.not. err%has_error(), "the split on caambs was refused: "// &
+                 err%get_message())
+      if (allocated(error)) return
+      call check(error, core_share(1), 2.375_dp, thr=1.0e-12_dp, &
+                 more="oxygen's core share should not depend on the set")
+      if (allocated(error)) return
+
+      call screened_nucleus_split(quao, density, v, 1, [19, 1], 2, &
+                                  core_share, valence_share, err, &
+                                  minimal_basis="caambs")
+      call check(error, err%has_error(), &
+                 "an element the named set does not hold was read from another set")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "caambs") > 0, &
+                 "the refusal should name the set: "//err%get_message())
+   end subroutine screened_nucleus_reads_the_named_set
 
    subroutine screened_nucleus_refuses_a_soft_core(error)
       !! A density connecting core and valence is refused rather than absorbed

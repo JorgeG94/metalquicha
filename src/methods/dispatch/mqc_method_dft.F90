@@ -199,8 +199,23 @@ contains
       ! reports the missing build rather than falling through to libcint.
       ! TODO(mqc): the MP2/CC refusal below is copied from `hf_run` and is dead
       ! here -- nothing on this path ever sets `run_mp2` or `run_cc`.
+      if (settings%local%enabled .and. &
+          (settings%backend == BACKEND_CUEST .or. settings%backend == BACKEND_TERCO)) then
+         call result%error%set(ERROR_VALIDATION, "DLPNO-MP2 (keywords.correlation.local) "// &
+                               "has no GPU implementation: ask for backend 'libcint' or "// &
+                               "'auto'.")
+         result%has_error = .true.
+         return
+      end if
       select case (settings%backend)
       case (BACKEND_CUEST)
+         if (len_trim(settings%corr_aux_basis_set) > 0) then
+            call result%error%set(ERROR_VALIDATION, "keywords.correlation.aux_basis was "// &
+                                  "given, and backend 'cuest' fits no correlation. Remove "// &
+                                  "it, or ask for backend 'libcint'.")
+            result%has_error = .true.
+            return
+         end if
          if (settings%cartesian) then
             call result%error%set(ERROR_VALIDATION, "backend 'cuest' was asked for, but "// &
                                   "'model.cartesian' is on and the GPU path builds its "// &
@@ -242,8 +257,9 @@ contains
 #ifdef MQC_WITH_CUEST
          ! The GPU backend builds its own non-relativistic core Hamiltonian and
          ! refuses model.relativistic; the CPU backend carries it. 'auto' named
-         ! no backend, so it resolves to the one that can run the deck.
-         if (trim(settings%relativistic) /= "none") then
+         ! no backend, so it resolves to the one that can run the deck. Local
+         ! correlation is the CPU backend's alone in the same way.
+         if (trim(settings%relativistic) /= "none" .or. settings%local%enabled) then
             call run_czt_hf(settings, fragment, result, want_gradient, want_hessian)
          else
             if (settings%cartesian) then
