@@ -39,7 +39,7 @@ contains
                   new_unittest("singlet_with_a_quintet_below", singlet_casscf), &
                   new_unittest("triplet_with_a_quintet_below", triplet_casscf), &
                   new_unittest("near_diagonal_hamiltonian", quartet_casci), &
-                  new_unittest("restricted_space_of_another_spin", ormas_refuses), &
+                  new_unittest("restricted_space_with_a_quartet_below", ormas_doublet), &
                   new_unittest("avas_on_a_triplet", avas_triplet), &
                   new_unittest("avas_on_a_doublet", avas_doublet) &
                   ]
@@ -230,13 +230,14 @@ contains
       call mol%destroy()
    end subroutine quartet_casci
 
-   subroutine ormas_refuses(error)
-      !! An occupation-restricted CI that lands on another spin is an error
+   subroutine ormas_doublet(error)
+      !! An occupation-restricted CI returns the spin asked for as well
       !!
-      !! One subspace holding everything, so the space is `doublet_casci`'s
-      !! and the quartet is below in it.
+      !! One subspace holding everything, so the space is `doublet_casci`'s,
+      !! with the quartet below in it, and so is the reference.
       type(error_type), allocatable, intent(out) :: error
 
+      real(dp), parameter :: DOUBLET = -57.129541238446_dp
       type(czt_molecule_t) :: mol
       type(casci_result_t) :: ci
       type(error_t) :: err
@@ -248,15 +249,15 @@ contains
       if (allocated(error)) return
       call run_czt_ormas_ci(mol, orbitals, 1, 5, 4, 3, [1], [7], [7], ci, err, &
                             tolerance=1.0e-11_dp)
-      call check(error, err%has_error(), "a quartet was returned for a doublet")
+      call check(error,.not. err%has_error(), err%get_message())
       if (allocated(error)) return
-      call check(error, index(err%get_message(), "keywords.mcscf.ormas") > 0 .and. &
-                 index(err%get_message(), "3.75") > 0 .and. &
-                 index(err%get_message(), "molecular_multiplicity") > 0, &
-                 "the refusal should name the solve, the spin and the key: "// &
-                 err%get_message())
+      call check(error, ci%spin_square, 0.75_dp, "<S^2> of a doublet", thr=TOL_SPIN)
+      if (allocated(error)) return
+      call check(error, ci%energy, DOUBLET, "the restricted doublet", thr=TOL_ENERGY)
+      if (allocated(error)) return
+      call check(error, ci%spin_penalised, "the quartet below has to be penalised")
       call mol%destroy()
-   end subroutine ormas_refuses
+   end subroutine ormas_doublet
 
    subroutine avas_casscf(fragment, labels, restricted_open, expected, space, label, error)
       !! The CASSCF energy and the active space of an AVAS deck
