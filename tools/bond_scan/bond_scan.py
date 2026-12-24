@@ -161,7 +161,7 @@ def read_log(directory: Path) -> dict:
         "vv_smallest_kept": last_float(r"smallest kept\s+([\d.Ee+-]+)", log),
         # Printed only when the CASSCF is not the singlet the analysis wants, in
         # which case the analysis solves for one over that state's orbitals.
-        "casscf_other_s2": last_float(r"not a singlet, <S\^2> =\s+([\d.]+)", log),
+        "casscf_other_s2": last_float(r"not a [\w ]+, <S\^2> =\s+([\d.]+)", log),
         "vv_largest_rejected": last_float(r"largest rejected\s+([\d.Ee+-]+)", log),
     }
     components = re.search(r"energy components.*?\n\s+total\s+(-?[\d.]+)", log, re.DOTALL)

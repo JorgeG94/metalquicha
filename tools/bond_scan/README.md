@@ -72,7 +72,7 @@ change sign (interpolated linearly).
 | `atom<i>_<step>_E`, `_T` | atom i's part of the first three rows |
 | `scf_energy`, `scf_iterations` | the reference SCF, from the log. A step in the energy is another solution |
 | `vv_smallest_kept`, `vv_largest_rejected` | singular values either side of the valence-virtual cut (CASSCF decks) |
-| `casscf_other_s2` | `<S^2>` of the state the CASSCF optimised, when it was not a singlet: the analysis then resolves the lowest singlet over another state's orbitals, and the curve can jump. Empty otherwise |
+| `casscf_other_s2` | `<S^2>` of the state the CASSCF optimised, when it was not of the deck's multiplicity: the analysis then resolves the lowest state that is, over another state's orbitals, and the curve can jump. Empty otherwise |
 | `casscf_iterations`, `casscf_gradient`, `casscf_curvature` | last macro-iteration, its largest orbital gradient, and the lowest curvature. Below about 1e-3 hartree the rows are poorly determined |
 | `wall_seconds`, `threads` | cost of the point |
 | `failed_checks`, `error` | what did not add up; why it failed |
@@ -94,6 +94,7 @@ crosses in the figure show where the program stops; what is behind them is in
 | Scan | Coordinate |
 |---|---|
 | `h2_casscf`, `h2_hf` | cc-pVTZ, `--atoms 0 1` |
+| `h2_cation_hf` | H2+ in cc-pVTZ against H and H+, `--atoms 0 1` |
 | `n2_casscf`, `n2_hf`, `f2_casscf`, `f2_hf` | cc-pVDZ, `--atoms 0 1` |
 | `hf_casscf`, `hf_hf` | hydrogen fluoride, cc-pVDZ, `--atoms 0 1`; the second name is the molecule on Hartree-Fock orbitals |
 | `ch4_casscf` | cc-pVDZ, one hydrogen of methane, the CH3 fixed as in methane, `--atoms 0 1`. The energy of formation counts all four bonds |
