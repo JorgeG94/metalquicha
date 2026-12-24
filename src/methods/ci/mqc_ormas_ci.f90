@@ -27,6 +27,8 @@ module mqc_ormas_ci
    use mqc_ormas_space, only: ormas_space_t, ormas_closure_t, closure_address, &
                               build_ormas_closure, ormas_strings, ormas_string_address, &
                               build_ormas_space
+   use mqc_ormas_product, only: ormas_plan_t, plan_ormas_product, ormas_product, &
+                                ormas_pair_products, average_exchange
    implicit none
    private
 
@@ -35,6 +37,7 @@ module mqc_ormas_ci
    public :: ormas_sigma
    public :: ormas_lowest
    public :: ormas_sigma_direct
+   public :: ormas_sigma_tiled
    public :: ormas_solve
    public :: ormas_gather
    public :: build_ormas_links
@@ -48,13 +51,15 @@ module mqc_ormas_ci
    type, extends(sigma_operator_t) :: ormas_operator_t
       !! The restricted Hamiltonian, as something Davidson can multiply by
       !!
-      !! Holds what `ormas_sigma_direct` needs and nothing else. The vector it
+      !! Holds what `ormas_product` and, for a tensor that one does not take,
+      !! `ormas_sigma_tiled` need, and nothing else. The vector it
       !! is handed is already flat: a restricted space has no rectangle to
       !! reshape into.
       type(ormas_space_t), pointer :: space => null()
       type(ormas_closure_t), pointer :: closure => null()
       real(dp), pointer :: folded(:, :) => null()
       type(link_table_t), pointer :: alpha_table => null(), beta_table => null()
+      type(ormas_plan_t), pointer :: plan => null()
    contains
       procedure :: apply => ormas_apply
    end type ormas_operator_t
@@ -533,6 +538,42 @@ contains
                                  ci, sigma, error, max_columns)
       !! `sigma = H c` without ever visiting the complete space
       !!
+      !! A tensor with the symmetries of a Hamiltonian over real orbitals goes
+      !! to `ormas_product`, any other to `ormas_sigma_tiled`. The tables the
+      !! first needs are built for this one product: a solver keeps them.
+      type(ormas_space_t), intent(in) :: space
+      type(ormas_closure_t), intent(in) :: closure
+      real(dp), intent(in) :: folded(:, :)
+      type(link_table_t), intent(in) :: alpha_table, beta_table
+         !! From `build_ormas_links`
+      real(dp), intent(in) :: ci(:)
+      real(dp), intent(out) :: sigma(:)
+      type(error_t), intent(inout) :: error
+      integer(int64), intent(in), optional :: max_columns
+         !! Testing only: the tiled route, in tiles of this many columns
+
+      type(ormas_plan_t) :: plan
+
+      if (error%has_error()) return
+      if (.not. present(max_columns)) then
+         call plan_ormas_product(space, alpha_table, beta_table, plan, error, folded)
+         if (error%has_error()) return
+         if (plan%usable) then
+            call ormas_product(space, closure, plan, ci, sigma)
+            return
+         end if
+      end if
+      call ormas_sigma_tiled(space, closure, folded, alpha_table, beta_table, ci, sigma, &
+                             error, max_columns)
+   end subroutine ormas_sigma_direct
+
+   subroutine ormas_sigma_tiled(space, closure, folded, alpha_table, beta_table, &
+                                ci, sigma, error, max_columns)
+      !! `ormas_sigma_direct` for any folded tensor, over ordered orbital pairs
+      !!
+      !! What `ormas_product` is checked against, and the route for a tensor it
+      !! does not take. One thread.
+      !!
       !! The same three passes as the unrestricted build -- apply an excitation
       !! to the vector for every orbital pair at once, contract that against the
       !! Hamiltonian, apply an excitation again -- with the intermediate living
@@ -613,7 +654,7 @@ contains
          alpha_lo = alpha_hi + 1
       end do
 
-   end subroutine ormas_sigma_direct
+   end subroutine ormas_sigma_tiled
 
    subroutine build_ormas_links(space, strings, alpha_spin, table, error)
       !! Every single excitation out of every string the space keeps
@@ -833,20 +874,18 @@ contains
       real(dp), allocatable, intent(out) :: dm1(:, :), dm2(:, :, :, :)
       type(error_t), intent(inout) :: error
       integer(int64), intent(in), optional :: max_columns
+         !! Testing only: the tiled route, in tiles of this many columns
 
       type(ormas_closure_t) :: closure
       type(link_table_t) :: alpha_table, beta_table
+      type(ormas_plan_t) :: plan
       integer(int64), allocatable :: alpha(:), beta(:)
-      real(dp), allocatable :: gathered(:, :), paired(:, :), embedded(:)
-      real(dp), allocatable :: block_pair(:, :)
-      integer :: norb, npair, p, q, r, s, pq, qp, rs, ia, ib, ga, gb
-      integer :: alpha_lo, alpha_hi
-      integer(int64) :: base, ncols
+      real(dp), allocatable :: paired(:, :)
+      integer :: norb, p, q, r, s, qp, rs
 
       if (error%has_error()) return
 
       norb = space%n_active_orbitals
-      npair = norb*norb
 
       call ormas_strings(space, alpha, beta, error)
       call build_ormas_closure(space, closure, error)
@@ -854,13 +893,69 @@ contains
       call build_ormas_links(space, beta, .false., beta_table, error)
       if (error%has_error()) return
 
+      allocate (dm1(norb, norb), paired(norb*norb, norb*norb))
+      if (present(max_columns)) then
+         call tiled_pair_products(space, closure, alpha_table, beta_table, ci, dm1, paired, &
+                                  max_columns)
+      else
+         call plan_ormas_product(space, alpha_table, beta_table, plan, error)
+         if (error%has_error()) return
+         call ormas_pair_products(space, closure, plan, ci, dm1, paired)
+      end if
+
+      allocate (dm2(norb, norb, norb, norb))
+      do s = 1, norb
+         do r = 1, norb
+            rs = r + (s - 1)*norb
+            do q = 1, norb
+               do p = 1, norb
+                  qp = q + (p - 1)*norb
+                  dm2(p, q, r, s) = paired(qp, rs)
+               end do
+            end do
+         end do
+      end do
+      do s = 1, norb
+         do r = 1, norb
+            do p = 1, norb
+               dm2(p, r, r, s) = dm2(p, r, r, s) - dm1(p, s)
+            end do
+         end do
+      end do
+
+      deallocate (paired)
+      call closure%destroy()
+      call alpha_table%destroy()
+      call beta_table%destroy()
+   end subroutine densities_in_space
+
+   subroutine tiled_pair_products(space, closure, alpha_table, beta_table, ci, dm1, paired, &
+                                  max_columns)
+      !! What `ormas_pair_products` is checked against, by `ormas_gather`
+      !!
+      !! One thread, and a vector the length of the closure.
+      type(ormas_space_t), intent(in) :: space
+      type(ormas_closure_t), intent(in) :: closure
+      type(link_table_t), intent(in) :: alpha_table, beta_table
+      real(dp), intent(in) :: ci(:)
+      real(dp), intent(out) :: dm1(:, :)      !! (norb, norb)
+      real(dp), intent(out) :: paired(:, :)   !! (norb^2, norb^2)
+      integer(int64), intent(in) :: max_columns
+
+      real(dp), allocatable :: gathered(:, :), embedded(:), block_pair(:, :)
+      integer :: norb, npair, p, q, pq, ia, ib, ga, gb, alpha_lo, alpha_hi
+      integer(int64) :: base, ncols
+
+      norb = space%n_active_orbitals
+      npair = norb*norb
+
       ! The vector seen from the closure: itself where the space reaches, zero
       ! everywhere the closure went further.
       allocate (embedded(closure%n_determinants))
       embedded = 0.0_dp
-      do ia = 1, size(alpha)
+      do ia = 1, alpha_table%n_strings
          ga = space%alpha_string_class(ia)
-         do ib = 1, size(beta)
+         do ib = 1, beta_table%n_strings
             gb = space%beta_string_class(ib)
             if (.not. space%compatible(gb, ga)) cycle
             embedded(closure_address(closure, space, ia, ib)) = &
@@ -870,7 +965,6 @@ contains
 
       ! Both quantities are sums over closure determinants, so both accumulate
       ! run by run and neither needs the whole intermediate at once.
-      allocate (dm1(norb, norb), paired(npair, npair))
       dm1 = 0.0_dp
       paired = 0.0_dp
 
@@ -899,31 +993,8 @@ contains
          alpha_lo = alpha_hi + 1
       end do
 
-      allocate (dm2(norb, norb, norb, norb))
-      do s = 1, norb
-         do r = 1, norb
-            rs = r + (s - 1)*norb
-            do q = 1, norb
-               do p = 1, norb
-                  qp = q + (p - 1)*norb
-                  dm2(p, q, r, s) = paired(qp, rs)
-               end do
-            end do
-         end do
-      end do
-      do s = 1, norb
-         do r = 1, norb
-            do p = 1, norb
-               dm2(p, r, r, s) = dm2(p, r, r, s) - dm1(p, s)
-            end do
-         end do
-      end do
-
-      deallocate (paired, embedded)
-      call closure%destroy()
-      call alpha_table%destroy()
-      call beta_table%destroy()
-   end subroutine densities_in_space
+      deallocate (embedded)
+   end subroutine tiled_pair_products
 
    subroutine ormas_apply(this, vector, image, error)
       !! One matrix-vector product over the restricted space
@@ -932,8 +1003,12 @@ contains
       real(dp), intent(out) :: image(:)
       type(error_t), intent(inout) :: error
 
-      call ormas_sigma_direct(this%space, this%closure, this%folded, this%alpha_table, &
-                              this%beta_table, vector, image, error)
+      if (this%plan%usable) then
+         call ormas_product(this%space, this%closure, this%plan, vector, image)
+      else
+         call ormas_sigma_tiled(this%space, this%closure, this%folded, this%alpha_table, &
+                                this%beta_table, vector, image, error)
+      end if
    end subroutine ormas_apply
 
    subroutine ormas_solve(space, h1e, eri, n_roots, energies, vectors, error, &
@@ -1021,6 +1096,7 @@ contains
       type(ormas_operator_t) :: operator
       type(ormas_closure_t), target :: closure
       type(link_table_t), target :: alpha_table, beta_table
+      type(ormas_plan_t), target :: plan
       real(dp), allocatable, target :: folded(:, :)
       real(dp), allocatable :: diagonal(:), residuals(:)
       integer(int64), allocatable :: alpha(:), beta(:)
@@ -1035,13 +1111,22 @@ contains
       call absorb_one_electron(h1e, eri, space%n_alpha + space%n_beta, folded, error)
       call build_ormas_links(space, alpha, .true., alpha_table, error)
       call build_ormas_links(space, beta, .false., beta_table, error)
+      call plan_ormas_product(space, alpha_table, beta_table, plan, error, folded)
       if (error%has_error()) return
+
+      ! Even to the bit, where it is even to rounding as built. The solver
+      ! divides by it, and an even vector has to stay exactly even: near
+      ! convergence a residual is the difference of two long vectors, what is
+      ! left of an odd rounding there is a large part of it, and
+      ! `ormas_product` then works on the whole vector instead of half.
+      if (space%n_alpha == space%n_beta) call average_exchange(space, diagonal)
 
       operator%space => space
       operator%closure => closure
       operator%folded => folded
       operator%alpha_table => alpha_table
       operator%beta_table => beta_table
+      operator%plan => plan
 
       if (present(guess)) then
          call davidson_flat(operator, diagonal, n_roots, energies, vectors, residuals, &
