@@ -34,6 +34,10 @@ with no reference to a Lewis structure anyone drew.
   contributions of Del Angel Cruz, Gordon and Ruedenberg, with what each atom
   pays to become its quasi-atom (default: false). See `Resolving the energy of
   formation`_.
+- ``free_atom``: the free atom ``adaptation_split`` measures each atom against:
+  ``"uhf"`` (default), ``"mcscf"`` or ``"mcscf_cartesian"``, the last being the
+  paper's. Refused without ``adaptation_split``. See `The free atom, and which
+  one`_.
 
 ``properties`` sits beside ``keywords``, not inside it, and the distinction is
 worth keeping. ``keywords`` say how to compute the wave function and change the
@@ -711,14 +715,36 @@ The free atom, and which one
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The first two rows and the energy of formation are measured from a free atom,
-and the table names the one it used::
+chosen by name::
+
+    "bonding_analysis": {"type": "gms_quao", "adaptation_split": true,
+                         "free_atom": "mcscf"}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - ``free_atom``
+     - The atom
+   * - ``"uhf"`` (default)
+     - Unrestricted Hartree--Fock, the lowest solution at the multiplicity of
+       the ground term. Hydrogen to krypton.
+   * - ``"mcscf"``
+     - Full valence MCSCF of the ground term, averaged over its orbital
+       components, in the functions the atom has in the molecule. Hydrogen to
+       calcium and gallium to krypton.
+   * - ``"mcscf_cartesian"``
+     - The same in the Cartesian form of those functions, six d and ten f to a
+       shell: the atom of the paper. The same elements, shells up to g.
+
+The table and the output file say which one was used. For the default::
 
     free atoms: unrestricted Hartree-Fock at the multiplicity of the ground
     term, the lowest solution found, each atom in its own basis functions;
     orbitals from its spherically averaged density
 
-**This is not the paper's free atom**, which is a full valence MCSCF of the
-ground term, and the difference is in the numbers. An unrestricted
+**The default is not the paper's free atom**, which is a full valence MCSCF
+of the ground term, and the difference is in the numbers. An unrestricted
 determinant has no near-degeneracy correlation, so a correlated molecule is
 measured against uncorrelated atoms. It is also not spherical and has a
 spatial orbital per spin, so it has no minimal set of orbitals to hand over:
@@ -771,11 +797,39 @@ the two, therefore also contains what it costs the atom to give up its spin
 polarisation and its orientation -- visible as the small non-zero promotion
 of oxygen's *core* above, which a spin-restricted free atom would not have.
 
+**The multiconfigurational atom** has the ns and np orbitals of the minimal
+basis active and the core below them inactive, all of them optimised for the
+equal-weight average over the one or three orbital components of the ground
+term at the highest spin projection. The average makes the density spherical,
+so the optimised orbitals are whole shells and are the minimal set as they
+stand, and the promotion of a core is exactly zero. A deck in 6-31G or any
+other basis without d functions gives the same table for both forms of it.
+
+From nitrogen on in a row -- three p electrons or more -- the ns pair is full
+in every component, by symmetry, and the energy then does not change when the
+core's s is rotated into it. That rotation is fixed by the Fock operator of the
+averaged density, whose lowest eigenvectors are the core. In boron and carbon
+the pair is correlated by the empty p orbitals and the optimisation fixes it.
+
+**The Cartesian form is there to compare with the paper, and not to measure a
+molecule by.** Six Cartesian d functions hold an s and ten f a p, so that atom
+has functions the molecule was not given, and its kinetic energy differs by
+much more than its energy does: carbon in 6-311++G(3df,3pd) is 0.48
+millihartree lower and has 14.1 less kinetic energy than in the spherical
+functions the molecule uses. Ethane's kinetic energy of formation moves by 28
+millihartree. Prefer ``"mcscf"`` otherwise.
+
+Refused by name before any SCF: scandium to zinc, whose valence d shell has
+terms this does not average over; an element past krypton; a minimal basis with
+a valence p shell the ground configuration leaves empty, as lithium's 2p in a
+full valence set; and for ``"mcscf_cartesian"`` a shell above g.
+
 Rows three to seven do not involve the free atom at all.
 
 The free atom is one swappable piece of the code (``free_atom_provider_t`` in
-``mqc_czt_free_atom``): a different one changes the first two rows and the
-total, and nothing else.
+``mqc_czt_free_atom``, and ``mcscf_free_atom_t`` in
+``mqc_czt_mcscf_free_atom``): a different one changes the first two rows and
+the total, and nothing else.
 
 Putting the molecule's density on the free atom's orbitals needs the two sets
 of orbitals to correspond one to one. The paper asks for the free atom's
@@ -892,9 +946,9 @@ reproduction**.
   full valence CASSCF, ``E(Psi)`` -79.409909 hartree. It is the PySCF
   reference this analysis is validated against, not a metalquicha deck.
 
-In both the free atoms are unrestricted Hartree--Fock, -37.690252 hartree for
-carbon against the paper's MCSCF -37.703000. Hydrogen is the same atom,
--0.499818.
+In both the free atoms are unrestricted Hartree--Fock, the default,
+-37.690252 hartree for carbon against the paper's MCSCF -37.703000. The same
+CASSCF measured against the other free atoms follows below.
 
 .. list-table:: Ethane, millihartree: E, T and V of each row
    :header-rows: 1
@@ -941,14 +995,155 @@ carbon and 360.5 per hydrogen against the paper's 819.8 and 360.3, and the
 orbital modification of a hydrogen 88.5 against 88.4. The no-sharing wave
 function keeps 75,720 determinants, the count the paper gives.
 
-The first two rows and the total differ by the free carbon atom. Promotion
-and orbital modification sum to 1434.1 against the paper's 1459.2, and the
-energy of formation is -1030.5 against -1005.0; twice the difference between
-the two carbon atoms is 25.5. Counted from the paper's atoms this wave
-function's energy of formation is -1005.0. How the sum divides between the
-two rows is the free atom's orbitals, and an unrestricted determinant's are
-not an MCSCF's: per carbon the two steps are 253.7 and 197.9 against 310.9
-and 153.4.
+The first two rows and the total differ by the free carbon atom: twice the
+difference between the two carbon atoms is the 25.5 millihartree between the
+totals.
+
+**What the paper's free atom is, its Table 2 says.** The text gives no active
+space, averaging or angular form for it and points to the Supporting
+Information, which has not been consulted. Table 2 prints E, V and T of both
+atoms, and one calculation has all six:
+
+.. list-table:: Free atoms in 6-311++G(3df,3pd), millihartree
+   :header-rows: 1
+   :widths: 52 16 16 16
+
+   * - Carbon
+     - E
+     - V
+     - T
+   * - Paper, Table 2
+     - -37703.0
+     - -75397.8
+     - 37694.9
+   * - CAS(4,4), average of the three components of :sup:`3`\ P, Cartesian d and f
+     - -37702.991
+     - -75397.844
+     - 37694.853
+   * - the same, spherical d and f
+     - -37702.512
+     - -75411.477
+     - 37708.965
+   * - the same as the first, 1s active as well
+     - -37703.004
+     - -75397.871
+     - 37694.867
+   * - one component, Cartesian
+     - -37705.006
+     - -75401.86
+     - 37696.85
+   * - unrestricted Hartree--Fock, spherical
+     - -37690.253
+     - -75386.01
+     - 37695.76
+   * - **Hydrogen**, paper
+     - -499.818
+     - -999.178
+     - 499.360
+   * - Cartesian
+     - -499.8180
+     - -999.1779
+     - 499.3599
+   * - spherical
+     - -499.8179
+     - -999.1810
+     - 499.3631
+
+The ethane is in spherical functions all the same: ``E(Psi)`` here is the
+paper's to its last digit, and the Hartree--Fock energy of ethane is 0.57
+millihartree lower in Cartesian ones, with 11.4 less kinetic energy. So the
+paper's energy of formation takes a molecule from one basis and atoms from
+another.
+
+.. list-table:: Ethane on the full valence CASSCF, millihartree: E, T and V
+   :header-rows: 1
+   :widths: 25 25 25 25
+
+   * - Row
+     - ``"mcscf"``
+     - ``"mcscf_cartesian"``
+     - Paper, Table 4
+   * - Configurational promotion
+     - 534.4, -395.5, 929.9
+     - 534.6, -385.7, 920.3
+     - 621.8, -358.4, 980.3
+   * - Orbital modification
+     - 924.2, 2425.7, -1501.5
+     - 925.0, 2444.2, -1519.2
+     - 837.4, 2417.0, -1579.6
+   * - The two together
+     - 1458.6, 2030.2, -571.6
+     - 1459.6, 2058.4, -598.9
+     - 1459.2, 2058.6, -599.3
+   * - Energy of formation
+     - -1006.0, 981.1, -1987.1
+     - -1005.0, 1009.3, -2014.3
+     - -1005.0, 1008.4, -2013.4
+
+**The total and the sum of the two rows are the paper's; how the sum divides
+is not, and the reason is known.** The paper's text puts the density matrices
+of ``Psi0`` on the free atom's orbitals "symmetry adapted to the hybridization
+of the QUAOs", which is what this analysis does. Its numbers are what comes out
+when the free carbon's 2s and 2p are *not* hybridised: the density matrices
+over the four oriented quasi-atomic orbitals put on the 2s and three 2p as they
+are, the 2s in the place of a C-H hybrid. For one carbon:
+
+.. list-table:: One carbon in ethane, millihartree
+   :header-rows: 1
+   :widths: 50 10 10 10 10 10
+
+   * - Step
+     - E
+     - T
+     - V
+     - V(n-e)
+     - V(e-e)
+   * - Promotion, on hybrids, as the text says and as here
+     - 267.3
+     - -192.9
+     - 460.2
+     - 588.3
+     - -128.2
+   * - Promotion, on the 2s and 2p themselves
+     - 310.9
+     - -179.2
+     - 490.1
+     - 546.7
+     - -56.5
+   * - Promotion, Table 5
+     - 310.9
+     - -179.2
+     - 490.1
+     - 546.7
+     - -56.6
+   * - Orbital modification, from the hybrids
+     - 197.1
+     - 727.1
+     - -530.0
+     - -1052.3
+     - 522.2
+   * - Orbital modification, from the 2s and 2p
+     - 153.4
+     - 713.4
+     - -560.0
+     - -1010.6
+     - 450.6
+   * - Orbital modification, Table 5
+     - 153.4
+     - 713.6
+     - -560.2
+     - -1010.9
+     - 450.7
+
+The two readings are different states of the atom. ``Psi0`` holds 0.93
+electrons in carbon's 2s; put on unhybridised orbitals the same matrices hold
+1.00, because the elements between hybrids, which are what a shortfall from
+one is made of, then connect a 2s with a 2p. The hybridised promotion is the
+one kept here. The other is not offered as a keyword: its value depends on
+which hybrid the 2s stands for (0.5 millihartree in ethane) and on how the
+quasi-atomic orbitals are oriented, where every number of this analysis is
+independent of that. ``tools/cpu_validation/ethane_casscf_table.py`` prints
+both.
 
 The millihartree left in rows three to seven is not convergence -- taking the
 orbital gradient from 6e-7 to below 1e-9 moved no entry by more than 3e-6
@@ -989,17 +1184,16 @@ the orbital optimisation, moves the same way:
      - -1693.8
      - -2196.6
 
-The ethane CASSCF has not been run to the end in metalquicha itself. A
-``casscf`` deck with ``mcscf.full_valence`` asks for it and starts where the
-reference does: on four cores with a threaded BLAS its first two macro
-iterations gave -79.392640022 and -79.408738512 hartree in an hour and forty
-minutes, at 17 to 20 seconds a CI product, and it was stopped there. **Link a
-threaded BLAS for a CI of this size**: the product is mostly one matrix
-multiply made outside the OpenMP regions, and with a sequential BLAS it runs
-on one core whatever ``OMP_NUM_THREADS`` says. What ties metalquicha to the
-reference on optimised orbitals is the water deck above,
-``cpu_water_6-31g_quao_formation_casscf.json``, pinned in the validation
-suite.
+**metalquicha gives the same table.** A ``casscf`` deck of this molecule with
+``mcscf.full_valence`` and ``"free_atom": "mcscf_cartesian"`` converges in
+eleven macro iterations on -79.4099089428 hartree and has the first two rows
+at 534.585 and 924.976 millihartree and the energy of formation at -1005.019,
+1009.343 and -2014.362, the reference's numbers in the
+``"mcscf_cartesian"`` column above to the digit printed there. It took 42
+minutes on four cores shared with other work; the free atoms are seconds of
+it. On optimised orbitals the suite pins the water deck
+``cpu_water_6-31g_quao_formation_casscf.json``, and on multiconfigurational
+atoms C\ :sub:`2` and water in def2-SVP.
 
 Reading the diagnostics
 -----------------------
@@ -1394,7 +1588,9 @@ keyword named, and the run stops:
 - ``adaptation_split`` on a charged molecule, in a fragmented run, or in a
   basis with Cartesian d or higher functions;
 - ``adaptation_split`` with an element past krypton, whose free atom has not
-  been verified;
+  been verified, and with a ``free_atom`` other than ``"uhf"`` what that atom
+  is not implemented for (`The free atom, and which one`_);
+- ``free_atom`` without ``adaptation_split``, which nothing would read;
 - ``energy_decomposition``, ``no_sharing`` or ``adaptation_split`` set to
   ``true`` beside ``"type": "none"``, which would run nothing and say nothing;
 - any of it on the cuEST backend, which does not run the analysis, and the

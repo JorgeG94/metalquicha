@@ -521,7 +521,8 @@ trace over one atom's orbitals, so **none of it depends on the orientation**
 
 **The free atom is behind `free_atom_provider_t`** (`mqc_czt_free_atom`), and
 `run_quao_analysis` is the one place that picks it (`free_atom_provider=`,
-default `uhf_free_atom_t`). A provider returns the energy by part and shell,
+default `uhf_free_atom_t`), or by name from `free_atom=`, which is the deck's
+`properties.bonding_analysis.free_atom`. A provider returns the energy by part and shell,
 a minimal set of whole shells in the atom's own slice of the molecular basis,
 and the integrals over them. **An unrestricted determinant has no such set**
 -- a spatial orbital per spin, and none for the empty component of an open
@@ -538,6 +539,58 @@ blocks separately; where the QUAOs were built against the same free-atom
 orbitals that is exactly the rotation taking an atom's precursors to its
 MAAOs.
 
+**The paper's free atom is a CAS(4,4) averaged over the three components of
+3P, in Cartesian d and f functions, beside a molecule in spherical ones**
+(`mcscf_free_atom_t`, `free_atom: "mcscf_cartesian"`). The paper's text does not
+say; it defers to an SI nobody here has read. What says it is Table 2: E, V and
+T of carbon *and hydrogen* to 0.1 and 0.001 millihartree. **The energy alone
+does not decide it**: -37703.0 is within half a millihartree of the spherical
+atom (-37702.5) and to the digit also the one with 1s active (-37703.004);
+T = 37694.9 against 37709.0 is what rules out the spherical one, and V the other.
+Hydrogen's V and T, off in the third decimal in spherical functions, are the
+independent confirmation. The Cartesian atom's T is 14 millihartree lower than
+the spherical one's in the same shells, so ethane's kinetic energy of formation
+moves by 28 with the angular form where the energy moves by 1: `"mcscf"`, in
+the molecule's own functions, is the consistent choice for anything but this
+comparison. Its orbitals are in another basis than the molecule's
+(`free_atom_t%cartesian`), and `cartesian_form` in `mqc_czt_angular_form`
+carries the molecule's into it.
+
+**The paper's promotion row is not the one its text defines.** With that atom
+the total is -1005.0 and the first two rows sum to the paper's 1459 within 0.4
+in E, T and V, but divide 534.6 / 925.0 against 621.8 / 837.4. Section 5.2.3
+says the free orbitals are "symmetry adapted to the hybridization of the
+QUAOs"; Tables 4 to 6 are what the density matrices over the oriented QUAOs
+give on the free atom's *unhybridised* 2s and 2p, the 2s in the place of a C-H
+hybrid: 310.9, -179.2, 490.1, 546.7, -56.5 per carbon against the printed
+310.9, -179.2, 490.1, 546.7, -56.6. What gave it away is that the differences
+in V(n-e) and in T stood in the ratio of the 2s-2p differences of those
+integrals, -3.05, so both computations had the same orbitals and another 2s
+population: 0.93 here, 1.00 there. It is not implemented as an option: it
+depends on the orientation and on which hybrid the 2s replaces.
+`ethane_casscf_table.py` prints both.
+
+**An ns pair that stays full cannot be told from the core by the energy.**
+From three p electrons on, no component of the ground term excites it, so the
+rotation of core s into ns has zero gradient and zero curvature and the MCSCF
+stops on any mixture: water's first two rows came out +10.8 and -10.1 hartree
+with every energy right and every identity satisfied, and the reference script
+did the same. The pair is optimised as inactive -- which also
+removes the null direction the optimiser stalled along in phosphorus -- and
+`separate_closed_shells` tells it from the core with a Fock operator. **A test
+of a free atom has to look at its core's kinetic energy, not only its energy.**
+Two more from the element sweep (`test_mqc_free_atoms`): `run_czt_rhf` ignores
+`guess_density` unless `guess` names a kind that takes one, and magnesium went
+to an excited closed shell 0.27 hartree up without it; and `run_czt_casscf`'s
+test for a step too small to judge was an absolute 1e-12 hartree, below what
+gallium's energy resolves, and scales with the energy now.
+
+**`run_czt_casscf` averages states of any spin, and only selects them for a
+singlet.** With `n_alpha /= n_beta` the roots are the lowest of that `M_S`
+whatever their spin; the free atom checks `result%spins` and that the three
+energies are one. A deck's `mcscf.n_states` is still refused for an open shell,
+in the bridge.
+
 **Ethane on Hartree-Fock orbitals has the paper's signs and not its numbers;
 on CASSCF orbitals it has the numbers.** On a Hartree-Fock deck the CI is
 over the Hartree-Fock valence and valence-virtual orbitals, not the MCSCF's;
@@ -548,7 +601,8 @@ With the full valence CASSCF, E(Psi) -79.409909, they are 3802.7 / -888.0 /
 energy of formation counted from the paper's MCSCF carbon is its -1005.0. So
 do not read a Hartree-Fock deck's table as the paper's. The millihartree left
 is not convergence (gradient 6e-7 to below 1e-9 moves no entry by 3e-6
-hartree) and has not been traced. The count of neutral determinants, 75,720,
+hartree). It may be the geometry, which Table 3 gives to 0.001 A: not checked.
+The count of neutral determinants, 75,720,
 is the paper's.
 
 **That table is the PySCF reference's, `tools/cpu_validation/ethane_casscf_table.py`,
@@ -560,16 +614,12 @@ PySCF's own CASSCF has the energy by macro iteration four and stalls at a
 gradient of 6e-7 for as many iterations as it is given, so the driver stops
 it at six. **The CI is the same size in every basis** -- a trial in STO-3G
 costs what the paper's basis does in the CI and saves only the integrals.
-metalquicha's `casscf` deck of ethane has not been run to the end.
-`sigma_vector` calls `pic_gemm` outside its OpenMP regions, so **with a
-sequential BLAS the multiply is on one core**: with `OPENBLAS_NUM_THREADS=1`
-the job used about 1.5 cores of four and had not finished its first
-CAS(14,14) solve after 55 minutes on a shared machine. With
-`OPENBLAS_NUM_THREADS=4` it used all four, 17 to 20 s a CI product, and gave
--79.392640022 and -79.408738512 in its first two macro iterations in 1 h 40
-min before it was stopped. Output to a file is buffered, so the iteration
-table does not show until the buffer fills; `"level": "Verbose"` is not
-enough to watch a run this long.
+metalquicha's
+own `casscf` deck of ethane gives the same table: E(Psi) -79.4099089428, and
+with `free_atom: "mcscf_cartesian"` a total of -1005.019 / 1009.343 / -2014.362,
+in 42 minutes on four shared cores. Output to a file is buffered, so the
+iteration table does not show until the buffer fills; `"level": "Verbose"` is
+not enough to watch a run this long.
 
 **One starting guess does not find a free atom's ground state.** From
 Wolfsberg-Helmholz, unrestricted carbon in STO-3G converges -- aufbau and
