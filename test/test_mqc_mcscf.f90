@@ -215,6 +215,19 @@ contains
       call check(error,.not. is_redundant(3, 1, 2, 4, [1, 3]), &
                  "active with inactive, restricted or not")
       if (allocated(error)) return
+      ! A subspace held full is inactive in all but name, and one held empty
+      ! virtual.
+      call check(error, is_redundant(3, 1, 2, 4, [1, 3], [2, -1]) .and. &
+                 .not. is_redundant(3, 5, 2, 4, [1, 3], [2, -1]) .and. &
+                 .not. is_redundant(3, 7, 2, 4, [1, 3], [2, -1]) .and. &
+                 .not. is_redundant(5, 1, 2, 4, [1, 3], [2, -1]), &
+                 "a full subspace with the inactive orbitals")
+      if (allocated(error)) return
+      call check(error, is_redundant(7, 5, 2, 4, [1, 3], [-1, 0]) .and. &
+                 .not. is_redundant(5, 3, 2, 4, [1, 3], [-1, 0]), &
+                 "an empty subspace with the virtual orbitals")
+      if (allocated(error)) return
+
       call check(error, is_redundant(1, 2, 2, 4, [1, 3]), &
                  "and inactive with inactive is still redundant")
    end subroutine test_redundant

@@ -112,6 +112,9 @@ module mqc_czt_mcscf
          !! it there instead, exactly as in `casci_result_t`.
       real(dp), allocatable :: ci_flat(:)
          !! (n_determinants), the vector of a restricted space
+      type(ormas_space_t) :: ormas
+         !! The partition `ci_flat` is addressed by, as `casci_result_t` carries
+         !! it; `n_determinants` is zero for a complete active space
       real(dp), allocatable :: dm1(:, :)     !! Active one-particle density
       real(dp), allocatable :: dm2(:, :, :, :)
          !! Active two-particle density, spin-traced. Consistent with `dm1`,
@@ -188,7 +191,7 @@ module mqc_czt_mcscf
 
 contains
 
-   pure function is_redundant(p, q, n_inactive, n_active, subspaces) result(redundant)
+   pure function is_redundant(p, q, n_inactive, n_active, subspaces, held) result(redundant)
       !! Whether rotating `p` into `q` changes the wave function at all
       !!
       !! It does not if both are inactive or both virtual: the wave function is
@@ -201,7 +204,10 @@ contains
       !! moment the two orbitals fall in different subspaces -- the wave
       !! function then does distinguish them, and the rotation is a real
       !! parameter with a real gradient. Two orbitals *within* one subspace are
-      !! redundant again, because a subspace is complete in itself.
+      !! redundant again, because a subspace is complete in itself. And a
+      !! subspace whose window holds it full is inactive in all but name, as one
+      !! held empty is virtual: rotating a frozen lone pair into the core
+      !! changes nothing, and left as a parameter it mixes the two at random.
       !!
       !! Getting this wrong is not loud: treat a real parameter as redundant and
       !! the optimiser stops somewhere that is not a stationary point, and treat
@@ -211,12 +217,20 @@ contains
          !! Active orbital each subspace starts at, ascending, as
          !! `keywords.mcscf.ormas.subspaces` gives it. Absent is one subspace
          !! covering everything.
+      integer, intent(in), optional :: held(:)
+         !! Per subspace, two where it is held doubly occupied, zero where it is
+         !! held empty, and anything else where its occupation is free. Absent
+         !! is free throughout.
       logical :: redundant
 
       integer :: class_p, class_q
 
       class_p = orbital_class(p, n_inactive, n_active)
       class_q = orbital_class(q, n_inactive, n_active)
+      if (present(subspaces) .and. present(held)) then
+         if (class_p == 2) class_p = class_when_held(held(subspace_of(p - n_inactive, subspaces)))
+         if (class_q == 2) class_q = class_when_held(held(subspace_of(q - n_inactive, subspaces)))
+      end if
       redundant = (class_p == class_q)
 
       if (redundant .and. class_p == 2 .and. present(subspaces)) then
@@ -224,6 +238,16 @@ contains
             subspace_of(q - n_inactive, subspaces)
       end if
    end function is_redundant
+
+   pure function class_when_held(occupation) result(class_index)
+      !! `orbital_class` of an active orbital by what its subspace is held at
+      integer, intent(in) :: occupation
+      integer :: class_index
+
+      class_index = 2
+      if (occupation == 2) class_index = 1
+      if (occupation == 0) class_index = 3
+   end function class_when_held
 
    pure function subspace_of(active_orbital, subspaces) result(which)
       !! Which subspace an active orbital belongs to, counting from 1
@@ -401,7 +425,7 @@ contains
       end do
    end subroutine orbital_gradient
 
-   subroutine rotation_parameters(n_mo, n_inactive, n_active, rows, cols, subspaces)
+   subroutine rotation_parameters(n_mo, n_inactive, n_active, rows, cols, subspaces, held)
       !! The rotations that are real parameters, as a flat list
       !!
       !! Everything second order works in this list rather than in the `n_mo` by
@@ -413,13 +437,14 @@ contains
       integer, allocatable, intent(out) :: rows(:), cols(:)
          !! `(rows(k), cols(k))` is the orbital pair parameter `k` rotates
       integer, intent(in), optional :: subspaces(:)   !! As `orbital_gradient`
+      integer, intent(in), optional :: held(:)        !! As `is_redundant`
 
       integer :: p, q, n_param
 
       n_param = 0
       do q = 1, n_mo
          do p = q + 1, n_mo
-            if (.not. is_redundant(p, q, n_inactive, n_active, subspaces)) then
+            if (.not. is_redundant(p, q, n_inactive, n_active, subspaces, held)) then
                n_param = n_param + 1
             end if
          end do
@@ -429,7 +454,7 @@ contains
       n_param = 0
       do q = 1, n_mo
          do p = q + 1, n_mo
-            if (is_redundant(p, q, n_inactive, n_active, subspaces)) cycle
+            if (is_redundant(p, q, n_inactive, n_active, subspaces, held)) cycle
             n_param = n_param + 1
             rows(n_param) = p
             cols(n_param) = q
@@ -1190,7 +1215,7 @@ contains
       real(dp), allocatable :: guess(:, :, :)
       real(dp), allocatable :: flat_guess(:, :)
       real(dp), allocatable :: eri_packed(:, :)
-      integer, allocatable :: rows(:), cols(:)
+      integer, allocatable :: rows(:), cols(:), held(:)
       character(len=160) :: line
       real(dp) :: tol, largest, previous, trust, scaling, lowest, predicted
       real(dp) :: energy, trial_energy
@@ -1257,14 +1282,21 @@ contains
          if (error%has_error()) return
       end if
 
-      call build_link_table(n_active, n_alpha, alpha, error)
-      call build_link_table(n_active, n_beta, beta, error)
-      if (error%has_error()) return
+      ! The complete space's strings, which a restricted CI has its own tables
+      ! instead of.
+      if (.not. restricted) then
+         call build_link_table(n_active, n_alpha, alpha, error)
+         call build_link_table(n_active, n_beta, beta, error)
+         if (error%has_error()) return
+      end if
 
       ! Which rotations are real parameters does not change as the orbitals
       ! move, so the list is built once.
       if (restricted) then
-         call rotation_parameters(n_mo, n_inactive, n_active, rows, cols, subspaces)
+         held = [(-1, j=1, space%n_subspaces)]
+         where (space%min_electrons == 2*space%n_orbitals) held = 2
+         where (space%max_electrons == 0) held = 0
+         call rotation_parameters(n_mo, n_inactive, n_active, rows, cols, subspaces, held)
       else
          call rotation_parameters(n_mo, n_inactive, n_active, rows, cols)
       end if
@@ -1438,6 +1470,11 @@ contains
          end if
       end do
 
+      if (result%converged .and. restricted) then
+         call canonicalize_closed(fock, n_inactive, n_active, held, subspaces, current, error)
+         if (error%has_error()) return
+      end if
+
       result%energy = energy
       result%core_energy = ci%core_energy
       result%active_energy = ci%active_energy
@@ -1449,7 +1486,10 @@ contains
       ! the flat one and leaves the rectangle unallocated, and copying an
       ! unallocated allocatable is undefined rather than empty.
       if (allocated(ci%ci_vector)) result%ci_vector = ci%ci_vector
-      if (allocated(ci%ci_flat)) result%ci_flat = ci%ci_flat
+      if (allocated(ci%ci_flat)) then
+         result%ci_flat = ci%ci_flat
+         result%ormas = ci%ormas
+      end if
       result%dm1 = dm1
       result%dm2 = dm2
       if (averaged) then
@@ -1486,6 +1526,43 @@ contains
       call alpha%destroy()
       call beta%destroy()
    end subroutine run_czt_casscf
+
+   subroutine canonicalize_closed(fock, n_inactive, n_active, held, subspaces, orbitals, error)
+      !! Tell the inactive orbitals from those of the subspaces held full
+      !!
+      !! Both are doubly occupied in every determinant, so nothing in the energy
+      !! says which is which, and where the optimisation leaves them depends on
+      !! the path it took. The eigenvectors of their Fock matrix are the
+      !! definite choice: the lowest `n_inactive` are the inactive ones, as a
+      !! closed-shell reference has them. The CI vector and both density
+      !! matrices are over closed shells and do not change.
+      type(mcscf_fock_t), intent(in) :: fock   !! At `orbitals`
+      integer, intent(in) :: n_inactive, n_active
+      integer, intent(in) :: held(:), subspaces(:)   !! As `is_redundant`
+      real(dp), intent(inout) :: orbitals(:, :)
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: block(:, :), values(:), rotated(:, :)
+      integer, allocatable :: closed(:)
+      integer :: p, info
+
+      closed = pack([(p, p=1, n_inactive + n_active)], &
+                    [(p <= n_inactive, p=1, n_inactive), &
+                     (held(subspace_of(p, subspaces)) == 2, p=1, n_active)])
+      if (n_inactive == 0 .or. size(closed) == n_inactive) return
+
+      block = fock%general(closed, closed)
+      allocate (values(size(closed)))
+      call pic_syev(block, values, jobz="V", uplo="U", info=info)
+      if (info /= 0) then
+         call error%set(ERROR_VALIDATION, "the Fock matrix of the closed orbitals "// &
+                        "could not be diagonalized (info = "//to_char(info)//")")
+         return
+      end if
+      allocate (rotated(size(orbitals, 1), size(closed)))
+      call pic_gemm(orbitals(:, closed), block, rotated)
+      orbitals(:, closed) = rotated
+   end subroutine canonicalize_closed
 
    pure function weighted_sum(energies, weights) result(total)
       !! `sum_J weights(J) * energies(J)`, e.g. `E_SA` from every root's energy
@@ -1541,31 +1618,33 @@ contains
       !!
       !! The density is block diagonal (two on the inactive diagonal, the active
       !! block, zero on the virtual), so the inactive and virtual orbitals come
-      !! through untouched. The whole matrix is diagonalised anyway, which means
-      !! the Hartree-Fock case needs no separate path.
+      !! through untouched, first and last. Only the active block is
+      !! diagonalised: an active orbital a restricted space holds full is
+      !! occupied by two as well, and would come back mixed with the core.
       real(dp), intent(in) :: orbitals(:, :)      !! (n_ao, n_mo)
       integer, intent(in) :: n_inactive, n_active
       real(dp), intent(in) :: dm1(:, :)           !! Active one-particle density
       real(dp), allocatable, intent(out) :: natural(:, :)
       real(dp), allocatable, intent(out) :: occupations(:)
-         !! Descending, so the leading columns are the most occupied
+         !! Two on the inactive orbitals, then the active ones descending, so
+         !! the leading columns are the most occupied
       type(error_t), intent(inout) :: error
 
-      real(dp), allocatable :: density(:, :), values(:), ordered(:, :)
+      real(dp), allocatable :: density(:, :), values(:), ordered(:, :), rotated(:, :)
       integer :: n_ao, n_mo, i, info
 
       if (error%has_error()) return
       n_ao = size(orbitals, 1)
       n_mo = size(orbitals, 2)
 
-      allocate (density(n_mo, n_mo), values(n_mo))
-      density = 0.0_dp
-      do i = 1, n_inactive
-         density(i, i) = 2.0_dp
-      end do
-      density(n_inactive + 1:n_inactive + n_active, &
-              n_inactive + 1:n_inactive + n_active) = dm1
+      allocate (natural(n_ao, n_mo), occupations(n_mo))
+      natural = orbitals
+      occupations = 0.0_dp
+      occupations(1:n_inactive) = 2.0_dp
+      if (n_active == 0) return
 
+      allocate (values(n_active))
+      density = dm1
       call pic_syev(density, values, jobz="V", uplo="U", info=info)
       if (info /= 0) then
          call error%set(ERROR_VALIDATION, "the one-particle density could not be "// &
@@ -1574,14 +1653,15 @@ contains
       end if
 
       ! `pic_syev` returns ascending; occupations want the opposite.
-      allocate (natural(n_ao, n_mo), occupations(n_mo), ordered(n_mo, n_mo))
-      do i = 1, n_mo
-         occupations(i) = values(n_mo - i + 1)
-         ordered(:, i) = density(:, n_mo - i + 1)
+      allocate (ordered(n_active, n_active), rotated(n_ao, n_active))
+      do i = 1, n_active
+         occupations(n_inactive + i) = values(n_active - i + 1)
+         ordered(:, i) = density(:, n_active - i + 1)
       end do
-      call pic_gemm(orbitals, ordered, natural)
+      call pic_gemm(orbitals(:, n_inactive + 1:n_inactive + n_active), ordered, rotated)
+      natural(:, n_inactive + 1:n_inactive + n_active) = rotated
 
-      deallocate (density, values, ordered)
+      deallocate (density, values, ordered, rotated)
    end subroutine natural_orbitals
 
    subroutine solve_ci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
