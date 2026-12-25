@@ -98,7 +98,7 @@ module mqc_czt_bridge
    use mqc_czt_iao, only: lowdin_orthonormalize
    use mqc_czt_avas, only: avas_select, avas_result_t, valence_select, &
                            lone_pair_partition
-   use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, &
+   use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, casscf_shortfall, &
                             natural_orbitals
    use mqc_czt_mcscf_gradient, only: czt_mcscf_gradient
    use mqc_czt_nevpt2, only: run_czt_nevpt2, nevpt2_result_t, cas_reference_t
@@ -5770,29 +5770,8 @@ contains
       end if
       if (settings%mcscf%optimize_orbitals) then
          if (.not. error%has_error() .and. .not. casscf%converged) then
-            if (casscf%stalled) then
-               ! Distinguished from running out of iterations, because the
-               ! advice is the opposite. A stall means no step downhill could be
-               ! found at all, and more iterations will do nothing. It happens
-               ! on flat surfaces, where the energy is converged long before the
-               ! gradient is small.
-               call error%set(ERROR_VALIDATION, "the orbital optimisation stopped "// &
-                              "improving at a gradient of "// &
-                              to_real_text(casscf%gradient_norm)//", short of the "// &
-                              to_real_text(settings%mcscf%orbital_convergence)// &
-                              " asked for, after "//int_to_text(casscf%iterations)// &
-                              " macro-iterations. More iterations will not help -- "// &
-                              "no step downhill could be found. Ask for a looser "// &
-                              "keywords.mcscf.orbital_convergence; on a flat surface "// &
-                              "the energy is converged well before the gradient is.")
-            else
-               call error%set(ERROR_VALIDATION, "the orbital optimisation did not reach an "// &
-                              "orbital gradient of "// &
-                              to_real_text(settings%mcscf%orbital_convergence)//" in "// &
-                              int_to_text(settings%mcscf%max_macro_iter)//" macro-iterations "// &
-                              "(it stopped at "//to_real_text(casscf%gradient_norm)// &
-                              "). Raise keywords.mcscf.max_macro_iter.")
-            end if
+            call error%set(ERROR_VALIDATION, &
+                           casscf_shortfall(casscf, settings%mcscf%orbital_convergence))
          end if
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())

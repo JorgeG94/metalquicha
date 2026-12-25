@@ -85,7 +85,9 @@ module mqc_czt_mcscf
    public :: iterative_newton_step
    public :: run_czt_casscf
    public :: casscf_result_t
+   public :: casscf_shortfall
    public :: natural_orbitals
+   public :: softest_rotation   ! For the unit tests
    ! Public for `mqc_czt_sa_hessian`, which reuses rather than reimplements
    ! them: its orbital-orbital block is exactly `one_index_fock`, and its
    ! one-index-transformed active Hamiltonian needs the same inactive-density
@@ -151,6 +153,14 @@ module mqc_czt_mcscf
          !! will not help. A step worth less than `ENERGY_RESOLUTION` is taken
          !! untested, so this means the surface defeated the quadratic model
          !! and not that the gradient outran what the energy can resolve.
+      real(dp) :: lowest_curvature = 0.0_dp
+         !! Smallest curvature found by the last iteration, in hartree per
+         !! radian squared; an upper bound where the Hessian is not built
+      logical :: curvature_unknown = .false.
+         !! The gradient reached the threshold and the lowest curvature could
+         !! not be established, so the orbitals may be at a minimum or at a
+         !! saddle. Not converged; the energy and the orbitals are still those
+         !! of that point.
    end type casscf_result_t
 
    type :: mcscf_fock_t
@@ -218,9 +228,26 @@ module mqc_czt_mcscf
    real(dp), parameter :: RADIUS_PER_ELEMENT = 2.0_dp
       !! 2-norm a coupled step may have for each radian the trust radius allows
       !! its largest element
-   real(dp), parameter :: CURVATURE_TOLERANCE = 1.0e-4_dp
-      !! Residual norm to which `softest_rotation` finds the lowest curvature.
-      !! The eigenvalue is good to its square over the gap to the next.
+   real(dp), parameter :: CURVATURE_TOLERANCE = 1.0e-5_dp
+      !! Residual norm to which `softest_rotation` finds the lowest curvature,
+      !! and so how far the value can be from an eigenvalue: no further than
+      !! `SADDLE_CURVATURE` is from zero
+   integer, parameter :: DENSE_CURVATURE_UP_TO = 120
+      !! Rotations up to which `softest_rotation` builds the Hessian, for no
+      !! more products than one Newton step may take
+   integer, parameter :: CURVATURE_ROOTS = 3
+      !! Lowest curvatures it converges where it does not
+   integer, parameter :: CURVATURE_SUBSPACE = 600
+      !! Vectors, and iterations, it may then use
+   ! The soft modes come a few 1e-6 apart, and the one-electron diagonal is a
+   ! poor preconditioner for them. Asked for one root of 56 rotations, the
+   ! Davidson went 200 iterations in 16 vectors without arriving, and in as
+   ! many vectors as there are rotations it stopped on the second eigenvalue at
+   ! a residual of 1.4e-6: only a second root shows there was a first. Looser
+   ! than 1e-5 the value cannot decide what it is for (4e-5 for 5e-6), and
+   ! tighter than about 2e-6 the products do not have it, their responses being
+   ! solved to `RESPONSE_TOLERANCE_TIGHT`. The subspace is never collapsed: 371
+   ! rotations took up to 210 vectors, which held in full are a megabyte.
 
    type, extends(sigma_operator_t) :: curvature_operator_t
       !! An orbital Hessian as something `davidson_flat` can multiply by
@@ -578,53 +605,89 @@ contains
       call this%hessian%apply(vector, image, error)
    end subroutine curvature_apply
 
-   subroutine softest_rotation(operator, length, kappa, lowest, predicted, products, error)
+   subroutine softest_rotation(operator, length, kappa, lowest, predicted, products, &
+                               settled, error, iterative)
       !! The rotation of lowest curvature, and what following it is worth
       !!
-      !! Started off every symmetry the orbitals have, since the rotation out of
-      !! a saddle usually breaks one.
+      !! Off every symmetry the orbitals have, since the rotation out of a
+      !! saddle usually breaks one.
       type(orbital_hessian_operator_t), intent(inout), target :: operator
       real(dp), intent(in) :: length
          !! Largest element of `kappa`, in radians
       real(dp), allocatable, intent(out) :: kappa(:, :)
       real(dp), intent(out) :: lowest
+         !! The lowest curvature if `settled`, an upper bound on it otherwise
       real(dp), intent(out) :: predicted   !! Positive for a negative curvature
       integer, intent(out) :: products     !! Hessian-vector products spent
+      logical, intent(out) :: settled
+         !! Whether `lowest` is the lowest curvature to `CURVATURE_TOLERANCE`,
+         !! from products whose CI responses were all solved. False says nothing
+         !! about a minimum, and a negative `lowest` is a way down all the same.
       type(error_t), intent(inout) :: error
+      logical, intent(in), optional :: iterative
+         !! Search without building the Hessian, which is otherwise done above
+         !! `DENSE_CURVATURE_UP_TO` rotations
 
       type(curvature_operator_t) :: adapter
       real(dp), allocatable :: diagonal(:), start(:, :), values(:), vectors(:, :), residuals(:)
-      integer :: n_mo, n_param, l, iterations
-      logical :: converged
+      real(dp), allocatable :: unit(:)
+      integer :: n_mo, n_param, l, k, iterations, subspace, info
+      logical :: search
 
       lowest = 0.0_dp
       predicted = 0.0_dp
       products = 0
+      settled = .false.
       if (error%has_error()) return
       n_mo = size(operator%a_block, 1)
       n_param = size(operator%rows)
       allocate (kappa(n_mo, n_mo))
       kappa = 0.0_dp
-      if (n_param == 0) return
-
-      diagonal = approximate_hessian_diagonal(operator%fock, operator%rows, operator%cols)
-      allocate (start(n_param, 1))
-      do l = 1, n_param
-         start(l, 1) = (1.0_dp + 0.5_dp*sin(real(l, dp)))/max(diagonal(l), 0.1_dp)
-      end do
-      adapter%hessian => operator
-      call davidson_flat(adapter, diagonal, 1, values, vectors, residuals, iterations, &
-                         products, converged, error, tolerance=CURVATURE_TOLERANCE, &
-                         guess=start)
-      if (error%has_error()) return
-      if (.not. converged) then
-         call error%set(ERROR_VALIDATION, "the lowest curvature of the restricted energy "// &
-                        "was not found, so whether the orbitals are at a minimum is not "// &
-                        "known; the residual is "//to_char(residuals(1))//".")
+      if (n_param == 0) then
+         settled = .true.
          return
       end if
+
+      search = n_param > DENSE_CURVATURE_UP_TO
+      if (present(iterative)) search = iterative
+      if (search) then
+         ! Generic vectors, so that no symmetry is missing from all of them.
+         diagonal = approximate_hessian_diagonal(operator%fock, operator%rows, operator%cols)
+         allocate (start(n_param, min(CURVATURE_ROOTS, n_param)))
+         do k = 1, size(start, 2)
+            do l = 1, n_param
+               start(l, k) = (1.0_dp + 0.5_dp*sin(real(k*l, dp)))/max(diagonal(l), 0.1_dp)
+               if (k > 1) start(l, k) = start(l, k)*sin(real(k*k*l + k, dp))
+            end do
+         end do
+         adapter%hessian => operator
+         subspace = min(CURVATURE_SUBSPACE, n_param)
+         call davidson_flat(adapter, diagonal, size(start, 2), values, vectors, residuals, &
+                            iterations, products, settled, error, &
+                            tolerance=CURVATURE_TOLERANCE, max_iterations=subspace, &
+                            max_subspace=subspace, guess=start)
+         if (error%has_error()) return
+      else
+         allocate (vectors(n_param, n_param), values(n_param), unit(n_param))
+         do k = 1, n_param
+            unit = 0.0_dp
+            unit(k) = 1.0_dp
+            call operator%apply(unit, vectors(:, k), error)
+            if (error%has_error()) return
+         end do
+         products = n_param
+         vectors = 0.5_dp*(vectors + transpose(vectors))
+         call pic_syev(vectors, values, jobz="V", uplo="U", info=info)
+         if (info /= 0) then
+            call error%set(ERROR_VALIDATION, "the orbital Hessian could not be "// &
+                           "diagonalized (info = "//to_char(info)//")")
+            return
+         end if
+         settled = .true.
+      end if
+      if (allocated(operator%response)) settled = settled .and. operator%response%unsolved == 0
       lowest = values(1)
-      vectors = vectors*(length/maxval(abs(vectors(:, 1))))
+      vectors(:, 1) = vectors(:, 1)*(length/maxval(abs(vectors(:, 1))))
       predicted = -0.5_dp*lowest*dot_product(vectors(:, 1), vectors(:, 1))
       do l = 1, n_param
          kappa(operator%rows(l), operator%cols(l)) = vectors(l, 1)
@@ -1481,6 +1544,7 @@ contains
       real(dp) :: energy, trial_energy, newton_tolerance
       integer :: cycles, iteration, n_ao, n_mo, trial, n_roots, j
       logical :: loud, have_guess, accepted, saddle, averaged
+      logical :: curvature_known   !! Whether `lowest` can say this is a minimum
 
       integer, parameter :: MAX_BACKTRACKS = 12
 
@@ -1647,6 +1711,7 @@ contains
          ! still a zero gradient.
          if (allocated(hessian)) deallocate (hessian)
          if (allocated(kappa)) deallocate (kappa)
+         curvature_known = .true.
          if (iterative) then
             hessian_operator%a_block => a_mo
             hessian_operator%b_block => b_mo
@@ -1665,7 +1730,7 @@ contains
             if (coupled .and. largest < tol) then
                hessian_operator%response_tolerance = RESPONSE_TOLERANCE_TIGHT
                call softest_rotation(hessian_operator, MAX_ROTATION, kappa, lowest, predicted, &
-                                     hessian_products, error)
+                                     hessian_products, curvature_known, error)
             else if (coupled) then
                hessian_operator%response_tolerance = max(RESPONSE_TOLERANCE_TIGHT, &
                                                          RESPONSE_SHARE*newton_tolerance)
@@ -1696,10 +1761,15 @@ contains
          end if
          previous = energy
 
+         result%lowest_curvature = lowest
          saddle = lowest < SADDLE_CURVATURE
          if (largest < tol) then
             if (.not. saddle) then
-               result%converged = .true.
+               ! Without the lowest curvature this is a stationary point of
+               ! unknown kind, and no step is better than another: say so and
+               ! hand back what there is.
+               result%converged = curvature_known
+               result%curvature_unknown = .not. curvature_known
                exit
             end if
             ! Leaving a saddle is a fresh direction, so it gets a fresh trust
@@ -1798,7 +1868,11 @@ contains
       end if
 
       if (loud) then
-         write (line, "(a,f22.12)") "    converged energy        ", result%energy
+         if (result%converged) then
+            write (line, "(a,f22.12)") "    converged energy        ", result%energy
+         else
+            write (line, "(a,f22.12)") "    energy, NOT converged   ", result%energy
+         end if
          call logger%info(trim(line))
          if (averaged) then
             do j = 1, n_roots
@@ -1813,13 +1887,66 @@ contains
       ! wrong, and that is not a thing a verbosity choice should be able to
       ! withhold. It was inside, so an MCSCF that never reached its gradient
       ! threshold said so only when someone had already asked for detail.
-      if (.not. result%converged) then
-         call logger%warning("    the orbital gradient did not reach the threshold")
-      end if
+      if (.not. result%converged) call logger%warning("    "//casscf_shortfall(result, tol))
 
       call alpha%destroy()
       call beta%destroy()
    end subroutine run_czt_casscf
+
+   function casscf_shortfall(result, gradient_tol) result(reason)
+      !! Why an orbital optimisation is not converged, as a sentence for the
+      !! user; empty for one that is
+      type(casscf_result_t), intent(in) :: result
+      real(dp), intent(in) :: gradient_tol   !! What the run was asked for
+      character(len=:), allocatable :: reason
+
+      character(len=12) :: reached, asked, curvature
+      character(len=24) :: energy
+
+      reason = ""
+      if (result%converged) return
+      write (reached, "(es12.2)") result%gradient_norm
+      write (asked, "(es12.2)") gradient_tol
+      write (curvature, "(es12.2)") result%lowest_curvature
+      write (energy, "(f24.12)") result%energy
+
+      if (result%gradient_norm >= gradient_tol) then
+         if (result%stalled) then
+            reason = "the orbital optimisation stopped improving at a gradient of "// &
+                     trim(adjustl(reached))//", short of the "//trim(adjustl(asked))// &
+                     " asked for, after "//to_char(result%iterations)// &
+                     " macro-iterations. More iterations will not help -- no step "// &
+                     "downhill could be found. Ask for a looser "// &
+                     "keywords.mcscf.orbital_convergence; on a flat surface the energy "// &
+                     "is converged well before the gradient is."
+         else
+            reason = "the orbital optimisation did not reach an orbital gradient of "// &
+                     trim(adjustl(asked))//" in "//to_char(result%iterations)// &
+                     " macro-iterations (it stopped at "//trim(adjustl(reached))// &
+                     "). Raise keywords.mcscf.max_macro_iter."
+         end if
+         return
+      end if
+
+      reason = "the orbital optimisation reached a gradient of "//trim(adjustl(reached))// &
+               ", within the "//trim(adjustl(asked))//" asked for, "
+      if (result%curvature_unknown) then
+         reason = reason//"but the lowest curvature there could not be established, so "// &
+                  "whether the orbitals are at a minimum or at a saddle point is not "// &
+                  "known. The last estimate is "//trim(adjustl(curvature))// &
+                  " hartree per radian squared, at an energy of "//trim(adjustl(energy))// &
+                  " hartree."
+      else if (result%stalled) then
+         reason = reason//"but at a saddle point (lowest curvature "// &
+                  trim(adjustl(curvature))//"), and no step downhill from it could be "// &
+                  "found. More iterations will not help."
+      else
+         reason = reason//"but at a saddle point (lowest curvature "// &
+                  trim(adjustl(curvature))//"), and its "//to_char(result%iterations)// &
+                  " macro-iterations ended before it had left that for a minimum. Raise "// &
+                  "keywords.mcscf.max_macro_iter."
+      end if
+   end function casscf_shortfall
 
    subroutine canonicalize_closed(fock, n_inactive, n_active, held, subspaces, orbitals, error)
       !! Tell the inactive orbitals from those of the subspaces held full
