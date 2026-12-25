@@ -262,6 +262,7 @@ contains
       use mqc_error, only: error_t
       use mqc_finite_differences, only: finite_diff_hessian_from_gradients, &
                                         finite_diff_dipole_derivatives
+      use mqc_semi_numerical_hessian, only: carry_scf_status
       integer(int64), intent(in) :: f
       integer, intent(in) :: polymers(:, :)
       type(system_geometry_t), intent(in) :: sys_geom
@@ -306,6 +307,8 @@ contains
          end if
          fwd_grad(k, :, :) = task_results(base + 2*k - 1)%gradient
          bwd_grad(k, :, :) = task_results(base + 2*k)%gradient
+         call carry_scf_status(frag_result, task_results(base + 2*k - 1))
+         call carry_scf_status(frag_result, task_results(base + 2*k))
 
          if (task_results(base + 2*k - 1)%has_dipole .and. task_results(base + 2*k)%has_dipole) then
             fwd_dip(k, :) = task_results(base + 2*k - 1)%dipole
@@ -323,6 +326,7 @@ contains
       ! beside this fragment's Hessian.
       frag_result%energy = task_results(base)%energy
       frag_result%has_energy = task_results(base)%has_energy
+      call carry_scf_status(frag_result, task_results(base))
       frag_result%distance = task_results(base)%distance
       if (task_results(base)%has_gradient) then
          frag_result%gradient = task_results(base)%gradient
