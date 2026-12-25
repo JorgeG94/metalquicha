@@ -1299,6 +1299,11 @@ contains
                         "keywords.mcscf.avas: AVAS mixes the inactive orbitals among "// &
                         "themselves, so none of them is a core orbital of the reference. "// &
                         "Give the active space by counts or with full_valence.")
+      else if (config%calc_type == CALC_TYPE_INTERACTION_ENERGY) then
+         call error%set(ERROR_VALIDATION, KEY//"is for driver 'Energy' and has not been "// &
+                        "tried with driver 'InteractionEnergy'. Every fragment would hold "// &
+                        "the core of its own reference; run driver 'Energy' with the same "// &
+                        "fragments, or let the core go.")
       else if (config%calc_type /= CALC_TYPE_ENERGY) then
          ! The energy is not stationary in the rotations left out, and what
          ! they add to a derivative is not worked out.

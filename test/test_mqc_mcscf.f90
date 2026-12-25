@@ -31,6 +31,7 @@ module test_mqc_mcscf
                             run_czt_ormas_ci
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
    use mqc_ormas_ci, only: ormas_density_matrices
+   use mqc_ormas_coupled, only: coupled_step_t, coupled_newton_step, coupled_softest_mode
    use mqc_determinants, only: link_table_t, build_link_table
    use mqc_rdm, only: active_space_rdms
    use mqc_czt_mcscf, only: mcscf_fock_t, generalized_fock, orbital_gradient, &
@@ -110,6 +111,8 @@ contains
                   new_unittest("windows_wide_open_are_a_casscf", test_wide_windows), &
                   new_unittest("a_slow_restricted_ci_gets_there", test_slow_ci), &
                   new_unittest("the_lowest_curvature_is_found", test_softest_rotation), &
+                  new_unittest("the_coupled_step_against_solved_responses", test_coupled_step), &
+                  new_unittest("a_state_above_another_has_no_curvature", test_excited_state), &
                   new_unittest("a_shortfall_says_what_happened", test_shortfall), &
                   new_unittest("water_casscf_against_pyscf", test_water), &
                   new_unittest("casscf_improves_on_casci", test_variational), &
@@ -1543,6 +1546,231 @@ contains
       call operator%response%destroy()
       call mol%destroy()
    end subroutine coupled_hessian_of
+
+   subroutine off_symmetry(scf, orbitals)
+      !! Hartree-Fock orbitals turned off every symmetry they have
+      type(rhf_result_t), intent(in) :: scf
+      real(dp), allocatable, intent(out) :: orbitals(:, :)
+
+      real(dp), allocatable :: kappa(:, :), rotation(:, :)
+      integer :: i, j, n_mo
+
+      n_mo = size(scf%orbitals, 2)
+      allocate (orbitals(size(scf%orbitals, 1), n_mo), kappa(n_mo, n_mo))
+      kappa = 0.0_dp
+      do j = 1, n_mo
+         do i = j + 1, n_mo
+            kappa(i, j) = 0.12_dp/real(i + j, dp)
+            kappa(j, i) = -kappa(i, j)
+         end do
+      end do
+      call rotation_matrix(kappa, rotation)
+      call pic_gemm(scf%orbitals, rotation, orbitals)
+   end subroutine off_symmetry
+
+   subroutine test_coupled_step(error)
+      !! One step of the orbitals and the CI vector together, against the same
+      !! step on a Hessian with a CI response solved for every column
+      !!
+      !! The step, its curvature and the gain it predicts are the trust region's
+      !! on that Hessian; the change of the CI vector is held to the response
+      !! solved for the step by the densities it makes; and the gain to the energy
+      !! itself, the CI solved again at orbitals moved a little. A factor wrong in
+      !! the coupling, in the CI's change or in the gain shows in each of them,
+      !! where a final energy would only be reached in more steps.
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(casci_result_t) :: ci, moved_ci
+      type(orbital_hessian_operator_t) :: operator
+      type(coupled_step_t) :: step, solved
+      type(error_t) :: err
+      real(dp), allocatable, target :: a_block(:, :, :, :), b_block(:, :, :, :)
+      real(dp), allocatable :: dm1(:, :), dm2(:, :, :, :), start(:, :), moved(:, :)
+      real(dp), allocatable :: fixed(:, :), coupled(:, :), unit(:), here(:), values(:)
+      real(dp), allocatable :: dh(:, :), deri(:, :, :, :), kappa(:, :), rotation(:, :)
+      real(dp), allocatable :: made1(:, :), made2(:, :, :, :), wanted1(:, :), wanted2(:, :, :, :)
+      integer, allocatable :: rows(:), cols(:)
+      real(dp) :: gain
+      integer :: k, n_param, info, region
+      integer, parameter :: N_INACTIVE = 3, N_ACTIVE = 4
+      integer, parameter :: FIRST(2) = [1, 3], LOW(2) = [3, 0], HIGH(2) = [4, 1]
+      real(dp), parameter :: TRUST(3) = [0.2_dp, 0.02_dp, 0.002_dp]
+      real(dp), parameter :: MODEL_ERROR(3) = [1.0_dp, 0.1_dp, 1.0e-4_dp]
+         !! Of the gain, over itself: the terms the model leaves out are third
+         !! order, so it falls as the step does
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "sto-3g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error, scf%converged, "the SCF should converge")
+      if (allocated(error)) return
+      call off_symmetry(scf, start)
+      associate (n_mo => size(start, 2), a => N_INACTIVE + 1, b => N_INACTIVE + N_ACTIVE)
+         call rotation_parameters(n_mo, N_INACTIVE, N_ACTIVE, rows, cols, FIRST)
+         n_param = size(rows)
+         allocate (fixed(n_param, n_param), coupled(n_param, n_param), unit(n_param))
+         allocate (here(n_param), values(n_param), kappa(n_mo, n_mo))
+         call relaxed_gradient(mol, start, N_INACTIVE, N_ACTIVE, 2, 2, FIRST, LOW, HIGH, rows, &
+                               cols, here, err, ci, dm1, dm2, .false.)
+         call mo_integral_blocks(mol, start, b, a_block, b_block)
+         call fock_from_blocks(mol, start, N_INACTIVE, N_ACTIVE, dm1, dm2, a_block, b_block, &
+                               operator%fock)
+         operator%a_block => a_block
+         operator%b_block => b_block
+         operator%dm1 = dm1
+         operator%dm2 = dm2
+         operator%n_inactive = N_INACTIVE
+         operator%n_active = N_ACTIVE
+         operator%rows = rows
+         operator%cols = cols
+         do k = 1, n_param
+            unit = 0.0_dp
+            unit(k) = 1.0_dp
+            call operator%apply(unit, fixed(:, k), err)
+         end do
+         allocate (operator%response)
+         operator%response_tolerance = 1.0e-11_dp
+         call operator%response%prepare(ci%ormas, operator%fock%inactive(a:b, a:b), &
+                                        a_block(a:b, a:b, a:b, a:b), ci%ci_flat, dm1, err)
+         do k = 1, n_param
+            unit = 0.0_dp
+            unit(k) = 1.0_dp
+            call operator%apply(unit, coupled(:, k), err)
+         end do
+      end associate
+      ! Away from a stationary point only the symmetric part is second order.
+      fixed = 0.5_dp*(fixed + transpose(fixed))
+      coupled = 0.5_dp*(coupled + transpose(coupled))
+      call pic_syev(coupled, values, jobz="V", uplo="U", info=info)
+      call check(error, info == 0 .and. .not. err%has_error() .and. &
+                 operator%response%unsolved == 0, "the solved Hessian should build")
+      if (allocated(error)) return
+      solved%model%modes = coupled
+      solved%model%curvatures = values
+      solved%model%slopes = matmul(transpose(coupled), here)
+
+      allocate (moved, mold=start)
+      do region = 1, size(TRUST)
+         call coupled_newton_step(operator, operator%response, fixed, here, TRUST(region), &
+                                  1.0e-7_dp, 0, step, err)
+         call check(error, step%settled .and. .not. err%has_error(), "the step should converge")
+         if (allocated(error)) return
+         call solved%restrict(TRUST(region))
+         call check(error, maxval(abs(step%rotation - solved%rotation)) < 1.0e-9_dp*TRUST(region), &
+                    "the rotation should be the solved Hessian's")
+         if (allocated(error)) return
+         call check(error, step%predicted, solved%predicted, thr=1.0e-9_dp*solved%predicted, &
+                    message="and so should the gain it predicts")
+         if (allocated(error)) return
+
+         ! What the change of the CI vector does to the densities.
+         call operator%response%change_of_densities(step%ci_change, made1, made2, err)
+         call operator%integral_change(step%rotation, dh, deri)
+         call operator%response%respond(dh, deri, wanted1, wanted2, err, 1.0e-11_dp)
+         call check(error, max(maxval(abs(made1 - wanted1)), maxval(abs(made2 - wanted2))) &
+                    < 1.0e-9_dp*maxval(abs(wanted2)), &
+                    "the change of the CI vector should be its response to the step")
+         if (allocated(error)) return
+
+         kappa = 0.0_dp
+         do k = 1, n_param
+            kappa(rows(k), cols(k)) = step%rotation(k)
+            kappa(cols(k), rows(k)) = -step%rotation(k)
+         end do
+         if (allocated(rotation)) deallocate (rotation)
+         call rotation_matrix(kappa, rotation)
+         call pic_gemm(start, rotation, moved)
+         call run_czt_ormas_ci(mol, moved, N_INACTIVE, N_ACTIVE, 2, 2, FIRST, LOW, HIGH, &
+                               moved_ci, err, tolerance=1.0e-11_dp)
+         gain = ci%energy - moved_ci%energy
+         call check(error, abs(gain/step%predicted - 1.0_dp) < MODEL_ERROR(region), &
+                    "the energy should fall by what the step says")
+         if (allocated(error)) return
+      end do
+      call operator%response%destroy()
+      call mol%destroy()
+   end subroutine test_coupled_step
+
+   subroutine test_excited_state(error)
+      !! A state with another of its spin below it is never said to have a lowest
+      !! curvature
+      !!
+      !! `H - E` is then negative on something, and the energy with the CI solved
+      !! again has no minimum over the changes of the vector: whatever comes out
+      !! of the search is no curvature. The state is an exact eigenvector, so
+      !! nothing but the search can tell.
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(casci_result_t) :: ci
+      type(orbital_hessian_operator_t) :: operator
+      type(coupled_step_t) :: mode
+      type(error_t) :: err
+      real(dp), allocatable, target :: a_block(:, :, :, :), b_block(:, :, :, :)
+      real(dp), allocatable :: dm1(:, :), dm2(:, :, :, :), start(:, :), hamiltonian(:, :)
+      real(dp), allocatable :: fixed(:, :), vector(:), values(:)
+      integer, allocatable :: rows(:), cols(:)
+      integer :: k, n, info, state
+      integer, parameter :: N_INACTIVE = 3, N_ACTIVE = 4
+      integer, parameter :: FIRST(2) = [1, 3], LOW(2) = [3, 0], HIGH(2) = [4, 1]
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "sto-3g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      call off_symmetry(scf, start)
+      call run_czt_ormas_ci(mol, start, N_INACTIVE, N_ACTIVE, 2, 2, FIRST, LOW, HIGH, ci, err, &
+                            tolerance=1.0e-12_dp)
+      call check(error, scf%converged .and. .not. err%has_error(), "the CI should converge")
+      if (allocated(error)) return
+      call rotation_parameters(size(start, 2), N_INACTIVE, N_ACTIVE, rows, cols, FIRST)
+      call mo_integral_blocks(mol, start, N_INACTIVE + N_ACTIVE, a_block, b_block)
+      operator%a_block => a_block
+      operator%b_block => b_block
+      operator%n_inactive = N_INACTIVE
+      operator%n_active = N_ACTIVE
+      operator%rows = rows
+      operator%cols = cols
+      allocate (operator%response)
+
+      n = size(ci%ci_flat)
+      allocate (hamiltonian(n, n), vector(n), values(n))
+      do state = 1, 3
+         call ormas_density_matrices(ci%ormas, ci%ci_flat, dm1, dm2, err)
+         call fock_from_blocks(mol, start, N_INACTIVE, N_ACTIVE, dm1, dm2, a_block, b_block, &
+                               operator%fock)
+         call orbital_hessian(mol, start, N_INACTIVE, N_ACTIVE, dm1, dm2, operator%fock, rows, &
+                              cols, fixed, err)
+         operator%dm1 = dm1
+         operator%dm2 = dm2
+         associate (a => N_INACTIVE + 1, b => N_INACTIVE + N_ACTIVE)
+            call operator%response%prepare(ci%ormas, operator%fock%inactive(a:b, a:b), &
+                                           a_block(a:b, a:b, a:b, a:b), ci%ci_flat, dm1, err, &
+                                           spin_penalty=.true.)
+         end associate
+         if (state == 1) then
+            ! `H - E` over all there is but the state, from its products.
+            do k = 1, n
+               vector = 0.0_dp
+               vector(k) = 1.0_dp
+               call operator%response%project(vector)
+               call operator%response%multiply(vector, hamiltonian(:, k))
+            end do
+            call pic_syev(hamiltonian, values, jobz="V", uplo="U", info=info)
+            call check(error, info == 0 .and. values(1) > -1.0e-9_dp .and. &
+                       values(2) > 1.0e-3_dp, "the first state should be the lowest")
+            if (allocated(error)) return
+         end if
+         call coupled_softest_mode(operator, operator%response, fixed, mode, err)
+         call check(error,.not. err%has_error(), "the search should run: "//err%get_message())
+         if (allocated(error)) return
+         call check(error, mode%settled .eqv. state == 1, &
+                    merge("the lowest state should have a lowest curvature    ", &
+                          "a state above another was said to have a curvature ", state == 1))
+         if (allocated(error)) return
+         ci%ci_flat = hamiltonian(:, state + 1)
+      end do
+      call operator%response%destroy()
+      call mol%destroy()
+   end subroutine test_excited_state
 
    subroutine test_coupled_hessian(error)
       !! The Hessian with the CI vector's response, for windows left open

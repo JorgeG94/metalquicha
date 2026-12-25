@@ -4690,6 +4690,19 @@ contains
                     "refused without naming the key: "//parse_error%get_message())
          if (allocated(error)) return
       end do
+
+      ! An interaction energy is no derivative, and is not refused as one.
+      call write_deck('"method": "casscf", "basis": "cc-pvdz"', "InteractionEnergy", &
+                      '"mcscf": {'//SPACE//', "freeze_core": true}, '// &
+                      '"fragmentation": {"method": "MBE", "level": 2, "reference_fragment": 0}', &
+                      "", '"symbols": ["N", "N", "N", "N"], '// &
+                      '"geometry": [0,0,0, 1.1,0,0, 5,0,0, 6.1,0,0], '// &
+                      '"molecular_charge": 0, "molecular_multiplicity": 1, '// &
+                      '"fragments": [[0, 1], [2, 3]]')
+      call read_deck(config, parse_error)
+      call check(error, index(parse_error%get_message(), "'InteractionEnergy'") > 0 .and. &
+                 index(parse_error%get_message(), "derivative") == 0, &
+                 "refused for something else: "//parse_error%get_message())
    end subroutine test_mcscf_frozen_core
 
    subroutine test_frozen_core_count(error)

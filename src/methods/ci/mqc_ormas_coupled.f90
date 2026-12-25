@@ -78,8 +78,9 @@ module mqc_ormas_coupled
 
    real(dp), parameter :: LEAST_CURVATURE = 1.0e-6_dp
       !! Hartree per radian squared. What the softest curvature is raised to
-      !! where it is less. Real modes come as soft as 1e-5, and a floor of 1e-3
-      !! made hundreds of steps of the way along one.
+      !! where it is less.
+   ! Below the softest real modes, which are 1e-5: a floor of 1e-3 made hundreds
+   ! of steps of the way along one.
    real(dp), parameter :: RADIUS_PER_ELEMENT = 2.0_dp
       !! 2-norm a step may have for each radian its largest element may
    integer, parameter :: MAX_DRAWN_IN = 10
@@ -91,8 +92,8 @@ module mqc_ormas_coupled
       !! Hartree per radian squared between two curvatures that are one
 
    integer, parameter :: MODES = 3
-      !! Lowest curvatures converged together. They come close: asked for one,
-      !! a search settles on another.
+      !! Lowest curvatures converged together
+   ! They come close, and a search for one alone settles on another.
    integer, parameter :: EXPLORED = 2
       !! Of them, those a Newton step looks at in its first rounds
    real(dp), parameter :: CURVATURE_TOLERANCE = 1.0e-8_dp
@@ -180,6 +181,7 @@ module mqc_ormas_coupled
       ! down to hide.
       integer :: n_family = 0
       integer, allocatable :: family(:, :)     !! (2, n_family) active orbitals
+      real(dp), allocatable :: squares(:)      !! (n_family) `x.x` of their vectors
       integer :: n = 0
       real(dp), allocatable :: vectors(:, :)
          !! (n_determinants, room), orthonormal and orthogonal to the state and
@@ -191,7 +193,8 @@ module mqc_ormas_coupled
       real(dp), allocatable :: root(:, :)
          !! (n_family + n, any) `R` with `R R^T` the inverse of `small`
       real(dp) :: least = 0.0_dp
-         !! Lowest eigenvalue of `small`, scaled to a diagonal of ones
+         !! Lowest eigenvalue of `small`, scaled to a diagonal of ones, minus
+         !! one for a vector whose own energy lies below the state's
       real(dp), allocatable :: levels(:), turn(:, :)
          !! Eigenvalues, ascending, and eigenvectors of the held vectors' part
    end type ci_basis_t
@@ -454,6 +457,7 @@ contains
       allocate (basis%vectors(n_determinants, room), basis%images(n_determinants, room))
       allocate (basis%slopes(n_param, room), basis%small(room, room))
       allocate (basis%levels(0), basis%turn(0, 0), basis%root(0, 0), basis%family(2, 0))
+      allocate (basis%squares(0))
    end subroutine open_basis
 
    subroutine fold(basis, fixed, folded)
@@ -660,11 +664,14 @@ contains
       allocate (basis%small(basis%n_family + room, basis%n_family + room), source=0.0_dp)
       allocate (basis%slopes(size(pairs, 2), basis%n_family + room), source=0.0_dp)
       allocate (undone(size(ci%vector)), image(size(ci%vector)), unit(basis%n_family))
+      if (allocated(basis%squares)) deallocate (basis%squares)
+      allocate (basis%squares(basis%n_family), source=0.0_dp)
       do k = 1, basis%n_family
          unit = 0.0_dp
          unit(k) = 1.0_dp
          call family_change(basis, ci, unit, undone)
          if (maxval(abs(undone)) <= ALREADY_SPANNED) cycle
+         basis%squares(k) = tall_dot(undone, undone)
          call ci%multiply(undone, image)
          call ci%rotated_overlaps(image, across)
          do j = 1, basis%n_family
@@ -723,6 +730,7 @@ contains
       type(error_t), intent(inout) :: error
 
       real(dp), allocatable :: scale(:), scaled(:, :), values(:)
+      real(dp) :: square
       integer :: n, f, k, first
 
       f = basis%n_family
@@ -735,7 +743,13 @@ contains
       allocate (scale(n), scaled(n, n))
       do k = 1, n
          scale(k) = 0.0_dp
-         if (basis%small(k, k) > tiny(1.0_dp)) scale(k) = 1.0_dp/sqrt(basis%small(k, k))
+         square = 1.0_dp
+         if (k <= f) square = basis%squares(k)
+         ! Negative by more than rounding is a state below this one, and shows
+         ! in `least`. Left at zero it would drop out of sight.
+         if (basis%small(k, k) > tiny(1.0_dp) .or. basis%small(k, k) < BELOW*square) then
+            scale(k) = 1.0_dp/sqrt(abs(basis%small(k, k)))
+         end if
       end do
       do k = 1, n
          scaled(:, k) = scale*basis%small(1:n, k)*scale(k)

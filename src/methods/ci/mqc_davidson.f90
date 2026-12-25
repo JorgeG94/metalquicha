@@ -35,7 +35,7 @@ module mqc_davidson
    public :: sigma_operator_t
    ! The arithmetic of vectors one element per determinant long, threaded and
    ! the same to the bit on any number of threads.
-   public :: tall_combine, tall_copy, tall_dot, tall_overlap, tall_remove, tall_rotate
+   public :: tall_combine, tall_dot, tall_overlap, tall_remove, tall_rotate
 
    real(dp), parameter :: DEFAULT_TOLERANCE = 1.0e-10_dp
       !! On the residual norm, not the energy: near an eigenvector the energy

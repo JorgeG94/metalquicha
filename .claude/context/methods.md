@@ -384,8 +384,8 @@ The methods:
   - A step cut to the trust radius keeps the direction of its softest mode. The
     shift is raised until the step fits instead (`step_restrict`).
 - **The CI's half of the step is solved for one rotation, not for every one
-  tried.** The first version solved `(H - E) x = -(V - <V>) c` to convergence
-  for each product with the orbital Hessian, ten to thirty CI products each.
+  tried.** Solving `(H - E) x = -(V - <V>) c` to convergence for each product
+  with the orbital Hessian costs ten to thirty CI products every time.
   `mqc_ormas_coupled` keeps the orbital Hessian at a fixed CI vector `A` whole
   (it costs no CI product), and minimises the second-order energy over a few CI
   changes `X` exactly: `S_X = A - 2 (W^T X)(X^T (H - E) X)^-1 (X^T W)`, dense,
