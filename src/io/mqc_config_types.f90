@@ -13,7 +13,8 @@ module mqc_config_types
    use mqc_physical_fragment, only: bond_t
    use mqc_cube_config, only: cube_config_t
    use mqc_local_correlation, only: local_correlation_t
-   use mqc_calculation_defaults, only: DEFAULT_DISPLACEMENT, DEFAULT_TEMPERATURE, &
+   use mqc_calculation_defaults, only: N_COUPLING_TERMS, &
+                                       DEFAULT_DISPLACEMENT, DEFAULT_TEMPERATURE, &
                                        DEFAULT_PRESSURE, DEFAULT_RESPONSE_TOL, &
                                        DEFAULT_RESPONSE_MAX_ITER, DEFAULT_AIMD_DT, &
                                        DEFAULT_STABILITY_TOL, &
@@ -144,9 +145,22 @@ module mqc_config_types
       logical :: nmr_shielding = .false.
          !! `properties.nmr` was given: nuclear magnetic shielding tensors of
          !! every nucleus, over gauge-including orbitals.
+      real(dp), allocatable :: nmr_probes(:, :)
+         !! `properties.nmr.probes`, (3, n) as the deck wrote them, in the
+         !! unit of its geometry: points with no nucleus at which to take the
+         !! shielding as well. Unallocated when none were given.
+      logical :: electric_field_gradient = .false.
+         !! `properties.electric_field_gradient` was given: the field
+         !! gradient at each nucleus and its quadrupole coupling constant.
       logical :: spin_spin_coupling = .false.
          !! `properties.spin_spin_coupling` was given: the indirect nuclear
-         !! spin-spin couplings, Fermi-contact term.
+         !! spin-spin couplings.
+      logical :: spin_spin_terms(N_COUPLING_TERMS) = .true.
+      logical :: spin_spin_terms_named = .false.
+         !! The deck gave `terms`. A term it named and cannot have is then
+         !! refused, where one of the default four is left out and said so.
+         !! `properties.spin_spin_coupling.terms`: which of Ramsey's four terms
+         !! to compute, indexed by `COUPLING_*`. All of them unless given.
       logical :: polarizability = .false.
          !! `properties.polarizability` was given: the static dipole
          !! polarizability tensor, from the coupled-perturbed response.

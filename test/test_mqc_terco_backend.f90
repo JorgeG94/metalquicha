@@ -24,7 +24,7 @@ module test_mqc_terco_backend
    use mqc_physical_fragment, only: physical_fragment_t
    use mqc_result_types, only: calculation_result_t, STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET, &
                                STATE_SPIN_UNRESTRICTED, STATE_SPIN_SPIN_FLIP
-   use mqc_calculation_defaults, only: HESSIAN_METHOD_SEMI_NUMERICAL
+   use mqc_calculation_defaults, only: HESSIAN_METHOD_SEMI_NUMERICAL, COUPLING_FC
    implicit none
    private
 
@@ -1634,13 +1634,28 @@ contains
       settings%aux_basis_set = "cc-pvdz-rifit"
       settings%aux_basis_named = .true.
       call expect_property_refusal(error, settings, fragment, "correlated")
+      if (allocated(error)) return
+
+      ! Points off the nuclei and the field gradient are the CPU backend's:
+      ! dropped on the way to the device, the run would finish without them.
+      call property_settings(settings)
+      settings%nmr_shielding = .true.
+      allocate (settings%nmr_probes(3, 1))
+      settings%nmr_probes = 0.0_dp
+      call expect_property_refusal(error, settings, fragment, "properties.nmr.probes")
+      if (allocated(error)) return
+      call property_settings(settings)
+      settings%electric_field_gradient = .true.
+      call expect_property_refusal(error, settings, fragment, &
+                                   "properties.electric_field_gradient")
    end subroutine test_shieldings_refused
 
    subroutine test_couplings_match_cpu(error)
       !! The Fermi-contact reduced couplings, Hartree-Fock and B3LYP
       !!
-      !! **Only runs where terco is linked.** The contact term is all either
-      !! backend computes, so the two matrices are the same quantity.
+      !! **Only runs where terco is linked.** The contact term is all terco
+      !! computes and one of the four the CPU backend does, so both are asked
+      !! for that term alone and the two matrices are the same quantity.
       type(error_type), allocatable, intent(out) :: error
       type(cuest_scf_settings_t) :: settings
 
@@ -1648,6 +1663,9 @@ contains
 
       call property_settings(settings)
       settings%spin_spin_coupling = .true.
+      settings%spin_spin_terms = .false.
+      settings%spin_spin_terms(COUPLING_FC) = .true.
+      settings%spin_spin_terms_named = .true.
       call check_couplings_against_cpu(error, settings, 1.0e-6_dp, "RHF/6-31G*")
       if (allocated(error)) return
       if (.not. xc_available()) return
@@ -1712,6 +1730,19 @@ contains
       settings%unrestricted = .false.
       fragment%n_caps = 1
       call expect_property_refusal(error, settings, fragment, "capped")
+      if (allocated(error)) return
+
+      ! The contact term is the one terco has. A deck that names another,
+      ! with it or without, asked for what would not come back; the default
+      ! four are not a naming and run under a warning.
+      fragment%n_caps = 0
+      settings%spin_spin_terms_named = .true.
+      settings%spin_spin_terms = .true.
+      settings%spin_spin_terms(COUPLING_FC) = .false.
+      call expect_property_refusal(error, settings, fragment, "Fermi-contact")
+      if (allocated(error)) return
+      settings%spin_spin_terms = .true.
+      call expect_property_refusal(error, settings, fragment, "Fermi-contact")
    end subroutine test_couplings_refused
 
    subroutine test_hessian_matches_cpu(error)

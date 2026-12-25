@@ -17,4 +17,5 @@ target_sources(
           mqc_czt_ieda_formation.f90
           mqc_czt_fukui.f90
           mqc_czt_hirshfeld.f90
-          mqc_czt_mbis.f90)
+          mqc_czt_mbis.f90
+          mqc_czt_efg.f90)

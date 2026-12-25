@@ -36,7 +36,9 @@ module mqc_json_config_reader
                              CALC_TYPE_UNKNOWN, CALC_TYPE_ENERGY, &
                              CALC_TYPE_INTERACTION_ENERGY, CALC_TYPE_HESSIAN, &
                              CALC_TYPE_GRADIENT
-   use mqc_calculation_defaults, only: EFP_RESPONSE_AUTO, EFP_RESPONSE_DENSE, &
+   use mqc_calculation_defaults, only: N_COUPLING_TERMS, COUPLING_FC, COUPLING_SD, COUPLING_PSO, &
+                                       COUPLING_DSO, &
+                                       EFP_RESPONSE_AUTO, EFP_RESPONSE_DENSE, &
                                        EFP_RESPONSE_MATRIX_FREE, MIN_EXCITED_TOL, &
                                        HESSIAN_METHOD_ANALYTIC, HESSIAN_METHOD_SEMI_NUMERICAL, &
                                        HESSIAN_METHOD_NUMERICAL, RAMAN_METHOD_ANALYTIC, &
@@ -64,7 +66,8 @@ module mqc_json_config_reader
    ! -- the parser's procedure-pointer component comes up null and the first
    ! `load` jumps to address zero. gfortran is unaffected.
    use json_module, only: json_file, json_integer, json_string, json_object, &
-                          json_array, json_logical
+                          json_array, json_logical, json_real
+   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
    implicit none
    private
 
@@ -277,8 +280,14 @@ contains
       call read_raman_method(json, config, error)
       if (error%has_error()) return
       call json%info("properties.nmr", found=config%nmr_shielding)
+      call read_nmr_probes(json, config, error)
+      if (error%has_error()) return
       call json%info("properties.spin_spin_coupling", found=config%spin_spin_coupling)
+      call read_coupling_terms(json, config, error)
+      if (error%has_error()) return
       call json%info("properties.polarizability", found=config%polarizability)
+      call json%info("properties.electric_field_gradient", &
+                     found=config%electric_field_gradient)
       call optional_string(json, "properties.bonding_analysis.type", &
                            config%bonding_analysis)
       if (allocated(config%bonding_analysis)) then
@@ -324,6 +333,35 @@ contains
          call error%set(ERROR_VALIDATION, "unknown driver '"//trim(text)// &
                         "'. Accepted: energy, gradient, hessian, optimize, "// &
                         "dynamics, makefp, conformers, interactionenergy")
+         return
+      end if
+      ! The points are fixed in space. A driver that moves the atoms would
+      ! leave a ring's centre where the ring was.
+      if (allocated(config%nmr_probes) .and. config%calc_type /= CALC_TYPE_ENERGY &
+          .and. config%calc_type /= CALC_TYPE_GRADIENT &
+          .and. config%calc_type /= CALC_TYPE_HESSIAN) then
+         call error%set(ERROR_VALIDATION, "properties.nmr.probes needs driver 'Energy', "// &
+                        "'Gradient' or 'Hessian': the points are fixed in space and "// &
+                        "this driver moves the atoms.")
+         return
+      end if
+      ! The field gradient is of one geometry, and only the Energy and
+      ! Gradient drivers carry it to the output: a Hessian differenced from
+      ! gradients computes it at every displaced geometry and writes none.
+      if (config%electric_field_gradient .and. config%calc_type /= CALC_TYPE_ENERGY &
+          .and. config%calc_type /= CALC_TYPE_GRADIENT) then
+         call error%set(ERROR_VALIDATION, "properties.electric_field_gradient needs "// &
+                        "driver 'Energy' or 'Gradient': it is the gradient at one "// &
+                        "geometry, and no other driver writes it.")
+         return
+      end if
+      ! An expectation value of a self-consistent density. A method with no
+      ! such density on this path would finish and say nothing of it.
+      if (config%electric_field_gradient .and. config%method /= METHOD_TYPE_HF &
+          .and. config%method /= METHOD_TYPE_DFT) then
+         call error%set(ERROR_VALIDATION, "properties.electric_field_gradient is "// &
+                        "implemented for Hartree-Fock and Kohn-Sham, not for method '"// &
+                        trim(method_type_to_string(config%method))//"'.")
          return
       end if
       ! Raman activities are a column beside the frequencies: without a
@@ -1789,6 +1827,102 @@ contains
                         "nuclear positions).")
       end select
    end subroutine read_raman_method
+
+   subroutine read_nmr_probes(json, config, error)
+      !! `properties.nmr.probes`, a list of points each `[x, y, z]`
+      !!
+      !! In the unit the deck writes its geometry in. Left unallocated when
+      !! the key is absent. A point that is not three finite numbers is
+      !! refused with its position in the list: a string, a logical or a
+      !! null would otherwise be read as a number.
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "properties.nmr.probes"
+      character(len=*), parameter :: SHAPE = " is a list of points, each [x, y, z] in "// &
+                                     "the unit and frame of the geometry"
+      real(dp), allocatable :: point(:)
+      integer :: kind, n, i, k, n_here
+      logical :: found, numbers
+
+      call json%info(KEY, found=found, var_type=kind, n_children=n)
+      if (.not. found) return
+      if (kind /= json_array .or. n < 1) then
+         call error%set(ERROR_VALIDATION, KEY//SHAPE//".")
+         return
+      end if
+      allocate (config%nmr_probes(3, n))
+      do i = 1, n
+         if (allocated(point)) deallocate (point)
+         call json%info(KEY//"("//int_to_key(i)//")", found=found, var_type=kind, &
+                        n_children=n_here)
+         numbers = found .and. kind == json_array .and. n_here == 3
+         do k = 1, merge(3, 0, numbers)
+            call json%info(KEY//"("//int_to_key(i)//")("//int_to_key(k)//")", found=found, &
+                           var_type=kind)
+            numbers = numbers .and. found .and. (kind == json_real .or. kind == json_integer)
+         end do
+         if (numbers) call json%get(KEY//"("//int_to_key(i)//")", point, found)
+         if (json%failed()) call json%clear_exceptions()
+         if (.not. numbers .or. .not. found .or. .not. allocated(point)) allocate (point(0))
+         if (size(point) == 3) then
+            if (.not. all(ieee_is_finite(point))) point = point(:0)
+         end if
+         if (size(point) /= 3) then
+            call error%set(ERROR_VALIDATION, KEY//SHAPE//"; entry "//int_to_key(i)// &
+                           " is not three numbers.")
+            return
+         end if
+         config%nmr_probes(:, i) = point
+      end do
+   end subroutine read_nmr_probes
+
+   subroutine read_coupling_terms(json, config, error)
+      !! `properties.spin_spin_coupling.terms`, as a mask over `COUPLING_*`, or a refusal
+      !!
+      !! Absent, every term is computed. Each name has a short form.
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "properties.spin_spin_coupling.terms"
+      character(len=*), parameter :: ACCEPTED = "'fermi_contact' (or 'fc'), 'spin_dipole' "// &
+                                     "('sd'), 'paramagnetic_spin_orbit' ('pso') and "// &
+                                     "'diamagnetic_spin_orbit' ('dso')"
+      character(len=:), allocatable :: name
+      integer :: kind, n, i, term
+      logical :: found
+
+      call json%info(KEY, found=found, var_type=kind, n_children=n)
+      if (.not. found) return
+      if (kind /= json_array .or. n < 1) then
+         call error%set(ERROR_VALIDATION, KEY//" is a list of one or more of "//ACCEPTED// &
+                        ". Leave it out for all four.")
+         return
+      end if
+      config%spin_spin_terms = .false.
+      config%spin_spin_terms_named = .true.
+      do i = 1, n
+         call json%get(KEY//"("//int_to_key(i)//")", name, found)
+         if (.not. found .or. .not. allocated(name)) name = ""
+         select case (to_lower(trim(adjustl(name))))
+         case ("fermi_contact", "fc")
+            term = COUPLING_FC
+         case ("spin_dipole", "sd")
+            term = COUPLING_SD
+         case ("paramagnetic_spin_orbit", "pso")
+            term = COUPLING_PSO
+         case ("diamagnetic_spin_orbit", "dso")
+            term = COUPLING_DSO
+         case default
+            call error%set(ERROR_VALIDATION, KEY//" names '"//trim(name)//"'. Accepted: "// &
+                           ACCEPTED//".")
+            return
+         end select
+         config%spin_spin_terms(term) = .true.
+      end do
+   end subroutine read_coupling_terms
 
    subroutine read_hessian_method(json, config, error)
       !! `keywords.hessian.method`, as a `HESSIAN_METHOD_*` code, or a refusal

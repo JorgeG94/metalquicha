@@ -34,6 +34,7 @@ module mqc_czt_nmr
    use mqc_czt_integrals, only: czt_molecule_t
    use mqc_czt_charges, only: ao_to_atom
    use mqc_math_utils, only: cross_product
+   use mqc_physical_constants, only: BOHR_TO_ANGSTROM
    use mqc_czt_ao, only: eval_ao_block, AO_POINT_BLOCK
    use mqc_czt_xc, only: xc_context_t, xc_grid_gga_quantities
    use mqc_czt_pcm, only: pcm_context_t
@@ -50,6 +51,10 @@ module mqc_czt_nmr
 
    public :: czt_nmr_shielding
    public :: print_shielding_report
+   ! The orbital term of a spin-spin coupling is the same equations, and its
+   ! caller sizes its batches by the subspace the solver keeps.
+   public :: solve_field_response
+   public :: CP_MAX_ITER
 
    real(dp), parameter :: PER_MILLION = 1.0e6_dp
    real(dp), parameter :: TO_PPM = (FINE_STRUCTURE**2)*PER_MILLION
@@ -66,7 +71,7 @@ contains
 
    subroutine czt_nmr_shielding(mol, coeff, orbital_energies, n_occ, shielding, error, &
                                 diamagnetic, paramagnetic, xc, pcm, integral_direct, &
-                                stored_response)
+                                stored_response, probes, probe_shielding)
       !! Shielding tensors of every nucleus, in parts per million
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: coeff(:, :)             !! (n_ao, n_mo), canonical
@@ -94,14 +99,21 @@ contains
       logical, intent(out), optional :: stored_response
          !! Whether the field response used a coupling matrix built once;
          !! false when it recomputed the integrals, or had nothing to couple.
+      real(dp), intent(in), optional :: probes(:, :)
+         !! (3, n_probes), Bohr: points with no nucleus at which to take the
+         !! tensor as well. Given with `probe_shielding` or not at all.
+      real(dp), allocatable, intent(out), optional :: probe_shielding(:, :, :)
+         !! (3, 3, n_probes), ppm, indexed as `shielding`. The tensor a
+         !! nucleus placed at the point would have, and not its negative.
 
       real(dp), allocatable :: density(:, :), h10(:, :, :), s10(:, :, :), work(:, :, :)
       real(dp), allocatable :: vj(:, :, :), vk(:, :, :), bounds(:, :)
       real(dp), allocatable :: h1(:, :, :), s1(:, :, :), mo1(:, :, :), dm10(:, :, :)
       real(dp), allocatable :: dia(:, :, :), para(:, :, :), a11(:, :, :), a01(:, :, :)
+      real(dp), allocatable :: points(:, :)
       real(dp) :: tensor(3, 3)
       real(dp) :: trace, exchange
-      integer :: n_ao, n_mo, n_vir, x, y, iatom, i
+      integer :: n_ao, n_mo, n_vir, x, y, iatom, i, n_points
       logical :: kohn_sham
       type(timer_type) :: clock
 
@@ -226,11 +238,18 @@ contains
 
       ! ---- the two parts, nucleus by nucleus -------------------------------
       call clock%start()
-      allocate (dia(3, 3, mol%natm), para(3, 3, mol%natm))
-      do iatom = 1, mol%natm
-         call giao_one_electron(mol, GIAO_A11, a11, error, origin=mol%coords(:, iatom))
-         call giao_one_electron(mol, GIAO_A01GP, a01, error, origin=mol%coords(:, iatom))
-         call giao_one_electron(mol, GIAO_PRINVXP, work, error, origin=mol%coords(:, iatom))
+      ! A probe is a nucleus as far as these integrals go: they take the
+      ! point the moment sits at and nothing else about it.
+      n_points = mol%natm
+      if (present(probes) .and. present(probe_shielding)) n_points = mol%natm + size(probes, 2)
+      allocate (points(3, n_points))
+      points(:, :mol%natm) = mol%coords(:, :mol%natm)
+      if (n_points > mol%natm) points(:, mol%natm + 1:) = probes
+      allocate (dia(3, 3, n_points), para(3, 3, n_points))
+      do iatom = 1, n_points
+         call giao_one_electron(mol, GIAO_A11, a11, error, origin=points(:, iatom))
+         call giao_one_electron(mol, GIAO_A01GP, a01, error, origin=points(:, iatom))
+         call giao_one_electron(mol, GIAO_PRINVXP, work, error, origin=points(:, iatom))
          if (error%has_error()) return
 
          ! Diamagnetic: the nine components are a 3x3 tensor in row-major
@@ -264,9 +283,12 @@ contains
 
       dia = TO_PPM*dia
       para = TO_PPM*para
-      shielding = dia + para
-      if (present(diamagnetic)) call move_alloc(dia, diamagnetic)
-      if (present(paramagnetic)) call move_alloc(para, paramagnetic)
+      shielding = dia(:, :, :mol%natm) + para(:, :, :mol%natm)
+      if (present(probe_shielding)) then
+         probe_shielding = dia(:, :, mol%natm + 1:) + para(:, :, mol%natm + 1:)
+      end if
+      if (present(diamagnetic)) diamagnetic = dia(:, :, :mol%natm)
+      if (present(paramagnetic)) paramagnetic = para(:, :, :mol%natm)
    end subroutine czt_nmr_shielding
 
    subroutine phase_done(clock, what)
@@ -282,7 +304,7 @@ contains
 
    subroutine solve_field_response(mol, coeff, eps, n_occ, bounds, h1, s1, exchange, &
                                    mo1, error, integral_direct, stored_response)
-      !! The imaginary first-order orbital coefficients, one set per direction
+      !! The imaginary first-order orbital coefficients, one set per perturbation
       !!
       !! The occupied-occupied block is fixed by the first-order overlap,
       !! `-s1/2`. The virtual-occupied block `u` solves
@@ -291,18 +313,19 @@ contains
       !!
       !! where `V` is the exchange response to the antisymmetric density a
       !! set of coefficients generates. Solved in a Krylov subspace per
-      !! direction, the three sharing each integral pass.
+      !! perturbation, all of them sharing each integral pass: the three
+      !! directions of a field, or of as many nuclear moments as are given.
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: coeff(:, :), eps(:)
       integer, intent(in) :: n_occ
       real(dp), intent(in) :: bounds(:, :)
-      real(dp), intent(in) :: h1(:, :, :), s1(:, :, :)   !! (n_mo, n_occ, 3)
+      real(dp), intent(in) :: h1(:, :, :), s1(:, :, :)   !! (n_mo, n_occ, n_perturbations)
       real(dp), intent(in) :: exchange
          !! The fraction of exact exchange the reference keeps. At zero, a
          !! pure functional, the field induces no potential -- a functional
          !! of the density alone does not see the current it drives -- and
          !! the equations are solved by the orbital-energy gaps in one step.
-      real(dp), allocatable, intent(out) :: mo1(:, :, :)   !! (n_mo, n_occ, 3)
+      real(dp), allocatable, intent(out) :: mo1(:, :, :)   !! (n_mo, n_occ, n_perturbations)
       type(error_t), intent(inout) :: error
       logical, intent(in), optional :: integral_direct
          !! Recompute the integrals on every pass even where the coupling
@@ -314,11 +337,11 @@ contains
       real(dp), allocatable :: coupling(:, :)
       logical :: stored
       real(dp), allocatable :: small(:, :, :), proj(:, :), y(:), full(:, :, :), v(:, :, :)
-      real(dp) :: rnorm(3)
+      real(dp), allocatable :: rnorm(:)
       real(dp) :: norm
-      integer :: n_done(3)
-      integer :: n_mo, n_vir, n, x, i, a, k, m, pass
-      logical :: active(3)
+      integer, allocatable :: n_done(:)
+      integer :: n_mo, n_vir, n, x, i, a, k, m, pass, n_pert
+      logical, allocatable :: active(:)
       logical :: singular
       character(len=LINE_LEN) :: line
 
@@ -326,7 +349,9 @@ contains
       n_mo = size(coeff, 2)
       n_vir = n_mo - n_occ
       n = n_vir*n_occ
-      allocate (mo1(n_mo, n_occ, 3))
+      n_pert = size(h1, 3)
+      allocate (rnorm(n_pert), n_done(n_pert), active(n_pert))
+      allocate (mo1(n_mo, n_occ, n_pert))
       mo1 = 0.0_dp
       mo1(1:n_occ, :, :) = -0.5_dp*s1(1:n_occ, :, :)
 
@@ -341,8 +366,8 @@ contains
       ! occupied-occupied block.
       call exchange_response(mol, coeff, n_occ, bounds, exchange, mo1, v, error)
       if (error%has_error()) return
-      allocate (rhs(n, 3), resid(n, 3))
-      do x = 1, 3
+      allocate (rhs(n, n_pert), resid(n, n_pert))
+      do x = 1, n_pert
          do i = 1, n_occ
             do a = 1, n_vir
                rhs(a + (i - 1)*n_vir, x) = -(h1(n_occ + a, i, x) - s1(n_occ + a, i, x)*eps(i)) &
@@ -366,21 +391,21 @@ contains
                              "by integral transformation")
       end if
 
-      allocate (trial(n, CP_MAX_ITER, 3), image(n, CP_MAX_ITER, 3))
-      allocate (small(CP_MAX_ITER, CP_MAX_ITER, 3), proj(CP_MAX_ITER, 3))
-      allocate (full(n_mo, n_occ, 3))
+      allocate (trial(n, CP_MAX_ITER, n_pert), image(n, CP_MAX_ITER, n_pert))
+      allocate (small(CP_MAX_ITER, CP_MAX_ITER, n_pert), proj(CP_MAX_ITER, n_pert))
+      allocate (full(n_mo, n_occ, n_pert))
       resid = rhs
       active = .true.
       n_done = 0
       do k = 1, min(CP_MAX_ITER, n)
-         do x = 1, 3
+         do x = 1, n_pert
             rnorm(x) = largest_residual(resid(:, x))
             if (rnorm(x) < PROPERTY_RESPONSE_TOL) active(x) = .false.
          end do
          if (.not. any(active)) exit
 
          full = 0.0_dp
-         do x = 1, 3
+         do x = 1, n_pert
             if (.not. active(x)) cycle
             trial(:, k, x) = resid(:, x)/gaps
             do pass = 1, 2
@@ -403,7 +428,7 @@ contains
             call exchange_response(mol, coeff, n_occ, bounds, exchange, full, v, error)
             if (error%has_error()) return
          end if
-         do x = 1, 3
+         do x = 1, n_pert
             if (.not. active(x)) cycle
             if (stored) then
                call pic_gemv(coupling, trial(:, k, x), image(:, k, x), beta=0.0_dp)
@@ -427,7 +452,7 @@ contains
             n_done(x) = k
          end do
       end do
-      do x = 1, 3
+      do x = 1, n_pert
          rnorm(x) = largest_residual(resid(:, x))
       end do
       ! Written so that a residual that is not a number fails the test.
@@ -483,8 +508,8 @@ contains
       integer, intent(in) :: n_occ
       real(dp), intent(in) :: bounds(:, :)
       real(dp), intent(in) :: exchange   !! Fraction of exact exchange; zero returns zero
-      real(dp), intent(in) :: mo1(:, :, :)                 !! (n_mo, n_occ, 3)
-      real(dp), allocatable, intent(out) :: v(:, :, :)     !! (n_mo, n_occ, 3)
+      real(dp), intent(in) :: mo1(:, :, :)                 !! (n_mo, n_occ, n)
+      real(dp), allocatable, intent(out) :: v(:, :, :)     !! (n_mo, n_occ, n)
       type(error_t), intent(inout) :: error
 
       real(dp), allocatable :: dens(:, :, :), g(:, :, :), zero_h(:, :)
@@ -492,14 +517,14 @@ contains
 
       n_ao = size(coeff, 1)
       if (abs(exchange) <= 0.0_dp) then
-         allocate (v(size(coeff, 2), n_occ, 3))
+         allocate (v(size(coeff, 2), n_occ, size(mo1, 3)))
          v = 0.0_dp
          return
       end if
       allocate (zero_h(n_ao, n_ao))
       zero_h = 0.0_dp
       call generator_density(mo1, coeff, n_occ, dens)
-      do x = 1, 3
+      do x = 1, size(mo1, 3)
          dens(:, :, x) = dens(:, :, x) - transpose(dens(:, :, x))
       end do
       call response_mean_field(mol, dens, zero_h, g, error, minus=.true., bounds=bounds, &
@@ -738,10 +763,17 @@ contains
       allocate (x(n), source=b(:, 1))
    end subroutine solve_small
 
-   subroutine print_shielding_report(shielding, element_symbols)
+   subroutine print_shielding_report(shielding, element_symbols, probes, probe_shielding)
       !! Isotropic shielding and anisotropy per nucleus, then the tensors
+      !!
+      !! With probes, a second table: where each is, its isotropic shielding
+      !! and the nucleus-independent chemical shift that is its negative, and
+      !! the same for the component along z, the one quoted for a ring in
+      !! the xy plane.
       real(dp), intent(in) :: shielding(:, :, :)   !! (3, 3, n_atoms), ppm
       character(len=*), intent(in) :: element_symbols(:)
+      real(dp), intent(in), optional :: probes(:, :)              !! (3, n_probes), Bohr
+      real(dp), intent(in), optional :: probe_shielding(:, :, :)  !! (3, 3, n_probes), ppm
 
       character(len=LINE_LEN) :: line
       character(len=LABEL_LEN) :: label
@@ -764,6 +796,29 @@ contains
          call logger%verbose("    "//trim(label)//", field direction by row")
          do x = 1, 3
             write (line, "(6x,3f14.4)") shielding(x, :, iatom)
+            call logger%verbose(trim(line))
+         end do
+      end do
+      call logger%info("")
+      if (.not. (present(probes) .and. present(probe_shielding))) return
+      if (size(probe_shielding, 3) == 0) return
+
+      call logger%info("  ==== shielding at the probe points, ppm ====")
+      call logger%info("")
+      call logger%info("    probe          x (A)       y (A)       z (A)     isotropic"// &
+                       "          NICS      NICS(zz)")
+      do iatom = 1, size(probe_shielding, 3)
+         call shielding_summary(probe_shielding(:, :, iatom), iso, aniso)
+         write (line, "(4x,i5,3x,3f12.5,3f14.4)") iatom, BOHR_TO_ANGSTROM*probes(:, iatom), &
+            iso, -iso, -probe_shielding(3, 3, iatom)
+         call logger%info(trim(line))
+      end do
+      call logger%verbose("")
+      do iatom = 1, size(probe_shielding, 3)
+         write (label, "(a,i0)") "probe ", iatom
+         call logger%verbose("    "//trim(label)//", field direction by row")
+         do x = 1, 3
+            write (line, "(6x,3f14.4)") probe_shielding(x, :, iatom)
             call logger%verbose(trim(line))
          end do
       end do

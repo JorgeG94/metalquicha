@@ -22,6 +22,7 @@ module test_mqc_json_reader
    use mqc_calculation_defaults, only: DEFAULT_DISPLACEMENT, DEFAULT_TEMPERATURE, &
                                        RAMAN_METHOD_ANALYTIC, RAMAN_METHOD_DISPLACEMENTS, &
                                        RAMAN_METHOD_FIELD, &
+                                       COUPLING_FC, COUPLING_SD, COUPLING_PSO, COUPLING_DSO, &
                                        DEFAULT_COSX_GRID, DEFAULT_GDM_START, &
                                        DEFAULT_GDM_MAX_ROTATION, &
                                        HESSIAN_METHOD_ANALYTIC, HESSIAN_METHOD_SEMI_NUMERICAL, &
@@ -3706,6 +3707,125 @@ contains
       call check(error, config%bonding_no_sharing_ci, "resolve")
       if (allocated(error)) return
       call expect_refused('"raman": {"method": "resp"}', "properties.raman.method is 'resp'")
+      if (allocated(error)) return
+
+      ! The field gradient is a request by its presence and takes no settings.
+      call read_request('"nmr": {}')
+      call check(error,.not. parse_error%has_error() .and. &
+                 .not. config%electric_field_gradient, &
+                 "the field gradient must be off unless asked for")
+      if (allocated(error)) return
+      call read_request('"electric_field_gradient": {}')
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%electric_field_gradient, &
+                 "properties.electric_field_gradient was not read")
+      if (allocated(error)) return
+      call expect_refused('"electric_field_gradient": {"isotope": "2H"}', "isotope")
+      if (allocated(error)) return
+      call expect_refused('"electric_field_gradient": true', "electric_field_gradient")
+      if (allocated(error)) return
+      ! Only an Energy or a Gradient deck writes it, and only a
+      ! self-consistent density has it.
+      call read_request('"electric_field_gradient": {}', driver="Gradient")
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call read_request('"electric_field_gradient": {}', driver="Hessian")
+      call check(error, parse_error%has_error() .and. &
+                 index(parse_error%get_message(), &
+                       "properties.electric_field_gradient needs driver") > 0, &
+                 "a field gradient on a Hessian deck was not refused: "// &
+                 parse_error%get_message())
+      if (allocated(error)) return
+      call write_deck('"method": "mp2", "basis": "sto-3g"', "Energy", "", "", two_atoms(), &
+                      '"properties": {"electric_field_gradient": {}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error() .and. &
+                 index(parse_error%get_message(), "not for method") > 0, &
+                 "a field gradient with MP2 was not refused: "//parse_error%get_message())
+      if (allocated(error)) return
+
+      ! Points to take the shielding at: kept as written, in angstrom, a
+      ! column per point, and a point that is not three numbers is refused.
+      call read_request('"nmr": {}')
+      call check(error,.not. parse_error%has_error() .and. config%nmr_shielding &
+                 .and. .not. allocated(config%nmr_probes), &
+                 "shieldings with no probes must leave the probes unallocated")
+      if (allocated(error)) return
+      call read_request('"nmr": {"probes": [[0.0, 0.0, 1.0], [0.5, -2, 3.25]]}')
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, allocated(config%nmr_probes), "the probes were not read")
+      if (allocated(error)) return
+      call check(error, all(shape(config%nmr_probes) == [3, 2]), &
+                 "two probes must be two columns of three")
+      if (allocated(error)) return
+      call check(error, maxval(abs(config%nmr_probes(:, 2) - [0.5_dp, -2.0_dp, 3.25_dp])) &
+                 < 1.0e-14_dp .and. abs(config%nmr_probes(3, 1) - 1.0_dp) < 1.0e-14_dp, &
+                 "the probes are not the numbers the deck wrote")
+      if (allocated(error)) return
+      call expect_refused('"nmr": {"probes": [[0.0, 0.0, 1.0], [0.5, 2.0]]}', &
+                          "entry 2 is not three numbers")
+      if (allocated(error)) return
+      call expect_refused('"nmr": {"probes": [0.0, 0.0, 1.0]}', "is not three numbers")
+      if (allocated(error)) return
+      call expect_refused('"nmr": {"probes": []}', "is a list of points")
+      if (allocated(error)) return
+      call expect_refused('"nmr": {"probe": [[0.0, 0.0, 1.0]]}', "Unknown key")
+      if (allocated(error)) return
+      ! What is not a number is not read as one: json-fortran would make a
+      ! null NaN, a logical one or zero, and a string whatever it parses to.
+      call expect_refused('"nmr": {"probes": [[null, 0.0, 1.0]]}', "entry 1 is not three numbers")
+      if (allocated(error)) return
+      call expect_refused('"nmr": {"probes": [[0, 0, 1], [true, false, 1.0]]}', &
+                          "entry 2 is not three numbers")
+      if (allocated(error)) return
+      call expect_refused('"nmr": {"probes": [["1.5", 0.0, 1.0]]}', "is not three numbers")
+      if (allocated(error)) return
+      call expect_refused('"nmr": {"probes": [[[0.0], 0.0, 1.0]]}', "is not three numbers")
+      if (allocated(error)) return
+      ! The points stay where they are while an optimizer moves the atoms.
+      call read_request('"nmr": {"probes": [[0.0, 0.0, 1.0]]}', driver="Optimize")
+      call check(error, parse_error%has_error() .and. &
+                 index(parse_error%get_message(), "properties.nmr.probes needs driver") > 0, &
+                 "probes on an optimization were not refused: "//parse_error%get_message())
+      if (allocated(error)) return
+      call read_request('"nmr": {"probes": [[0.0, 0.0, 1.0]]}', driver="Hessian")
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+
+      ! The terms of a coupling: all four unless named, by either spelling
+      ! and in any case, and a name that is not one is refused.
+      call read_request('"spin_spin_coupling": {}')
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%spin_spin_coupling .and. all(config%spin_spin_terms) &
+                 .and. .not. config%spin_spin_terms_named, &
+                 "a coupling with no terms named must compute all four, and say none was named")
+      if (allocated(error)) return
+      call read_request('"spin_spin_coupling": {"terms": ["FC", "paramagnetic_spin_orbit"]}')
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%spin_spin_terms_named, "naming terms was not recorded")
+      if (allocated(error)) return
+      call check(error, config%spin_spin_terms(COUPLING_FC) .and. &
+                 config%spin_spin_terms(COUPLING_PSO) .and. &
+                 .not. config%spin_spin_terms(COUPLING_SD) .and. &
+                 .not. config%spin_spin_terms(COUPLING_DSO), &
+                 "the terms named are not the terms kept")
+      if (allocated(error)) return
+      call read_request('"spin_spin_coupling": {"terms": ["sd", "dso"]}')
+      call check(error,.not. parse_error%has_error() .and. &
+                 count(config%spin_spin_terms) == 2 .and. config%spin_spin_terms(COUPLING_SD) &
+                 .and. config%spin_spin_terms(COUPLING_DSO), "the short names were not read")
+      if (allocated(error)) return
+      call expect_refused('"spin_spin_coupling": {"terms": ["fc", "contact"]}', "names 'contact'")
+      if (allocated(error)) return
+      call expect_refused('"spin_spin_coupling": {"terms": []}', "is a list of one or more")
+      if (allocated(error)) return
+      call expect_refused('"spin_spin_coupling": {"terms": "fc"}', "is a list of one or more")
+      if (allocated(error)) return
+      call expect_refused('"spin_spin_coupling": {"term": ["fc"]}', "Unknown key")
       if (allocated(error)) return
 
       call expect_refused('"charges": {"scheme": "resp"}', "properties.charges.scheme 'resp'")

@@ -109,6 +109,52 @@ For a hydrogen of water the two in-plane off-diagonal elements differ by about
 2 ppm. Only the symmetric part reaches a spectrum, which is why the summary
 symmetrises, and the rows are written as computed.
 
+At a point with no nucleus
+--------------------------
+
+``probes`` lists points at which to take the shielding as well, each
+``[x, y, z]`` in the unit and frame of the geometry, which is ångström unless
+the deck sets ``schema.units`` to ``bohr``:
+
+.. code-block:: json
+
+   "properties": {"nmr": {"probes": [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]]}}
+
+The tensor at a probe is the one a nucleus placed there would have, with no
+basis functions and no charge put there: the calculation is the molecule's
+own and the probe only reads it. Its negative is the **nucleus-independent
+chemical shift**, the usual measure of the ring current of an aromatic
+molecule: NICS(0) at the centre of a ring, NICS(1) one ångström above it,
+and the component along the ring's normal for either.
+
+.. code-block:: text
+
+     ==== shielding at the probe points, ppm ====
+
+       probe          x (A)       y (A)       z (A)     isotropic          NICS      NICS(zz)
+           1       0.00000     0.00000     0.00000        8.5685       -8.5685       -8.4499
+           2       0.00000     0.00000     1.00000       11.9607      -11.9607      -28.9719
+
+That is benzene at Hartree-Fock/6-31G, in the xy plane about the origin. The
+output file has the same under ``nmr_shielding.probes``: for each point its
+number ``probe``, ``position_angstrom``, ``isotropic``, ``anisotropy``,
+``nics``, ``nics_zz`` and the ``tensor``.
+
+- **NICS(zz) is the component along z of the frame the geometry is written
+  in**, so it is the out-of-plane component only for a ring in the xy plane.
+  For a ring that lies otherwise, project the ``tensor`` on the ring's normal
+  :math:`\mathbf{n}`: :math:`-\mathbf{n}^T \sigma\, \mathbf{n}`.
+- **The points cost nothing to speak of.** The field response is solved once
+  for the molecule; a point adds three one-electron integrals.
+- **Not in a fragmented run.** A point in space belongs to no fragment, and
+  the deck is refused.
+- **Not where the atoms move.** The points are fixed in space, so an
+  optimization, a dynamics run or a conformer search is refused: a ring's
+  centre would be where the ring started. Take the final geometry and run
+  an ``Energy`` deck on it.
+- **One list for the deck.** A deck with several molecules applies the same
+  points to each.
+
 Validation
 ----------
 
@@ -117,7 +163,10 @@ The reference is ``pyscf.prop.nmr.RHF``, fed this repository's basis sets.
 ``test_mqc_czt_nmr`` pins all nine elements of all three tensors of water in
 6-31G to it, to the six decimals PySCF prints, and checks that moving the
 molecule by several bohr changes no element by more than :math:`10^{-6}` ppm
-(measured: :math:`3\times10^{-8}`). Through the program, the cases in the table
+(measured: :math:`3\times10^{-8}`). The tensors at two points off the nuclei
+are pinned the same way and agree to :math:`6\times10^{-8}` ppm
+(``tools/cpu_validation/nmr_probe_reference.py``), and the validation case
+for benzene holds its NICS(0) and NICS(1) to PySCF's. Through the program, the cases in the table
 below agree with PySCF element by element.
 
 .. list-table::
@@ -410,11 +459,14 @@ Limits
 - **Hartree-Fock shieldings are a starting point, not a prediction.** Electron
   correlation changes them by tens of ppm for nuclei with lone pairs or multiple
   bonds, which is what a functional is for, and a basis built for energies
-  converges them slowly. Chemical shifts, being differences, are more
-  forgiving than the shieldings themselves.
-- **Shieldings only.** No chemical shifts against a named reference, no
-  spin-spin couplings, no magnetisability.
+  converges them slowly: ``pcSseg-1`` and ``pcSseg-2``, Jensen's sets for
+  shieldings, are shipped for hydrogen to argon. Chemical shifts, being
+  differences, are more forgiving than the shieldings themselves.
+- **Shieldings only.** No magnetisability, and no chemical shift against a
+  named reference in the output: :doc:`spectra` takes the reference run's
+  output and subtracts. Couplings are :doc:`spin_spin_coupling`.
 - **CPU and terco backends.** ``"backend": "terco"`` runs the same tensors
   on the device, for closed-shell Hartree-Fock and LDA, GGA and global-hybrid
   Kohn-Sham with exact integrals and shells up to d, and refuses the rest by
-  name before the SCF. cuEST warns and skips it.
+  name before the SCF, ``probes`` among it: the points are the CPU backend's.
+  cuEST warns and skips it.

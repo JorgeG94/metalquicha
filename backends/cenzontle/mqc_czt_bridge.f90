@@ -28,7 +28,8 @@ module mqc_czt_bridge
    use mqc_cuest_iface, only: cuest_scf_settings_t, pt2_is_fitted, &
                               correlation_fitting_set
    use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, RAMAN_METHOD_ANALYTIC, &
-                                       RAMAN_METHOD_DISPLACEMENTS
+                                       RAMAN_METHOD_DISPLACEMENTS, N_COUPLING_TERMS, &
+                                       COUPLING_TERM_NAMES
    use mqc_czt_ecp, only: ecp_refuses_auto_frozen_core
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, &
                                 angular_form_name
@@ -67,7 +68,8 @@ module mqc_czt_bridge
    use mqc_czt_raman, only: polarizability_derivatives, polarizability_derivatives_field, &
                             polarizability_derivatives_analytic
    use mqc_czt_nmr, only: czt_nmr_shielding, print_shielding_report
-   use mqc_czt_spin_coupling, only: czt_fermi_contact, print_coupling_report
+   use mqc_czt_spin_coupling, only: czt_spin_spin_coupling, print_coupling_report
+   use mqc_czt_efg, only: czt_field_gradient, print_field_gradient_report
    use mqc_czt_sf_tda, only: spin_flip_excitations
    use mqc_czt_cphf, only: static_polarizability
    use mqc_czt_ri_mp2_gradient, only: czt_ri_mp2_gradient
@@ -1474,6 +1476,35 @@ contains
          end block
       end if
 
+      ! The field gradient is an expectation value of the reference's
+      ! density, taken here on the closed-shell path. Each of these would
+      ! run and return a number for a density, a core or a set of charges
+      ! that is not the molecule's.
+      if (settings%electric_field_gradient) then
+         block
+            character(len=:), allocatable :: why
+
+            why = ""
+            if (unrestricted) then
+               why = "it is not computed on the open-shell path"
+            else if (settings%run_mp2 .or. settings%run_cc) then
+               why = "a correlated field gradient needs that method's relaxed density"
+            else if (len_trim(settings%ecp_set) > 0) then
+               why = "an effective core potential removes the core whose "// &
+                     "polarisation is much of the gradient at that nucleus"
+            else if (fragment%n_caps > 0 .or. any(fragment%ghost_mask())) then
+               why = "capped and ghosted fragments are not handled"
+            end if
+            if (len(why) > 0) then
+               call result%error%set(ERROR_VALIDATION, "properties.electric_field_gradient "// &
+                                     "is implemented for closed-shell Hartree-Fock and "// &
+                                     "Kohn-Sham: "//why//".")
+               result%has_error = .true.
+               return
+            end if
+         end block
+      end if
+
       ! The polarizability is the closed-shell coupled-perturbed response to a
       ! uniform field, over exact integrals and in the gas phase. Each of
       ! these would run and return that response for a wave function, an
@@ -1839,6 +1870,9 @@ contains
             if (settings%nmr_shielding .or. settings%spin_spin_coupling) then
                what = "NMR properties (the magnetic operators are not transformed "// &
                       "to the X2C picture)"
+            else if (settings%electric_field_gradient) then
+               what = "the electric field gradient (its operator is not "// &
+                      "transformed to the X2C picture)"
             else if (settings%polarizability .or. settings%raman) then
                what = "the polarizability or Raman activities (not validated with "// &
                       "the X2C Hamiltonian)"
@@ -2100,6 +2134,16 @@ contains
                                   "density-fitted unrestricted reference has not been "// &
                                   "validated and is refused. Run the reference without "// &
                                   "keywords.scf.density_fitting.")
+            result%has_error = .true.
+            if (kohn_sham) call xc%destroy()
+            call mol%destroy()
+            return
+         end if
+         if (settings%electric_field_gradient .and. xc%pt2_fraction /= 0.0_dp) then
+            call result%error%set(ERROR_VALIDATION, "properties.electric_field_gradient "// &
+                                  "is not implemented with a double hybrid: the "// &
+                                  "gradient would be its hybrid part's density's, "// &
+                                  "without the perturbative term's relaxed one.")
             result%has_error = .true.
             if (kohn_sham) call xc%destroy()
             call mol%destroy()
@@ -3038,6 +3082,25 @@ contains
          end if
       end if
 
+      ! The field gradient at each nucleus: the density against one
+      ! integral per nucleus. A failure is a warning.
+      if (settings%electric_field_gradient) then
+         block
+            type(error_t) :: efg_error
+            real(dp), allocatable :: field_gradient(:, :, :)
+
+            call czt_field_gradient(mol, scf%density, field_gradient, efg_error)
+            if (efg_error%has_error()) then
+               call logger%warning("  the electric field gradient could not be computed: "// &
+                                   efg_error%get_message())
+            else
+               call print_field_gradient_report(field_gradient, fragment%element_numbers, &
+                                                symbols)
+               call move_alloc(field_gradient, result%electric_field_gradient)
+            end if
+         end block
+      end if
+
       ! Nuclear magnetic shieldings: a second derivative of the reference's
       ! own energy, so it needs nothing but the converged orbitals. A failure
       ! is a warning, as for every analysis here.
@@ -3045,16 +3108,26 @@ contains
          block
             type(error_t) :: nmr_error
             real(dp), allocatable :: sigma(:, :, :), sigma_dia(:, :, :), sigma_para(:, :, :)
+            real(dp), allocatable :: probes(:, :), sigma_probe(:, :, :)
 
+            ! No points is a zero-length list, so one call serves both.
+            allocate (probes(3, 0))
+            if (allocated(settings%nmr_probes)) probes = settings%nmr_probes
             call czt_nmr_shielding(mol, scf%orbitals, scf%orbital_energies, &
                                    scf%n_occupied, sigma, nmr_error, &
                                    diamagnetic=sigma_dia, paramagnetic=sigma_para, &
-                                   xc=xc, pcm=pcm_ctx)
+                                   xc=xc, pcm=pcm_ctx, probes=probes, &
+                                   probe_shielding=sigma_probe)
             if (nmr_error%has_error()) then
                call logger%warning("  shieldings could not be computed: "// &
                                    nmr_error%get_message())
             else
-               call print_shielding_report(sigma, symbols)
+               call print_shielding_report(sigma, symbols, probes=probes, &
+                                           probe_shielding=sigma_probe)
+               if (size(probes, 2) > 0) then
+                  call move_alloc(probes, result%nmr_probes)
+                  call move_alloc(sigma_probe, result%nmr_probe_shielding)
+               end if
                call move_alloc(sigma, result%nmr_shielding)
                call move_alloc(sigma_dia, result%nmr_diamagnetic)
                call move_alloc(sigma_para, result%nmr_paramagnetic)
@@ -3062,23 +3135,42 @@ contains
          end block
       end if
 
-      ! Spin-spin couplings: the triplet response of the reference to each
-      ! nucleus's contact field. A warning on failure, and a triplet
+      ! Spin-spin couplings: the reference's response to each nucleus's
+      ! magnetic moment, term by term. A warning on failure, and a triplet
       ! instability of the reference is the usual one.
       if (settings%spin_spin_coupling) then
          block
             type(error_t) :: coupling_error
-            real(dp), allocatable :: reduced(:, :)
+            real(dp), allocatable :: terms(:, :, :)
+            logical :: computed(N_COUPLING_TERMS)
+            integer :: term
 
-            call czt_fermi_contact(mol, scf%orbitals, scf%orbital_energies, &
-                                   scf%n_occupied, reduced, coupling_error, xc=xc, &
-                                   density=scf%density)
+            call czt_spin_spin_coupling(mol, scf%orbitals, scf%orbital_energies, &
+                                        scf%n_occupied, settings%spin_spin_terms, terms, &
+                                        coupling_error, xc=xc, density=scf%density, &
+                                        named=settings%spin_spin_terms_named, &
+                                        computed=computed)
             if (coupling_error%has_error()) then
                call logger%warning("  spin-spin couplings could not be computed: "// &
                                    coupling_error%get_message())
             else
-               call print_coupling_report(reduced, fragment%element_numbers, symbols)
-               call move_alloc(reduced, result%spin_spin_coupling)
+               ! One of the default four that this reference cannot have is
+               ! left out, and the couplings are then the sum of the rest:
+               ! the log and the output's `terms` both say which.
+               do term = 1, N_COUPLING_TERMS
+                  if (settings%spin_spin_terms(term) .and. .not. computed(term)) then
+                     call logger%warning("  the "//trim(COUPLING_TERM_NAMES(term))// &
+                                         " term of the spin-spin couplings is not built "// &
+                                         "for this functional and is left out: the "// &
+                                         "couplings are the sum of the other terms.")
+                  end if
+               end do
+               result%spin_spin_coupling = sum(terms, dim=3)
+               result%spin_spin_has = computed
+               call print_coupling_report(result%spin_spin_coupling, &
+                                          fragment%element_numbers, symbols, terms=terms, &
+                                          computed=result%spin_spin_has)
+               call move_alloc(terms, result%spin_spin_terms)
             end if
          end block
       end if

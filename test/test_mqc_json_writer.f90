@@ -22,6 +22,8 @@ module test_mqc_json_writer
    use mqc_io_helpers, only: set_output_json_filename, get_output_json_filename, get_basename
    use json_module, only: json_file
    use mqc_program_limits, only: N_EFMO_TERMS
+   use mqc_calculation_defaults, only: N_COUPLING_TERMS, COUPLING_FC, COUPLING_PSO
+   use mqc_nmr_isotopes, only: reduced_to_hertz
    use mqc_result_types, only: STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET, &
                                STATE_SPIN_UNRESTRICTED, STATE_SPIN_UNKNOWN, &
                                STATE_SPIN_SPIN_FLIP, energy_t, N_CORRELATION_PARTS
@@ -60,6 +62,11 @@ contains
                                test_spin_flip_states), &
                   new_unittest("polarizability_section_holds_the_tensor_and_its_invariants", &
                                test_polarizability_section), &
+                  new_unittest("couplings_name_their_terms_and_add_up", test_coupling_terms), &
+                  new_unittest("probe_shieldings_are_written_with_their_nics", &
+                               test_probe_shieldings), &
+                  new_unittest("field_gradients_carry_their_coupling_constants", &
+                               test_field_gradient_section), &
                   new_unittest("efp_terms_and_fragment_gradients_are_written", &
                                test_efp_section), &
                   new_unittest("bond_matrices_say_whether_they_were_assembled", &
@@ -470,6 +477,218 @@ contains
       call json%initialize()
       call json%load_file(trim(get_output_json_filename()))
    end subroutine written_document
+
+   subroutine test_field_gradient_section(error)
+      !! A field gradient's entry: principal values, asymmetry, and the constant
+      !!
+      !! Nitrogen has a quadrupolar isotope and carbon none, so the first
+      !! entry carries `isotope`, its moment and the coupling constant and
+      !! the second carries none of the three: a constant of zero would read
+      !! as a measurement. The constant is the largest principal value times
+      !! the moment, 234.9647 MHz for an atomic unit and a barn.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(json_output_data_t) :: data
+      type(json_file) :: json
+      character(len=:), allocatable :: name
+      real(dp) :: value
+      logical :: found
+
+      data%output_mode = OUTPUT_MODE_UNFRAGMENTED
+      data%total_energy = -1.1_dp
+      data%has_energy = .true.
+      data%atomic_numbers = [7, 6]
+      allocate (data%electric_field_gradient(3, 3, 2))
+      data%electric_field_gradient = 0.0_dp
+      data%electric_field_gradient(1, 1, 1) = 0.2_dp
+      data%electric_field_gradient(2, 2, 1) = 0.8_dp
+      data%electric_field_gradient(3, 3, 1) = -1.0_dp
+      data%electric_field_gradient(1, 1, 2) = -0.5_dp
+      data%electric_field_gradient(2, 2, 2) = 0.25_dp
+      data%electric_field_gradient(3, 3, 2) = 0.25_dp
+
+      call written_document(data, json, "jw_field_gradient.json")
+      call json%get("jw_field_gradient.electric_field_gradient.atoms(1).isotope", name, found)
+      call check(error, found .and. name == "14N", "nitrogen's constant is not quoted for 14N")
+      if (allocated(error)) return
+      call json%get("jw_field_gradient.electric_field_gradient.atoms(1).principal(3)", &
+                    value, found)
+      call check(error, found .and. abs(value + 1.0_dp) < 1.0e-12_dp, &
+                 "the largest principal value is not written last")
+      if (allocated(error)) return
+      call json%get("jw_field_gradient.electric_field_gradient.atoms(1).asymmetry", value, found)
+      call check(error, found .and. abs(value - 0.6_dp) < 1.0e-12_dp, &
+                 "the asymmetry of (0.2, 0.8, -1) is not 0.6")
+      if (allocated(error)) return
+      call json%get("jw_field_gradient.electric_field_gradient.atoms(1)."// &
+                    "quadrupole_coupling_mhz", value, found)
+      call check(error, found .and. abs(value + 234.9647_dp*0.02044_dp) < 1.0e-4_dp, &
+                 "nitrogen's constant is not Vzz times its moment, in MHz")
+      if (allocated(error)) return
+      call json%get("jw_field_gradient.electric_field_gradient.atoms(1).tensor(2)(2)", &
+                    value, found)
+      call check(error, found .and. abs(value - 0.8_dp) < 1.0e-12_dp, &
+                 "the tensor is not written row by row")
+      if (allocated(error)) return
+      call json%get("jw_field_gradient.electric_field_gradient.atoms(2).principal(3)", &
+                    value, found)
+      call check(error, found .and. abs(value + 0.5_dp) < 1.0e-12_dp, &
+                 "carbon's principal values were not written")
+      if (allocated(error)) return
+      call json%info("jw_field_gradient.electric_field_gradient.atoms(2).isotope", found=found)
+      call check(error,.not. found, "carbon was given a quadrupolar isotope")
+      if (allocated(error)) return
+      call json%info("jw_field_gradient.electric_field_gradient.atoms(2)."// &
+                     "quadrupole_coupling_mhz", found=found)
+      call check(error,.not. found, "carbon was given a coupling constant")
+      call json%destroy()
+   end subroutine test_field_gradient_section
+
+   subroutine test_probe_shieldings(error)
+      !! A probe's entry: where it is, its tensor, and the shift read from it
+      !!
+      !! The position goes out in ångström though it is held in Bohr, `nics`
+      !! is the negative of the isotropic shielding and `nics_zz` of the
+      !! component along z. Without probes the section has no `probes`.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(json_output_data_t) :: data
+      type(json_file) :: json
+      real(dp) :: value
+      real(dp), parameter :: BOHR_PER_ANGSTROM = 1.8897261254578281_dp
+      logical :: found
+
+      data%output_mode = OUTPUT_MODE_UNFRAGMENTED
+      data%total_energy = -1.1_dp
+      data%has_energy = .true.
+      data%atomic_numbers = [1]
+      allocate (data%nmr_shielding(3, 3, 1))
+      data%nmr_shielding = 0.0_dp
+      data%nmr_shielding(1, 1, 1) = 30.0_dp
+      data%nmr_shielding(2, 2, 1) = 30.0_dp
+      data%nmr_shielding(3, 3, 1) = 30.0_dp
+
+      call written_document(data, json, "jw_no_probes.json")
+      call json%info("jw_no_probes.nmr_shielding.atoms", found=found)
+      call check(error, found, "the atoms' shieldings were not written")
+      if (allocated(error)) return
+      call json%info("jw_no_probes.nmr_shielding.probes", found=found)
+      call check(error,.not. found, "probes were written when none were asked for")
+      if (allocated(error)) return
+      call json%destroy()
+
+      allocate (data%nmr_probes(3, 2), data%nmr_probe_shielding(3, 3, 2))
+      data%nmr_probes(:, 1) = [0.0_dp, 0.0_dp, 0.0_dp]
+      data%nmr_probes(:, 2) = [0.0_dp, 0.0_dp, 1.0_dp*BOHR_PER_ANGSTROM]
+      data%nmr_probe_shielding = 0.0_dp
+      data%nmr_probe_shielding(1, 1, 2) = 3.0_dp
+      data%nmr_probe_shielding(2, 2, 2) = 6.0_dp
+      data%nmr_probe_shielding(3, 3, 2) = 21.0_dp
+      data%nmr_probe_shielding(1, 3, 2) = 0.5_dp
+
+      call written_document(data, json, "jw_probes.json")
+      call json%get("jw_probes.nmr_shielding.probes(2).position_angstrom(3)", value, found)
+      call check(error, found .and. abs(value - 1.0_dp) < 1.0e-9_dp, &
+                 "a probe's position is not written in angstrom")
+      if (allocated(error)) return
+      call json%get("jw_probes.nmr_shielding.probes(2).isotropic", value, found)
+      call check(error, found .and. abs(value - 10.0_dp) < 1.0e-12_dp, &
+                 "a probe's isotropic shielding is not a third of the trace")
+      if (allocated(error)) return
+      call json%get("jw_probes.nmr_shielding.probes(2).nics", value, found)
+      call check(error, found .and. abs(value + 10.0_dp) < 1.0e-12_dp, &
+                 "nics is not the negative of the isotropic shielding")
+      if (allocated(error)) return
+      call json%get("jw_probes.nmr_shielding.probes(2).nics_zz", value, found)
+      call check(error, found .and. abs(value + 21.0_dp) < 1.0e-12_dp, &
+                 "nics_zz is not the negative of the zz component")
+      if (allocated(error)) return
+      call json%get("jw_probes.nmr_shielding.probes(2).tensor(1)(3)", value, found)
+      call check(error, found .and. abs(value - 0.5_dp) < 1.0e-12_dp, &
+                 "a probe's tensor is not written row by row")
+      if (allocated(error)) return
+      call json%get("jw_probes.nmr_shielding.probes(1).probe", value, found)
+      call check(error, found .and. abs(value - 1.0_dp) < 1.0e-12_dp, &
+                 "probes are not numbered from one")
+      call json%destroy()
+   end subroutine test_probe_shieldings
+
+   subroutine test_coupling_terms(error)
+      !! A coupling section says which terms it is the sum of, and holds each
+      !!
+      !! Two terms computed out of four: `terms` lists those two, in the order
+      !! of `COUPLING_*`, and `contributions` has a matrix for each and none
+      !! for the others. A backend with the contact term alone leaves the term
+      !! array unallocated, and the section then says so in one word and has
+      !! no `contributions`: the total is that term.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(json_output_data_t) :: data
+      type(json_file) :: json
+      character(len=:), allocatable :: name
+      real(dp) :: total, part
+      real(dp), parameter :: G_H = 5.5856946893_dp
+      logical :: found
+
+      data%output_mode = OUTPUT_MODE_UNFRAGMENTED
+      data%total_energy = -1.1_dp
+      data%has_energy = .true.
+      data%atomic_numbers = [1, 1]
+      allocate (data%spin_spin_terms(2, 2, N_COUPLING_TERMS))
+      data%spin_spin_terms = 0.0_dp
+      data%spin_spin_terms(1, 2, COUPLING_FC) = 3.0e-9_dp
+      data%spin_spin_terms(2, 1, COUPLING_FC) = 3.0e-9_dp
+      data%spin_spin_terms(1, 2, COUPLING_PSO) = -1.0e-9_dp
+      data%spin_spin_terms(2, 1, COUPLING_PSO) = -1.0e-9_dp
+      data%spin_spin_has(COUPLING_FC) = .true.
+      data%spin_spin_has(COUPLING_PSO) = .true.
+      data%spin_spin_coupling = sum(data%spin_spin_terms, dim=3)
+
+      call written_document(data, json, "jw_coupling_terms.json")
+      call json%get("jw_coupling_terms.spin_spin_coupling.terms(1)", name, found)
+      call check(error, found .and. name == "fermi_contact", "the first term is not named")
+      if (allocated(error)) return
+      call json%get("jw_coupling_terms.spin_spin_coupling.terms(2)", name, found)
+      call check(error, found .and. name == "paramagnetic_spin_orbit", &
+                 "the second term computed is not the second named")
+      if (allocated(error)) return
+      call json%get("jw_coupling_terms.spin_spin_coupling.terms(3)", name, found)
+      call check(error,.not. found, "a term that was not computed is named")
+      if (allocated(error)) return
+
+      call json%get("jw_coupling_terms.spin_spin_coupling.j_hz(1)(2)", total, found)
+      call check(error, found .and. abs(total - reduced_to_hertz(2.0e-9_dp, G_H, G_H)) &
+                 < 1.0e-10_dp, "the total is not the sum of the terms, in hertz")
+      if (allocated(error)) return
+      call json%get("jw_coupling_terms.spin_spin_coupling.contributions."// &
+                    "paramagnetic_spin_orbit.j_hz(2)(1)", part, found)
+      call check(error, found .and. abs(part - reduced_to_hertz(-1.0e-9_dp, G_H, G_H)) &
+                 < 1.0e-10_dp, "a term's own matrix is missing or wrong")
+      if (allocated(error)) return
+      call json%get("jw_coupling_terms.spin_spin_coupling.contributions."// &
+                    "fermi_contact.reduced_1e19_T2_per_J(1)(2)", part, found)
+      call check(error, found .and. part > 0.0_dp, "a term's reduced coupling is missing")
+      if (allocated(error)) return
+      call json%info("jw_coupling_terms.spin_spin_coupling.contributions.spin_dipole", &
+                     found=found)
+      call check(error,.not. found, "a term that was not computed has a matrix")
+      if (allocated(error)) return
+      call json%destroy()
+
+      deallocate (data%spin_spin_terms)
+      data%spin_spin_has = .false.
+      call written_document(data, json, "jw_coupling_contact.json")
+      call json%get("jw_coupling_contact.spin_spin_coupling.terms(1)", name, found)
+      call check(error, found .and. name == "fermi_contact", "a contact-only section "// &
+                 "does not say it is the contact term")
+      if (allocated(error)) return
+      call json%info("jw_coupling_contact.spin_spin_coupling.terms(2)", found=found)
+      call check(error,.not. found, "a contact-only section names a second term")
+      if (allocated(error)) return
+      call json%info("jw_coupling_contact.spin_spin_coupling.contributions", found=found)
+      call check(error,.not. found, "a contact-only section has contributions")
+      call json%destroy()
+   end subroutine test_coupling_terms
 
    subroutine test_unfragmented(error)
       type(error_type), allocatable, intent(out) :: error

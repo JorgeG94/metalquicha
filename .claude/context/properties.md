@@ -222,11 +222,70 @@ which terco only refuses once that method's result is held: the driver names
 that one itself, as it does for the couplings and the Raman activities.
 2e-6 ppm from the CPU backend on water, every tensor element.
 
+## Shieldings at points with no nucleus
+
+`properties.nmr.probes` takes the shielding tensor at points in space, in
+the unit and frame of the geometry (`schema.units` can make that Bohr, and
+the probes then are too: `deck_in_bohr` in the adapter serves both); `nics`
+in the output is the negative of its isotropic part. **json-fortran reads a
+null as NaN, a logical as one or zero and a string as whatever it parses to
+when asked for a real array**, so the reader checks each entry's type. **A probe is a nucleus to the shielding code**: the
+field response is the molecule's and is solved once, and the nucleus enters
+only as the origin of the last three integrals (`GIAO_A11`, `GIAO_A01GP`,
+`GIAO_PRINVXP`), so the routine loops over atoms and then probes and a probe
+on a nucleus returns that nucleus's tensor to the last digit. The frame the
+backend works in is the deck's: nothing reorients the molecule, which the
+benzene validation case would show as a probe that missed its carbon.
+**PySCF refuses a ghost atom with no basis functions**, so the reference
+(`tools/cpu_validation/nmr_probe_reference.py`) subclasses `Mole` to answer
+`atom_coord` for an index past the last atom and lists that index in
+`shielding_nuc`; its `dia` and `para` ask the molecule for nothing else.
+Hartree-Fock only: `pyscf.prop.nmr.rks` does not run under the current
+PySCF. Probes are refused in a fragmented run, where a point belongs to no
+fragment. `nics_zz` is the zz component of the frame as written, so it is
+the out-of-plane one only for a ring in the xy plane.
+
+## Electric field gradients
+
+`properties.electric_field_gradient` is the field gradient at each nucleus
+(`mqc_czt_efg`), an expectation value of the closed-shell density, and the
+quadrupole coupling constant `e Q Vzz / h` read from it. The electrons' part
+is `ddrinv_matrices` about the nucleus with its trace removed: **that
+derivative carries the density at the nucleus in its trace** (`-4 pi delta`),
+which is the contact interaction's and not this one's, so removing the trace
+does what PySCF does by adding `4 pi/3` of the orbital values there. Sign:
+nuclei less electrons, positive where a positive charge's potential curves
+upward, the convention of `pyscf.prop.efg`. **PySCF's table of quadrupole
+moments has no signs** (17O, 7Li, 33S and 35Cl are negative), so its coupling
+constants are not a reference; its tensors are, to 6e-9 at Hartree-Fock.
+B3LYP agrees to 4e-6 only, the two quadratures under a `1/r^3` weight. The
+isotope is the quadrupolar one (`quadrupolar_isotope` in
+`mqc_nmr_isotopes`): the deuteron and 14N, not the 1H and 15N that the
+couplings in hertz are quoted for. The twelve moments there carry a
+`TODO(mqc)`: they were typed without the paper to hand. Open shells are
+refused only because the property is wired on the closed-shell path; the
+formula needs nothing but the total density. **A double hybrid never sets
+`run_mp2`**, so a guard on that flag lets it through with its hybrid part's
+density: the test is `xc%pt2_fraction`. **Only the Energy and Gradient
+drivers carry a property like this to the output**: the semi-numerical
+Hessian keeps energy, gradient and dipole from its displaced results, and
+the multi-rank unfragmented Hessian copies none of them, so the reader
+refuses other drivers (shieldings have the same hole and no such guard).
+Under PCM the tensor is the solute's nuclei and polarised density; the
+surface charges' own gradient, 0.005 a.u. on water, is not added, and the
+documentation says so.
+
 ## Spin-spin couplings
 
 Spin-spin couplings are `properties.spin_spin_coupling`, a separate request
 from the shieldings: a deck may want either without the other.
-`mqc_czt_spin_coupling` computes **the Fermi-contact term only**, term for
+`mqc_czt_spin_coupling` computes **all four of Ramsey's terms**, each the
+isotropic part of its tensor, chosen by `properties.spin_spin_coupling.terms`
+and all four by default; `result%spin_spin_coupling` is their sum and
+`spin_spin_terms` each one. **terco has the contact term alone** and fills
+only the sum, which the writer then labels `fermi_contact`; since the default
+request is for four, its driver warns, and refuses a `terms` without the
+contact term. The Fermi-contact term is term for
 term `pyscf.prop.ssc`'s `make_fc`: the right-hand side for nucleus `A` is
 `(4 pi / 3) phi_a(R_A) phi_i(R_A)`, from `eval_ao_block` at the nuclei, and
 the response is a *triplet* one, through `cphf_solve(..., triplet=.true.)`.
@@ -236,11 +295,42 @@ was found. A triplet-unstable reference makes the operator indefinite and the
 solve says so; at Hartree-Fock that is common and is the method's failure,
 not a bug. What is stored is the reduced coupling in atomic units;
 `mqc_nmr_isotopes` holds the observed isotope and g factor per element (13C,
-not 12C) and turns it into hertz in the writer. **No basis set made for
-couplings is in `basis_sets/`**, and the contact term is the property most
-sensitive to that. See `mqc_docs/source/spin_spin_coupling.rst`.
+not 12C) and turns it into hertz in the writer. **The contact term is the
+property most sensitive to the basis**: `pcj-0` to `pcj-2` (couplings) and
+`pcsseg-0` to `pcsseg-2` (shieldings) are in `MQC_BASIS_SETS`, hydrogen to
+argon, and water's H-H coupling at B3LYP/pcJ-1 is -5.2 Hz against about -7
+measured. See
+`mqc_docs/source/spin_spin_coupling.rst`.
 
-**terco's couplings** (`run_spin_coupling`) are the Fermi-contact term too,
+**The contact and dipolar terms are one operator per nucleus**, the symmetric
+tensor `dd(1/r) + 4 pi delta I`, which is `ddrinv_matrices` plus the orbital
+values at the nucleus and reproduces PySCF's `int1e_sa01sp` combination to
+1e-13: libfint has no `sa01sp`. Six triplet solves give both, the contact
+part being the trace taken of the right-hand sides and of the responses, and
+the two do not mix in the isotropic coupling. **The spin-dipole term is small
+and is a difference in either program** (`make_fcsd` less `make_fc`), so it
+agrees to 8e-6 of itself where the others agree to 1e-7. The paramagnetic
+term is the imaginary response `solve_field_response` in `mqc_czt_nmr` solves
+for a shielding, with `s1 = 0` and `int1e_prinvxp` about each nucleus; that
+routine takes any number of perturbations, and the caller batches them so
+that its Krylov subspaces stay within a fixed 500 MB, **each batch a call of
+its own that transforms the coupling matrix again** (marked `TODO(mqc)`).
+Its sign and the
+bra-ket order of the integral do not need knowing: the term is bilinear in
+the operator. Exact exchange is all it couples through, so a pure functional
+solves it in one step. **Whether the deck named `terms` travels with the
+mask** (`spin_spin_terms_named`): a range-separated functional has no
+paramagnetic term, which is left out of the default four with a warning and
+refused when named, and terco refuses any named list but the contact term
+alone. A meta-GGA has no triplet kernel either, so only the diamagnetic term
+is left to it. **libfint has no three-centre one-electron integral**, which is what
+PySCF's diamagnetic term is built from, so that term is a quadrature of
+`rho (r_A . r_B) / (r_A^3 r_B^3)` on a level-5 molecular grid: 2e-7 from
+PySCF's own quadrature. Between hydrogens the two orbital terms are a few
+hertz each and nearly cancel; that is physics, and a sign error in one shows
+as their sum, not as either.
+
+**terco's couplings** (`run_spin_coupling`) are the Fermi-contact term
 and nothing else: never label them the full `J`. `trc_spin_coupling_matrices`
 returns hertz and the reduced coupling in 10^19 T^2/J; the driver stores the
 reduced one in atomic units, through `reduced_to_si`, because the writer
@@ -249,6 +339,39 @@ isotope for both atoms its hertz are compared with ours and a difference
 warns: that is two isotope tables, not two couplings. Caps and ghosts are
 refused as on the CPU; terco gives a ghost centre no isotope. 3e-9 relative
 from the CPU backend on water.
+
+## NMR spectra from the outputs
+
+`python/mqc/spectra.py` draws the one- and two-dimensional NMR spectra from
+`nmr_shielding` and `spin_spin_coupling` alone; it runs no calculation, and
+only the Overhauser pair needs anything else, a geometry, which **the output
+file does not carry**. `cosy` and `tocsy` share `_coherence_transfer`: the
+lowering operator after the first pulse, a mixer (a pulse, or
+`exp(-i H_J t)`), the raising operator at detection, in the eigenstates
+`_hamiltonian_blocks` gives the one-dimensional `_exact_lines` too. The work
+is the square of the number of transitions, sixteenfold a nucleus, hence
+`MAX_2D_SPINS = 8` and networks cut by `min_coupling_hz`. **A line put on its
+nearest grid point makes two antiphase lines closer than a step cancel to
+exactly nothing**, where the truth is small and goes as `J^2`; on the surface
+lines are shared between two points in proportion. **A peak's strength is
+not read off the surface, or off any grid a line was moved to**: off the
+surface it carries the dispersive tail of every other peak and moves 10 per
+cent between 1024 and 2048 points, and off a window binned at a quarter of
+the line width an unresolved antiphase peak came out a third low
+(`(J/fwhm)^2` is the closed form for two weakly coupled spins). Each pair of
+places is therefore summed from its own lines' exact complex Lorentzians on
+points an eighth of a width apart, which gives the closed form to 6e-6.
+**Averaging a coupling over a set of carbons before the transfer function is
+none of their couplings**: `hsqc` and `hmbc` sum over the carbons of a set,
+each with its own couplings and its own count of attached hydrogens, as
+`dept` does. `noesy` and `roesy`
+are `exp(-R t)` of the full relaxation matrix with the tumbling time and the
+mixing time as inputs; their check is the two-spin closed form, the sign
+change at `omega tau = sqrt(5)/2`, and 120.12 kHz for two protons an angstrom
+apart. In the slow limit the volumes add up to the nuclei only as `1/tau`:
+0.9 per cent short at 100 ns and 400 MHz, which is physics and not an error.
+`hsqc` and `hmbc` are transfer efficiencies of the computed couplings and do
+use the couplings to carbon, which `nmr` leaves out.
 
 ## Static polarizability
 

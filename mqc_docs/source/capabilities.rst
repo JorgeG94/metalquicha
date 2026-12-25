@@ -204,11 +204,18 @@ is GAMESS. The work is threaded with OpenMP throughout.
 - **Nuclear magnetic shielding**: the shielding tensor of every nucleus over
   gauge-including atomic orbitals, with its isotropic value and anisotropy.
   Closed-shell Hartree-Fock, and Kohn-Sham with an LDA, a GGA or a global
-  hybrid. ``properties.nmr``; see :doc:`nmr_shielding`.
+  hybrid. ``properties.nmr``; see :doc:`nmr_shielding`. The same at points
+  with no nucleus, ``properties.nmr.probes``, whose negative is the
+  nucleus-independent chemical shift (NICS) of a ring.
 - **Spin-spin couplings**: the indirect nuclear coupling constants that split
-  an NMR line, Fermi-contact term, in hertz for the observed isotopes and as
+  an NMR line, all four of Ramsey's terms, in hertz for the observed isotopes and as
   reduced couplings. Closed-shell Hartree-Fock and Kohn-Sham.
   ``properties.spin_spin_coupling``; see :doc:`spin_spin_coupling`.
+- **Electric field gradients**: the field gradient at every nucleus, its
+  principal values and asymmetry, and the quadrupole coupling constant of
+  :sup:`2`\ H, :sup:`14`\ N, :sup:`17`\ O and the other quadrupolar isotopes
+  to chlorine. Closed-shell Hartree-Fock and Kohn-Sham.
+  ``properties.electric_field_gradient``; see :doc:`electric_field_gradient`.
 - **Static polarizability**: the dipole polarizability tensor, its isotropic
   value and its anisotropy, from the coupled-perturbed response.
   Closed-shell Hartree-Fock and Kohn-Sham with any functional, exact

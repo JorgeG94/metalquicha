@@ -7,7 +7,8 @@ module mqc_json_writer
                                     OUTPUT_MODE_UNFRAGMENTED, OUTPUT_MODE_MBE, OUTPUT_MODE_GMBE_PIE
    use mqc_io_helpers, only: get_output_json_filename, get_basename
    use mqc_physical_constants, only: HARTREE_TO_EV, HARTREE_TO_KCALMOL, HARTREE_TO_CM1
-   use mqc_physical_constants, only: HARTREE_TO_CALMOL, R_CALMOLK, AU_TO_DEBYE, CAL_TO_J
+   use mqc_physical_constants, only: HARTREE_TO_CALMOL, R_CALMOLK, AU_TO_DEBYE, CAL_TO_J, &
+                                     BOHR_TO_ANGSTROM
    use mqc_program_limits, only: JSON_REAL_FORMAT
    use mqc_ieda_formation_types, only: IEDA_N_ROWS, IEDA_N_STEPS, IEDA_N_SHELLS, &
                                        IEDA_KINETIC, IEDA_NUCLEAR, IEDA_REPULSION, &
@@ -20,9 +21,11 @@ module mqc_json_writer
    use mqc_result_types, only: STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET, &
                                STATE_SPIN_UNRESTRICTED, STATE_SPIN_SPIN_FLIP
    use json_module, only: json_core, json_value
-   use mqc_nmr_summary, only: shielding_summary
+   use mqc_nmr_summary, only: shielding_summary, field_gradient_summary
    use mqc_nmr_isotopes, only: nmr_isotope, reduced_to_hertz, reduced_to_si, &
+                               quadrupolar_isotope, quadrupole_coupling_mhz, &
                                ISOTOPE_LABEL_LEN
+   use mqc_calculation_defaults, only: N_COUPLING_TERMS, COUPLING_FC, COUPLING_TERM_NAMES
    implicit none
    private
 
@@ -272,6 +275,7 @@ contains
       call write_fmo_section(json, main_obj, data)
       call write_nmr_section(json, main_obj, data)
       call write_coupling_section(json, main_obj, data)
+      call write_field_gradient_section(json, main_obj, data)
       call write_polarizability_section(json, main_obj, data)
       call write_ieda_section(json, main_obj, data)
       call write_formation_section(json, main_obj, data)
@@ -775,6 +779,11 @@ contains
       !! rows are written as they are and not symmetrised. The two parts are
       !! written beside the total when they were kept; only the total is
       !! independent of the gauge.
+      !!
+      !! `probes`, when points were asked for, has one entry per point,
+      !! numbered from one: where it is in ångström, the same three fields,
+      !! and `nics` and `nics_zz`, the negatives of the isotropic value and
+      !! of the component along z.
       type(json_core), intent(inout) :: json
       type(json_value), pointer, intent(in) :: parent
       type(json_output_data_t), intent(in) :: data
@@ -807,6 +816,22 @@ contains
          end if
       end do
 
+      if (.not. (allocated(data%nmr_probes) .and. allocated(data%nmr_probe_shielding))) return
+      call json%create_array(atoms, "probes")
+      call json%add(section, atoms)
+      do iatom = 1, size(data%nmr_probe_shielding, 3)
+         call shielding_summary(data%nmr_probe_shielding(:, :, iatom), iso, aniso)
+         call json%create_object(atom, "")
+         call json%add(atoms, atom)
+         call json%add(atom, "probe", iatom)
+         call json%add(atom, "position_angstrom", BOHR_TO_ANGSTROM*data%nmr_probes(:, iatom))
+         call json%add(atom, "isotropic", iso)
+         call json%add(atom, "anisotropy", aniso)
+         call json%add(atom, "nics", -iso)
+         call json%add(atom, "nics_zz", -data%nmr_probe_shielding(3, 3, iatom))
+         call add_tensor(atom, "tensor", data%nmr_probe_shielding(:, :, iatom))
+      end do
+
    contains
 
       subroutine add_tensor(where, name, tensor)
@@ -825,6 +850,57 @@ contains
          end do
       end subroutine add_tensor
    end subroutine write_nmr_section
+
+   subroutine write_field_gradient_section(json, parent, data)
+      !! The electric field gradient at each nucleus
+      !!
+      !! One entry per atom, numbered from one with its element: the
+      !! `tensor` in atomic units as three rows, its `principal` values
+      !! `[Vxx, Vyy, Vzz]` ordered by magnitude, and the `asymmetry`
+      !! `(Vxx - Vyy)/Vzz`. An element with a quadrupolar isotope also has
+      !! `isotope`, `quadrupole_moment_barn` and
+      !! `quadrupole_coupling_mhz`, the constant `e Q Vzz / h`; one without
+      !! has none of the three.
+      type(json_core), intent(inout) :: json
+      type(json_value), pointer, intent(in) :: parent
+      type(json_output_data_t), intent(in) :: data
+
+      type(json_value), pointer :: section, atoms, atom, rows
+      character(len=ISOTOPE_LABEL_LEN) :: label
+      real(dp) :: principal(3)
+      real(dp) :: asymmetry, moment
+      integer :: ia, x
+
+      if (.not. allocated(data%electric_field_gradient)) return
+      if (.not. allocated(data%atomic_numbers)) return
+      call json%create_object(section, "electric_field_gradient")
+      call json%add(parent, section)
+      call json%add(section, "units", "atomic units")
+      call json%create_array(atoms, "atoms")
+      call json%add(section, atoms)
+      do ia = 1, size(data%electric_field_gradient, 3)
+         call field_gradient_summary(data%electric_field_gradient(:, :, ia), principal, &
+                                     asymmetry)
+         call json%create_object(atom, "")
+         call json%add(atoms, atom)
+         call json%add(atom, "atom", ia)
+         call json%add(atom, "element", trim(element_of(data, ia)))
+         call json%add(atom, "principal", principal)
+         call json%add(atom, "asymmetry", asymmetry)
+         call quadrupolar_isotope(data%atomic_numbers(ia), label, moment)
+         if (len_trim(label) > 0) then
+            call json%add(atom, "isotope", trim(label))
+            call json%add(atom, "quadrupole_moment_barn", moment)
+            call json%add(atom, "quadrupole_coupling_mhz", &
+                          quadrupole_coupling_mhz(principal(3), moment))
+         end if
+         call json%create_array(rows, "tensor")
+         call json%add(atom, rows)
+         do x = 1, 3
+            call json%add(rows, "", data%electric_field_gradient(x, :, ia))
+         end do
+      end do
+   end subroutine write_field_gradient_section
 
    subroutine write_polarizability_section(json, parent, data)
       !! The `polarizability` section: the static dipole polarizability
@@ -872,25 +948,36 @@ contains
       !! `atoms`. The reduced coupling does not depend on the isotopes; an
       !! element with no isotope in the table has zeros in its row of `j_hz`
       !! and a blank `isotope`.
+      !!
+      !! `terms` lists which of Ramsey's four contributions the two matrices
+      !! are the sum of, and `contributions` has the same two matrices for
+      !! each of them. A backend that has the Fermi-contact term alone writes
+      !! that one name and no `contributions`.
       type(json_core), intent(inout) :: json
       type(json_value), pointer, intent(in) :: parent
       type(json_output_data_t), intent(in) :: data
 
-      type(json_value), pointer :: section, atoms, atom, terms, hz, reduced
+      type(json_value), pointer :: section, atoms, atom, terms, parts, part
       character(len=ISOTOPE_LABEL_LEN) :: label
-      real(dp), allocatable :: g(:), row(:)
-      integer :: natm, ia, ib
+      real(dp), allocatable :: g(:)
+      integer :: natm, ia, term
+      logical :: has(N_COUPLING_TERMS)
 
       if (.not. allocated(data%spin_spin_coupling)) return
       if (.not. allocated(data%atomic_numbers)) return
       natm = size(data%spin_spin_coupling, 1)
       call json%create_object(section, "spin_spin_coupling")
       call json%add(parent, section)
+      has = .false.
+      has(COUPLING_FC) = .true.
+      if (allocated(data%spin_spin_terms)) has = data%spin_spin_has
       call json%create_array(terms, "terms")
       call json%add(section, terms)
-      call json%add(terms, "", "fermi_contact")
+      do term = 1, N_COUPLING_TERMS
+         if (has(term)) call json%add(terms, "", trim(COUPLING_TERM_NAMES(term)))
+      end do
 
-      allocate (g(natm), row(natm))
+      allocate (g(natm))
       call json%create_array(atoms, "atoms")
       call json%add(section, atoms)
       do ia = 1, natm
@@ -903,21 +990,46 @@ contains
          call json%add(atom, "g_factor", g(ia))
       end do
 
+      call add_coupling_matrices(json, section, data%spin_spin_coupling, g)
+      if (.not. allocated(data%spin_spin_terms)) return
+      call json%create_object(parts, "contributions")
+      call json%add(section, parts)
+      do term = 1, N_COUPLING_TERMS
+         if (.not. has(term)) cycle
+         call json%create_object(part, trim(COUPLING_TERM_NAMES(term)))
+         call json%add(parts, part)
+         call add_coupling_matrices(json, part, data%spin_spin_terms(:, :, term), g)
+      end do
+   end subroutine write_coupling_section
+
+   subroutine add_coupling_matrices(json, parent, coupling, g)
+      !! `j_hz` and `reduced_1e19_T2_per_J` of one reduced coupling matrix
+      type(json_core), intent(inout) :: json
+      type(json_value), pointer, intent(in) :: parent
+      real(dp), intent(in) :: coupling(:, :)   !! Reduced, atomic units, (n_atoms, n_atoms)
+      real(dp), intent(in) :: g(:)             !! Each atom's g factor, zero with no isotope
+
+      type(json_value), pointer :: hz, reduced
+      real(dp), allocatable :: row(:)
+      integer :: natm, ia, ib
+
+      natm = size(coupling, 1)
+      allocate (row(natm))
       call json%create_array(hz, "j_hz")
-      call json%add(section, hz)
+      call json%add(parent, hz)
       call json%create_array(reduced, "reduced_1e19_T2_per_J")
-      call json%add(section, reduced)
+      call json%add(parent, reduced)
       do ia = 1, natm
          do ib = 1, natm
-            row(ib) = reduced_to_hertz(data%spin_spin_coupling(ia, ib), g(ia), g(ib))
+            row(ib) = reduced_to_hertz(coupling(ia, ib), g(ia), g(ib))
          end do
          call json%add(hz, "", row)
          do ib = 1, natm
-            row(ib) = reduced_to_si(data%spin_spin_coupling(ia, ib))
+            row(ib) = reduced_to_si(coupling(ia, ib))
          end do
          call json%add(reduced, "", row)
       end do
-   end subroutine write_coupling_section
+   end subroutine add_coupling_matrices
 
    subroutine write_bond_orders_section(json, parent, data)
       !! Bond orders per atom pair, with the valence they sum to

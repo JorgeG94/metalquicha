@@ -551,6 +551,22 @@ HAND_MAINTAINED = {
     # property goes end to end. The tensors are pinned against PySCF in
     # test/test_mqc_czt_nmr.f90.
     "cpu/mqc/nmr/cpu_water_6-31g_nmr.json",
+    # Shieldings at points with no nucleus: benzene's ring centre, a point
+    # one angstrom above it, and a point on a carbon. Every pinned number is
+    # PySCF's, from tools/cpu_validation/nmr_probe_reference.py.
+    "cpu/mqc/nmr/cpu_benzene_6-31g_nics.json",
+    # Spin-spin couplings, all four of Ramsey's terms. The manifest pins the
+    # total and each term in hertz, this program's own numbers; each term is
+    # held against pyscf.prop.ssc in test/test_mqc_czt_spin_coupling.f90, by
+    # tools/cpu_validation/spin_spin_reference.py.
+    "cpu/mqc/spin_spin_coupling/cpu_water_6-31g_coupling.json",
+    # The same in pcJ-1 at B3LYP: a basis made for couplings, which the
+    # bundle has and the build did not extract until this deck named it.
+    "cpu/mqc/spin_spin_coupling/cpu_water_pcj-1_b3lyp_coupling.json",
+    # Electric field gradients at the nuclei and the quadrupole coupling
+    # constants read from them. The pinned principal values are PySCF's,
+    # from tools/cpu_validation/efg_reference.py.
+    "cpu/mqc/efg/cpu_water_6-31g_efg.json",
     # Static polarizabilities, from `properties.polarizability`. The pinned
     # tensors are PySCF's, not this program's: the dipole of an SCF in a
     # uniform field, differenced at 1e-3 and 2e-3 a.u. and extrapolated, on

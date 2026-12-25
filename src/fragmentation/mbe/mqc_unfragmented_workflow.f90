@@ -431,10 +431,17 @@ contains
       ! fragmented path was fixed for this; this one was not.
       if (present(result_out)) result_out = result
 
-      ! Shieldings go out whichever writer follows: a Hessian deck may ask for
-      ! them too, and they were dropped there while only the energy branch
-      ! below copied them.
+      ! The field gradient, which only an Energy or a Gradient deck may ask
+      ! for. Then shieldings, which go out whichever writer follows: a Hessian
+      ! deck may ask for them too, and they were dropped there while only the
+      ! energy branch below copied them.
       if (present(json_data)) then
+         if (allocated(result%electric_field_gradient)) then
+            json_data%electric_field_gradient = result%electric_field_gradient
+            if (.not. allocated(json_data%atomic_numbers)) then
+               json_data%atomic_numbers = sys_geom%element_numbers
+            end if
+         end if
          if (allocated(result%nmr_shielding)) then
             json_data%nmr_shielding = result%nmr_shielding
             ! The element travels with each shielding: a spectrum is of one
@@ -448,6 +455,10 @@ contains
             end if
             if (allocated(result%nmr_paramagnetic)) then
                json_data%nmr_paramagnetic = result%nmr_paramagnetic
+            end if
+            if (allocated(result%nmr_probe_shielding)) then
+               json_data%nmr_probes = result%nmr_probes
+               json_data%nmr_probe_shielding = result%nmr_probe_shielding
             end if
          end if
       end if
@@ -525,6 +536,10 @@ contains
             end if
             if (allocated(result%spin_spin_coupling)) then
                json_data%spin_spin_coupling = result%spin_spin_coupling
+               if (allocated(result%spin_spin_terms)) then
+                  json_data%spin_spin_terms = result%spin_spin_terms
+                  json_data%spin_spin_has = result%spin_spin_has
+               end if
                if (.not. allocated(json_data%atomic_numbers)) then
                   json_data%atomic_numbers = sys_geom%element_numbers
                end if

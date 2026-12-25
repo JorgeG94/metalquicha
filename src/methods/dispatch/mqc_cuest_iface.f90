@@ -8,7 +8,8 @@ module mqc_cuest_iface
    ! from behind an `#ifdef`.
    use pic_types, only: dp
    use mqc_scf_types, only: guess_step_t, deltascf_options_t
-   use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, DEFAULT_COSX_GRID, &
+   use mqc_calculation_defaults, only: N_COUPLING_TERMS, &
+                                       HESSIAN_METHOD_ANALYTIC, DEFAULT_COSX_GRID, &
                                        RAMAN_METHOD_ANALYTIC
    use mqc_cube_config, only: cube_config_t
    use mqc_local_correlation, only: local_correlation_t
@@ -128,8 +129,20 @@ module mqc_cuest_iface
       logical :: nmr_shielding = .false.
          !! Nuclear magnetic shielding tensors from `properties.nmr`; the CPU
          !! backend only.
+      real(dp), allocatable :: nmr_probes(:, :)
+         !! (3, n) Bohr, from `properties.nmr.probes`: points with no nucleus
+         !! at which to take the shielding too. Unallocated when none.
+      logical :: electric_field_gradient = .false.
+         !! Field gradients at the nuclei from
+         !! `properties.electric_field_gradient`; the CPU backend only.
       logical :: spin_spin_coupling = .false.
-         !! Fermi-contact couplings from `properties.spin_spin_coupling`
+         !! Spin-spin couplings from `properties.spin_spin_coupling`
+      logical :: spin_spin_terms(N_COUPLING_TERMS) = .true.
+         !! Which of the four terms of a coupling, indexed by `COUPLING_*`.
+         !! Read by the CPU backend.
+      logical :: spin_spin_terms_named = .false.
+         !! The deck named the terms. A backend refuses one it named and
+         !! cannot have, and leaves out with a warning one of the default four.
       logical :: polarizability = .false.
          !! Static dipole polarizability from `properties.polarizability`; the
          !! CPU backend only.
@@ -295,6 +308,9 @@ contains
       end if
       settings%fukui_scf = properties%fukui_scf
       settings%spin_spin_coupling = properties%spin_spin_coupling
+      settings%electric_field_gradient = properties%electric_field_gradient
+      settings%spin_spin_terms = properties%spin_spin_terms
+      settings%spin_spin_terms_named = properties%spin_spin_terms_named
       settings%polarizability = properties%polarizability
       if (allocated(properties%charges_scheme)) then
          settings%charges_scheme = properties%charges_scheme
@@ -305,6 +321,7 @@ contains
       settings%raman = properties%raman
       settings%raman_method = properties%raman_method
       settings%nmr_shielding = properties%nmr_shielding
+      if (allocated(properties%nmr_probes)) settings%nmr_probes = properties%nmr_probes
       settings%natural_orbitals = properties%natural_orbitals
       settings%intrinsic_orbitals = properties%intrinsic_orbitals
       settings%intrinsic_exponent = properties%intrinsic_exponent
