@@ -16,7 +16,7 @@ module mqc_semi_numerical_hessian
    use pic_logger, only: logger => global_logger
    use pic_io, only: to_char
    use mqc_method_base, only: qc_method_t
-   use mqc_result_types, only: calculation_result_t
+   use mqc_result_types, only: calculation_result_t, SCF_NOT_CONVERGED
    use mqc_physical_fragment, only: physical_fragment_t
    use mqc_error, only: ERROR_GENERIC, ERROR_VALIDATION
    use mqc_finite_differences, only: generate_perturbed_geometries, displaced_geometry_t, &
@@ -30,6 +30,7 @@ module mqc_semi_numerical_hessian
 
    public :: finite_difference_hessian  !! Hessian from central differences of gradients
    public :: finite_difference_hessian_energies  !! Hessian from second differences of energies
+   public :: carry_scf_status  !! Tell a Hessian how one of its points converged
    public :: suggest_numerical_hessian  !! Add the `numerical` route to a gradient refusal
 
 contains
@@ -84,6 +85,7 @@ contains
             return
          end if
          forward_gradients(i, :, :) = point%gradient
+         call carry_scf_status(result, point)
          if (point%has_dipole) then
             forward_dipoles(i, :) = point%dipole
          else
@@ -97,6 +99,7 @@ contains
             return
          end if
          backward_gradients(i, :, :) = point%gradient
+         call carry_scf_status(result, point)
          if (point%has_dipole) then
             backward_dipoles(i, :) = point%dipole
          else
@@ -120,6 +123,7 @@ contains
       end if
       result%energy = point%energy
       result%has_energy = point%has_energy
+      call carry_scf_status(result, point)
       if (point%has_gradient) then
          result%gradient = point%gradient
          result%has_gradient = .true.
@@ -205,6 +209,7 @@ contains
             return
          end if
          energies(task) = point%energy%total()
+         call carry_scf_status(result, point)
 
          if (task == 1) then
             ! The undisplaced point supplies the energy that goes with the Hessian.
@@ -338,6 +343,14 @@ contains
          call logger%info(trim(line))
       end if
    end subroutine report_translational_sum_rule
+
+   pure subroutine carry_scf_status(result, point)
+      !! One unconverged point makes the whole Hessian an unconverged one
+      type(calculation_result_t), intent(inout) :: result
+      type(calculation_result_t), intent(in) :: point
+
+      if (result%scf_status /= SCF_NOT_CONVERGED) result%scf_status = point%scf_status
+   end subroutine carry_scf_status
 
    subroutine fail(result, point, direction, index, quantity)
       !! Propagate a failed displacement outward with enough context to locate it

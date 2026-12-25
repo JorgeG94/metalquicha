@@ -216,8 +216,17 @@ nothing else looks at what the energy is of.
   hash. Where an old file could not have said what it holds, hash always, so that
   it is refused. A mismatch ends the run; nothing is overwritten.
 - Not hashed: how the SCF gets there (`second_order`, `gdm`, `level_shift`, the
-  accelerator), which backend ran, `allow_crap_scf`, and `dft.small_rho_cutoff`,
-  whose reader and type have different defaults.
+  accelerator), `allow_crap_scf`, and which backend ran. What a backend does to
+  the number is: cuEST fits every reference, so a deck that reaches it hashes as
+  a fitted one (`reference_is_fitted`), `auto` on a GPU build among them. That
+  branch has only been run in a unit test, there being no GPU where it was made.
+- A stored row says whether its SCF converged. `checkpoint%lookup` hands an
+  unconverged one back only under `allow_crap_scf`: a run without the flag used
+  to reuse such energies and exit 0 where a fresh one stops. Whatever builds a
+  result out of several SCFs has to pass the status on; the finite-difference
+  Hessians did not, and were stored as "did not say".
+- `mcscf.orbital_convergence_set` is hashed beside the value because it changes a
+  number: the bonding analysis tightens a threshold nobody named.
 
 ## Caps or frozen orbitals (measured, small)
 

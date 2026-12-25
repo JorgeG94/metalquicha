@@ -15,7 +15,7 @@ module test_mqc_checkpoint
    use mqc_checkpoint, only: checkpoint_t
    use mqc_hdf5_checkpoint, only: hdf5_checkpoint_available
    use mqc_error, only: error_t
-   use mqc_result_types, only: SCF_CONVERGED, SCF_NOT_CONVERGED
+   use mqc_result_types, only: SCF_CONVERGED, SCF_NOT_CONVERGED, SCF_UNKNOWN
    implicit none
    private
 
@@ -33,6 +33,8 @@ contains
                   new_unittest("roundtrip", test_roundtrip), &
                   new_unittest("absent_term_not_found", test_absent), &
                   new_unittest("status_survives", test_status), &
+                  new_unittest("unconverged_needs_the_flag", test_unconverged), &
+                  new_unittest("the_newest_of_a_term_is_read", test_newest), &
                   new_unittest("truncated_line_dropped", test_truncated), &
                   new_unittest("wrong_fingerprint_refused", test_wrong_fingerprint), &
                   new_unittest("not_a_checkpoint_refused", test_not_a_checkpoint), &
@@ -120,7 +122,7 @@ contains
       call ck%record([1, 2], -1.5_dp, SCF_NOT_CONVERGED)
       call ck%close()
 
-      call reopen(ck, err)
+      call ck%open(PATH, FP, 2, .true., err, keep_unconverged=.true.)
       call ck%lookup([1, 2], found, energy, status)
       call check(error, found)
       if (allocated(error)) return
@@ -128,6 +130,78 @@ contains
       call ck%close()
       call cleanup()
    end subroutine test_status
+
+   subroutine test_unconverged(error)
+      !! An unconverged energy is not reused by a run that would have stopped on it
+      !!
+      !! `allow_crap_scf` is not in the fingerprint, so a run without it opens
+      !! the file of one that had it. The converged terms are as good for either.
+      type(error_type), allocatable, intent(out) :: error
+      type(checkpoint_t) :: ck
+      type(error_t) :: err
+      logical :: found
+      real(dp) :: energy
+      integer :: status
+
+      call fresh()
+      call ck%open(PATH, FP, 2, .true., err, keep_unconverged=.true.)
+      call ck%record([1, 2], -1.5_dp, SCF_NOT_CONVERGED)
+      call ck%record([1, 3], -2.5_dp, SCF_CONVERGED)
+      call ck%record([2, 3], -3.5_dp, SCF_UNKNOWN)
+      call ck%close()
+
+      call ck%open(PATH, FP, 2, .true., err, keep_unconverged=.false.)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call ck%lookup([1, 2], found, energy, status)
+      call check(error,.not. found, "an unconverged term must be computed again")
+      if (allocated(error)) return
+      call ck%lookup([1, 3], found, energy, status)
+      call check(error, found, "a converged term is still reused")
+      if (allocated(error)) return
+      call ck%lookup([2, 3], found, energy, status)
+      call check(error, found, "a method that does not report convergence did not fail")
+      if (allocated(error)) return
+      call ck%close()
+      call cleanup()
+   end subroutine test_unconverged
+
+   subroutine test_newest(error)
+      !! A term computed again is appended, and the later record is the one read
+      type(error_type), allocatable, intent(out) :: error
+      type(checkpoint_t) :: ck
+      type(error_t) :: err
+      logical :: found
+      real(dp) :: energy
+      integer :: status, pass
+
+      call fresh()
+      call ck%open(PATH, FP, 2, .true., err)
+      call ck%record([1, 0], -1.0_dp, SCF_NOT_CONVERGED)
+      call ck%record([2, 0], -2.0_dp, SCF_NOT_CONVERGED)
+      call ck%record([1, 2], -3.0_dp, SCF_NOT_CONVERGED)
+      call ck%record([2, 0], -2.5_dp, SCF_CONVERGED)
+      call ck%record([1, 0], -1.5_dp, SCF_CONVERGED)
+      call ck%close()
+
+      do pass = 1, 2
+         block
+            type(checkpoint_t) :: resumed
+
+            call resumed%open(PATH, FP, 2, .true., err, keep_unconverged=pass == 1)
+            call resumed%lookup([1, 0], found, energy, status)
+            call check(error, found .and. abs(energy + 1.5_dp) < 1.0e-12_dp, &
+                       "the first monomer's later energy should be read")
+            if (allocated(error)) return
+            call resumed%lookup([2, 0], found, energy, status)
+            call check(error, found .and. abs(energy + 2.5_dp) < 1.0e-12_dp, &
+                       "the second monomer's later energy should be read")
+            if (allocated(error)) return
+            call resumed%close()
+         end block
+      end do
+      call cleanup()
+   end subroutine test_newest
 
    subroutine test_truncated(error)
       !! The job died mid-write; keep everything before that
@@ -169,6 +243,9 @@ contains
       call ck%open(PATH, "fedcba9876543210", 2, .true., err)
       call check(error, err%has_error(), &
                  "a checkpoint from another calculation must be refused, not reused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "older version") > 0, &
+                 "an unchanged deck is refused too, when the file is older than the hash")
       call ck%close()
       call cleanup()
    end subroutine test_wrong_fingerprint

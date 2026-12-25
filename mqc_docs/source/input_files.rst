@@ -1173,7 +1173,9 @@ SCF Options
   shorter list than it sounds.
 - ``allow_crap_scf``: Accept a non-converged SCF instead of stopping (default:
   false). Off because the energy of an SCF that ran out of iterations has the
-  right magnitude and nothing downstream can tell.
+  right magnitude and nothing downstream can tell. A run without it that resumes
+  a ``system.checkpoint`` written with it computes the unconverged fragments
+  again.
 - ``linear_dependence_threshold``: Overlap eigenvalues at or below this are
   dropped when the orthogonaliser is built (default: 1e-7).
 
@@ -1696,7 +1698,9 @@ alongside the CI coefficients.
 - ``max_macro_iter``: Orbital optimisation iterations (default: 100)
 - ``orbital_convergence``: Largest orbital gradient element accepted as
   converged (default: 1e-6, or 1e-8 when ``properties.bonding_analysis`` asks
-  for ``adaptation_split``, whose rows are first order in the orbitals)
+  for ``adaptation_split``, whose rows are first order in the orbitals). Because
+  of that second default, writing ``1e-6`` out is not the same request as leaving
+  the key out, and a ``system.checkpoint`` of the one is refused by the other
 
 Each macro-iteration solves the CI exactly at the current orbitals, then takes
 one trust-region Newton step on the orbitals and backtracks if the energy rises.
