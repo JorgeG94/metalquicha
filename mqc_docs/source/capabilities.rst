@@ -285,10 +285,11 @@ Two GPU backends, both optional and both narrower than the CPU path:
   RI-CCSD and RI-CCSD(T) over Hartree-Fock, and C-PCM or IEF-PCM. Analytic
   gradients run on one rank, RI-MP2, the double hybrids, RI-CCSD and
   RI-CCSD(T) included for a closed shell in vacuum, and not through the
-  continuum. Hartree-Fock, Kohn-Sham, RI-MP2 and double-hybrid Hessians are
-  terco's analytic ones, with infrared intensities and Raman activities for a
-  closed-shell Hartree-Fock or Kohn-Sham reference and without intensities
-  for the two correlated ones; shieldings and Fermi-contact couplings run
+  continuum. Hartree-Fock and Kohn-Sham Hessians are terco's analytic ones,
+  with infrared intensities and Raman activities for a closed shell; so are
+  RI-MP2 and double-hybrid Hessians over a closed-shell reference with exact
+  integrals, without intensities, and over a fitted reference they are
+  differenced from gradients. Shieldings and Fermi-contact couplings run
   there too. ``keywords.scf.gdm`` is forwarded
   to terco's own geometric direct minimisation. It takes Cartesian or spherical
   shells up to the linked build's angular momentum ceiling, and has no ECPs.
@@ -1119,7 +1120,7 @@ does not apply.
     (singlets, triplets, unrestricted roots, spin-flip TDA), shieldings,
     Fermi-contact couplings, the static polarizability in Cartesian shells,
     continuum solvation and Fukui indices. Exact MP2, conventional coupled
-    cluster, a spin-component-scaled or open-shell RI-MP2 gradient, spin-orbit
+    cluster, an open-shell RI-MP2 gradient, spin-orbit
     coupling of excited states and ECPs are CPU only. See `Ab Initio (GPU)`_ above
 
 ..

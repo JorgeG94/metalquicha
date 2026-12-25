@@ -327,7 +327,10 @@ contains
       !!
       !! **Only runs where terco is linked.** RI-MP2 with the core frozen, and
       !! B2PLYP with every electron correlated, which is the double-hybrid
-      !! Hessian the CPU backend has. No infrared intensities come with
+      !! Hessian the CPU backend has. Held to 1e-7 hartree/bohr^2, the bound
+      !! the Hartree-Fock Hessians are pinned at in the validation manifest;
+      !! 2e-9 and 4e-9 were measured. A Hessian terco declined and the caller
+      !! differenced would be 7e-6 away and fail. No infrared intensities come with
       !! either: terco's dipole derivatives are the reference's, and a
       !! correlated Hessian printed with those would be half of one method
       !! and half of another.

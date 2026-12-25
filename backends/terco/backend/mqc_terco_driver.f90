@@ -261,7 +261,9 @@ contains
       end if
 
       call open_session(settings, fragment, session, error)
-      if (.not. error%has_error() .and. session%wants_gradient) then
+      ! A Hessian is the gradient's derivative, analytic or differenced, so
+      ! what has no gradient here has no Hessian either, whoever asked.
+      if (.not. error%has_error() .and. (session%wants_gradient .or. session%wants_hessian)) then
          call refuse_gradient(settings, fragment, session, error)
       end if
       if (.not. error%has_error() .and. settings%excited%enabled) then
@@ -761,12 +763,16 @@ contains
       type(terco_session_t), intent(in) :: session
       type(error_t), intent(inout) :: error
 
-      character(len=:), allocatable :: reason
+      character(len=:), allocatable :: reason, instead
       integer(c_int) :: rc
 
+      ! What to do instead is said only where it is true: the CPU backend has
+      ! the unrestricted RI-MP2 gradient and none of the others.
       reason = ""
+      instead = "Request an energy, or change that."
       if (fragment%multiplicity /= 1 .or. settings%unrestricted) then
          reason = "an open-shell or unrestricted reference"
+         if (settings%run_mp2) instead = "Ask for backend 'libcint', or request an energy."
       else if (settings%pcm%enabled) then
          reason = "a continuum (keywords.pcm)"
       else if (settings%run_mp2 .and. (settings%scs_ss /= 1.0_dp .or. &
@@ -780,7 +786,7 @@ contains
       if (len(reason) > 0) then
          call error%set(ERROR_VALIDATION, "the RI-MP2 and double-hybrid gradients run "// &
                         "on terco for a closed-shell reference in vacuum, and not with "// &
-                        reason//". Ask for backend 'libcint', or request an energy.")
+                        reason//". "//instead)
          return
       end if
 
@@ -1457,12 +1463,7 @@ contains
       end if
 
       ! Of the reference alone, so not beside a correlated Hessian.
-      if (session%needs_rimp2 .or. session%needs_rccsd) then
-         call logger%info("  Infrared intensities are left out: terco's dipole "// &
-                          "derivatives are the reference's, and this Hessian is a "// &
-                          "correlated method's.")
-         return
-      end if
+      if (session%needs_rimp2 .or. session%needs_rccsd) return
       rc = trc_check_field_derivatives(session%handle, int(merge(1, 0, settings%raman), c_int))
       if (rc == TRC_OK) then
          session%wants_dipole_derivatives = .true.
@@ -1521,7 +1522,13 @@ contains
       result%hessian = real(hessian, dp)
       result%has_hessian = .true.
 
-      if (session%wants_dipole_derivatives) call run_field_derivatives(settings, session, result)
+      if (session%wants_dipole_derivatives) then
+         call run_field_derivatives(settings, session, result)
+      else if (session%needs_rimp2 .or. session%needs_rccsd) then
+         call logger%info("  infrared intensities are left out: terco's dipole "// &
+                          "derivatives are the reference's, and this Hessian is a "// &
+                          "correlated method's.")
+      end if
    end subroutine run_hessian
 
    subroutine run_field_derivatives(settings, session, result)

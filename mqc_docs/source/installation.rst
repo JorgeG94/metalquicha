@@ -169,8 +169,7 @@ What terco runs:
   from mqc's own radii, so it is the cavity the CPU backend builds.
 - RI-CCSD and RI-CCSD(T) over closed-shell Hartree-Fock, over
   ``model.aux_basis``.
-- Analytic gradients for all of the above except the continuum and a fitted
-  spherical basis, on one rank. The RI-MP2 and double-hybrid gradients need a
+- Analytic gradients for all of the above except the continuum, on one rank. The RI-MP2 and double-hybrid gradients need a
   closed shell in vacuum and no spin-component scaling of plain RI-MP2, whose
   scaled energy terco's gradient is not the derivative of; the reference may
   be fitted. The RI-CCSD and RI-CCSD(T) gradients need a closed shell with
@@ -183,8 +182,10 @@ What terco runs:
   and magnifies it, so tighten the SCF for frequencies: water at
   RI-CCSD(T)/6-31G moves by 0.35 cm\ :sup:`-1` between the default and
   ``1e-12``.
-- Analytic Hessians (``driver: Hessian``) for Hartree-Fock and Kohn-Sham, on
-  one rank. What terco's Hessian does not cover it declines, with its reason
+- Analytic Hessians (``driver: Hessian``) for Hartree-Fock and Kohn-Sham,
+  and for RI-MP2 and the double hybrids over a closed shell with exact
+  integrals in the reference, on one rank. The correlated ones come without
+  infrared intensities, terco's dipole derivatives being the reference's. What terco's Hessian does not cover it declines, with its reason
   in the log, and the Hessian is differenced from gradients as before. A
   functional's grid is held fixed in it, so the frequencies differ from the
   differenced ones by what the grid leaves unconverged. The SCF is converged
@@ -235,9 +236,10 @@ return a plausible number to a different question:
   terco's analytic Hessian or not at all: beside
   ``keywords.hessian.method`` ``"semi-numerical"`` or ``"numerical"``, a
   dispersion correction, or a Hessian terco declines, they are refused.
-- **No gradient through RI-MP2, a double hybrid or the continuum.** Nor through
-  RI-CCSD or RI-CCSD(T) over a density-fitted or unrestricted reference, or
-  with every occupied orbital frozen.
+- **No gradient through the continuum**, nor through RI-MP2 or a double
+  hybrid over an open shell, or plain RI-MP2 with spin-component scaling. Nor
+  through RI-CCSD or RI-CCSD(T) over a density-fitted or unrestricted
+  reference, or any of them with every occupied orbital frozen.
 - **No effective core potentials.**
 - **An ABI check.** This build needs a terco of C ABI 1.47 or later, which
   CMake checks when it configures, and a libterco whose ABI is not the one

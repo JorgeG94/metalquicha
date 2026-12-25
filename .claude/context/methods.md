@@ -444,7 +444,12 @@ fitted Z-vector again. The analytic RI-MP2 and all-electron B2PLYP Hessians
 are 2e-9 and 4e-9 from the CPU backend's. **No dipole derivatives come with
 a correlated Hessian**: terco's are the reference's, so the driver leaves
 the intensities out and logs why. The CPU backend refuses a frozen-core
-double-hybrid gradient; terco runs it.
+double-hybrid gradient; terco runs it. **Do not tell a refused deck to ask
+for backend 'libcint' unless that backend runs it**: of what this refusal
+names the CPU backend has the unrestricted RI-MP2 gradient and nothing else
+(no spin-scaled MP2 gradient, no continuum gradient, no open-shell
+double-hybrid one). Over a fitted reference terco declines the analytic
+RI-MP2 Hessian and gradients are differenced, 7e-6 from the analytic one.
 Conventional coupled cluster on that backend is
 refused by name. **A Hessian request asks terco for its analytic one**
 (`trc_set_hessian_method`, whose default is finite differences, then
