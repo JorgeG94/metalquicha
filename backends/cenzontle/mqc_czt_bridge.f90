@@ -2139,6 +2139,16 @@ contains
             call mol%destroy()
             return
          end if
+         if (settings%electric_field_gradient .and. xc%pt2_fraction /= 0.0_dp) then
+            call result%error%set(ERROR_VALIDATION, "properties.electric_field_gradient "// &
+                                  "is not implemented with a double hybrid: the "// &
+                                  "gradient would be its hybrid part's density's, "// &
+                                  "without the perturbative term's relaxed one.")
+            result%has_error = .true.
+            if (kohn_sham) call xc%destroy()
+            call mol%destroy()
+            return
+         end if
          if (settings%raman .and. xc%pt2_fraction /= 0.0_dp) then
             call result%error%set(ERROR_VALIDATION, "properties.raman is not "// &
                                   "implemented with a double hybrid: the "// &

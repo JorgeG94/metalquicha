@@ -1010,6 +1010,19 @@ class Result:
         return self._section("nmr_shielding")
 
     @property
+    def electric_field_gradient(self):
+        """Electric field gradients at the nuclei from the run, or None.
+
+        ``units`` is ``"atomic units"`` and ``atoms`` is one entry per nucleus
+        in input order: ``atom`` (1-based), ``element``, the ``tensor``, its
+        ``principal`` values ``[Vxx, Vyy, Vzz]`` ordered by magnitude and the
+        ``asymmetry`` ``(Vxx - Vyy)/Vzz``. An element with a quadrupolar
+        isotope also has ``isotope``, ``quadrupole_moment_barn`` and
+        ``quadrupole_coupling_mhz``, the constant ``e Q Vzz / h``.
+        """
+        return self._section("electric_field_gradient")
+
+    @property
     def spin_spin_coupling(self):
         """Indirect nuclear spin-spin couplings from the run, or None.
 

@@ -20,6 +20,10 @@ module test_mqc_czt_efg
    use mqc_czt_efg, only: czt_field_gradient
    use mqc_nmr_summary, only: field_gradient_summary
    use mqc_nmr_isotopes, only: quadrupolar_isotope, quadrupole_coupling_mhz
+   use mqc_cuest_iface, only: cuest_scf_settings_t
+   use mqc_czt_bridge, only: run_czt_hf
+   use mqc_physical_fragment, only: physical_fragment_t
+   use mqc_result_types, only: calculation_result_t
    implicit none
    private
 
@@ -68,7 +72,8 @@ contains
                   new_unittest("water_b3lyp_matches_pyscf", test_b3lyp), &
                   new_unittest("translation_leaves_the_tensors_unchanged", test_translation), &
                   new_unittest("summary_of_a_known_tensor", test_summary), &
-                  new_unittest("isotopes_and_coupling_constants", test_isotopes) &
+                  new_unittest("isotopes_and_coupling_constants", test_isotopes), &
+                  new_unittest("through_the_program_and_its_refusals", test_bridge) &
                   ]
    end subroutine collect_mqc_czt_efg_tests
 
@@ -279,6 +284,28 @@ contains
       call quadrupolar_isotope(9, label, moment)
       call check(error, len_trim(label) == 0, "fluorine has no stable quadrupolar isotope")
       if (allocated(error)) return
+      ! The whole table, element by element: a constant scales with its
+      ! moment, so a slip in any entry is a wrong constant for that element.
+      block
+         character(len=5), parameter :: LABELS(17) = [character(len=5) :: &
+                                                      "2H", "", "7Li", "9Be", "11B", "", &
+                                                      "14N", "17O", "", "21Ne", "23Na", &
+                                                      "25Mg", "27Al", "", "", "33S", "35Cl"]
+         real(dp), parameter :: MILLIBARN(17) = [2.85783_dp, 0.0_dp, -40.0_dp, 52.88_dp, &
+                                                 40.59_dp, 0.0_dp, 20.44_dp, -25.58_dp, &
+                                                 0.0_dp, 101.55_dp, 104.0_dp, 199.4_dp, &
+                                                 146.6_dp, 0.0_dp, 0.0_dp, -69.4_dp, &
+                                                 -81.12_dp]
+         integer :: z
+
+         do z = 1, 17
+            call quadrupolar_isotope(z, label, moment)
+            call check(error, trim(label) == trim(LABELS(z)) .and. &
+                       abs(1000.0_dp*moment - MILLIBARN(z)) < 1.0e-9_dp, &
+                       "the quadrupolar isotope or moment of an element is not the table's")
+            if (allocated(error)) return
+         end do
+      end block
       call quadrupolar_isotope(40, label, moment)
       call check(error, len_trim(label) == 0 .and. abs(moment) < tiny(1.0_dp), &
                  "an element beyond the table must report no isotope")
@@ -292,6 +319,84 @@ contains
       call check(error, abs(quadrupole_coupling_mhz(-2.0_dp, 0.5_dp) + 234.9647_dp) < 1.0e-3_dp, &
                  "the coupling constant is not linear in the gradient and the moment")
    end subroutine test_isotopes
+
+   subroutine test_bridge(error)
+      !! The property through the bridge: the same tensors, and what it will not answer
+      !!
+      !! The run a deck makes reaches the routine above with the reference's
+      !! density, and has to return what the routine returns alone. Then the
+      !! references whose number would not be what the heading says, each
+      !! refused before the SCF and by the property's name: an open shell, a
+      !! correlated method, whose density this is not, and a double hybrid,
+      !! which is Kohn-Sham as far as its flags go and would pass for one.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+      type(error_t) :: err
+      real(dp), allocatable :: alone(:, :, :)
+
+      fragment%n_atoms = 3
+      fragment%charge = 0
+      fragment%multiplicity = 1
+      fragment%nelec = 10
+      fragment%n_caps = 0
+      fragment%element_numbers = [8, 1, 1]
+      fragment%coordinates = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                      0.0_dp, 0.0_dp, 0.9584_dp*ANG, &
+                                      0.9268_dp*ANG, 0.0_dp, -0.2400_dp*ANG], [3, 3])
+      settings%basis_set = "6-31g"
+      settings%energy_tol = 1.0e-13_dp
+      settings%grad_tol = 1.0e-10_dp
+      settings%density_tol = 1.0e-10_dp
+      settings%electric_field_gradient = .true.
+
+      call run_czt_hf(settings, fragment, result)
+      call check(error,.not. result%has_error, "the run failed: "//result%error%get_message())
+      if (allocated(error)) return
+      call check(error, allocated(result%electric_field_gradient), &
+                 "the run returned no field gradient")
+      if (allocated(error)) return
+      call water_gradient([0.0_dp, 0.0_dp, 0.0_dp], alone, err)
+      call check(error, maxval(abs(result%electric_field_gradient - alone)) < 1.0e-7_dp, &
+                 "the field gradient through the bridge is not the routine's own")
+      if (allocated(error)) return
+      call check(error, maxval(abs(result%electric_field_gradient - HF_REF)) < HF_TOL, &
+                 "the field gradient through the bridge does not match PySCF's")
+      if (allocated(error)) return
+
+      call result%destroy()
+      settings%unrestricted = .true.
+      call run_czt_hf(settings, fragment, result)
+      call check(error, result%has_error .and. &
+                 index(result%error%get_message(), "properties.electric_field_gradient") > 0 &
+                 .and. .not. allocated(result%electric_field_gradient), &
+                 "an unrestricted reference was not refused by name")
+      if (allocated(error)) return
+
+      call result%destroy()
+      settings%unrestricted = .false.
+      settings%run_mp2 = .true.
+      call run_czt_hf(settings, fragment, result)
+      call check(error, result%has_error .and. &
+                 index(result%error%get_message(), "relaxed density") > 0, &
+                 "MP2 was not refused for want of its relaxed density")
+      if (allocated(error)) return
+
+      if (.not. xc_available()) return
+      call result%destroy()
+      settings%run_mp2 = .false.
+      settings%functional = "b2plyp"
+      settings%basis_set = "cc-pvdz"
+      settings%aux_basis_set = "cc-pvdz-rifit"
+      settings%aux_basis_named = .true.
+      call run_czt_hf(settings, fragment, result)
+      call check(error, result%has_error .and. &
+                 index(result%error%get_message(), "double hybrid") > 0 .and. &
+                 index(result%error%get_message(), "electric_field_gradient") > 0, &
+                 "a double hybrid was not refused by name: "//result%error%get_message())
+   end subroutine test_bridge
 
 end module test_mqc_czt_efg
 

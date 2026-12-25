@@ -56,11 +56,14 @@ module mqc_nmr_isotopes
       !! Their nuclear electric quadrupole moments in barn, H through Cl:
       !! P. Pyykko, Mol. Phys. 116, 1328 (2018). The sign is the nucleus's.
    ! TODO(mqc): the twelve moments above were entered without the paper to
-   ! hand and agree with another program's table only in magnitude, to 1%.
-   ! A coupling constant scales with its moment, so a wrong entry is a wrong
+   ! hand. The signs are not in doubt; 7Li (-40.0 here, -40.1 in the 2008
+   ! table) and 35Cl (-81.12 here, -81.65 in 2008) are the two to check. A
+   ! coupling constant scales with its moment, so a wrong entry is a wrong
    ! constant for that element; the output prints the moment it used.
    real(dp), parameter :: HZ_PER_MHZ = 1.0e6_dp
+      !! Hertz in a megahertz
    real(dp), parameter :: BARN_IN_SQUARE_ANGSTROM = 1.0e-8_dp
+      !! One barn, 1e-28 m^2, in square ångström
 
 contains
 

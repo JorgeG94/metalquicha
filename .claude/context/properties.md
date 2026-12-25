@@ -264,7 +264,16 @@ isotope is the quadrupolar one (`quadrupolar_isotope` in
 couplings in hertz are quoted for. The twelve moments there carry a
 `TODO(mqc)`: they were typed without the paper to hand. Open shells are
 refused only because the property is wired on the closed-shell path; the
-formula needs nothing but the total density.
+formula needs nothing but the total density. **A double hybrid never sets
+`run_mp2`**, so a guard on that flag lets it through with its hybrid part's
+density: the test is `xc%pt2_fraction`. **Only the Energy and Gradient
+drivers carry a property like this to the output**: the semi-numerical
+Hessian keeps energy, gradient and dipole from its displaced results, and
+the multi-rank unfragmented Hessian copies none of them, so the reader
+refuses other drivers (shieldings have the same hole and no such guard).
+Under PCM the tensor is the solute's nuclei and polarised density; the
+surface charges' own gradient, 0.005 a.u. on water, is not added, and the
+documentation says so.
 
 ## Spin-spin couplings
 

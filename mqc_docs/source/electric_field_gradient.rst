@@ -15,7 +15,7 @@ directly and in solution through the relaxation it drives. Ask for it with
    "properties": {"electric_field_gradient": {}}
 
 ``properties.electric_field_gradient`` is a request by its presence and takes
-no settings.
+no settings. The driver is ``Energy`` or ``Gradient``.
 
 What is computed
 ----------------
@@ -41,11 +41,17 @@ From it, for each nucleus:
   the element's quadrupolar isotope: 234.9647 MHz for one atomic unit of
   gradient at a nucleus of one barn.
 
-It runs for closed-shell Hartree-Fock and Kohn-Sham, with any functional,
-with or without density fitting and in a continuum solvent. An open shell, a
-correlated method, an effective core potential, the X2C Hamiltonian and capped
-or ghosted fragments are refused by name, and so are a fragmented run and the
-terco backend.
+It runs for closed-shell Hartree-Fock and Kohn-Sham, with or without density
+fitting. An open shell, a correlated method, a double hybrid, an effective
+core potential, the X2C Hamiltonian and capped or ghosted fragments are
+refused by name, and so are a fragmented run, a driver other than ``Energy``
+or ``Gradient``, and the terco backend. cuEST warns and skips it.
+
+**In a continuum solvent the tensor is the solute's own**: its nuclei and its
+density as the solvent polarised it. The gradient the surface charges
+themselves make at a nucleus is not added. For water in water that term is
+0.005 atomic units, a third of a per cent of :math:`V_{zz}` and about a
+seventh of the whole change on solvation.
 
 What is written
 ---------------
