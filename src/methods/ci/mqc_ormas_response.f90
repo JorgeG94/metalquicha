@@ -10,6 +10,15 @@ module mqc_ormas_response
    !! and the density matrices by `<c|..|x> + <x|..|c>`. With `V` the active
    !! Hamiltonian differentiated along an orbital rotation, that is the coupling
    !! an orbital Hessian at fixed CI coefficients leaves out.
+   !!
+   !! Second-order MCSCF with the orbitals and the CI vector coupled is
+   !! Lengsfield's, J. Chem. Phys. 73, 382 (1980), and Werner and Meyer's,
+   !! J. Chem. Phys. 73, 2342 (1980); for a complete active space, Siegbahn,
+   !! Almlof, Heiberg and Roos's, J. Chem. Phys. 74, 2384 (1981); and see Werner
+   !! and Knowles, J. Chem. Phys. 82, 5053 (1985). The restricted spaces are
+   !! Ivanic's, J. Chem. Phys. 119, 9364 (2003). Folding the CI's response into
+   !! the products of an orbital-only Hessian, as here, eliminates the CI block
+   !! of their coupled equations. The implementation is this repository's own.
    use pic_types, only: dp, int64
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_determinants, only: link_table_t
@@ -50,6 +59,10 @@ module mqc_ormas_response
       real(dp), allocatable :: dm1(:, :)        !! (n_orbitals, n_orbitals), of the state
       real(dp) :: energy = 0.0_dp               !! Of `vector` over `space`
       integer :: products = 0                   !! Hamiltonian products spent so far
+      integer :: unsolved = 0
+         !! Responses since `prepare` that did not reach their tolerance. What
+         !! `respond` returned for them is as far as the solve got, down to no
+         !! response at all, and a Hessian made of it is not the Hessian.
    contains
       procedure :: prepare => response_prepare
       procedure :: respond => response_respond
@@ -117,6 +130,10 @@ contains
 
    subroutine response_respond(this, dh1e, deri, ddm1, ddm2, error, tolerance)
       !! The densities' first-order change under a change of the integrals
+      !!
+      !! A solve that stops short is not an error, since a step made of it is
+      !! still a step; it is counted in `unsolved`, for whoever concludes
+      !! something from the result.
       class(ormas_response_t), intent(inout) :: this
       real(dp), intent(in) :: dh1e(:, :), deri(:, :, :, :)
          !! Change of the active integrals, with the symmetry of integrals
@@ -131,6 +148,7 @@ contains
       real(dp), allocatable :: down1(:, :), down2(:, :, :, :)
       type(ormas_plan_t) :: change
       real(dp) :: closed_energy, length, tol
+      logical :: solved
 
       if (error%has_error()) return
       tol = DEFAULT_TOLERANCE
@@ -168,7 +186,8 @@ contains
       call change%destroy()
       right = -right
       call project_out(this%vector, right)
-      call solve_response(this, right, tol, shift)
+      call solve_response(this, right, tol, shift, solved)
+      if (.not. solved) this%unsolved = this%unsolved + 1
 
       ! `<c|..|x> + <x|..|c>`, as half the difference of the densities of
       ! `c + x` and `c - x`: exact, whatever the length of `x`, which is made
@@ -227,21 +246,23 @@ contains
       vector = vector - dot_product(unit, vector)*unit
    end subroutine project_out
 
-   subroutine solve_response(this, right, tolerance, solution)
+   subroutine solve_response(this, right, tolerance, solution, solved)
       !! `(H - E) x = right` over what is orthogonal to the state, by conjugate
       !! gradients with the diagonal as the preconditioner
       type(ormas_response_t), intent(inout) :: this
       real(dp), intent(in) :: right(:)      !! Orthogonal to `this%vector`
       real(dp), intent(in) :: tolerance     !! Relative to `right`
       real(dp), intent(out) :: solution(:)
+      logical, intent(out) :: solved        !! Whether `tolerance` was reached
 
       real(dp), allocatable :: residual(:), scaled(:), direction(:), image(:)
       real(dp) :: stop_at, work, previous, curvature, step
       integer :: cycle_count
 
       solution = 0.0_dp
+      solved = maxval(abs(right)) <= 0.0_dp
+      if (solved) return
       stop_at = tolerance*sqrt(dot_product(right, right))
-      if (stop_at <= 0.0_dp) return
 
       residual = right
       allocate (scaled(size(right)), direction(size(right)), image(size(right)))
@@ -269,7 +290,8 @@ contains
          step = work/curvature
          solution = solution + step*direction
          residual = residual - step*image
-         if (sqrt(dot_product(residual, residual)) <= stop_at) exit
+         solved = sqrt(dot_product(residual, residual)) <= stop_at
+         if (solved) exit
       end do
    end subroutine solve_response
 
@@ -326,6 +348,7 @@ contains
       this%n_orbitals = 0
       this%energy = 0.0_dp
       this%products = 0
+      this%unsolved = 0
    end subroutine response_destroy
 
 end module mqc_ormas_response
