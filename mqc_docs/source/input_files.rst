@@ -96,6 +96,8 @@ Entries of a list are counted from zero in such a message.
   ``true``.
 - A section is an object: ``"scf": "tight"`` is refused, and ``"scf": {}`` asks
   for the defaults.
+- ``schema.name`` and ``schema.version`` are strings, and a number does for
+  either: no calculation reads them.
 - ``null`` is no value of any key, section or list entry. To leave a key at its
   default, leave the key out.
 

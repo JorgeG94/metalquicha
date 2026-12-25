@@ -171,9 +171,9 @@ contains
       config%fragment_breakdown = "csv"
 
       ! ---- schema ----------------------------------------------------------
-      call require_string(json, "schema.name", config%schema_name, error)
+      call require_label(json, "schema.name", config%schema_name, error)
       if (error%has_error()) return
-      call require_string(json, "schema.version", config%schema_version, error)
+      call require_label(json, "schema.version", config%schema_version, error)
       if (error%has_error()) return
       call optional_int(json, "schema.index_base", config%index_base)
       call optional_string(json, "schema.units", config%units)
@@ -763,28 +763,18 @@ contains
 
    subroutine read_reference_fragment(json, config, error)
       !! `keywords.fragmentation.reference_fragment`, a 0-based fragment index
-      !!
-      !! Presence and type are read before the value, because `optional_int`
-      !! reports a string it could not convert the same way it reports an
-      !! absent key -- and an index spelled `"0"` that silently vanished would
-      !! leave an Energy deck looking as though it never asked.
       type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
       character(len=*), parameter :: PATH = "keywords.fragmentation.reference_fragment"
-      integer :: kind
       logical :: found
 
-      call json%info(PATH, found=found, var_type=kind)
+      call json%info(PATH, found=found)
       if (.not. found) return
       config%reference_fragment_set = .true.
-      if (kind /= json_integer) then
-         call error%set(ERROR_VALIDATION, PATH//" must be an integer: the 0-based "// &
-                        "position of a fragment in the molecule's 'fragments' list.")
-         return
-      end if
-      call json%get(PATH, config%reference_fragment, found)
+      call require_int(json, PATH, config%reference_fragment, error)
+      if (error%has_error()) return
       if (config%reference_fragment < 0) then
          call error%set(ERROR_VALIDATION, PATH//" is "// &
                         int_to_key(config%reference_fragment)//", and it is 0-based -- "// &
@@ -1073,22 +1063,11 @@ contains
                call error%set(ERROR_VALIDATION, ROOT//".orbitals is an empty list")
                return
             end if
+            allocate (indices(n))
             do i = 1, n
-               call json%info(ROOT//".orbitals("//int_to_key(i)//")", found=found, &
-                              var_type=kind)
-               if (kind /= json_integer) then
-                  call error%set(ERROR_VALIDATION, ROOT//".orbitals["// &
-                                 int_to_key(i - 1)//"] is not an integer; a list holds "// &
-                                 "orbital numbers as the report prints them")
-                  return
-               end if
+               call require_int(json, ROOT//".orbitals("//int_to_key(i)//")", indices(i), error)
+               if (error%has_error()) return
             end do
-            call json%get(ROOT//".orbitals", indices, found)
-            if (.not. found .or. .not. allocated(indices)) then
-               call error%set(ERROR_VALIDATION, ROOT//".orbitals could not be read as "// &
-                              "a list of integers")
-               return
-            end if
             if (any(indices < 1)) then
                call error%set(ERROR_VALIDATION, ROOT//".orbitals: orbital numbers are "// &
                               "those of the printed report, which count from 1")
@@ -2116,7 +2095,7 @@ contains
       end if
       call json%info(path//"(1)", found=found, var_type=kind)
       select case (kind)
-      case (json_integer)
+      case (json_integer, json_real)
          call json%get(path, indices, found)
          if (.not. found) then
             call error%set(ERROR_VALIDATION, "keywords.neo.quantum_nuclei could not be read "// &
@@ -2158,7 +2137,6 @@ contains
       type(error_t), intent(inout) :: error
 
       character(len=*), parameter :: KEY = "properties.bonding_analysis.atom_charges"
-      character(len=:), allocatable :: item
       logical :: found
       integer :: i, kind, n
 
@@ -2172,15 +2150,7 @@ contains
       end if
       allocate (atom_charges(n))
       do i = 1, n
-         item = KEY//"("//int_to_key(i)//")"
-         ! The library converts: 0.5 and "1" would both be read as integers.
-         call json%info(item, found=found, var_type=kind)
-         if (.not. found .or. kind /= json_integer) then
-            call error%set(ERROR_VALIDATION, KEY//" is a list of integers, and "// &
-                           shown(item)//" is not one.")
-            return
-         end if
-         call require_int(json, item, atom_charges(i), error)
+         call require_int(json, KEY//"("//int_to_key(i)//")", atom_charges(i), error)
          if (error%has_error()) return
       end do
    end subroutine read_atom_charges
@@ -2197,7 +2167,7 @@ contains
 
       character(len=*), parameter :: BLOCK = "keywords.optimization."
       logical :: found
-      integer :: i, kind, n
+      integer :: i, n
       integer :: states(2)
 
       if (error%has_error()) return
@@ -2210,15 +2180,7 @@ contains
                            "the two states to intersect.")
             return
          end if
-         ! The type is checked because the library converts: 1.5 and "1" would
-         ! both be read as 1.
          do i = 1, 2
-            call json%info(BLOCK//"states("//int_to_key(i)//")", found=found, var_type=kind)
-            if (.not. found .or. kind /= json_integer) then
-               call error%set(ERROR_VALIDATION, BLOCK//"states must be two integers, "// &
-                              "for example [1, 2].")
-               return
-            end if
             call require_int(json, BLOCK//"states("//int_to_key(i)//")", states(i), error)
             if (error%has_error()) return
          end do
@@ -3314,6 +3276,25 @@ contains
          call error%set(ERROR_VALIDATION, "Missing required key: "//shown(path))
       end if
    end subroutine require_string
+
+   subroutine require_label(json, path, value, error)
+      !! `require_string`, for a key no calculation reads: a number does too,
+      !! kept as the library writes it
+      type(deck_file_t), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      character(len=:), allocatable, intent(out) :: value
+      type(error_t), intent(out) :: error
+
+      integer :: kind
+      logical :: found
+
+      call json%info(path, found=found, var_type=kind)
+      if (found .and. (kind == json_integer .or. kind == json_real)) then
+         call json%get(path, value, found)
+      else
+         call require_string(json, path, value, error)
+      end if
+   end subroutine require_label
 
    subroutine require_int(json, path, value, error)
       !! Fetch an integer, or record a missing-key error

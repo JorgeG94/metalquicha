@@ -145,6 +145,7 @@ contains
                   new_unittest("frozen_core_count", test_frozen_core_count), &
                   new_unittest("wrong_types_are_refused", test_wrong_types), &
                   new_unittest("wrong_entries_are_refused", test_wrong_entries), &
+                  new_unittest("a_whole_real_is_an_integer", test_whole_reals), &
                   new_unittest("a_block_is_an_object", test_blocks), &
                   new_unittest("schema_strings_are_strings", test_schema_strings), &
                   new_unittest("optimization_hess_end", test_hess_end), &
@@ -348,6 +349,43 @@ contains
                  "1.0 is an index and 3 is a coordinate")
    end subroutine test_wrong_entries
 
+   subroutine test_whole_reals(error)
+      !! 2.0 is 2 in every list of integers there is, and 1.5 in none
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+
+      character(len=*), parameter :: HF = '"method": "hf", "basis": "sto-3g"'
+
+      call write_deck(HF, "Energy", '"optimization": {"states": [1, 2.0]}, '// &
+                      '"neo": {"quantum_nuclei": [0.0]}', "", two_atoms(), &
+                      root='"properties": {"bonding_analysis": {"type": "gms_quao", '// &
+                      '"adaptation_split": true, "atom_charges": [1.0, -1], '// &
+                      '"cube": {"orbitals": [1.0]}}}')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, all(config%opt_conical_states == [1, 2]) .and. &
+                 all(config%neo_quantum_indices == [1]) .and. &
+                 all(config%bonding_atom_charges == [1, -1]) .and. &
+                 all(config%bonding_cube%indices == [1]), "a whole real was misread")
+      if (allocated(error)) return
+
+      call write_deck(HF, "Energy", '"optimization": {"states": [1, 1.5]}', "", two_atoms())
+      call refuse(error, "keywords.optimization.states[1] must be an integer")
+      if (allocated(error)) return
+      call write_deck(HF, "Energy", '"neo": {"quantum_nuclei": [0.5]}', "", two_atoms())
+      call refuse(error, "keywords.neo.quantum_nuclei[0] must be an integer")
+      if (allocated(error)) return
+      call write_deck(HF, "Energy", '"neo": {"quantum_nuclei": "H"}', "", two_atoms())
+      call refuse(error, "quantum_nuclei must be a list of 0-based atom indices or of element symbols")
+      if (allocated(error)) return
+      call write_deck(HF, "Energy", "", "", two_atoms(), &
+                      root='"properties": {"bonding_analysis": {"type": "gms_quao", '// &
+                      '"cube": {"orbitals": [1.5]}}}')
+      call refuse(error, "properties.bonding_analysis.cube.orbitals[0] must be an integer")
+   end subroutine test_whole_reals
+
    subroutine test_blocks(error)
       !! A block that is not an object has no keys to be wrong, and set nothing
       type(error_type), allocatable, intent(out) :: error
@@ -403,20 +441,42 @@ contains
    end subroutine test_blocks
 
    subroutine test_schema_strings(error)
-      !! `schema.name` and `schema.version` are strings, 1.0 no less than null
+      !! `schema.name` and `schema.version` are strings, or numbers: they decide
+      !! nothing, and 1.0 is what many a deck says
       type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
       integer :: unit, k
 
-      character(len=48), parameter :: BLOCKS(4) = [character(len=48) :: &
-                                                   '{"name": "x", "version": 1.0}', &
-                                                   '{"name": 5, "version": "1.0"}', &
+      character(len=48), parameter :: TAKEN(3) = [character(len=48) :: &
+                                                  '{"name": "x", "version": 1.0}', &
+                                                  '{"name": "x", "version": 1}', &
+                                                  '{"name": 5, "version": "1.0"}']
+      character(len=48), parameter :: BLOCKS(6) = [character(len=48) :: &
+                                                   '{"name": "x", "version": true}', &
+                                                   '{"name": "x", "version": [1]}', &
+                                                   '{"name": {}, "version": "1.0"}', &
+                                                   '{"name": false, "version": "1.0"}', &
                                                    '{"name": "x", "version": null}', "5"]
-      character(len=48), parameter :: SAID(4) = [character(len=48) :: &
+      character(len=48), parameter :: SAID(6) = [character(len=48) :: &
                                                  "schema.version must be a string", &
+                                                 "schema.version must be a string", &
+                                                 "schema.name must be a string", &
                                                  "schema.name must be a string", &
                                                  "schema.version must be a string", &
                                                  "schema must be an object"]
 
+      do k = 1, size(TAKEN)
+         open (newunit=unit, file=DECK, status="replace", action="write")
+         write (unit, "(A)") '{"schema": '//trim(TAKEN(k))//','
+         write (unit, "(A)") '"model": {"method": "hf", "basis": "sto-3g"}, "driver": "Energy",'
+         write (unit, "(A)") '"molecules": [{'//two_atoms()//'}]}'
+         close (unit)
+         call read_deck(config, parse_error)
+         call check(error,.not. parse_error%has_error(), trim(TAKEN(k))//": "// &
+                    parse_error%get_message())
+         if (allocated(error)) return
+      end do
       do k = 1, size(BLOCKS)
          open (newunit=unit, file=DECK, status="replace", action="write")
          write (unit, "(A)") '{"schema": '//trim(BLOCKS(k))//','

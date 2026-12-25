@@ -983,8 +983,7 @@ contains
    subroutine check_keyword_lists(core, root, error)
       !! The lists under `keywords`, and what each holds
       !!
-      !! `optimization.states` and the lists under `properties.bonding_analysis`
-      !! are the reader's, which takes none but integers there, not even 2.0.
+      !! Those under `properties.bonding_analysis` are the reader's.
       type(json_core), intent(inout) :: core
       type(json_value), pointer, intent(in) :: root
       type(error_t), intent(inout) :: error
@@ -993,13 +992,14 @@ contains
       integer :: i, kind
       logical :: found
 
-      integer, parameter :: N_LISTS = 6
+      integer, parameter :: N_LISTS = 7
       character(len=40), parameter :: INTEGER_LISTS(N_LISTS) = [character(len=40) :: &
                                                                 "keywords.mcscf.ormas.subspaces", &
                                                                 "keywords.mcscf.ormas.min_electrons", &
                                                                 "keywords.mcscf.ormas.max_electrons", &
                                                                 "keywords.mcscf.ormas.lone_pairs", &
                                                                 "keywords.fragmentation.detached_atoms", &
+                                                                "keywords.optimization.states", &
                                                                 "keywords.optimization.frozen_atoms"]
 
       do i = 1, N_LISTS
@@ -1023,6 +1023,13 @@ contains
       ! Indices or symbols, and the first entry says which.
       call core%get(root, "keywords.neo.quantum_nuclei", list, found)
       if (found .and. associated(list)) then
+         call core%info(list, var_type=kind)
+         if (kind /= json_array) then
+            call error%set(ERROR_VALIDATION, "keywords.neo.quantum_nuclei must be a list of "// &
+                           "0-based atom indices or of element symbols, and the deck gives it "// &
+                           json_type_name(kind)//".")
+            return
+         end if
          call core%get_child(list, first)
          kind = json_integer
          if (associated(first)) call core%info(first, var_type=kind)
