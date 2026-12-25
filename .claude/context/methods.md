@@ -431,7 +431,10 @@ The methods:
     what the orbitals lack of the symmetry, and dividing that by zero gave
     curvatures of -0.02 to -50, and no result from 8 runs in 40.
     `find_partner` takes the partner from the failed solve by inverse iteration,
-    and the response is taken without it; coupled by more than 1e-5 hartree per
+    or from one that ended with a response a thousand times its right-hand side:
+    the two energies differ by rounding, and divided by that a coupling of
+    rounding passes for solved (one run in seventy).
+    The response is then taken without it; coupled by more than 1e-5 hartree per
     radian the pair splits, and the response counts as unsolved.
   - *The state itself*, where a change moves the vector by nothing. One
     projection leaves rounding of `V c`, which is then the whole right-hand

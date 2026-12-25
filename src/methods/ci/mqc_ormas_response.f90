@@ -65,6 +65,11 @@ module mqc_ormas_response
       !! States degenerate with the one responding that are looked for
    real(dp), parameter :: DEGENERATE = 1.0e-6_dp
       !! Hartree. Two states this close are taken for degenerate
+   real(dp), parameter :: TOO_LONG = 1.0e3_dp
+      !! Length of a response over that of its right-hand side, per hartree,
+      !! past which something lies within a millihartree and a partner is
+      !! looked for. Two energies equal to rounding differ by some 1e-13, and
+      !! divided by that a coupling of rounding passes for solved.
    real(dp), parameter :: PARTNER_COUPLING = 1.0e-5_dp
       !! Hartree per radian. A change that couples the state to a partner by
       !! more than this splits them, and the lower one then has a cusp there
@@ -93,6 +98,8 @@ module mqc_ormas_response
          !! (space%n_determinants, MAX_PARTNERS), orthonormal states degenerate
          !! with `vector`, the first `n_partners` of them
       integer :: n_partners = 0
+      logical :: no_more_partners = .false.
+         !! A search since `prepare` found none
       real(dp), allocatable :: diagonal(:)      !! (space%n_determinants), `<D|H|D> - E`
       real(dp), allocatable :: dm1(:, :)        !! (n_orbitals, n_orbitals), of the state
       real(dp) :: energy = 0.0_dp
@@ -271,9 +278,15 @@ contains
          if (error%has_error()) return
          call solve_response(this, right, tol, shift, solved)
       end if
-      do while (.not. solved .and. this%n_partners < MAX_PARTNERS)
+      length = sqrt(dot_product(right, right))
+      do while (this%n_partners < MAX_PARTNERS)
+         if (solved .and. (this%no_more_partners .or. &
+                           sqrt(dot_product(shift, shift)) <= TOO_LONG*length)) exit
          call find_partner(this, right, shift, found)
-         if (.not. found) exit
+         if (.not. found) then
+            this%no_more_partners = .true.
+            exit
+         end if
          call solve_response(this, right, tol, shift, solved)
       end do
       coupling = 0.0_dp
@@ -510,6 +523,7 @@ contains
       this%products = 0
       this%unsolved = 0
       this%n_partners = 0
+      this%no_more_partners = .false.
       this%penalised = .false.
    end subroutine response_destroy
 

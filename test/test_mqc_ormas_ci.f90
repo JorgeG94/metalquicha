@@ -1528,6 +1528,17 @@ contains
                  more="and is what it was")
       if (allocated(error)) return
 
+      ! The same with the two apart by what rounding leaves, where the equations
+      ! have a solution and it is a hundred thousand long.
+      h1e(3, 3) = LEVEL(3) + 1.0e-12_dp
+      call response%prepare(space, h1e, eri, vectors(:, 1), dm1, err)
+      call response%respond(dh, eri, ddm1, ddm2, err, tolerance=1.0e-10_dp)
+      call check(error, response%n_partners, 1, "the nearly degenerate state was not found")
+      if (allocated(error)) return
+      call check(error, maxval(abs(ddm1 - alone)), 0.0_dp, thr=1.0e-6_dp, &
+                 more="and the response is what it was")
+      if (allocated(error)) return
+
       dh(2, 3) = 1.0e-2_dp
       dh(3, 2) = 1.0e-2_dp
       call response%respond(dh, eri, ddm1, ddm2, err)
