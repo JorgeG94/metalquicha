@@ -22,7 +22,8 @@ module test_mqc_fingerprint
    use mqc_config_types, only: mqc_config_t
    use mqc_method_types, only: METHOD_TYPE_GFN2, METHOD_TYPE_DFT, METHOD_TYPE_HF, &
                                METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_T, &
-                               METHOD_TYPE_CCSD_T_F12, METHOD_TYPE_MCSCF
+                               METHOD_TYPE_CCSD_T_F12, METHOD_TYPE_MCSCF, METHOD_TYPE_CCSD, &
+                               METHOD_TYPE_CCSD_F12
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN
    use mqc_combinatorics, only: COUNTERPOISE_NONE, COUNTERPOISE_VMFC, COUNTERPOISE_SSFC
    implicit none
@@ -836,6 +837,10 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(system_geometry_t) :: sys
       type(method_config_t) :: config, named
+      integer :: k
+      integer, parameter :: SENT(3) = [METHOD_TYPE_MP2, METHOD_TYPE_CCSD, METHOD_TYPE_CCSD_T]
+      integer, parameter :: KEPT(4) = [METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_F12, &
+                                       METHOD_TYPE_CCSD_T_F12, METHOD_TYPE_MCSCF]
 
       call water_dimer(sys)
       call dft(config)
@@ -856,10 +861,25 @@ contains
       call check(error,.not. reference_is_fitted(named, cuest_built=.true.), &
                  "'auto' keeps a relativistic reference on the CPU")
       if (allocated(error)) return
-      call correlated(named, METHOD_TYPE_MP2)
-      call check(error,.not. reference_is_fitted(named, cuest_built=.true.), &
-                 "nothing past the SCF runs on cuEST")
-      if (allocated(error)) return
+      do k = 1, size(SENT)
+         call correlated(named, SENT(k))
+         call check(error, reference_is_fitted(named, cuest_built=.true.), &
+                    "'auto' sends the SCF of MP2 and coupled cluster to cuEST")
+         if (allocated(error)) return
+         call check(error,.not. reference_is_fitted(named, cuest_built=.false.), &
+                    "a CPU build should leave a correlated deck's hash alone")
+         if (allocated(error)) return
+         named%corr%local%enabled = .true.
+         call check(error,.not. reference_is_fitted(named, cuest_built=.true.), &
+                    "'auto' keeps local correlation on the CPU")
+         if (allocated(error)) return
+      end do
+      do k = 1, size(KEPT)
+         call correlated(named, KEPT(k))
+         call check(error,.not. reference_is_fitted(named, cuest_built=.true.), &
+                    "explicit correlation and CASSCF never reach cuEST")
+         if (allocated(error)) return
+      end do
 
       call dft(named)
       named%backend = "cuest"

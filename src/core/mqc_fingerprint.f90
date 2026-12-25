@@ -20,7 +20,7 @@ module mqc_fingerprint
    use mqc_calc_types, only: CALC_TYPE_HESSIAN
    use mqc_calculation_defaults, only: DEFAULT_DISPLACEMENT, DEFAULT_RESPONSE_TOL, &
                                        HESSIAN_METHOD_ANALYTIC
-   use mqc_method_types, only: METHOD_TYPE_GFN1, METHOD_TYPE_GFN2, METHOD_TYPE_MCSCF, &
+   use mqc_method_types, only: METHOD_TYPE_GFN1, METHOD_TYPE_GFN2, METHOD_TYPE_MCSCF, METHOD_TYPE_HF, &
                                METHOD_TYPE_DFT, METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD, &
                                METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12, &
                                METHOD_TYPE_CCSD_T
@@ -442,8 +442,9 @@ contains
       !!
       !! cuEST has no exact two-electron integrals, so it fits every reference
       !! it is given, whatever `keywords.scf.density_fitting` says.
-      ! `auto` follows `hf_run` and `dft_run`, which keep on the CPU what cuEST
-      ! does not have.
+      ! What reaches it is what `hf_run` and `dft_run` send. A backend named
+      ! 'cuest' is refused MP2 and coupled cluster; 'auto' is not, and keeps on
+      ! the CPU only what the last select asks about.
       type(method_config_t), intent(in) :: config
       logical, intent(in) :: cuest_built
          !! Whether `auto` can mean cuEST, which it does in a build that has it
@@ -453,16 +454,23 @@ contains
       integer :: backend
 
       fitted = config%scf%density_fitting
-      if (fitted .or. .not. method_runs_on_cuest(int(config%method_type))) return
+      if (fitted) return
       call parse_backend_name(config%backend, backend, error)
       ! An unknown name is the reader's to refuse.
       if (error%has_error()) return
       select case (backend)
       case (BACKEND_CUEST)
-         fitted = .true.
+         fitted = method_runs_on_cuest(int(config%method_type))
       case (BACKEND_AUTO)
-         fitted = cuest_built .and. trim(config%relativistic) == "none" &
-                  .and. .not. config%corr%local%enabled
+         if (.not. cuest_built .or. trim(config%relativistic) /= "none" &
+             .or. config%corr%local%enabled) return
+         select case (config%method_type)
+         case (METHOD_TYPE_HF, METHOD_TYPE_DFT, METHOD_TYPE_MP2, METHOD_TYPE_CCSD, &
+               METHOD_TYPE_CCSD_T)
+            fitted = .true.
+         case default
+            ! Explicit correlation and the multiconfigurational methods run on the CPU.
+         end select
       case default
          ! The others fit when they are told to.
       end select
