@@ -64,12 +64,18 @@ module mqc_json_config_reader
    ! -- the parser's procedure-pointer component comes up null and the first
    ! `load` jumps to address zero. gfortran is unaffected.
    use json_module, only: json_file, json_integer, json_string, json_object, &
-                          json_array, json_logical
+                          json_array, json_logical, json_null, json_real
    implicit none
    private
 
    public :: read_json_config_file  !! Parse a JSON input file into mqc_config_t
    public :: read_json_config_text  !! Parse settings from a JSON string, no molecules
+
+   type, extends(json_file) :: deck_file_t
+      !! A deck, and what was wrong with the first value of the wrong type
+      character(len=:), allocatable :: wrong_type
+         !! The whole message; unallocated while every value read had its type
+   end type deck_file_t
 
 contains
 
@@ -79,7 +85,7 @@ contains
       type(mqc_config_t), intent(out) :: config
       type(error_t), intent(out) :: error
 
-      type(json_file) :: json
+      type(deck_file_t) :: json
       logical :: file_exists
 
       inquire (file=filename, exist=file_exists)
@@ -98,10 +104,12 @@ contains
 
       ! Validate before reading, so a misspelled key is reported as itself
       ! rather than silently taking the default of the key it was meant to be.
-      call ensure_valid_json(json, error)
+      call ensure_valid_json(json%json_file, error)
       if (.not. error%has_error()) then
          call populate_config(json, directory_of(filename), config, error)
       end if
+      ! Before any other error: that one may be of the default left in place.
+      if (allocated(json%wrong_type)) call error%set(ERROR_VALIDATION, json%wrong_type)
       call json%destroy()
 
       if (error%has_error()) call error%add_context("mqc_json_config_reader:"//trim(filename))
@@ -122,7 +130,7 @@ contains
       type(mqc_config_t), intent(out) :: config
       type(error_t), intent(out) :: error
 
-      type(json_file) :: json
+      type(deck_file_t) :: json
 
       call json%initialize()
       call json%deserialize(text)
@@ -132,12 +140,13 @@ contains
          return
       end if
 
-      call ensure_valid_json(json, error, settings_only=.true.)
+      call ensure_valid_json(json%json_file, error, settings_only=.true.)
       if (.not. error%has_error()) then
          ! No base directory: an xyz path is only ever reached through a
          ! molecules block, which this mode does not have.
          call populate_config(json, "", config, error, settings_only=.true.)
       end if
+      if (allocated(json%wrong_type)) call error%set(ERROR_VALIDATION, json%wrong_type)
       call json%destroy()
 
       if (error%has_error()) call error%add_context("mqc_json_config_reader:settings")
@@ -145,7 +154,7 @@ contains
 
    subroutine populate_config(json, base_dir, config, error, settings_only)
       !! Fill every section of the config from an already-loaded document
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: base_dir  !! Directory holding the JSON, for xyz paths
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(out) :: error
@@ -252,7 +261,7 @@ contains
       block
          character(len=:), allocatable :: density_text
          logical :: density_named
-         call json%get("properties.density", density_text, density_named)
+         call get_string(json, "properties.density", density_text, density_named)
          if (density_named .and. allocated(density_text)) then
             density_text = to_lower(trim(density_text))
             select case (density_text)
@@ -500,7 +509,7 @@ contains
          ! Read into a deferred-length local, since the config field is fixed
          ! width and `optional_string` takes an allocatable.
          character(len=:), allocatable :: backend_text
-         call json%get("backend", backend_text, backend_named)
+         call get_string(json, "backend", backend_text, backend_named)
          if (backend_named .and. allocated(backend_text)) config%backend = backend_text
       end block
       ! The continuum is switched on by the presence of the block rather than by
@@ -513,7 +522,7 @@ contains
          ! width and `optional_string` takes an allocatable.
          character(len=:), allocatable :: pcm_method_text
          logical :: pcm_method_named
-         call json%get("keywords.pcm.method", pcm_method_text, pcm_method_named)
+         call get_string(json, "keywords.pcm.method", pcm_method_text, pcm_method_named)
          if (pcm_method_named .and. allocated(pcm_method_text)) then
             config%pcm_method = pcm_method_text
          end if
@@ -521,7 +530,7 @@ contains
       block
          character(len=:), allocatable :: scheme_text
          logical :: scheme_named
-         call json%get("keywords.pcm.correlation", scheme_text, scheme_named)
+         call get_string(json, "keywords.pcm.correlation", scheme_text, scheme_named)
          if (scheme_named .and. allocated(scheme_text)) then
             scheme_text = to_lower(trim(scheme_text))
             select case (scheme_text)
@@ -737,7 +746,7 @@ contains
 
    subroutine read_cell(json, config, error)
       !! `molecules[0].cell`, kept as the numbers the deck gives
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -759,7 +768,7 @@ contains
       !! reports a string it could not convert the same way it reports an
       !! absent key -- and an index spelled `"0"` that silently vanished would
       !! leave an Energy deck looking as though it never asked.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -880,14 +889,14 @@ contains
 
    subroutine read_scf_exchange(json, config, error)
       !! `keywords.scf.exchange`: "exact" (the default) or "cosx"
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
       character(len=:), allocatable :: text
       logical :: found, grid_named, final_named
 
-      call json%get("keywords.scf.exchange", text, found)
+      call get_string(json, "keywords.scf.exchange", text, found)
       if (found .and. allocated(text)) then
          select case (to_lower(trim(adjustl(text))))
          case ("exact")
@@ -1024,7 +1033,7 @@ contains
       !! orbitals on the default grid. `orbitals` is `"occupied"`, `"all"`, or
       !! a list of orbital numbers as the printed report gives them (1-based,
       !! core orbitals counted).
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1141,7 +1150,7 @@ contains
 
    subroutine read_bonding_molden(json, config, error)
       !! `properties.bonding_analysis.molden`, whether to write a Molden file
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1266,6 +1275,10 @@ contains
 
       character(len=*), parameter :: KEY = "keywords.mcscf.freeze_core "
 
+      call check_core_count("keywords.mcscf.n_frozen_core", config%mcscf_n_frozen_core, error)
+      call check_core_count("keywords.correlation.n_frozen_core", config%corr_n_frozen_core, &
+                            error)
+      if (error%has_error()) return
       if (.not. config%mcscf_freeze_core) then
          if (config%mcscf_n_frozen_core >= 0) then
             call error%set(ERROR_VALIDATION, "keywords.mcscf.n_frozen_core says how many "// &
@@ -1297,6 +1310,21 @@ contains
       end if
    end subroutine check_frozen_core_run
 
+   subroutine check_core_count(key, count, error)
+      !! Refuse a number of core orbitals that is no number of orbitals
+      !!
+      !! -1 is what an absent key has, and a deck may write it: count them from
+      !! the elements.
+      character(len=*), intent(in) :: key
+      integer, intent(in) :: count
+      type(error_t), intent(inout) :: error
+
+      if (error%has_error() .or. count >= -1) return
+      call error%set(ERROR_VALIDATION, key//" is "//int_to_key(count)//". Give how many "// &
+                     "core orbitals to freeze, or -1, or leave the key out, to have them "// &
+                     "counted from the elements.")
+   end subroutine check_core_count
+
    pure function is_fragmented(config) result(fragmented)
       !! Whether the deck asks for a many-body expansion: fragments declared on
       !! any molecule, and a level above zero -- what the adapter calls
@@ -1317,7 +1345,7 @@ contains
 
    subroutine read_fragmentation(json, config, error)
       !! The keywords.fragmentation block, including per-level cutoffs
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(out) :: error
 
@@ -1383,14 +1411,14 @@ contains
 
    subroutine read_afo_localization(json, config, error)
       !! `keywords.fragmentation.afo_localization`, "er" or "boys"
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
       character(len=:), allocatable :: text
       logical :: found
 
-      call json%get("keywords.fragmentation.afo_localization", text, found)
+      call get_string(json, "keywords.fragmentation.afo_localization", text, found)
       if (.not. found .or. .not. allocated(text)) return
       select case (to_lower(trim(adjustl(text))))
       case ("er", "boys")
@@ -1405,7 +1433,7 @@ contains
    subroutine read_detached_atoms(json, config, error)
       !! `keywords.fragmentation.detached_atoms`, 0-based as every atom index
       !! in a deck
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1429,7 +1457,7 @@ contains
       !! `rcut` is not here: it decides which pairs are solved quantum
       !! mechanically, which is a property of the partition, so it is read from
       !! `keywords.fragmentation` beside `resppc`.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1462,7 +1490,7 @@ contains
       !!
       !! Both spellings are probed rather than enumerated: json-fortran offers
       !! no way to list an object's keys through the `json_file` interface.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(out) :: error
 
@@ -1545,7 +1573,7 @@ contains
 
    subroutine read_f12(json, spelling, config, error)
       !! The explicitly correlated keywords, and what such a method cannot take
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: spelling    !! `model.method`, as written
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
@@ -1585,7 +1613,7 @@ contains
 
    subroutine read_f12_variant(json, spelling, config, error)
       !! `keywords.cc.f12_variant`: how the geminals enter coupled cluster
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: spelling    !! `model.method`, as written
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
@@ -1673,7 +1701,7 @@ contains
 
    subroutine read_efp_dispersion(json, config, error)
       !! `keywords.efp.dispersion`: "all" or "dipole", or a refusal
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1718,22 +1746,19 @@ contains
       !! built. Whether
       !! the *functional* has published damping parameters is not -- that needs
       !! `model.functional`, and is answered where the correction is evaluated.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
       character(len=:), allocatable :: text
       character(len=:), allocatable :: lowered
       logical :: as_logical, found
-      integer :: i
+      integer :: i, kind
 
-      call optional_string(json, "keywords.dft.dispersion", text)
-      if (.not. allocated(text)) then
-         ! Not a string. Either absent, or the boolean form. `json%get` with
-         ! `found` present swallows the type mismatch rather than raising, so
-         ! asking twice is safe.
+      call json%info("keywords.dft.dispersion", found=found, var_type=kind)
+      if (.not. found) return
+      if (kind == json_logical) then
          call json%get("keywords.dft.dispersion", as_logical, found)
-         if (.not. found) return
          if (as_logical) then
             call error%set(ERROR_VALIDATION, "keywords.dft.dispersion is `true`, which "// &
                            "does not say which correction. Name it: "//DISPERSION_KINDS//". "// &
@@ -1743,6 +1768,8 @@ contains
          config%dft_dispersion = .false.
          return
       end if
+      call optional_string(json, "keywords.dft.dispersion", text)
+      if (.not. allocated(text)) return
 
       lowered = trim(adjustl(text))
       do i = 1, len(lowered)
@@ -1784,7 +1811,7 @@ contains
       !! reported before any integral is computed. Whether the build *has*
       !! the path named is not asked here: reading a deck must mean the same
       !! thing whatever was linked. The backend refuses that one.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1815,7 +1842,7 @@ contains
       !! `properties.raman.method`, as a `RAMAN_METHOD_*` code, or a refusal
       !!
       !! Absent, the default on the type stands.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1848,7 +1875,7 @@ contains
       !! for `semi-numerical`. Refused rather than defaulted: a deck that
       !! asked for `numerical` and quietly got the analytic Hessian would
       !! report a number from a route it did not pick.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1877,7 +1904,7 @@ contains
       !! multipole expansion later, and refused rather than quietly resolved: a
       !! deck that asked for `matrix_free` and got the size rule instead would
       !! report a timing for a route it did not pick.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1917,7 +1944,7 @@ contains
       !! number under the name of an approximation it did not run. The
       !! tolerance floor is refused here for the same reason -- clamping it
       !! would report convergence at a threshold the deck never asked for.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2035,7 +2062,7 @@ contains
       !! element symbols; the first entry decides which, and the two are not
       !! mixed. A `neo` block without it is refused rather than read as "none":
       !! a deck that opened the block meant to quantise something.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
       character(len=*), parameter :: path = "keywords.neo.quantum_nuclei"
@@ -2121,7 +2148,7 @@ contains
       !!
       !! What the integers may be, and whether there are as many as atoms, is
       !! the analysis's to check: it has the molecule.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       integer, allocatable, intent(inout) :: atom_charges(:)
       type(error_t), intent(inout) :: error
 
@@ -2159,7 +2186,7 @@ contains
       !! The values are checked here, where a bad one can be quoted back.
       !! Whether the rest of the deck can support the search is decided in
       !! `mqc_config_adapter`, which has the method and the fragment count.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2203,7 +2230,7 @@ contains
       !! Read a real that has to be positive, leaving `value` alone when absent
       !!
       !! Zero or below would otherwise read as "not given" further on.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       real(dp), intent(inout) :: value
       type(error_t), intent(inout) :: error
@@ -2226,7 +2253,7 @@ contains
       !!
       !! Zero-based in the deck, as every atom index in this format is, and
       !! stored one-based. The conversion happens once, here.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2259,7 +2286,7 @@ contains
       !! the only thing that can catch the mistake -- three atoms under
       !! `"type": "torsion"` is a perfectly well-formed list of integers.
       use mqc_optimizer_types, only: constraint_from_string, constraint_atom_count
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2327,7 +2354,7 @@ contains
       !!
       !! `inherit_scf: false` skips the seed, leaving the type defaults for
       !! anything the object does not name.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
 
       call optional_logical(json, "properties.fukui.scf.inherit_scf", &
@@ -2393,7 +2420,7 @@ contains
       !! `character(len=32)` fields on `scf_numerics_t` are not. Reading into a
       !! local and assigning only when the key was there keeps the "absent
       !! means keep what you inherited" rule intact.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: key
       character(len=*), intent(inout) :: target
       character(len=:), allocatable :: buf
@@ -2411,7 +2438,7 @@ contains
       !!
       !! The schema has already refused a `subscf` that does not belong to a
       !! projection guess, and a projection guess with no steps.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2439,7 +2466,7 @@ contains
    subroutine read_molecule(json, prefix, base_dir, charge, multiplicity, geom, &
                             nfrag, fragments, uniform, nbonds, nbroken, bonds, error)
       !! One entry of the molecules array
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: prefix    !! e.g. "molecules(1)"
       character(len=*), intent(in) :: base_dir  !! For resolving a relative xyz path
       integer, intent(out) :: charge, multiplicity
@@ -2478,7 +2505,7 @@ contains
 
    subroutine read_spin_scaling(json, config)
       !! `keywords.correlation.scs` and its two factors
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config   !! `corr_scs` as the method name set it
 
       type(mqc_config_t) :: defaults
@@ -2498,7 +2525,7 @@ contains
 
    subroutine read_correlation_basis(json, config, error)
       !! `keywords.correlation.aux_basis`, refused where nothing would fit with it
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2520,7 +2547,7 @@ contains
       !!
       !! `accuracy` sets every threshold and is read first, so a threshold
       !! named beside it replaces that one of the set.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
          !! `corr_local%enabled` in: whether the method name asks for it
       type(error_t), intent(inout) :: error
@@ -2592,7 +2619,7 @@ contains
       !! space looks like from here. The schema has already established that
       !! there are three lists of one length or `lone_pair_holes` in their
       !! place, so this only reads.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2651,7 +2678,7 @@ contains
       !! implemented. CASPT2 and the partially contracted and quasi-degenerate
       !! NEVPT2 variants are refused by name rather than read as the one that
       !! exists, since each gives a different number.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2686,7 +2713,7 @@ contains
       !! 1, since nothing downstream reads a single-state weight and an
       !! always-allocated `[1.0]` would be one more thing to keep in sync with
       !! the default.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2758,7 +2785,7 @@ contains
       !! absent key both resolve to `config%mcscf_gradient_roots` left
       !! unallocated; called from `read_mcscf_state_averaging`, after
       !! `mcscf_n_states` is already set, since a list is validated against it.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2817,7 +2844,7 @@ contains
       !! grows with the square of `n_states`. Called from
       !! `read_mcscf_state_averaging`, after `mcscf_n_states` is set, since
       !! each pair is validated against it.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2876,7 +2903,7 @@ contains
 
    subroutine read_avas_orbitals(json, config, error)
       !! `keywords.mcscf.avas.orbitals`, a list of atomic orbital labels
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2905,7 +2932,7 @@ contains
 
    subroutine read_molecule_geometry(json, prefix, base_dir, geom, error)
       !! Either an xyz file reference or inline symbols plus a flat coordinate list
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: prefix, base_dir
       type(geometry_type), intent(inout) :: geom
       type(error_t), intent(out) :: error
@@ -2974,7 +3001,7 @@ contains
       !! `uniform_system` is checked rather than believed: fragments claimed
       !! uniform must agree in atom count, so a deck that mixes species and says
       !! otherwise is refused rather than handed the wrong potential.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: prefix
       character(len=*), intent(in) :: base_dir  !! For resolving relative potential paths
       integer, intent(in) :: natoms
@@ -3091,7 +3118,7 @@ contains
    subroutine read_connectivity(json, prefix, natoms, nfrag, fragments, &
                                 nbonds, nbroken, bonds, error)
       !! The connectivity list, deriving which bonds fragmentation breaks
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: prefix
       integer, intent(in) :: natoms, nfrag
       type(input_fragment_t), allocatable, intent(in) :: fragments(:)
@@ -3179,9 +3206,113 @@ contains
    !  type declared, which is how the defaults stay in one place.
    ! ==========================================================================
 
+   subroutine look_for(json, path, wanted, found)
+      !! Whether a key is there with a value of its type
+      !!
+      !! A value of another type, `null` among them, is noted in
+      !! `json%wrong_type`, which refuses the deck, and counts as absent here.
+      ! The library turns one type into another where it can: 1.5 is the integer
+      ! 1, "yes" is false, null is NaN. Where it cannot it says the key is
+      ! absent. Either way the deck ran on something it did not say.
+      type(deck_file_t), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      integer, intent(in) :: wanted   !! `json_integer`, `json_real`, ...
+      logical, intent(out) :: found
+
+      real(dp) :: number
+      integer :: kind
+      logical :: there
+
+      found = .false.
+      call json%info(path, found=there, var_type=kind)
+      if (.not. there) return
+      found = kind == wanted
+      if (kind == json_integer .and. wanted == json_real) found = .true.
+      if (kind == json_real .and. wanted == json_integer) then
+         ! 2.0 is an integer that some writers put this way.
+         call json%get(path, number, there)
+         found = abs(number) < real(huge(1), dp) .and. abs(number - anint(number)) <= 0.0_dp
+      end if
+      if (found .or. allocated(json%wrong_type)) return
+      json%wrong_type = path//" must be "//type_name(wanted)//", and the deck gives it "// &
+                        type_name(kind)//"."
+   end subroutine look_for
+
+   pure function type_name(kind) result(name)
+      !! A JSON type, as a message names it
+      integer, intent(in) :: kind
+      character(len=:), allocatable :: name
+
+      select case (kind)
+      case (json_integer)
+         name = "an integer"
+      case (json_real)
+         name = "a number"
+      case (json_logical)
+         name = "true or false"
+      case (json_string)
+         name = "a string"
+      case (json_object)
+         name = "an object"
+      case (json_array)
+         name = "a list"
+      case (json_null)
+         name = "null"
+      case default
+         name = "something else"
+      end select
+   end function type_name
+
+   subroutine get_string(json, path, value, found)
+      !! `json%get`, for a key whose value has to have this type
+      type(deck_file_t), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      character(len=:), allocatable, intent(out) :: value
+      logical, intent(out) :: found
+
+      call look_for(json, path, json_string, found)
+      if (found) call json%get(path, value, found)
+   end subroutine get_string
+
+   subroutine get_int(json, path, value, found)
+      !! `json%get`, for a key whose value has to have this type
+      type(deck_file_t), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      integer, intent(out) :: value
+      logical, intent(out) :: found
+
+      value = 0
+      call look_for(json, path, json_integer, found)
+      if (found) call json%get(path, value, found)
+   end subroutine get_int
+
+   subroutine get_real(json, path, value, found)
+      !! `json%get`, for a key whose value has to have this type
+      type(deck_file_t), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      real(dp), intent(out) :: value
+      logical, intent(out) :: found
+
+      value = 0.0_dp
+      call look_for(json, path, json_real, found)
+      if (found) call json%get(path, value, found)
+   end subroutine get_real
+
+   subroutine get_logical(json, path, value, found)
+      !! `json%get`, for a key whose value has to have this type
+      type(deck_file_t), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      logical, intent(out) :: value
+      logical, intent(out) :: found
+
+      value = .false.
+      call look_for(json, path, json_logical, found)
+      if (found) call json%get(path, value, found)
+   end subroutine get_logical
+
    subroutine require_string(json, path, value, error)
       !! Fetch a string, or record a missing-key error
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       character(len=:), allocatable, intent(out) :: value
       type(error_t), intent(out) :: error
@@ -3196,46 +3327,46 @@ contains
 
    subroutine require_int(json, path, value, error)
       !! Fetch an integer, or record a missing-key error
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       integer, intent(out) :: value
       type(error_t), intent(out) :: error
 
       logical :: found
 
-      call json%get(path, value, found)
+      call get_int(json, path, value, found)
       if (.not. found) call error%set(ERROR_VALIDATION, "Missing required key: "//path)
    end subroutine require_int
 
    subroutine require_real(json, path, value, error)
       !! Fetch a real, or record a missing-key error
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       real(dp), intent(out) :: value
       type(error_t), intent(out) :: error
 
       logical :: found
 
-      call json%get(path, value, found)
+      call get_real(json, path, value, found)
       if (.not. found) call error%set(ERROR_VALIDATION, "Missing required key: "//path)
    end subroutine require_real
 
    subroutine optional_string(json, path, value)
       !! Fetch a string if present, leaving `value` untouched otherwise
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       character(len=:), allocatable, intent(inout) :: value
 
       character(len=:), allocatable :: text
       logical :: found
 
-      call json%get(path, text, found)
+      call get_string(json, path, text, found)
       if (found .and. allocated(text)) value = text
    end subroutine optional_string
 
    subroutine optional_int(json, path, value, was_named)
       !! Fetch an integer if present, leaving `value` at its default otherwise
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       integer, intent(inout) :: value
       logical, intent(out), optional :: was_named
@@ -3247,7 +3378,7 @@ contains
       integer :: found_value
       logical :: found
 
-      call json%get(path, found_value, found)
+      call get_int(json, path, found_value, found)
       if (found) value = found_value
       if (present(was_named)) was_named = found
    end subroutine optional_int
@@ -3260,13 +3391,13 @@ contains
       !! for exactly the default". MAKEFP needs it: it converges its SCF harder
       !! than the shared default, because the multipoles and the response are
       !! taken from that density, unless a deck actually asks otherwise.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       logical, intent(out) :: was_named
 
       real(dp) :: ignored
 
-      call json%get(path, ignored, was_named)
+      call get_real(json, path, ignored, was_named)
    end subroutine named
 
    subroutine read_resdim(json, config, error)
@@ -3276,14 +3407,14 @@ contains
       !! driver resolves by method and level. A deck cannot write that itself:
       !! a negative separation means nothing, and zero already says "no
       !! approximation".
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
       real(dp) :: value
       logical :: found
 
-      call json%get("keywords.fragmentation.resdim", value, found)
+      call get_real(json, "keywords.fragmentation.resdim", value, found)
       if (.not. found) return
       if (value < 0.0_dp) then
          call error%set(ERROR_VALIDATION, "keywords.fragmentation.resdim must be zero "// &
@@ -3300,14 +3431,14 @@ contains
       !!
       !! Read whatever `pieda` says, so a deck can set it before turning PIEDA
       !! on without the value being silently dropped.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
       character(len=:), allocatable :: value
       logical :: found
 
-      call json%get("keywords.fragmentation.pieda_hl", value, found)
+      call get_string(json, "keywords.fragmentation.pieda_hl", value, found)
       if (.not. found .or. .not. allocated(value)) return
       select case (trim(value))
       case ("gamess", "projected")
@@ -3326,7 +3457,7 @@ contains
       !! `keywords.dft.dispersion` uses. Whether `pieda` is on and whether
       !! this build has the library the kind needs are `check_pieda_support`'s
       !! to refuse, once both keys have been read.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -3357,55 +3488,53 @@ contains
 
    subroutine optional_real(json, path, value)
       !! Fetch a real if present, leaving `value` at its default otherwise
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       real(dp), intent(inout) :: value
 
       real(dp) :: found_value
       logical :: found
 
-      call json%get(path, found_value, found)
+      call get_real(json, path, found_value, found)
       if (found) value = found_value
    end subroutine optional_real
 
    subroutine optional_real_seen(json, path, value, seen)
       !! `optional_real`, and whether the key was there
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       real(dp), intent(inout) :: value
       logical, intent(out) :: seen
 
       real(dp) :: found_value
 
-      call json%get(path, found_value, seen)
+      call get_real(json, path, found_value, seen)
       if (seen) value = found_value
    end subroutine optional_real_seen
 
    subroutine optional_real_or_absent(json, path, value)
       !! Fetch a real if present, leaving `value` unallocated otherwise
-      ! TODO(mqc): a value that is not a number, `"1000 bar"`, counts as absent
-      ! here and in the other `optional_*`, so the default is used in silence.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       real(dp), allocatable, intent(out) :: value
 
       real(dp) :: found_value
       logical :: found
 
-      call json%get(path, found_value, found)
+      call get_real(json, path, found_value, found)
       if (found) value = found_value
    end subroutine optional_real_or_absent
 
    subroutine optional_int_or_absent(json, path, value)
       !! Fetch an integer if present, leaving `value` unallocated otherwise
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       integer, allocatable, intent(out) :: value
 
       integer :: found_value
       logical :: found
 
-      call json%get(path, found_value, found)
+      call get_int(json, path, found_value, found)
       if (found) value = found_value
    end subroutine optional_int_or_absent
 
@@ -3507,27 +3636,27 @@ contains
       !! Needed wherever a default comes from somewhere other than the field's
       !! initialiser -- the method name, say -- because "absent" and "false" have
       !! to be told apart before the name can be allowed to lose to a keyword.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       logical, intent(inout) :: value
       logical, intent(out) :: seen
 
       logical :: found_value
 
-      call json%get(path, found_value, seen)
+      call get_logical(json, path, found_value, seen)
       if (seen) value = found_value
    end subroutine optional_logical_seen
 
    subroutine optional_logical(json, path, value)
       !! Fetch a boolean if present, leaving `value` at its default otherwise
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       logical, intent(inout) :: value
 
       logical :: found_value
       logical :: found
 
-      call json%get(path, found_value, found)
+      call get_logical(json, path, found_value, found)
       if (found) value = found_value
    end subroutine optional_logical
 

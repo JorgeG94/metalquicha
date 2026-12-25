@@ -142,6 +142,8 @@ contains
                   new_unittest("ormas_partition", test_ormas_keywords), &
                   new_unittest("full_valence_space", test_full_valence), &
                   new_unittest("mcscf_frozen_core", test_mcscf_frozen_core), &
+                  new_unittest("frozen_core_count", test_frozen_core_count), &
+                  new_unittest("wrong_types_are_refused", test_wrong_types), &
                   new_unittest("optimization_hess_end", test_hess_end), &
                   new_unittest("optimization_target", test_opt_target), &
                   new_unittest("conical_intersection_keys", test_conical_keys), &
@@ -4689,6 +4691,109 @@ contains
          if (allocated(error)) return
       end do
    end subroutine test_mcscf_frozen_core
+
+   subroutine test_frozen_core_count(error)
+      !! How many core orbitals a deck may ask for: any number, or -1 to have
+      !! them counted, and nothing below that, frozen or not
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+      integer :: k
+
+      character(len=*), parameter :: SPACE = '"n_active_electrons": 6, "n_active_orbitals": 6'
+      character(len=96), parameter :: REFUSED(5) = [character(len=96) :: &
+                                                    SPACE//', "freeze_core": true, "n_frozen_core": -5', &
+                                                    SPACE//', "n_frozen_core": -5', &
+                                                    SPACE//', "freeze_core": true, "n_frozen_core": 1.5', &
+                                                    SPACE//', "freeze_core": true, "n_frozen_core": "2"', &
+                                                    SPACE//', "freeze_core": "yes"']
+      character(len=32), parameter :: NAMES(5) = [character(len=32) :: &
+                                                  "keywords.mcscf.n_frozen_core is -5", &
+                                                  "keywords.mcscf.n_frozen_core is", &
+                                                  "keywords.mcscf.n_frozen_core", &
+                                                  "keywords.mcscf.n_frozen_core", &
+                                                  "keywords.mcscf.freeze_core"]
+
+      call write_deck('"method": "casscf", "basis": "cc-pvdz"', "Energy", &
+                      '"mcscf": {'//SPACE//', "freeze_core": true, "n_frozen_core": -1}', "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%mcscf_freeze_core .and. config%mcscf_n_frozen_core == -1, &
+                 "-1 should have the core counted")
+      if (allocated(error)) return
+
+      do k = 1, size(REFUSED)
+         call write_deck('"method": "casscf", "basis": "cc-pvdz"', "Energy", &
+                         '"mcscf": {'//trim(REFUSED(k))//'}', "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error, parse_error%has_error(), "accepted: "//trim(REFUSED(k)))
+         if (allocated(error)) return
+         call check(error, index(parse_error%get_message(), trim(NAMES(k))) > 0, &
+                    "refused without naming the key: "//parse_error%get_message())
+         if (allocated(error)) return
+      end do
+
+      call write_deck('"method": "mp2", "basis": "cc-pvdz"', "Energy", &
+                      '"correlation": {"n_frozen_core": -5}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, index(parse_error%get_message(), "keywords.correlation.n_frozen_core") > 0, &
+                 "a correlated method's core count of -5 should be refused by name")
+   end subroutine test_frozen_core_count
+
+   subroutine test_wrong_types(error)
+      !! A value of the wrong JSON type is refused by the key's name, wherever
+      !! the key is, and an integer where a real belongs is not one
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+      integer :: k
+
+      character(len=48), parameter :: KEYWORDS(8) = [character(len=48) :: &
+                                                     '"scf": {"maxiter": 1.5}', &
+                                                     '"scf": {"maxiter": "100"}', &
+                                                     '"scf": {"maxiter": null}', &
+                                                     '"scf": {"tolerance": "tight"}', &
+                                                     '"scf": {"tolerance": true}', &
+                                                     '"scf": {"second_order": "yes"}', &
+                                                     '"scf": {"second_order": 1}', &
+                                                     '"scf": {"accelerator": 3}']
+      character(len=32), parameter :: NAMES(8) = [character(len=32) :: &
+                                                  "keywords.scf.maxiter", "keywords.scf.maxiter", &
+                                                  "keywords.scf.maxiter", "keywords.scf.tolerance", &
+                                                  "keywords.scf.tolerance", &
+                                                  "keywords.scf.second_order", &
+                                                  "keywords.scf.second_order", &
+                                                  "keywords.scf.accelerator"]
+
+      do k = 1, size(KEYWORDS)
+         call write_deck('"method": "hf", "basis": "6-31g"', "Energy", trim(KEYWORDS(k)), "", &
+                         two_atoms())
+         call read_deck(config, parse_error)
+         call check(error, parse_error%has_error(), "accepted: "//trim(KEYWORDS(k)))
+         if (allocated(error)) return
+         call check(error, index(parse_error%get_message(), trim(NAMES(k))//" must be") > 0, &
+                    "refused without naming the key: "//parse_error%get_message())
+         if (allocated(error)) return
+      end do
+
+      call write_deck('"method": "hf", "basis": "6-31g", "cartesian": "yes"', "Energy", "", "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error, index(parse_error%get_message(), "model.cartesian must be") > 0, &
+                 "a key outside keywords should be held to its type as well")
+      if (allocated(error)) return
+
+      call write_deck('"method": "hf", "basis": "6-31g"', "Energy", &
+                      '"scf": {"maxiter": 50.0, "level_shift": 1}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%scf_maxiter == 50 .and. &
+                 abs(config%scf_level_shift - 1.0_dp) < 1.0e-12_dp, &
+                 "50.0 is an integer and 1 is a real")
+   end subroutine test_wrong_types
 
    subroutine test_ormas_keywords(error)
       !! `keywords.mcscf.ormas`, the subspaces and their occupation windows

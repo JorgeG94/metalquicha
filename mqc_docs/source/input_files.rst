@@ -1495,7 +1495,8 @@ combination someone will ask for, and one shared flag could not express it.
    }
 
 - ``freeze_core``: Leave core orbitals uncorrelated (default: true)
-- ``n_frozen_core``: How many to freeze (default: -1, counted from the elements)
+- ``n_frozen_core``: How many to freeze (default: -1, counted from the elements;
+  anything below that is refused)
 - ``density_fitting``: Fit the correlation integrals (default: false, or true if
   the method name carries an ``RI-``/``DF-`` prefix -- an explicit keyword wins)
 - ``scs``, ``scs_ss``, ``scs_os``: Spin-component scaling and its factors
@@ -1689,8 +1690,9 @@ alongside the CI coefficients.
   CASSCF from CASCI; set it only to contradict the name.
 - ``freeze_core``: Leave the core orbitals as the reference SCF made them while
   the others are optimised (default: false)
-- ``n_frozen_core``: How many of them, the lowest inactive orbitals (default: -1,
-  counted from the elements). Needs ``freeze_core``
+- ``n_frozen_core``: How many of them, the lowest inactive orbitals. The default,
+  -1, counts them from the elements and may be written; anything below it is
+  refused, and so is a count without ``freeze_core``
 - ``max_macro_iter``: Orbital optimisation iterations (default: 100)
 - ``orbital_convergence``: Largest orbital gradient element accepted as
   converged (default: 1e-6, or 1e-8 when ``properties.bonding_analysis`` asks
@@ -2680,6 +2682,11 @@ Troubleshooting
    not part of the schema is an error rather than a setting that is silently
    ignored. The message names the key and lists what is allowed in its place;
    the usual cause is a misspelling or a key written at the wrong level.
+
+**"... must be an integer, and the deck gives it a string"**
+   A known key with a value of the wrong JSON type. ``"yes"`` is not ``true``,
+   ``1.5`` is not a count and ``null`` is not a way to leave a key out. A whole
+   number does where a real is wanted, and so does ``50.0`` for ``50``.
 
 **"fragment charges sum to N but the molecular charge is M"**
    ``fragment_charges`` must add up to ``molecular_charge``. This is checked
