@@ -24,12 +24,17 @@ module mqc_ormas_product
    !
    ! The scatter writes where the gather read, since `E_pq + E_qp` is its own
    ! adjoint, so the pairs of a piece are found once.
+   !
+   ! A penalty on the total spin puts `-(pq|qp)` in the integrals, which is
+   ! symmetric only under exchanging both pairs at once. Over the antisymmetric
+   ! pairs it is diagonal, so it costs a second gather and scatter and no
+   ! second multiply.
    use, intrinsic :: iso_fortran_env, only: int64
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
    use mqc_error, only: error_t
    use mqc_determinants, only: link_table_t
-   use mqc_ci, only: split_by_pair_symmetry, ANTI_NONE
+   use mqc_ci, only: split_by_pair_symmetry, ANTI_DIAGONAL, ANTI_FULL
    use mqc_math_utils, only: binomial
    use mqc_ormas_space, only: ormas_space_t, ormas_closure_t
    use omp_lib, only: omp_get_max_threads, omp_get_thread_num
@@ -71,6 +76,9 @@ module mqc_ormas_product
          !! (row, string) `p + (q-1)norb` of the `E_pq` with `<string|E_pq|dest>`
          !! equal to `phase`
       real(dp), allocatable :: phase(:, :)  !! (row, string)
+      real(dp), allocatable :: turned(:, :)
+         !! (row, string) `<string|E_pq - E_qp|dest>` with `p > q`: `phase` or
+         !! minus it, and zero for `p = q`
       integer, allocatable :: n_reached(:)  !! Classes a string of each class reaches
       integer, allocatable :: reached(:, :)  !! (slot, class) which class
       integer, allocatable :: first(:, :), last(:, :)   !! (slot, class) its rows
@@ -81,8 +89,9 @@ module mqc_ormas_product
    type :: ormas_plan_t
       !! What a product needs beside the vector, built once per Hamiltonian
       logical :: usable = .false.
-         !! False for a tensor without `g(pq,rs) = g(qp,rs)`, which the
-         !! contraction over unordered pairs cannot take
+         !! False for a tensor the contraction over unordered pairs cannot
+         !! take: one that couples a symmetric pair with an antisymmetric one,
+         !! or two antisymmetric ones
       logical :: same_strings = .false.
          !! Whether the two spins have the same strings, so that a vector can
          !! have a parity under exchanging them
@@ -94,6 +103,9 @@ module mqc_ormas_product
          !! (rs, pq): `g(pq,rs)` from `split_by_pair_symmetry`, transposed, for
          !! a multiply from the right. Unallocated in a plan made for the
          !! density matrices.
+      real(dp), allocatable :: antisymmetric(:)
+         !! (pq) what multiplies `(E_pq - E_qp)^2`, zero for `p = q`. Allocated
+         !! only for a tensor that has such a part, as a spin penalty does.
    contains
       procedure :: destroy => ormas_plan_destroy
    end type ormas_plan_t
@@ -109,6 +121,7 @@ module mqc_ormas_product
       integer, allocatable :: column(:)
          !! Where in an alpha string's row the source is, from one
       real(dp), allocatable :: phase(:)
+      real(dp), allocatable :: turned(:)   !! As in `spin_rows_t`
    end type run_entries_t
 
    type :: active_pairs_t
@@ -130,16 +143,25 @@ contains
       real(dp), intent(in), optional :: folded(:, :)   !! From `absorb_one_electron`
 
       real(dp), allocatable :: symmetric(:, :), antisymmetric(:, :)
-      integer :: anti_kind
+      integer :: anti_kind, p, q
       logical :: paired
 
       if (error%has_error()) return
       if (present(folded)) then
          call split_by_pair_symmetry(folded, space%n_active_orbitals, symmetric, &
                                      antisymmetric, anti_kind, paired)
-         plan%usable = paired .and. anti_kind == ANTI_NONE
+         plan%usable = paired .and. anti_kind /= ANTI_FULL
          if (.not. plan%usable) return
          plan%symmetric = transpose(symmetric)
+         if (anti_kind == ANTI_DIAGONAL) then
+            allocate (plan%antisymmetric(size(symmetric, 1)), source=0.0_dp)
+            do p = 2, space%n_active_orbitals
+               do q = 1, p - 1
+                  plan%antisymmetric(p*(p - 1)/2 + q) = &
+                     antisymmetric((p - 1)*(p - 2)/2 + q, 1)
+               end do
+            end do
+         end if
       end if
       ! With equal counts the two lists of strings are the same one: see
       ! `ormas_strings`.
@@ -161,6 +183,7 @@ contains
       if (allocated(this%run_first)) deallocate (this%run_first)
       if (allocated(this%run_last)) deallocate (this%run_last)
       if (allocated(this%symmetric)) deallocate (this%symmetric)
+      if (allocated(this%antisymmetric)) deallocate (this%antisymmetric)
       this%n_runs = 0
       this%usable = .false.
       this%same_strings = .false.
@@ -174,6 +197,7 @@ contains
       if (allocated(this%pair)) deallocate (this%pair)
       if (allocated(this%ordered)) deallocate (this%ordered)
       if (allocated(this%phase)) deallocate (this%phase)
+      if (allocated(this%turned)) deallocate (this%turned)
       if (allocated(this%n_reached)) deallocate (this%n_reached)
       if (allocated(this%reached)) deallocate (this%reached)
       if (allocated(this%first)) deallocate (this%first)
@@ -209,6 +233,7 @@ contains
       allocate (rows%pair(table%n_rows, table%n_strings), source=0)
       allocate (rows%ordered(table%n_rows, table%n_strings), source=0)
       allocate (rows%phase(table%n_rows, table%n_strings), source=0.0_dp)
+      allocate (rows%turned(table%n_rows, table%n_strings), source=0.0_dp)
 
       do g = 1, n_classes
          call count_reached(int(offset(g)) + 1)
@@ -237,6 +262,12 @@ contains
                rows%ordered(next(r), s) = table%des(row, s) + &
                                           (table%cre(row, s) - 1)*table%n_orbitals
                rows%phase(next(r), s) = real(table%phase(row, s), dp)
+               ! `E_pq` here creates in `des`, read from the destination.
+               if (table%des(row, s) > table%cre(row, s)) then
+                  rows%turned(next(r), s) = rows%phase(next(r), s)
+               else if (table%des(row, s) < table%cre(row, s)) then
+                  rows%turned(next(r), s) = -rows%phase(next(r), s)
+               end if
             end do
          end do
       end do
@@ -308,6 +339,7 @@ contains
 
       most = maxval(plan%run_last - plan%run_first + 1)*size(plan%beta%dest, 1)
       allocate (entries%place(most), entries%column(most), entries%phase(most))
+      allocate (entries%turned(most))
       allocate (entries%pair(most), entries%first(most), entries%last(most))
    end subroutine allocate_entries
 
@@ -361,6 +393,7 @@ contains
                entries%column(at) = int(space%block_offset(reached, ga) + &
                                         rows%dest(row, s) - space%beta_offset(reached))
                entries%phase(at) = rows%phase(row, s)
+               entries%turned(at) = rows%turned(row, s)
             end do
          end do
       end do
@@ -415,15 +448,19 @@ contains
       active%n = -1
    end subroutine allocate_active
 
-   subroutine gather_piece(space, rows, pair_of, ia, ga, gb, first, width, entries, &
-                           active, ci, gathered)
+   subroutine gather_piece(space, rows, pair_of, phase, entry_phase, ia, ga, gb, first, &
+                           width, entries, active, ci, gathered)
       !! `<K|E_pq|c>`, or for unordered pairs `<K|E_pq + E_qp|c>`, over a piece
+      !!
+      !! With the `turned` phases in place of `phase`, `<K|E_pq - E_qp|c>`.
       !!
       !! Read by destination: a row of `K` says which determinant the same pair
       !! of orbitals reaches it from.
       type(ormas_space_t), intent(in) :: space
       type(spin_rows_t), intent(in) :: rows       !! Alpha
       integer, intent(in) :: pair_of(:, :)
+      real(dp), intent(in) :: phase(:, :)         !! Of `rows`
+      real(dp), intent(in) :: entry_phase(:)      !! Of `entries`
       integer, intent(in) :: ia, ga, gb, first, width
       type(run_entries_t), intent(in) :: entries
       type(active_pairs_t), intent(in) :: active
@@ -442,7 +479,7 @@ contains
          !$omp simd
          do e = entries%first(n), entries%last(n)
             gathered(entries%place(e), column) = gathered(entries%place(e), column) &
-                                                 + entries%phase(e)*ci(base + entries%column(e))
+                                                 + entry_phase(e)*ci(base + entries%column(e))
          end do
       end do
       do slot = 1, rows%n_reached(ga)
@@ -453,19 +490,21 @@ contains
             base = space%alpha_base(rows%dest(row, ia)) + space%block_offset(gb, reached) &
                    + first - 1 - space%beta_offset(gb)
             gathered(:, column) = gathered(:, column) &
-                                  + rows%phase(row, ia)*ci(base + 1:base + width)
+                                  + phase(row, ia)*ci(base + 1:base + width)
          end do
       end do
    end subroutine gather_piece
 
-   subroutine scatter_piece(space, rows, ia, ga, gb, width, entries, active, &
-                            contracted, spill_start, sigma, spill, touched)
-      !! The transpose of `gather_piece`
+   subroutine scatter_piece(space, rows, phase, entry_phase, ia, ga, gb, width, entries, &
+                            active, contracted, spill_start, sigma, spill, touched)
+      !! The transpose of `gather_piece` over unordered pairs
       !!
       !! A beta excitation stays in the alpha string this thread owns; an alpha
       !! one leaves it, for the thread's buffer.
       type(ormas_space_t), intent(in) :: space
       type(spin_rows_t), intent(in) :: rows       !! Alpha
+      real(dp), intent(in) :: phase(:, :)         !! Of `rows`
+      real(dp), intent(in) :: entry_phase(:)      !! Of `entries`
       integer, intent(in) :: ia, ga, gb, width
       type(run_entries_t), intent(in) :: entries
       type(active_pairs_t), intent(in) :: active
@@ -486,7 +525,7 @@ contains
          !$omp simd
          do e = entries%first(n), entries%last(n)
             sigma(base + entries%column(e)) = sigma(base + entries%column(e)) &
-                                              + entries%phase(e)*contracted(entries%place(e), column)
+                                              + entry_phase(e)*contracted(entries%place(e), column)
          end do
       end do
       do slot = 1, rows%n_reached(ga)
@@ -496,7 +535,7 @@ contains
             n = rows%dest(row, ia) + spill_start(reached)
             touched(n) = .true.
             column = active%slot(rows%pair(row, ia))
-            spill(1:width, n) = spill(1:width, n) + rows%phase(row, ia)*contracted(:, column)
+            spill(1:width, n) = spill(1:width, n) + phase(row, ia)*contracted(:, column)
          end do
       end do
    end subroutine scatter_piece
@@ -553,20 +592,23 @@ contains
       type(run_entries_t) :: entries
       type(active_pairs_t) :: active
       real(dp), allocatable, target :: gathered_room(:), contracted_room(:), tensor_room(:)
+      real(dp), allocatable, target :: turned_room(:)
       real(dp), pointer, contiguous :: gathered(:, :), contracted(:, :), tensor(:, :)
+      real(dp), pointer, contiguous :: turned(:, :)
       real(dp), allocatable :: spill(:, :, :)
       logical, allocatable :: touched(:, :)
       integer, allocatable :: spill_start(:, :), spill_columns(:)
       integer :: n_sym, longest, n_threads, thread, parity
       integer :: run, first, width, ia, ga, gb, n, m, k, column
       integer(int64) :: base, d
-      logical :: halved, changed
+      logical :: halved, changed, with_anti
 
       n_sym = size(plan%symmetric, 1)
       longest = maxval(plan%run_last - plan%run_first + 1)
       parity = 0
       if (plan%same_strings) parity = ormas_exchange_parity(space, ci)
       halved = parity /= 0
+      with_anti = allocated(plan%antisymmetric)
       n_threads = ormas_team_size(space)
 
       ! Where each alpha class sits in a thread's buffer, beside each beta
@@ -586,12 +628,13 @@ contains
       !$omp parallel default(shared) num_threads(n_threads) &
       !$omp   private(thread, run, first, width, ia, ga, gb, n, m, k, column, base, d) &
       !$omp   private(entries, active, changed, gathered, contracted, tensor) &
-      !$omp   private(gathered_room, contracted_room, tensor_room)
+      !$omp   private(gathered_room, contracted_room, tensor_room, turned, turned_room)
       thread = omp_get_thread_num() + 1
       call allocate_entries(plan, entries)
       call allocate_active(n_sym, active)
       allocate (gathered_room(longest*n_sym), contracted_room(longest*n_sym))
       allocate (tensor_room(n_sym*n_sym))
+      if (with_anti) allocate (turned_room(longest*n_sym))
       ! The team may be smaller than the count these were sized for.
       !$omp do schedule(static)
       do k = 1, n_threads
@@ -632,13 +675,30 @@ contains
                end do
             end if
 
-            call gather_piece(space, plan%alpha, plan%alpha%pair, ia, ga, gb, first, &
-                              width, entries, active, ci, gathered)
+            call gather_piece(space, plan%alpha, plan%alpha%pair, plan%alpha%phase, &
+                              entries%phase, ia, ga, gb, first, width, entries, active, &
+                              ci, gathered)
             if (halved) call weigh_transposes(first, width, ia, 0.5_dp, gathered)
             call pic_gemm(gathered, tensor, contracted)
-            call scatter_piece(space, plan%alpha, ia, ga, gb, width, entries, active, &
-                               contracted, spill_start(:, gb), sigma, &
-                               spill(:, :, thread), touched(:, thread))
+            call scatter_piece(space, plan%alpha, plan%alpha%phase, entries%phase, ia, &
+                               ga, gb, width, entries, active, contracted, &
+                               spill_start(:, gb), sigma, spill(:, :, thread), &
+                               touched(:, thread))
+            if (.not. with_anti) cycle
+
+            turned(1:width, 1:active%n) => turned_room(1:width*active%n)
+            call gather_piece(space, plan%alpha, plan%alpha%pair, plan%alpha%turned, &
+                              entries%turned, ia, ga, gb, first, width, entries, active, &
+                              ci, turned)
+            if (halved) call weigh_transposes(first, width, ia, 0.5_dp, turned)
+            ! `E_pq - E_qp` is minus its own adjoint.
+            do n = 1, active%n
+               turned(:, n) = -plan%antisymmetric(active%list(n))*turned(:, n)
+            end do
+            call scatter_piece(space, plan%alpha, plan%alpha%turned, entries%turned, ia, &
+                               ga, gb, width, entries, active, turned, &
+                               spill_start(:, gb), sigma, spill(:, :, thread), &
+                               touched(:, thread))
          end do
          !$omp end do
 
@@ -730,8 +790,9 @@ contains
             if (active%n == 0) cycle
             gathered(1:width, 1:active%n) => gathered_room(1:width*active%n)
             block_of(1:active%n, 1:active%n) => block_room(1:active%n*active%n)
-            call gather_piece(space, plan%alpha, plan%alpha%ordered, ia, ga, gb, first, &
-                              width, entries, active, ci, gathered)
+            call gather_piece(space, plan%alpha, plan%alpha%ordered, plan%alpha%phase, &
+                              entries%phase, ia, ga, gb, first, width, entries, active, &
+                              ci, gathered)
 
             if (space%compatible(gb, ga)) then
                base = space%alpha_base(ia) + space%block_offset(gb, ga) &

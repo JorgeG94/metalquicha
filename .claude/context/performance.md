@@ -61,6 +61,12 @@ Things worth knowing before optimising anything here, all of them measured.
   Half of it is the multiply, 23 per cent the gather, 19 the
   scatter. The density matrices went the same way, over ordered pairs: 3.2 s to
   0.04 on 8 and 8 orbitals with one hole.
+* **A penalty on spin costs the restricted product 1.4 times the plain one.** Its
+  tensor is diagonal over the antisymmetric orbital pairs, so it takes a second
+  gather and scatter and no second multiply. On ten electrons in ten orbitals
+  beside four lone pairs with one hole (486,864 determinants), one thread:
+  0.23 s plain and 0.32 with it for a general vector, 0.13 and 0.18 for an even
+  one. `ormas_sigma_tiled`, where such a tensor used to go, takes 8.2.
 * **Reordering the products so that no intermediate leaves the space was not
   worth writing.** It was the plan before the pairs of a piece were counted. The
   outer shell is 151 of those 169 million determinants and 46 of the 305 Gflop,

@@ -34,14 +34,16 @@ module test_mqc_ormas_ci
    use mqc_determinants, only: link_table_t, build_link_table
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space, ormas_strings, &
                               determinant_address, ormas_closure_t, build_ormas_closure
-   use mqc_ci, only: ci_diagonal, absorb_one_electron, add_spin_penalty
-   use mqc_rdm, only: rdm_energy, active_space_rdms
+   use mqc_ci, only: ci_diagonal, absorb_one_electron
+   use mqc_davidson, only: SPIN_PENALTY
+   use mqc_rdm, only: rdm_energy, active_space_rdms, spin_square_of_density
    use mqc_ci_transform, only: string_rotation_matrix, transform_ci_vector, &
                                scatter_restricted_ci, rotation_stays_within, &
                                transform_restricted_ci
    use mqc_ormas_ci, only: ormas_diagonal, full_space_index, ormas_lowest, &
                            ormas_sigma, ormas_sigma_direct, ormas_solve, &
-                           ormas_sigma_tiled, ormas_density_matrices, build_ormas_links
+                           ormas_sigma_tiled, ormas_density_matrices, build_ormas_links, &
+                           penalise_spin
    use mqc_ormas_product, only: ormas_plan_t, plan_ormas_product, ormas_product, &
                                 ormas_exchange_parity, ormas_team_size
    use omp_lib, only: omp_get_max_threads, omp_set_num_threads
@@ -64,6 +66,8 @@ contains
                   new_unittest("energies_match_the_python_reference", test_energies), &
                   new_unittest("direct_sigma_matches_the_projected_one", test_direct), &
                   new_unittest("product_matches_the_tiled_one", test_product), &
+                  new_unittest("product_takes_a_spin_penalty", test_penalised_product), &
+                  new_unittest("penalty_lifts_by_the_spin", test_penalised_solve), &
                   new_unittest("product_repeats_to_the_bit", test_repeats), &
                   new_unittest("product_is_not_transposed", test_one_sided_tensor), &
                   new_unittest("other_tensors_take_the_tiled_route", test_other_tensor), &
@@ -603,7 +607,8 @@ contains
       end do
    end subroutine scrambled_vector
 
-   subroutine product_matches(first_orbital, norb, na, nb, min_e, max_e, error, team)
+   subroutine product_matches(first_orbital, norb, na, nb, min_e, max_e, error, team, &
+                              penalised)
       !! One partition: the product and the densities against the tiled route
       !!
       !! On vectors even, odd and neither, which are two code paths and a sign,
@@ -616,6 +621,8 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       integer, intent(in), optional :: team
          !! Threads this space has to take when three are on offer
+      logical, intent(in), optional :: penalised
+         !! Whether the Hamiltonian carries a penalty on spin
 
       type(ormas_space_t) :: space
       type(ormas_closure_t) :: closure
@@ -627,8 +634,12 @@ contains
       real(dp), allocatable :: ci(:), tiled(:), sigma(:)
       real(dp), allocatable :: dm1(:, :), dm2(:, :, :, :), ref1(:, :), ref2(:, :, :, :)
       integer :: parity, threads, before
+      logical :: with_penalty
 
       call model_integrals(norb, h1e, eri)
+      with_penalty = .false.
+      if (present(penalised)) with_penalty = penalised
+      if (with_penalty) call penalise_spin(eri)
       call absorb_one_electron(h1e, eri, na + nb, folded, err)
       call build_ormas_space(first_orbital, norb, na, nb, min_e, max_e, space, err)
       call build_ormas_closure(space, closure, err)
@@ -639,6 +650,9 @@ contains
       call check(error,.not. err%has_error(), "preparing the product failed")
       if (allocated(error)) return
       call check(error, plan%usable, "a real Hamiltonian was refused by the product")
+      if (allocated(error)) return
+      call check(error, allocated(plan%antisymmetric) .eqv. with_penalty, &
+                 "the antisymmetric pairs should be there for a penalty and not otherwise")
       if (allocated(error)) return
 
       allocate (tiled(space%n_determinants), sigma(space%n_determinants))
@@ -722,6 +736,79 @@ contains
       call product_matches([1, 4], 7, 3, 3, [0, 0], [6, 6], error)
       if (allocated(error)) return
    end subroutine test_product
+
+   subroutine test_penalised_product(error)
+      !! The product of a Hamiltonian with a penalty on spin
+      !!
+      !! Its tensor is not symmetric under exchanging the orbitals of one pair.
+      !! The tiled route works in ordered pairs and does not mind.
+      type(error_type), allocatable, intent(out) :: error
+
+      call product_matches([1, 4], 9, 6, 6, [5, 0], [6, 7], error, team=3, penalised=.true.)
+      if (allocated(error)) return
+      call product_matches([1, 7], 9, 6, 6, [0, 5], [7, 6], error, team=3, penalised=.true.)
+      if (allocated(error)) return
+      call product_matches([1, 4], 9, 6, 5, [5, 0], [6, 6], error, penalised=.true.)
+      if (allocated(error)) return
+      call product_matches([1, 2], 12, 1, 6, [1, 0], [2, 6], error, penalised=.true.)
+      if (allocated(error)) return
+      call product_matches([1, 3], 6, 3, 0, [1, 0], [2, 2], error, penalised=.true.)
+      if (allocated(error)) return
+      call product_matches([1, 4, 7], 9, 4, 4, [2, 1, 1], [4, 4, 3], error, penalised=.true.)
+      if (allocated(error)) return
+      call product_matches([1, 4, 7], 9, 5, 3, [2, 1, 1], [4, 4, 3], error, penalised=.true.)
+   end subroutine test_penalised_product
+
+   subroutine penalised_solve_of(first_orbital, norb, na, nb, min_e, max_e, error)
+      !! One partition: the eigenvalues with the penalty against the densities
+      !!
+      !! `E + SPIN_PENALTY (S(S+1) + N(N-4)/4)`, with the energy and the spin of
+      !! the unpenalised Hamiltonian's density matrices.
+      integer, intent(in) :: first_orbital(:), min_e(:), max_e(:)
+      integer, intent(in) :: norb, na, nb
+      type(error_type), allocatable, intent(inout) :: error
+
+      integer, parameter :: ROOTS = 3
+      type(ormas_space_t) :: space
+      type(error_t) :: err
+      real(dp), allocatable :: h1e(:, :), eri(:, :, :, :), penalised(:, :, :, :)
+      real(dp), allocatable :: energies(:), vectors(:, :), dm1(:, :), dm2(:, :, :, :)
+      real(dp) :: spin, lift, s
+      integer :: root, n
+
+      n = na + nb
+      call model_integrals(norb, h1e, eri, dominant=.true.)
+      penalised = eri
+      call penalise_spin(penalised)
+      call build_ormas_space(first_orbital, norb, na, nb, min_e, max_e, space, err)
+      call ormas_solve(space, h1e, penalised, ROOTS, energies, vectors, err)
+      call check(error,.not. err%has_error(), "the penalised solve failed")
+      if (allocated(error)) return
+      do root = 1, ROOTS
+         call ormas_density_matrices(space, vectors(:, root), dm1, dm2, err)
+         spin = spin_square_of_density(dm2, n)
+         lift = SPIN_PENALTY*(spin + 0.25_dp*real(n*(n - 4), dp))
+         call check(error, energies(root) - lift, rdm_energy(h1e, eri, dm1, dm2), &
+                    thr=1.0e-9_dp, message="the penalty is not a multiple of S^2")
+         if (allocated(error)) return
+         s = 0.5_dp*(sqrt(1.0_dp + 4.0_dp*spin) - 1.0_dp)
+         call check(error, abs(2.0_dp*s - nint(2.0_dp*s)) < 1.0e-6_dp, &
+                    "a root of a Hamiltonian that commutes with S^2 has no definite spin")
+         if (allocated(error)) return
+      end do
+   end subroutine penalised_solve_of
+
+   subroutine test_penalised_solve(error)
+      !! What a penalty on spin does to the eigenvalues, closed subspaces
+      !! included: those are folded into the integrals of the others
+      type(error_type), allocatable, intent(out) :: error
+
+      call penalised_solve_of([1, 4], 7, 4, 3, [5, 0], [6, 2], error)
+      if (allocated(error)) return
+      call penalised_solve_of([1, 3, 6, 8], 8, 4, 4, [4, 2, 0, 0], [4, 4, 2, 0], error)
+      if (allocated(error)) return
+      call penalised_solve_of([1, 3], 7, 4, 3, [4, 3], [4, 3], error)
+   end subroutine test_penalised_solve
 
    subroutine test_repeats(error)
       !! One thread count, one answer: the same bits however often it is asked
@@ -831,9 +918,9 @@ contains
    subroutine test_other_tensor(error)
       !! A tensor the unordered pairs cannot carry is worked in ordered ones
       !!
-      !! The spin penalty the complete-space solver adds breaks
-      !! `g(pq,rs) = g(qp,rs)`. Nothing here adds it to a restricted space
-      !! today, and one that did must not get a wrong product.
+      !! The exchange integrals `(ps|rq)` in the place of `(pq|rs)`: symmetric
+      !! under exchanging the orbitals of both pairs and not of one, as a spin
+      !! penalty is, and unlike one they couple different antisymmetric pairs.
       type(error_type), allocatable, intent(out) :: error
 
       integer, parameter :: NORB = 6, N_EACH = 3
@@ -844,15 +931,20 @@ contains
       type(link_table_t) :: alpha_links, beta_links, alpha_table, beta_table
       integer(int64), allocatable :: alpha(:), beta(:)
       integer, allocatable :: in_alpha(:), in_beta(:)
-      real(dp), allocatable :: h1e(:, :), eri(:, :, :, :), folded(:, :), diagonal(:, :)
+      real(dp), allocatable :: h1e(:, :), eri(:, :, :, :), exchange(:, :, :, :), folded(:, :)
       real(dp), allocatable :: ci(:), projected(:), direct(:)
+      integer :: q, s
 
       call model_integrals(NORB, h1e, eri)
-      call absorb_one_electron(h1e, eri, 2*N_EACH, folded, err)
+      allocate (exchange, mold=eri)
+      do s = 1, NORB
+         do q = 1, NORB
+            exchange(:, q, :, s) = eri(:, s, :, q)
+         end do
+      end do
+      call absorb_one_electron(h1e, exchange, 2*N_EACH, folded, err)
       call build_link_table(NORB, N_EACH, alpha_table, err)
       call build_link_table(NORB, N_EACH, beta_table, err)
-      call ci_diagonal(h1e, eri, alpha_table, beta_table, diagonal, err)
-      call add_spin_penalty(alpha_table, beta_table, 0.5_dp, folded, diagonal, err)
 
       call build_ormas_space([1, 3], NORB, N_EACH, N_EACH, [3, 0], [4, 3], space, err)
       call build_ormas_closure(space, closure, err)
@@ -863,7 +955,7 @@ contains
       call plan_ormas_product(space, alpha_links, beta_links, plan, err, folded)
       call check(error,.not. err%has_error(), "preparing the product failed")
       if (allocated(error)) return
-      call check(error,.not. plan%usable, "the penalised tensor was taken as symmetric")
+      call check(error,.not. plan%usable, "the exchange tensor was taken as symmetric")
       if (allocated(error)) return
 
       allocate (projected(space%n_determinants), direct(space%n_determinants))
@@ -874,7 +966,7 @@ contains
       call check(error,.not. err%has_error(), "a sigma build failed")
       if (allocated(error)) return
       call check(error, maxval(abs(direct - projected)) < 1.0e-12_dp, &
-                 "the penalised product differs from the projected one")
+                 "the product of another tensor differs from the projected one")
    end subroutine test_other_tensor
 
    subroutine iterative_of(first_orbital, norb, na, nb, min_e, max_e, expected, error)

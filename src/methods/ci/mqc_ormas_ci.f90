@@ -22,7 +22,7 @@ module mqc_ormas_ci
    use mqc_determinants, only: link_table_t, string_address, build_link_table, &
                                excitation_phase, n_strings
    use mqc_ci, only: sigma_vector, absorb_one_electron
-   use mqc_davidson, only: sigma_operator_t, davidson_flat
+   use mqc_davidson, only: sigma_operator_t, davidson_flat, SPIN_PENALTY
    use pic_blas_interfaces, only: pic_gemm
    use mqc_ormas_space, only: ormas_space_t, ormas_closure_t, closure_address, &
                               build_ormas_closure, ormas_strings, ormas_string_address, &
@@ -39,6 +39,7 @@ module mqc_ormas_ci
    public :: ormas_sigma_direct
    public :: ormas_sigma_tiled
    public :: ormas_solve
+   public :: penalise_spin
    public :: ormas_gather
    public :: build_ormas_links
 
@@ -1014,6 +1015,27 @@ contains
       deallocate (embedded)
    end subroutine tiled_pair_products
 
+   subroutine penalise_spin(eri)
+      !! Add `SPIN_PENALTY` times `S^2`, less a constant, to the integrals
+      !!
+      !! `S^2` is `-N(N-4)/4` and the two-electron operator whose integrals are
+      !! minus one at `(pq|qp)`. An eigenvalue of `N` electrons then lies above
+      !! the state's energy by `SPIN_PENALTY` times `S(S+1) + N(N-4)/4`, closed
+      !! subspaces included. **The tensor that comes out is symmetric under
+      !! `(pq|rs) = (rs|pq) = (qp|sr)` and not under exchanging `p` and `q`
+      !! alone.** Restrictions on the electrons of a subspace commute with
+      !! `S^2`, so nothing leaves the space.
+      real(dp), intent(inout) :: eri(:, :, :, :)   !! Active, chemist (pq|rs)
+
+      integer :: p, q
+
+      do q = 1, size(eri, 1)
+         do p = 1, size(eri, 1)
+            eri(p, q, q, p) = eri(p, q, q, p) - SPIN_PENALTY
+         end do
+      end do
+   end subroutine penalise_spin
+
    subroutine ormas_apply(this, vector, image, error)
       !! One matrix-vector product over the restricted space
       class(ormas_operator_t), intent(inout) :: this
@@ -1087,7 +1109,9 @@ contains
                              error, tolerance, max_iterations, verbose=verbose, &
                              energy_offset=offset)
       end if
-      if (error%has_error()) return
+      ! Unconverged is an error that leaves its vectors, for a caller that goes
+      ! on from them: they are over the whole space like any others.
+      if (.not. allocated(vectors)) return
       energies = energies + closed_energy
       if (allocated(split%sign)) then
          do i = 1, size(vectors, 2)

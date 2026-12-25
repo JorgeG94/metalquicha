@@ -36,9 +36,10 @@ module mqc_czt_casci
    use mqc_determinants, only: link_table_t, build_link_table, n_strings
    use mqc_ci, only: absorb_one_electron, ci_diagonal
    use mqc_rdm, only: active_space_rdms, spin_square_of_density
-   use mqc_ormas_space, only: ormas_space_t, build_ormas_space, ormas_strings, &
-                              determinant_address
-   use mqc_ormas_ci, only: ormas_solve, ormas_density_matrices, ormas_diagonal
+   use mqc_ormas_space, only: ormas_space_t, build_ormas_space, ormas_strings
+   use mqc_ormas_ci, only: ormas_solve, ormas_density_matrices, ormas_diagonal, &
+                           penalise_spin
+   use mqc_ormas_product, only: average_exchange
    use mqc_davidson, only: davidson_lowest, davidson_lowest_of_spin, davidson_result_t, &
                            starting_vectors, SPIN_PENALTY
    use mqc_timing, only: timing_report_t
@@ -547,8 +548,9 @@ contains
    subroutine ormas_starting_vectors(space, h_eff, eri_act, n_start, guess, error)
       !! `starting_vectors` over a restricted space
       !!
-      !! With as many alpha as beta electrons every vector is even under the
-      !! exchange of the two spins' strings, as a singlet is.
+      !! With as many alpha as beta electrons every vector is even, to the bit,
+      !! under the exchange of the two spins' strings, as a singlet is. The
+      !! solve keeps it so, which leaves the triplets out.
       type(ormas_space_t), intent(in) :: space
       real(dp), intent(in) :: h_eff(:, :), eri_act(:, :, :, :)
       integer, intent(in) :: n_start            !! No more than the determinants
@@ -557,9 +559,7 @@ contains
 
       integer(int64), allocatable :: alpha(:), beta(:)
       real(dp), allocatable :: diagonal(:), shaped(:, :, :)
-      real(dp) :: mean
-      integer(int64) :: here, there
-      integer :: ia, ib, k
+      integer :: k
 
       if (error%has_error()) return
       call ormas_strings(space, alpha, beta, error)
@@ -568,19 +568,8 @@ contains
       call starting_vectors(reshape(diagonal, [size(diagonal), 1]), n_start, .false., shaped)
       guess = shaped(:, 1, :)
       if (space%n_alpha /= space%n_beta) return
-
-      do ia = 1, size(alpha)
-         do ib = 1, ia - 1
-            if (.not. space%compatible(space%beta_string_class(ib), &
-                                       space%alpha_string_class(ia))) cycle
-            here = determinant_address(space, ia, ib)
-            there = determinant_address(space, ib, ia)
-            do k = 1, n_start
-               mean = 0.5_dp*(guess(here, k) + guess(there, k))
-               guess(here, k) = mean
-               guess(there, k) = mean
-            end do
-         end do
+      do k = 1, n_start
+         call average_exchange(space, guess(:, k))
       end do
    end subroutine ormas_starting_vectors
 
@@ -588,10 +577,9 @@ contains
                                   error, tolerance, guess, verbose, energy_offset)
       !! The lowest state of one spin in a restricted space
       !!
-      !! `S^2` is the constant `-N(N-4)/4` and the two-electron operator whose
-      !! integrals are minus one at `(pq|qp)`, so a multiple of it is added to
-      !! the integrals and `ormas_solve` is unchanged. Without a guess, a loose
-      !! solve for several roots finds the state and a tight one finishes it.
+      !! `penalise_spin` puts a multiple of `S^2` in the integrals and
+      !! `ormas_solve` is unchanged. Without a guess, a loose solve for several
+      !! roots finds the state and a tight one finishes it.
       type(ormas_space_t), intent(in) :: space
       real(dp), intent(in) :: h_eff(:, :), eri_act(:, :, :, :)
       real(dp), intent(in) :: spin_wanted       !! `S(S+1)`
@@ -611,15 +599,11 @@ contains
       real(dp), allocatable :: penalised(:, :, :, :), start(:, :), found(:, :)
       type(error_t) :: unsettled
       real(dp) :: lift
-      integer :: p, q, n_electrons, n_determinants
+      integer :: n_electrons, n_determinants
 
       if (error%has_error()) return
       penalised = eri_act
-      do q = 1, size(h_eff, 1)
-         do p = 1, size(h_eff, 1)
-            penalised(p, q, q, p) = penalised(p, q, q, p) - SPIN_PENALTY
-         end do
-      end do
+      call penalise_spin(penalised)
       n_electrons = space%n_alpha + space%n_beta
       lift = SPIN_PENALTY*(spin_wanted + 0.25_dp*real(n_electrons*(n_electrons - 4), dp))
 
