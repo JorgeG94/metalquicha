@@ -95,6 +95,7 @@ addtest(mqc_ecp_reader)
 addtest(mqc_fraglist)
 addtest(mqc_bond_perception)
 addtest(mqc_fingerprint)
+addtest(mqc_settled_vectors)
 
 # The output document itself: every consumer of this program reads that file,
 # and nothing checked its shape. Reached only by whole calculations before,

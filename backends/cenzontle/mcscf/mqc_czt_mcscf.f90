@@ -58,6 +58,7 @@ module mqc_czt_mcscf
    use mqc_rdm, only: active_space_rdms, spin_squared
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
    use mqc_ormas_response, only: ormas_response_t
+   use mqc_settled_vectors, only: settle_vectors
    use mqc_ormas_coupled, only: rotating_orbitals_t, coupled_step_t, coupled_newton_step, &
                                 coupled_softest_mode
    use pic_logger, only: logger => global_logger
@@ -1713,6 +1714,11 @@ contains
       if (coupled) then
          iterative = .true.
          allocate (hessian_operator%response)
+         ! A search for the softest modes adds fixed directions to them, which
+         ! are other directions in orbitals of the other sign.
+         associate (moving => current(:, frozen + 1:))
+            call settle_vectors(moving, [(real(j, dp), j=1, size(moving, 2))], 0.0_dp)
+         end associate
       end if
       if (iterative) then
          hessian_operator%n_inactive = n_inactive

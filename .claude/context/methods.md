@@ -467,14 +467,35 @@ The methods:
   lone pairs have three such conditions to meet, has a lowest curvature of 4e-3
   and a table that repeats either way. Look at the curvature before believing the
   rows.
-- **The minimum found is a local one.** Water with one hole ended at
-  -76.038635064088 in every run made, but it is not the only minimum: BFGS from
+- **The minimum found is a local one**, and there are several more often than not.
+  Water with one hole ended at -76.038635064088 in every run made, but BFGS from
   the unrotated Hartree-Fock orbitals once ended at -76.037611027046, 1.0
-  millihartree higher, where the lowest curvature is +1.3e-3.
+  millihartree higher, where the lowest curvature is +1.3e-3. Beside the optimiser
+  that solved a response for every product, the coupled step ends elsewhere for 18
+  of 54 small molecules and windows: higher for nine (CO in 6-31G by 12
+  millihartree, NH3 in STO-3G by 0.7, singlet CH2 by 0.5, the rest under 0.4) and
+  lower for nine (CO at 1.6 A by 49). All are minima. None is a reason to change a
+  constant: another set of molecules would ask for another.
+- **An eigenvector's sign must not reach a decision.** The search for the softest
+  modes adds a fixed direction to each, so that it leaves the symmetry, and mode
+  plus direction is not mode minus direction. The sign is the diagonaliser's, from
+  the last bits of the matrix: NH3 in STO-3G had its second mode one way up on one
+  thread and the other on two, explored other rotations in the first step, and
+  ended 0.7 millihartree apart. In CN- it was the pi orbitals of the Hartree-Fock
+  start, mixed differently by thread count, that the same fixed directions were
+  added to. `settle_vectors` (`mqc_settled_vectors`) gives a sign to each vector and
+  a basis to each degenerate set by what they hold of fixed directions. It is
+  applied to the modes of `S_X`, to the closed-shell reference in the bridge
+  (degenerate orbitals need the energies, which `run_czt_casscf` has not) and to
+  the signs of the orbitals that `run_czt_casscf` is given. A mode going down with
+  no slope is followed the settled way. Both ways are not tried: where symmetry
+  makes them equal the lower one is rounding's choice again, and where it does not
+  the lower first step need not lead to the lower minimum.
+  A restricted open-shell reference is given signs only, so a degenerate pair in it
+  still comes as the diagonaliser left it.
 - **Nearly complete windows have many minima.** Water with two holes is within
   1.5e-6 hartree of the CASSCF, and ends between -76.0392270 and -76.0392284 by
-  the start and, through rounding, the thread count: distinct shallow minima,
-  not one badly converged.
+  the start: distinct shallow minima, not one badly converged.
 - **The response needs `H - E` positive, and three things take that away.**
   - *A state of another spin below this one.* The diagonal that preconditions
     the solve mixes spins, so it is met every time. Triplet B2 in STO-3G at 1.6 A

@@ -105,6 +105,7 @@ contains
                   new_unittest("nitrogen_casscf_against_pyscf", test_nitrogen), &
                   new_unittest("restricted_space_optimisation", test_ormas_scf), &
                   new_unittest("open_windows_reach_the_minimum", test_open_windows), &
+                  new_unittest("signs_do_not_choose_the_minimum", test_signs), &
                   new_unittest("a_frozen_core_stays_where_it_was", test_frozen_core), &
                   new_unittest("windows_wide_open_are_a_casscf", test_wide_windows), &
                   new_unittest("a_slow_restricted_ci_gets_there", test_slow_ci), &
@@ -680,6 +681,49 @@ contains
          if (allocated(error)) return
       end do
    end subroutine test_open_windows
+
+   subroutine test_signs(error)
+      !! An ORMAS-SCF ends in one minimum whatever the signs of its orbitals
+      !!
+      !! Ammonia with one hole in the first of seven active orbitals has several.
+      !! The search for the softest modes adds fixed directions to the modes, and
+      !! the signs of those and of the orbitals came from a diagonaliser: at
+      !! -55.519768 on one thread and at -55.519073 on two.
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(casscf_result_t) :: result
+      type(error_t) :: err
+      real(dp), allocatable :: start(:, :)
+      real(dp) :: energies(4)
+      integer :: k, j
+
+      real(dp), parameter :: AMMONIA(3, 4) = reshape( &
+                             [0.0_dp, 0.0_dp, 0.2268_dp, 0.0_dp, 1.7763_dp, -0.5102_dp, &
+                              1.5382_dp, -0.8882_dp, -0.5102_dp, &
+                              -1.5382_dp, -0.8882_dp, -0.5102_dp], [3, 4])
+
+      call build_czt_molecule([7, 1, 1, 1], ["N ", "H ", "H ", "H "], AMMONIA, "sto-3g", &
+                              mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error, scf%converged, "the SCF should converge")
+      if (allocated(error)) return
+      do k = 1, size(energies)
+         start = scf%orbitals
+         do j = 1, size(start, 2)
+            if (modulo(j/k, 2) == 1) start(:, j) = -start(:, j)
+         end do
+         call run_czt_casscf(mol, start, 1, 7, 4, 4, result, err, max_iterations=60, &
+                             subspaces=[1, 2], min_electrons=[1, 6], max_electrons=[2, 7])
+         call check(error, result%converged .and. .not. err%has_error(), &
+                    "ammonia should reach the threshold: "//err%get_message())
+         if (allocated(error)) return
+         energies(k) = result%energy
+      end do
+      call check(error, maxval(energies) - minval(energies) < 1.0e-9_dp, &
+                 "the signs of the starting orbitals chose the minimum")
+      call mol%destroy()
+   end subroutine test_signs
 
    subroutine test_frozen_core(error)
       !! The rotations of the lowest orbitals left out of the optimisation

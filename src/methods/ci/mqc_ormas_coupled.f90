@@ -42,6 +42,7 @@ module mqc_ormas_coupled
    use mqc_ormas_product, only: average_exchange
    use mqc_ormas_response, only: ormas_response_t
    use mqc_orbital_rotation, only: rotation_hessian_t, SADDLE_CURVATURE
+   use mqc_settled_vectors, only: settle_vectors, generic_direction
    implicit none
    private
 
@@ -85,6 +86,9 @@ module mqc_ormas_coupled
       !! Times the region is drawn in for that element
    integer, parameter :: SHIFT_HALVINGS = 60
       !! Halvings that place the shift of a step held to a radius
+
+   real(dp), parameter :: SAME_CURVATURE = 1.0e-7_dp
+      !! Hartree per radian squared between two curvatures that are one
 
    integer, parameter :: MODES = 3
       !! Lowest curvatures converged together. They come close: asked for one,
@@ -234,7 +238,7 @@ contains
          if (step%rounds <= explore) then
             do k = 1, min(size(gradient), EXPLORED)
                rotation = step%model%modes(:, k) + &
-                          generic_rotation(size(gradient), EXPLORED*(step%rounds - 1) + k)
+                          generic_direction(size(gradient), EXPLORED*(step%rounds - 1) + k)
                rotation = rotation/norm2(rotation)
                call extend(basis, orbitals, ci, residual, moved, error)
                call ci_residual(basis, orbitals, ci, rotation, residual, error)
@@ -265,6 +269,7 @@ contains
 
       call fold(basis, fixed, model%modes)
       call lowest_modes(model%modes, model%curvatures, error)
+      call settle_vectors(model%modes, model%curvatures, SAME_CURVATURE)
       allocate (model%slopes(size(gradient)))
       call pic_gemv(model%modes, gradient, model%slopes, trans_a="T")
    end subroutine model_energy
@@ -301,7 +306,9 @@ contains
                along = -q/(w + above)
             else if (w(1) < SADDLE_CURVATURE) then
                others = norm2(along(2:))
-               along(1) = sign(sqrt(max(0.0_dp, radius**2 - others**2)), along(1))
+               ! Either way along it: what slope there is moves the energy by
+               ! less than 1e-7 of a hartree, and its sign may be rounding's.
+               along(1) = sqrt(max(0.0_dp, radius**2 - others**2))
             end if
             this%rotation = matmul(this%model%modes, along)
             longest = maxval(abs(this%rotation))
@@ -357,6 +364,7 @@ contains
          call fold(basis, fixed, modes_now)
          call lowest_modes(modes_now, values, error)
          if (error%has_error()) return
+         call settle_vectors(modes_now, values, SAME_CURVATURE)
          step%lowest = values(1)
          step%rotation = modes_now(:, 1)
 
@@ -371,7 +379,7 @@ contains
             end if
             if (since_empty == 1) then
                n_generic = n_generic + 1
-               rotation = rotation + generic_rotation(n_param, n_generic)
+               rotation = rotation + generic_direction(n_param, n_generic)
                rotation = rotation/norm2(rotation)
             end if
             call ci_residual(basis, orbitals, ci, rotation, residual, error)
@@ -400,7 +408,7 @@ contains
             before = step%lowest
             do k = 1, wanted
                n_generic = n_generic + 1
-               rotation = generic_rotation(n_param, n_generic)
+               rotation = generic_direction(n_param, n_generic)
                call ci_residual(basis, orbitals, ci, rotation, residual, error)
                if (error%has_error()) return
                waiting(:, k) = residual
@@ -866,20 +874,5 @@ contains
          call tall_remove(basis%vectors(:, 1:basis%n), -weights(basis%n_family + 1:), change)
       end if
    end subroutine ci_change
-
-   pure function generic_rotation(n_param, which) result(rotation)
-      !! A normalised rotation with a part in every symmetry, another for each
-      !! `which`
-      integer, intent(in) :: n_param, which
-      real(dp) :: rotation(n_param)
-
-      integer :: l
-
-      do l = 1, n_param
-         rotation(l) = sin((real(which, dp) + 1.7_dp)*1.234_dp*real(l, dp) + real(which*which, dp)) &
-                       + 0.3_dp*cos((2.1_dp + real(which, dp))*real(l, dp))
-      end do
-      rotation = rotation/norm2(rotation)
-   end function generic_rotation
 
 end module mqc_ormas_coupled

@@ -1949,8 +1949,22 @@ and F\ :sub:`2` with one hole have another freedom left, between the sigma lone
 pair and the bond, which costs no energy (the last curvature in the log is zero)
 and moves the rows of the bonding analysis from run to run; water has none. A
 space whose windows exclude almost nothing can have several minima within a few
-microhartree. The minimum is a local one, as for any orbital optimisation: that same water has another, 1.0
-millihartree higher, that other starts lead to.
+microhartree.
+
+**The minimum is a local one, and which one it is depends on the start.** An
+ORMAS-SCF has several more often than a CASSCF. That same water has another, 1.0
+millihartree higher. CO in 6-31G at 1.13 Angstrom, six electrons in six orbitals
+with a hole allowed in the first three, has one at -112.7478 and one at -112.7597
+hartree, and from the Hartree-Fock orbitals the higher is found. Nothing in the
+output says that a lower one exists: ``converged`` means that every small rotation
+of the orbitals raises the energy. Where the energy itself matters, compare it
+with that of another active space or window, or follow the state along a geometry
+from one where it is not in doubt.
+
+What does not choose the minimum is the number of threads. From closed-shell
+Hartree-Fock orbitals the signs and the order within degenerate orbitals are set
+by a rule, and so is the way off a saddle: 68 molecules and windows gave the same
+energy to 1e-8 hartree on one, two and three threads.
 
 Reference: Ivanic, *J. Chem. Phys.* **119**, 9364 (2003). The implementation
 here is checked against GAMESS, which has had ORMAS since that paper: for water

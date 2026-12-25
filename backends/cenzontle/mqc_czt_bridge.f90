@@ -44,6 +44,7 @@ module mqc_czt_bridge
    use mqc_scf_types, only: scf_numerics_t
    use mqc_scf_convergence, only: scf_convergence_t, parse_convergence_metric, &
                                   CONV_METRIC_ENERGY
+   use mqc_settled_vectors, only: settle_vectors
    use mqc_czt_atomic_guess, only: build_atomic_guess, parse_guess_name, &
                                    guess_display_name
    use mqc_czt_xc, only: xc_context_t, xc_context_create, xc_available, xc_reference_t, &
@@ -150,6 +151,9 @@ module mqc_czt_bridge
       !! The same number `mqc_czt_mcscf` pins its own inner CASCI at, and
       !! deliberately not a keyword: a CASCI *is* its CI energy, so there is
       !! nothing downstream to absorb a loose solve.
+
+   real(dp), parameter :: SAME_ORBITAL_ENERGY = 1.0e-6_dp
+      !! Hartree between two orbitals that are degenerate by symmetry
 
 contains
 
@@ -5765,6 +5769,14 @@ contains
       else
          allocate (reference(size(scf%orbitals, 1), size(scf%orbitals, 2)))
          reference = scf%orbitals
+         ! The optimiser of a space with open windows ends in one of several
+         ! minima by where it starts, so the start may not be rounding's choice.
+         if (asks_for_ormas(settings)) then
+            associate (n => scf%n_occupied, e => scf%orbital_energies)
+               call settle_vectors(reference(:, :n), e(:n), SAME_ORBITAL_ENERGY)
+               call settle_vectors(reference(:, n + 1:), e(n + 1:), SAME_ORBITAL_ENERGY)
+            end associate
+         end if
       end if
       hartree_fock = reference
       if (use_valence) then
