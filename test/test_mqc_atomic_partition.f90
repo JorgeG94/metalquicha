@@ -19,7 +19,7 @@ module test_mqc_atomic_partition
    use mqc_czt_quao, only: quasi_atomic_orbitals, quao_result_t
    use mqc_czt_bridge, only: run_czt_mcscf
    use mqc_cuest_iface, only: cuest_scf_settings_t
-   use mqc_ieda_formation_types, only: ieda_formation_t, IEDA_ROW_COULOMB
+   use mqc_ieda_formation_types, only: ieda_formation_t
    use mqc_physical_fragment, only: physical_fragment_t
    use mqc_result_types, only: calculation_result_t
    implicit none
@@ -428,9 +428,9 @@ contains
 
    subroutine confined_analysis_is_the_free_one(error)
       !! H2O2 with one hole through the bridge, its quasi-atomic orbitals
-      !! confined to the subspaces and not: `Psi0`, its norm and the rows
-      !! between atoms are the same. For the lone pairs the energy chooses they
-      !! are apart by up to 1.1 hartree.
+      !! confined to the subspaces and not: `Psi0`, its norm, every row and
+      !! every atom's steps are the same. For the lone pairs the energy chooses
+      !! the rows are apart by up to 1.1 hartree.
       type(error_type), allocatable, intent(out) :: error
 
       type(cuest_scf_settings_t) :: settings
@@ -458,9 +458,11 @@ contains
       call check(error, table(1)%neutral_weight, table(2)%neutral_weight, thr=1.0e-8_dp, &
                  more="the norm Psi0 keeps")
       if (allocated(error)) return
-      call check(error, maxval(abs(table(1)%rows(:, IEDA_ROW_COULOMB:) - &
-                                   table(2)%rows(:, IEDA_ROW_COULOMB:))), 0.0_dp, &
-                 thr=1.0e-8_dp, more="the interatomic rows")
+      call check(error, maxval(abs(table(1)%rows - table(2)%rows)), 0.0_dp, &
+                 thr=1.0e-8_dp, more="the rows")
+      if (allocated(error)) return
+      call check(error, maxval(abs(table(1)%atom_steps - table(2)%atom_steps)), 0.0_dp, &
+                 thr=1.0e-8_dp, more="the steps of each atom")
    end subroutine confined_analysis_is_the_free_one
 
    subroutine atomic_settings(settings)

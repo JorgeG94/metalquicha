@@ -6386,10 +6386,7 @@ FORMATION_CASES = [
 
 #: One hole in lone pairs that are each held to one atom while the orbitals are
 #: optimised (`mcscf.ormas.lone_pair_partition: "atomic"`). The orbitals are
-#: `tools/ormas_reference/ormas_scf_reference.py`'s. The first three rows and
-#: the steps of each atom behind them are not pinned: they depend on whether an
-#: atom's precursors are taken from the whole valence space or one subspace at a
-#: time. The quasi-atoms and the rows between atoms do not.
+#: `tools/ormas_reference/ormas_scf_reference.py`'s.
 ATOMIC_FORMATION_CASES = [("water", "6-31g"), ("h2o2", "sto-3g")]
 
 #: The same for open shells: a Hartree-Fock deck is restricted open-shell, a
@@ -6518,15 +6515,6 @@ def formation_entries(written, dry_run):
                 round(float(p[1].sum()), 10) for p in parts]
             pins[f"bonding_formation.atoms[*].{key}.electron_repulsion"] = [
                 round(float(p[2].sum()), 10) for p in parts]
-        if atomic:
-            pins = {key: value for key, value in pins.items()
-                    if ".rows[*]." not in key and not any(f".{s}." in key for s in steps)}
-            pins["bonding_formation.atoms[*].quasi_atom"] = [
-                round(float(free + sum(ref[step][a].sum() for step in ("conf", "orb", "excl"))), 10)
-                for a, free in enumerate(ref["free_energy"])]
-            for k in range(3, 7):
-                for part, column in (("energy", 0), ("kinetic", 1), ("potential", 2)):
-                    pins[f"bonding_formation.rows[{k}].{part}"] = round(float(rows[k][column]), 10)
         entries.append({
             "name": f"Energy of formation resolved {mol.label} {basis}"
                     f"{f' multiplicity {multiplicity}' if multiplicity > 1 else ''}"
