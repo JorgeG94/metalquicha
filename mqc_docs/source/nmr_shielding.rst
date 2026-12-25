@@ -410,10 +410,12 @@ Limits
 - **Hartree-Fock shieldings are a starting point, not a prediction.** Electron
   correlation changes them by tens of ppm for nuclei with lone pairs or multiple
   bonds, which is what a functional is for, and a basis built for energies
-  converges them slowly. Chemical shifts, being differences, are more
-  forgiving than the shieldings themselves.
-- **Shieldings only.** No chemical shifts against a named reference, no
-  spin-spin couplings, no magnetisability.
+  converges them slowly: ``pcSseg-1`` and ``pcSseg-2``, Jensen's sets for
+  shieldings, are shipped for hydrogen to argon. Chemical shifts, being
+  differences, are more forgiving than the shieldings themselves.
+- **Shieldings only.** No magnetisability, and no chemical shift against a
+  named reference in the output: :doc:`spectra` takes the reference run's
+  output and subtracts. Couplings are :doc:`spin_spin_coupling`.
 - **CPU and terco backends.** ``"backend": "terco"`` runs the same tensors
   on the device, for closed-shell Hartree-Fock and LDA, GGA and global-hybrid
   Kohn-Sham with exact integrals and shells up to d, and refuses the rest by

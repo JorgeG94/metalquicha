@@ -302,9 +302,12 @@ contains
    end function nmr_keys
 
    function spin_spin_coupling_keys() result(keys)
-      !! Settings for the spin-spin couplings: none, the object is the request
+      !! Settings for the spin-spin couplings
+      !!
+      !! The object is the request. `terms` names which of the four
+      !! contributions to compute; without it, all of them.
       type(key_set_t) :: keys
-      keys%n_allowed = 0
+      call allow(keys, "terms")
    end function spin_spin_coupling_keys
 
    function polarizability_keys() result(keys)

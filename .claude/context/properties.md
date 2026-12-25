@@ -226,7 +226,13 @@ that one itself, as it does for the couplings and the Raman activities.
 
 Spin-spin couplings are `properties.spin_spin_coupling`, a separate request
 from the shieldings: a deck may want either without the other.
-`mqc_czt_spin_coupling` computes **the Fermi-contact term only**, term for
+`mqc_czt_spin_coupling` computes **all four of Ramsey's terms**, each the
+isotropic part of its tensor, chosen by `properties.spin_spin_coupling.terms`
+and all four by default; `result%spin_spin_coupling` is their sum and
+`spin_spin_terms` each one. **terco has the contact term alone** and fills
+only the sum, which the writer then labels `fermi_contact`; since the default
+request is for four, its driver warns, and refuses a `terms` without the
+contact term. The Fermi-contact term is term for
 term `pyscf.prop.ssc`'s `make_fc`: the right-hand side for nucleus `A` is
 `(4 pi / 3) phi_a(R_A) phi_i(R_A)`, from `eval_ao_block` at the nuclei, and
 the response is a *triplet* one, through `cphf_solve(..., triplet=.true.)`.
@@ -236,11 +242,42 @@ was found. A triplet-unstable reference makes the operator indefinite and the
 solve says so; at Hartree-Fock that is common and is the method's failure,
 not a bug. What is stored is the reduced coupling in atomic units;
 `mqc_nmr_isotopes` holds the observed isotope and g factor per element (13C,
-not 12C) and turns it into hertz in the writer. **No basis set made for
-couplings is in `basis_sets/`**, and the contact term is the property most
-sensitive to that. See `mqc_docs/source/spin_spin_coupling.rst`.
+not 12C) and turns it into hertz in the writer. **The contact term is the
+property most sensitive to the basis**: `pcj-0` to `pcj-2` (couplings) and
+`pcsseg-0` to `pcsseg-2` (shieldings) are in `MQC_BASIS_SETS`, hydrogen to
+argon, and water's H-H coupling at B3LYP/pcJ-1 is -5.2 Hz against about -7
+measured. See
+`mqc_docs/source/spin_spin_coupling.rst`.
 
-**terco's couplings** (`run_spin_coupling`) are the Fermi-contact term too,
+**The contact and dipolar terms are one operator per nucleus**, the symmetric
+tensor `dd(1/r) + 4 pi delta I`, which is `ddrinv_matrices` plus the orbital
+values at the nucleus and reproduces PySCF's `int1e_sa01sp` combination to
+1e-13: libfint has no `sa01sp`. Six triplet solves give both, the contact
+part being the trace taken of the right-hand sides and of the responses, and
+the two do not mix in the isotropic coupling. **The spin-dipole term is small
+and is a difference in either program** (`make_fcsd` less `make_fc`), so it
+agrees to 8e-6 of itself where the others agree to 1e-7. The paramagnetic
+term is the imaginary response `solve_field_response` in `mqc_czt_nmr` solves
+for a shielding, with `s1 = 0` and `int1e_prinvxp` about each nucleus; that
+routine takes any number of perturbations, and the caller batches them so
+that its Krylov subspaces stay within a fixed 500 MB, **each batch a call of
+its own that transforms the coupling matrix again** (marked `TODO(mqc)`).
+Its sign and the
+bra-ket order of the integral do not need knowing: the term is bilinear in
+the operator. Exact exchange is all it couples through, so a pure functional
+solves it in one step. **Whether the deck named `terms` travels with the
+mask** (`spin_spin_terms_named`): a range-separated functional has no
+paramagnetic term, which is left out of the default four with a warning and
+refused when named, and terco refuses any named list but the contact term
+alone. A meta-GGA has no triplet kernel either, so only the diamagnetic term
+is left to it. **libfint has no three-centre one-electron integral**, which is what
+PySCF's diamagnetic term is built from, so that term is a quadrature of
+`rho (r_A . r_B) / (r_A^3 r_B^3)` on a level-5 molecular grid: 2e-7 from
+PySCF's own quadrature. Between hydrogens the two orbital terms are a few
+hertz each and nearly cancel; that is physics, and a sign error in one shows
+as their sum, not as either.
+
+**terco's couplings** (`run_spin_coupling`) are the Fermi-contact term
 and nothing else: never label them the full `J`. `trc_spin_coupling_matrices`
 returns hertz and the reduced coupling in 10^19 T^2/J; the driver stores the
 reduced one in atomic units, through `reduced_to_si`, because the writer

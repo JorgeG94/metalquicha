@@ -50,6 +50,10 @@ module mqc_czt_nmr
 
    public :: czt_nmr_shielding
    public :: print_shielding_report
+   ! The orbital term of a spin-spin coupling is the same equations, and its
+   ! caller sizes its batches by the subspace the solver keeps.
+   public :: solve_field_response
+   public :: CP_MAX_ITER
 
    real(dp), parameter :: PER_MILLION = 1.0e6_dp
    real(dp), parameter :: TO_PPM = (FINE_STRUCTURE**2)*PER_MILLION
@@ -282,7 +286,7 @@ contains
 
    subroutine solve_field_response(mol, coeff, eps, n_occ, bounds, h1, s1, exchange, &
                                    mo1, error, integral_direct, stored_response)
-      !! The imaginary first-order orbital coefficients, one set per direction
+      !! The imaginary first-order orbital coefficients, one set per perturbation
       !!
       !! The occupied-occupied block is fixed by the first-order overlap,
       !! `-s1/2`. The virtual-occupied block `u` solves
@@ -291,18 +295,19 @@ contains
       !!
       !! where `V` is the exchange response to the antisymmetric density a
       !! set of coefficients generates. Solved in a Krylov subspace per
-      !! direction, the three sharing each integral pass.
+      !! perturbation, all of them sharing each integral pass: the three
+      !! directions of a field, or of as many nuclear moments as are given.
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: coeff(:, :), eps(:)
       integer, intent(in) :: n_occ
       real(dp), intent(in) :: bounds(:, :)
-      real(dp), intent(in) :: h1(:, :, :), s1(:, :, :)   !! (n_mo, n_occ, 3)
+      real(dp), intent(in) :: h1(:, :, :), s1(:, :, :)   !! (n_mo, n_occ, n_perturbations)
       real(dp), intent(in) :: exchange
          !! The fraction of exact exchange the reference keeps. At zero, a
          !! pure functional, the field induces no potential -- a functional
          !! of the density alone does not see the current it drives -- and
          !! the equations are solved by the orbital-energy gaps in one step.
-      real(dp), allocatable, intent(out) :: mo1(:, :, :)   !! (n_mo, n_occ, 3)
+      real(dp), allocatable, intent(out) :: mo1(:, :, :)   !! (n_mo, n_occ, n_perturbations)
       type(error_t), intent(inout) :: error
       logical, intent(in), optional :: integral_direct
          !! Recompute the integrals on every pass even where the coupling
@@ -314,11 +319,11 @@ contains
       real(dp), allocatable :: coupling(:, :)
       logical :: stored
       real(dp), allocatable :: small(:, :, :), proj(:, :), y(:), full(:, :, :), v(:, :, :)
-      real(dp) :: rnorm(3)
+      real(dp), allocatable :: rnorm(:)
       real(dp) :: norm
-      integer :: n_done(3)
-      integer :: n_mo, n_vir, n, x, i, a, k, m, pass
-      logical :: active(3)
+      integer, allocatable :: n_done(:)
+      integer :: n_mo, n_vir, n, x, i, a, k, m, pass, n_pert
+      logical, allocatable :: active(:)
       logical :: singular
       character(len=LINE_LEN) :: line
 
@@ -326,7 +331,9 @@ contains
       n_mo = size(coeff, 2)
       n_vir = n_mo - n_occ
       n = n_vir*n_occ
-      allocate (mo1(n_mo, n_occ, 3))
+      n_pert = size(h1, 3)
+      allocate (rnorm(n_pert), n_done(n_pert), active(n_pert))
+      allocate (mo1(n_mo, n_occ, n_pert))
       mo1 = 0.0_dp
       mo1(1:n_occ, :, :) = -0.5_dp*s1(1:n_occ, :, :)
 
@@ -341,8 +348,8 @@ contains
       ! occupied-occupied block.
       call exchange_response(mol, coeff, n_occ, bounds, exchange, mo1, v, error)
       if (error%has_error()) return
-      allocate (rhs(n, 3), resid(n, 3))
-      do x = 1, 3
+      allocate (rhs(n, n_pert), resid(n, n_pert))
+      do x = 1, n_pert
          do i = 1, n_occ
             do a = 1, n_vir
                rhs(a + (i - 1)*n_vir, x) = -(h1(n_occ + a, i, x) - s1(n_occ + a, i, x)*eps(i)) &
@@ -366,21 +373,21 @@ contains
                              "by integral transformation")
       end if
 
-      allocate (trial(n, CP_MAX_ITER, 3), image(n, CP_MAX_ITER, 3))
-      allocate (small(CP_MAX_ITER, CP_MAX_ITER, 3), proj(CP_MAX_ITER, 3))
-      allocate (full(n_mo, n_occ, 3))
+      allocate (trial(n, CP_MAX_ITER, n_pert), image(n, CP_MAX_ITER, n_pert))
+      allocate (small(CP_MAX_ITER, CP_MAX_ITER, n_pert), proj(CP_MAX_ITER, n_pert))
+      allocate (full(n_mo, n_occ, n_pert))
       resid = rhs
       active = .true.
       n_done = 0
       do k = 1, min(CP_MAX_ITER, n)
-         do x = 1, 3
+         do x = 1, n_pert
             rnorm(x) = largest_residual(resid(:, x))
             if (rnorm(x) < PROPERTY_RESPONSE_TOL) active(x) = .false.
          end do
          if (.not. any(active)) exit
 
          full = 0.0_dp
-         do x = 1, 3
+         do x = 1, n_pert
             if (.not. active(x)) cycle
             trial(:, k, x) = resid(:, x)/gaps
             do pass = 1, 2
@@ -403,7 +410,7 @@ contains
             call exchange_response(mol, coeff, n_occ, bounds, exchange, full, v, error)
             if (error%has_error()) return
          end if
-         do x = 1, 3
+         do x = 1, n_pert
             if (.not. active(x)) cycle
             if (stored) then
                call pic_gemv(coupling, trial(:, k, x), image(:, k, x), beta=0.0_dp)
@@ -427,7 +434,7 @@ contains
             n_done(x) = k
          end do
       end do
-      do x = 1, 3
+      do x = 1, n_pert
          rnorm(x) = largest_residual(resid(:, x))
       end do
       ! Written so that a residual that is not a number fails the test.
@@ -483,8 +490,8 @@ contains
       integer, intent(in) :: n_occ
       real(dp), intent(in) :: bounds(:, :)
       real(dp), intent(in) :: exchange   !! Fraction of exact exchange; zero returns zero
-      real(dp), intent(in) :: mo1(:, :, :)                 !! (n_mo, n_occ, 3)
-      real(dp), allocatable, intent(out) :: v(:, :, :)     !! (n_mo, n_occ, 3)
+      real(dp), intent(in) :: mo1(:, :, :)                 !! (n_mo, n_occ, n)
+      real(dp), allocatable, intent(out) :: v(:, :, :)     !! (n_mo, n_occ, n)
       type(error_t), intent(inout) :: error
 
       real(dp), allocatable :: dens(:, :, :), g(:, :, :), zero_h(:, :)
@@ -492,14 +499,14 @@ contains
 
       n_ao = size(coeff, 1)
       if (abs(exchange) <= 0.0_dp) then
-         allocate (v(size(coeff, 2), n_occ, 3))
+         allocate (v(size(coeff, 2), n_occ, size(mo1, 3)))
          v = 0.0_dp
          return
       end if
       allocate (zero_h(n_ao, n_ao))
       zero_h = 0.0_dp
       call generator_density(mo1, coeff, n_occ, dens)
-      do x = 1, 3
+      do x = 1, size(mo1, 3)
          dens(:, :, x) = dens(:, :, x) - transpose(dens(:, :, x))
       end do
       call response_mean_field(mol, dens, zero_h, g, error, minus=.true., bounds=bounds, &

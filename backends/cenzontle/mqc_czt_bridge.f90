@@ -28,7 +28,8 @@ module mqc_czt_bridge
    use mqc_cuest_iface, only: cuest_scf_settings_t, pt2_is_fitted, &
                               correlation_fitting_set
    use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, RAMAN_METHOD_ANALYTIC, &
-                                       RAMAN_METHOD_DISPLACEMENTS
+                                       RAMAN_METHOD_DISPLACEMENTS, N_COUPLING_TERMS, &
+                                       COUPLING_TERM_NAMES
    use mqc_czt_ecp, only: ecp_refuses_auto_frozen_core
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, &
                                 angular_form_name
@@ -67,7 +68,7 @@ module mqc_czt_bridge
    use mqc_czt_raman, only: polarizability_derivatives, polarizability_derivatives_field, &
                             polarizability_derivatives_analytic
    use mqc_czt_nmr, only: czt_nmr_shielding, print_shielding_report
-   use mqc_czt_spin_coupling, only: czt_fermi_contact, print_coupling_report
+   use mqc_czt_spin_coupling, only: czt_spin_spin_coupling, print_coupling_report
    use mqc_czt_sf_tda, only: spin_flip_excitations
    use mqc_czt_cphf, only: static_polarizability
    use mqc_czt_ri_mp2_gradient, only: czt_ri_mp2_gradient
@@ -3062,23 +3063,42 @@ contains
          end block
       end if
 
-      ! Spin-spin couplings: the triplet response of the reference to each
-      ! nucleus's contact field. A warning on failure, and a triplet
+      ! Spin-spin couplings: the reference's response to each nucleus's
+      ! magnetic moment, term by term. A warning on failure, and a triplet
       ! instability of the reference is the usual one.
       if (settings%spin_spin_coupling) then
          block
             type(error_t) :: coupling_error
-            real(dp), allocatable :: reduced(:, :)
+            real(dp), allocatable :: terms(:, :, :)
+            logical :: computed(N_COUPLING_TERMS)
+            integer :: term
 
-            call czt_fermi_contact(mol, scf%orbitals, scf%orbital_energies, &
-                                   scf%n_occupied, reduced, coupling_error, xc=xc, &
-                                   density=scf%density)
+            call czt_spin_spin_coupling(mol, scf%orbitals, scf%orbital_energies, &
+                                        scf%n_occupied, settings%spin_spin_terms, terms, &
+                                        coupling_error, xc=xc, density=scf%density, &
+                                        named=settings%spin_spin_terms_named, &
+                                        computed=computed)
             if (coupling_error%has_error()) then
                call logger%warning("  spin-spin couplings could not be computed: "// &
                                    coupling_error%get_message())
             else
-               call print_coupling_report(reduced, fragment%element_numbers, symbols)
-               call move_alloc(reduced, result%spin_spin_coupling)
+               ! One of the default four that this reference cannot have is
+               ! left out, and the couplings are then the sum of the rest:
+               ! the log and the output's `terms` both say which.
+               do term = 1, N_COUPLING_TERMS
+                  if (settings%spin_spin_terms(term) .and. .not. computed(term)) then
+                     call logger%warning("  the "//trim(COUPLING_TERM_NAMES(term))// &
+                                         " term of the spin-spin couplings is not built "// &
+                                         "for this functional and is left out: the "// &
+                                         "couplings are the sum of the other terms.")
+                  end if
+               end do
+               result%spin_spin_coupling = sum(terms, dim=3)
+               result%spin_spin_has = computed
+               call print_coupling_report(result%spin_spin_coupling, &
+                                          fragment%element_numbers, symbols, terms=terms, &
+                                          computed=result%spin_spin_has)
+               call move_alloc(terms, result%spin_spin_terms)
             end if
          end block
       end if

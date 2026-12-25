@@ -1325,7 +1325,8 @@ def ensemble(sources, weights=None, temperature=298.15):
         first = same(blocks[0])
         if any(same(block) != first for block in blocks):
             raise SpectrumError(
-                'the "%s" sections do not describe the same atoms in the same order' % key
+                'the "%s" sections do not describe the same atoms in the same order, '
+                "or the same terms of a coupling" % key
             )
         return blocks
 
@@ -1343,9 +1344,14 @@ def ensemble(sources, weights=None, temperature=298.15):
             )
             atoms.append(dict(entry, isotropic=mean))
         merged["nmr_shielding"] = {"atoms": atoms}
+    # The terms as well as the atoms: a matrix of four terms averaged with
+    # one of the contact term alone would be neither.
     blocks = averaged(
         "spin_spin_coupling",
-        lambda block: [(a.get("atom"), a.get("element", "").strip()) for a in block["atoms"]],
+        lambda block: (
+            [(a.get("atom"), a.get("element", "").strip()) for a in block["atoms"]],
+            sorted(block.get("terms", [])),
+        ),
     )
     if blocks is not None:
         size = len(blocks[0]["atoms"])
@@ -2437,9 +2443,8 @@ def hmbc(
     bonded pair whose coupling is some way from it leaks through, as it does
     on an instrument.
 
-    **The couplings are the Fermi-contact term alone**, and across two and
-    three bonds the terms left out are a larger share than across one. Read
-    the peaks as which carbons a hydrogen can see.
+    **A coupling across two or three bonds is a few hertz**, a sum of terms
+    of either sign. Read the peaks as which carbons a hydrogen can see.
     """
     _positive(j_hz, "j_hz")
     _positive(one_bond_hz, "one_bond_hz")

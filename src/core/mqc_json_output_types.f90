@@ -8,6 +8,7 @@ module mqc_json_output_types
    use mqc_quao_correlating_types, only: quao_correlating_t
    use mqc_rigid_gradient, only: rigid_gradient_t
    use mqc_result_types, only: N_CORRELATION_PARTS, energy_t, correlation_parts
+   use mqc_calculation_defaults, only: N_COUPLING_TERMS
    implicit none
    private
 
@@ -322,7 +323,13 @@ module mqc_json_output_types
       real(dp), allocatable :: nmr_diamagnetic(:, :, :), nmr_paramagnetic(:, :, :)
          !! The shielding's two parts, same shape and units
       real(dp), allocatable :: spin_spin_coupling(:, :)
-         !! Reduced spin-spin couplings, atomic units, (n_atoms, n_atoms)
+         !! Reduced spin-spin couplings, atomic units, (n_atoms, n_atoms): the
+         !! sum of the terms computed
+      real(dp), allocatable :: spin_spin_terms(:, :, :)
+         !! The same term by term, (n_atoms, n_atoms, N_COUPLING_TERMS).
+         !! Unallocated when only the Fermi-contact term was computed.
+      logical :: spin_spin_has(N_COUPLING_TERMS) = .false.
+         !! Which terms `spin_spin_terms` holds
       ! Intrinsic atomic orbital charges and bond orbital populations.
       real(dp), allocatable :: iao_charges(:)
       real(dp), allocatable :: ibo_populations(:, :)

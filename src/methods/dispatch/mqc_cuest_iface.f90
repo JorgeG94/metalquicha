@@ -8,7 +8,8 @@ module mqc_cuest_iface
    ! from behind an `#ifdef`.
    use pic_types, only: dp
    use mqc_scf_types, only: guess_step_t, deltascf_options_t
-   use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, DEFAULT_COSX_GRID, &
+   use mqc_calculation_defaults, only: N_COUPLING_TERMS, &
+                                       HESSIAN_METHOD_ANALYTIC, DEFAULT_COSX_GRID, &
                                        RAMAN_METHOD_ANALYTIC
    use mqc_cube_config, only: cube_config_t
    use mqc_local_correlation, only: local_correlation_t
@@ -129,7 +130,13 @@ module mqc_cuest_iface
          !! Nuclear magnetic shielding tensors from `properties.nmr`; the CPU
          !! backend only.
       logical :: spin_spin_coupling = .false.
-         !! Fermi-contact couplings from `properties.spin_spin_coupling`
+         !! Spin-spin couplings from `properties.spin_spin_coupling`
+      logical :: spin_spin_terms(N_COUPLING_TERMS) = .true.
+         !! Which of the four terms of a coupling, indexed by `COUPLING_*`.
+         !! Read by the CPU backend.
+      logical :: spin_spin_terms_named = .false.
+         !! The deck named the terms. A backend refuses one it named and
+         !! cannot have, and leaves out with a warning one of the default four.
       logical :: polarizability = .false.
          !! Static dipole polarizability from `properties.polarizability`; the
          !! CPU backend only.
@@ -295,6 +302,8 @@ contains
       end if
       settings%fukui_scf = properties%fukui_scf
       settings%spin_spin_coupling = properties%spin_spin_coupling
+      settings%spin_spin_terms = properties%spin_spin_terms
+      settings%spin_spin_terms_named = properties%spin_spin_terms_named
       settings%polarizability = properties%polarizability
       if (allocated(properties%charges_scheme)) then
          settings%charges_scheme = properties%charges_scheme
