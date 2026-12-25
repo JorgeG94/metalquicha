@@ -144,6 +144,11 @@ module mqc_czt_bonding
       !! Determinants of a complete space past which that is not asked: one
       !! product with its Hamiltonian. A CAS(14,14) has 11.8 million.
 
+   real(dp), parameter :: SAME_ATOMS = 1.0e-4_dp
+      !! Overlap of an atom's confined orbital with another's free one under
+      !! which the two localizations are one. Orbitals converged to 1e-6 leave
+      !! 1e-5 in HF, whose free ones do fit its lone pairs.
+
    integer, parameter :: NO_SHARING_CI_TRANSFORM = 0
       !! Carry a CI vector into the quasi-atomic basis rather than solving
       !! there: the one the calculation already converged if it is over the
@@ -655,6 +660,7 @@ contains
                end if
                if (error%has_error()) return
                call report_confinement(confinement, element_symbols, loud)
+               call take_free_claims(quao, free_quao, s_ao, mol, loud)
             end if
          else
             call quasi_atomic_orbitals(atomic_numbers, valence_internal, dims%n_valocc, &
@@ -2072,6 +2078,49 @@ contains
          call logger%info(trim(line))
       end if
    end subroutine adopt_valence_space
+
+   subroutine take_free_claims(quao, free_quao, s_ao, mol, loud)
+      !! What each atom claims of the whole space, where its orbitals are free
+      !!
+      !! `quao%precursors`, and with them the molecule-adapted orbitals, are
+      !! claimed one subspace at a time. The paper's are claimed of the whole
+      !! valence space (its section 3.2). Where the confined quasi-atomic
+      !! orbitals of every atom are the freely localized ones, so are the claims.
+      ! TODO(mqc): they should be the whole space's everywhere, which is the
+      ! paper's definition and makes the first three rows the free table's for
+      ! any partition of atomic orbitals. It moves the rows of the restricted
+      ! water and NH2F references, which were made the same way as this.
+      type(quao_result_t), intent(inout) :: quao   !! Confined
+      type(quao_result_t), intent(in) :: free_quao
+      real(dp), allocatable, intent(inout) :: s_ao(:, :)   !! Scratch, left unallocated
+      type(czt_molecule_t), intent(in) :: mol
+      logical, intent(in) :: loud
+
+      real(dp), allocatable :: cross(:, :), work(:, :)
+      real(dp) :: apart
+      integer :: i, j, n
+
+      n = quao%n_quao
+      call mol%overlap(s_ao)
+      allocate (work(size(s_ao, 1), n), cross(n, n))
+      call pic_gemm(s_ao, free_quao%orbitals, work)
+      call pic_gemm(quao%orbitals, work, cross, transa="T")
+      deallocate (s_ao)
+      ! Between orbitals of different atoms, zero where the atoms' spaces agree
+      apart = 0.0_dp
+      do j = 1, n
+         do i = 1, n
+            if (quao%atom_of(i) /= free_quao%atom_of(j)) apart = max(apart, abs(cross(i, j)))
+         end do
+      end do
+      if (apart > SAME_ATOMS) return
+      do i = 1, maxval(quao%atom_of)
+         quao%precursors(:, pack([(j, j=1, n)], quao%atom_of == i)) = &
+            free_quao%precursors(:, pack([(j, j=1, n)], free_quao%atom_of == i))
+      end do
+      if (loud) call logger%info("    quasi-atomic orbitals       the freely localized ones, "// &
+                                 "which fit the subspaces")
+   end subroutine take_free_claims
 
    subroutine choose_partition(mol, core_orbitals, offered, atoms, loud, adapted, moved, &
                                restriction, error)

@@ -566,7 +566,12 @@ Coulombic -36576, the total right and nothing flagged. What it cost to find out:
   taken; but compared by the least character of each space, a calcium 3p the
   optimisation freed of the oxygen 2s covered for 0.15 of an oxygen 1s put into
   a lone pair. `core_was_lost` pairs the two spaces by singular vectors and asks
-  for a gain that is positive over all the directions past the line. GaF's
+  for a gain that is positive over all the directions past the line. **One
+  direction can hide it as well**: with the 1s and the 3p both in it the 3p's
+  gain covered for 0.109 of the 1s, so each atom's core functions are asked too.
+  CaO's RI-MP2 density passes at 0.40 and should: no atom's core function loses
+  more than 0.029, the 3p along the bond goes from 0.851 to 0.892 of its
+  function, and no core orbital has less than 0.89 of itself in the core shells. GaF's
   CASSCF still passes at 0.067: one direction left, the 3d/2s mixture of its
   canonical orbitals, and it gained. **Two directions that lost equal shares have
   arbitrary singular vectors**, so it is the smallest eigenvalue of the gain
@@ -604,33 +609,61 @@ mEh of orbital modification at one energy, HF 330 to 510. What it cost to find o
   goes from 0.83 to 0.97 over the curve in STO-3G and a run stopped at 0.90, and
   with that much of one atom's orbitals on the other the intra-atomic rows and
   the Coulombic one move by hartrees, opposite ways.
-- *The rule is the character itself.* `settle_partition` goes round the curve
-  and takes the highest. In HF the maximum is the free localization's own value
-  to 1e-16, reached twice, with different orbitals called the bond; the fuller
-  lone pairs decide (1.97 against 1.89 electrons). **Rows four to seven are then the free
-  table's to 1e-9 and rows one to three are not**, since the precursors are
-  claimed subspace by subspace; their sum is.
-- *A null vector of the leak is not a curve.* F2 has six, and five of them turn
-  a full lone pair towards a bond orbital that can hold both holes, which costs
-  at second order. Newton steps over all six creep; `count_curves` tells them
-  apart by `<holes>` and refuses what it cannot.
-- *The wave function is carried, not solved again.* A rotation is three factors,
-  electrons into the lone pairs, a transformation inside each subspace,
-  electrons out; the first only closes holes and the last only opens them, so
-  nothing the space cuts off is missed (1e-12 against the complete space).
+- *The rule is the character itself.* `settle_partition` takes the highest. In
+  HF and HCl the maximum is the free localization's own value to 1e-16, so the
+  orbitals are the free ones and the table is the free table to the last row. It
+  is reached twice, with different orbitals called the bond, and the fuller lone
+  pairs (1.97 against 1.89 electrons) decide the names. Until the claims were
+  taken from the whole space there, those two gave 337.8 and 525.4 for the free
+  478.4, so the tie-break decided a row.
+- *Write the partitions down, do not follow them.* Two holes and two bond orbitals
+  are a matrix `M` with two eigenvalues of either sign or fewer, its lone pairs
+  the null vectors and a plane over which it vanishes, and such planes come in
+  **two families that do not meet** (a quadric's rulings). They run into one
+  where an eigenvalue vanishes, which is near equilibrium. The first version
+  followed one curve by Newton steps: stretched Cl2 (3.6 A in STO-3G) read 17.1 or
+  52.9 mEh by its starting orbitals, and orbitals converged to 1e-6 were refused
+  because five null vectors of the leak that are no curve had stopped being null.
+- *Take the angle from the side with the smallest eigenvalue* (`plane_at`), or two
+  vectors of length 1e12 cancel. And with two small eigenvalues nearly all of a
+  family is one partition and the rest passes in a small angle about the
+  quarters, so the points looked at crowd there.
+- *A secant search that ends returns its best point, not its last.* One returned
+  the last, 2e-3 radian off, and only the test of two starts saw it.
+- *Isolated partitions.* O2's triplet with one hole allowed in one orbital is the
+  complete space's state, in a partition leaning to one atom (7.986 and 8.014).
+  `leaves_the_space` asks that of the Hamiltonian, and frees the localization.
+  For the rest `find_images` finds the sign changes of natural orbitals that
+  leave the two-particle density alone, a linear system over two elements, and
+  the partitions they lead to. A descent from every exchange of a lone pair with
+  a bond orbital was tried first: nothing in 13 molecules, and it missed O2's.
+- *Uneven atoms in a symmetric state may be a tie and not a partition.* O2 with
+  three lone pairs, 7.54 and 8.46, has a symmetric partition; both atoms claim
+  the third pair equally and rounding chose. `select_atomic_claims` refuses.
 - *Windows that exclude nothing* (two holes in any single-bonded diatomic) hold
   the wave function whatever the partition, and the localization is freed.
-- **A polyatomic molecule has one partition, and it is chosen by microhartrees.**
-  Its softest rotation takes 1e-5 to 1e-3 of the norm out. The optimiser tilts
-  the lone pairs into the bonds: H2O2 1597 mEh against 364 free, CF2 with two
-  holes 8644 against 425 and fluorines of 6.88 and 7.41 valence electrons, N2
-  with one 5268 against 685. Water's 428 against 697 is the mild end of it, its
-  hydrogens 0.619 and 0.660. All of it repeats, and none of it is a fault of the
-  analysis: a CI on Hartree-Fock orbitals keeps the localized lone pairs for its
-  partition, and water's hydrogens are then equal. The warning
-  on atomic character (0.05) catches CF2 and N2 and not H2O2 (0.041).
-- *The rest is the optimiser's threshold.* F2 in 6-31G repeats to 1e-5 mEh at an
-  orbital gradient of 1e-8, 4e-6 at 1e-9 and 4e-8 at 1e-10.
+- **A polyatomic molecule has one partition, and the energy chooses it.** Its
+  softest rotation takes 1e-5 to 1e-3 of the norm out. Against the partition made
+  of atomic orbitals the optimised one gains 2.1 mEh in water, 6.2 in H2O2, 3.7 in
+  N2H2 (one hole) and 4.6 in CF2 (two), so it is not a matter of microhartrees and
+  no convergence brings the atoms back. The lone pairs tilt into the bonds: H2O2
+  1597 mEh against 364 free, N2 5268 against 685, water 428 against 697 with
+  hydrogens of 0.619 and 0.660. Zero-hole runs tilt too, 811 against 363 in H2O2.
+  All of it repeats, and none of it is a fault of the analysis. The warning on
+  atomic character (0.05) catches N2 and not H2O2 (0.041).
+- **On a partition of atomic orbitals the confined table is the free one**, every
+  row to rounding, in H2O2, N2H2, water, CF2, F2, HF and HCl with zero to two
+  holes. Rows four to seven always were; rows one to three once the precursors
+  are claimed of the whole valence space, which is the paper's definition
+  (section 3.2, step i: "the set of all molecular orbitals"). Here that is done
+  only where the confined orbitals are the free ones (`take_free_claims`), since
+  doing it everywhere moves the restricted water and NH2F references.
+- *The rest is the optimiser's threshold*, and more so where an eigenvalue of `M`
+  is small. At an orbital gradient of 1e-8 F2 in 6-31G repeats to 1e-5 mEh, Cl2 in
+  STO-3G to 2e-3 at 3.6 A and 0.05 at 3.45; at 1e-10 F2 to 4e-8 and Cl2 at 3.6 A to
+  2e-5. The wave function is carried by the string rotations of the complete
+  space, exact to rounding for the vector given, which is itself converged to
+  that threshold.
 
 **A relaxed density's core does not hold two electrons per orbital.** The
 atoms table added `2*core` to each atom whatever the occupations said: NaF at

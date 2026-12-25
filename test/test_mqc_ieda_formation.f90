@@ -3257,7 +3257,8 @@ contains
       !!
       !! The optimiser stops anywhere on a curve of partitions that hold the
       !! one wave function. HF's freely localized orbitals fit one of them, so
-      !! everything that comes from `Psi0` has to be the free localization's.
+      !! its table has to be the free localization's, the first rows by way of
+      !! what each atom claims of the whole valence space.
       !! F2's do not, but its atoms have to be alike: they came out with 8.96
       !! and 9.04 electrons, and an orbital modification of 1.5 to 5 hartree.
       type(error_type), allocatable, intent(out) :: error
@@ -3284,11 +3285,8 @@ contains
       call check(error, confined%neutral_weight, free%neutral_weight, thr=TOL_REFERENCE, &
                  more="the norm HF keeps")
       if (allocated(error)) return
-      ! The rows before these also depend on what each atom claims, which is
-      ! taken inside the subspaces.
-      call check(error, maxval(abs(confined%rows(:, IEDA_ROW_COULOMB:) - &
-                                   free%rows(:, IEDA_ROW_COULOMB:))), 0.0_dp, &
-                 thr=TOL_REFERENCE, more="the interatomic rows of HF")
+      call check(error, maxval(abs(confined%rows - free%rows)), 0.0_dp, thr=TOL_REFERENCE, &
+                 more="a row of HF")
       if (allocated(error)) return
 
       call small_fragment([9, 9], F2, 0, 1, fragment)

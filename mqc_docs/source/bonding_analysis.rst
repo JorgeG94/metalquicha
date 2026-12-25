@@ -727,93 +727,109 @@ still up to 100 millihartree away, because the quasi-atomic orbitals are not
 the same ones. **Compare tables made with the same partition.**
 
 **A wave function can have its lone pairs in more than one place.** In a
-diatomic molecule with a single bond and one hole allowed, the holes are a pair
-in the sigma orbitals, a symmetric matrix ``M``, and the condition that a lone pair
-``l`` has at most one of them is ``l.M l = 0``. A whole curve of orbitals ``l`` meets
-it, all for one wave function and one energy, and an orbital optimisation stops
-anywhere on it. The density, the kinetic energy and the freely localized table
-are then the same to every digit from run to run, and the confined one is not:
-F\ :sub:`2` in 6-31G, with its core held, gave an orbital modification between
+diatomic molecule with a single bond and one hole allowed, the holes are a pair,
+a symmetric matrix ``M`` over the valence orbitals, and lone pairs ``l`` hold it
+with one hole at most where ``l.M l' = 0`` for all of them. That is met by a
+closed curve of partitions near equilibrium and by two separate ones when the
+bond is stretched, all for one wave function and one energy, and an orbital
+optimisation stops anywhere on them. The density, the kinetic energy and the
+freely localized table are then the same from run to run, and the confined one is
+not: F\ :sub:`2` in 6-31G, with its core held, gave an orbital modification between
 1466 and 4978 millihartree and atoms of 8.96 and 9.04 electrons.
 
-The analysis therefore looks for rotations between the subspaces that leave the
-wave function in its space, follows the curve they start all the way round, and
-uses **the partition whose confined quasi-atomic orbitals are the most atomic**.
-Atomic character is what quasi-atomic orbitals maximise in the first place, so
-nothing else is brought in to choose. Where two partitions are equally good the
-one with the fuller lone pairs is taken. The wave function is carried over
-exactly, and the log says so::
+The analysis writes both curves down from ``M``, looks all the way round each,
+and uses **the partition whose confined quasi-atomic orbitals are the most
+atomic**, since atomic character is what quasi-atomic orbitals maximise in the
+first place. The log says which of two rules gave the table::
 
-    lone pairs                  the wave function lies in many partitions; the most atomic is used
-    atomic character             0.98270, and  0.91756 where the calculation left them
+    lone pairs                  the wave function lies in several partitions; one that holds the free orbitals is used
+    lone pairs                  the wave function lies in several partitions; the most atomic is used
+
+- *A partition holds the freely localized orbitals*, as in HF and HCl. No
+  partition is more atomic, the quasi-atomic orbitals are the free ones, and the
+  table is that of the free localization, every row of it. Two partitions do
+  this, which call different orbitals of the halogen its bond; the one with the
+  fuller lone pairs decides what the orbital tables name, and no energy.
+- *None does*, as in F\ :sub:`2`, Cl\ :sub:`2` and ClF. The most atomic is used, of
+  two that are level the one with the fuller lone pairs, and its table differs
+  from the free one as that of any confined analysis does.
 
 .. list-table:: One hole, 6-31G, optimised orbitals, core held, millihartree
    :header-rows: 1
-   :widths: 32 17 17 17 17
+   :widths: 40 20 20 20
 
    * - Row
-     - HF, confined
-     - HF, free
+     - HF, confined and free
      - F\ :sub:`2`, confined
      - F\ :sub:`2`, free
    * - Configurational promotion
-     - 225.3
      - 206.2
      - 18.5
      - 36.5
    * - Orbital modification
-     - 337.8
      - 478.4
      - 183.6
      - 132.8
    * - Antisymmetry exclusion
-     - 783.1
      - 661.6
      - 213.8
      - 386.0
    * - Coulombic interaction
      - -363.2
-     - -363.2
      - -104.7
      - -181.8
    * - Sharing, intra-atomic + Coulombic
-     - -4.2
      - -4.2
      - 168.1
      - 198.9
    * - Interference
      - -1129.1
-     - -1129.1
      - -485.2
      - -578.3
 
-The freely localized orbitals of HF fit one of the partitions, so that is the
-one found, and ``Psi-0``, the populations and the last four rows are the free
-localization's. The first three have the same sum and divide it otherwise,
-because the molecule-adapted orbitals are made of what each atom claims, which
-is taken one subspace at a time. Those of F\ :sub:`2` fit none of its partitions,
-and its two tables differ as those of any confined analysis do.
+What else can leave the partition open:
 
-If the windows exclude no determinant, as with two holes in either molecule,
-every partition holds the wave function. There is nothing to confine to, and the
-localization is free. Any other freedom is refused by name, and the ways out are
-to localize freely (``restrict_localization: false``) or to close the lone pairs
-(``lone_pair_holes: 0``).
+- *The restriction took nothing from the wave function.* The windows exclude no
+  determinant, as with two holes in HF or F\ :sub:`2`, or symmetry keeps the state
+  out of the ones they do, as in triplet O\ :sub:`2` with one hole allowed in one
+  orbital. The state is one of the complete space, there is nothing to confine
+  to, and the localization is free. The second is asked by one product with the
+  complete Hamiltonian, up to 20 million determinants.
+- *A symmetric wave function in a partition that leans to one side.* It has the
+  mirror image too. Where that gives the atoms other electrons the analysis is
+  refused by name.
+- *A subspace that does not divide among equivalent atoms*, such as three lone
+  pairs for the two atoms of O\ :sub:`2`, or the bond orbitals at one minimum of
+  CF\ :sub:`2` in STO-3G with two holes. Two claims on the last orbital are equal, and rounding gave it to one
+  atom: 7.54 and 8.46 electrons in O\ :sub:`2`. Refused by name.
+- *Any other free rotation* between subspaces is refused as well.
 
-The rows still follow the orbitals the optimisation left. At the default
-``orbital_convergence`` of 1e-8, F\ :sub:`2` in 6-31G repeats to 1e-5 millihartree
-over thread counts, and at 1e-10 to 4e-8.
+The ways out are to localize freely (``restrict_localization: false``) or to
+close the lone pairs (``lone_pair_holes: 0``). An isolated partition that no
+symmetry of the wave function leads to is not looked for.
 
-**In a larger molecule the partition is determined, by very little.** None of
-the polyatomic molecules tried has a free rotation, so the table repeats, but
-the energy gains from tilting the lone pairs towards the bonds and it pays no
-attention to the atoms. Water with one hole ends with its two hydrogens at 0.619
-and 0.660 electrons, where the free localization of the same wave function has
-them equal to 4e-5; H\ :sub:`2`\ O\ :sub:`2` in STO-3G has an orbital modification of
-1597 millihartree against 364 localized freely, and CF\ :sub:`2` with two holes
-8644 against 425. That is a difference of definition and not an accident of the
-run, and it says as much about the partition as about the molecule. Compare the
-two characters printed, and the equivalent atoms.
+The rows follow the orbitals the optimisation left, and the partition does the
+more so where an eigenvalue of ``M`` is small. At the default
+``orbital_convergence`` of 1e-8 the orbital modification of F\ :sub:`2` in 6-31G
+repeats to 1e-5 millihartree at 1.41 Angstrom, that of Cl\ :sub:`2` in STO-3G to
+2e-3 at 3.6 and to 0.05 at 3.45, where a second curve is about to appear. At
+1e-10 F\ :sub:`2` repeats to 4e-8 and Cl\ :sub:`2` at 3.6 to 2e-5.
+
+**In a larger molecule the partition is the energy's choice and not the atoms'.**
+None of the polyatomic molecules tried has a free rotation, so the table repeats.
+But tilting the lone pairs into the bonds lowers the energy, by 2 to 6
+millihartree against the partition made of atomic orbitals in water,
+H\ :sub:`2`\ O\ :sub:`2`, N\ :sub:`2`\ H\ :sub:`2` and CF\ :sub:`2` with one or two holes, and
+the optimisation takes it whatever becomes of the atoms. Water with one hole ends
+with its two hydrogens at 0.619 and 0.660 electrons, where the free localization
+of the same wave function has them equal to 4e-5; H\ :sub:`2`\ O\ :sub:`2` in STO-3G has
+an orbital modification of 1597 millihartree against 364 localized freely. The
+lone pairs of a run without holes tilt too: 811 against 363 there, and 1648
+against 418 in CF\ :sub:`2`. Such a table says as much about the partition as about
+the molecule. **Where the partition is spanned by quasi-atomic orbitals the
+confined table is the free one to the last row**, which was checked on those
+molecules and on F\ :sub:`2`, HF and HCl. Compare the two characters printed, and
+the equivalent atoms.
 
 **Tetrafluoroethylene** is what this is for: 36 valence electrons in 24
 orbitals, 18,116,083,216 determinants. With the twelve fluorine lone pairs
@@ -1100,6 +1116,12 @@ orbitals are projected back on the span of that atom's own claims and
 orthogonalised symmetrically *among themselves*. Nothing is done between
 atoms, so two atoms' sets overlap: the "minimally deformed free-atom orbitals
 that lie in the molecular orbital space".
+
+The paper has each atom claim of the whole valence space. With
+``restrict_localization`` it claims of one subspace at a time, which puts the
+molecule-adapted orbitals, and the first three rows, a little elsewhere; where
+the confined quasi-atomic orbitals are the freely localized ones the claims are
+those of the whole space.
 
 The free atom, and which one
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -1727,8 +1749,9 @@ and two things are refused, with the energy kept:
   full;
 - **a core that is another space**. Where more than 0.035 of a core orbital is
   outside, what replaced it has to lie better in the atoms' core shells, and
-  that is asked of every direction the core lost. Water with one hole exchanges
-  its oxygen core with a lone pair, which is 1.0; NH\ :sub:`2`\ F moves 0.05 to
+  that is asked of every direction the core lost. No core shell of an atom may
+  lose more than that of itself either. Water with one hole exchanges its oxygen
+  core with a lone pair, which is 1.0; NH\ :sub:`2`\ F moves 0.05 to
   0.11, and its orbital modification is 9.5 hartree for 0.7. GaF's full valence
   CASSCF moves 0.067 and is taken: Hartree--Fock's canonical orbitals mix the
   gallium 3d with the fluorine 2s, whose levels lie close together, and the
