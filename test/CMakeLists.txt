@@ -142,6 +142,10 @@ if(MQC_ENABLE_CZT)
   # The quasi-atomic orbitals themselves, and the density in their basis.
   addtest(mqc_quao)
   target_link_libraries(test_mqc_quao PRIVATE ${MQC_INTEGRALS_LIBS})
+  # What confining those orbitals to occupation-restricted subspaces costs the
+  # atoms: the counts a partition is refused on.
+  addtest(mqc_confinement)
+  target_link_libraries(test_mqc_confinement PRIVATE ${MQC_INTEGRALS_LIBS})
   # The quasi-atomic correlating orbitals: the part of a correlated density
   # outside the minimal-basis span, assigned to atoms.
   addtest(mqc_correlating)

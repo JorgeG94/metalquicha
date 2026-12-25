@@ -35,7 +35,9 @@ module test_mqc_mcscf
    use mqc_rdm, only: active_space_rdms
    use mqc_czt_mcscf, only: mcscf_fock_t, generalized_fock, orbital_gradient, &
                             rotation_matrix, is_redundant, run_czt_casscf, &
-                            casscf_result_t, rotation_parameters, orbital_hessian
+                            casscf_result_t, rotation_parameters, orbital_hessian, &
+                            orbital_hessian_operator_t, mo_integral_blocks, &
+                            fock_from_blocks
    use mqc_config_types, only: mqc_config_t
    use mqc_json_config_reader, only: read_json_config_file
    use mqc_config_adapter, only: driver_config_t, config_to_driver
@@ -58,6 +60,9 @@ module test_mqc_mcscf
    real(dp), parameter :: NITROGEN(3, 2) = reshape( &
                           [0.0_dp, 0.0_dp, -1.0371_dp, &
                            0.0_dp, 0.0_dp, 1.0371_dp], [3, 2])
+   real(dp), parameter :: N2_STRETCHED(3, 2) = reshape( &
+                          [0.0_dp, 0.0_dp, 0.0_dp, &
+                           0.0_dp, 0.0_dp, 3.0235617993_dp], [3, 2])   !! 1.6 Angstrom
    integer, parameter :: NITROGEN_Z(2) = [7, 7]
    character(len=2), parameter :: NITROGEN_SYM(2) = ["N ", "N "]
 
@@ -88,10 +93,14 @@ contains
                   new_unittest("hessian_against_finite_differences", test_hessian), &
                   new_unittest("restricted_hessian_against_finite_differences", &
                                test_restricted_hessian), &
+                  new_unittest("coupled_hessian_against_finite_differences", &
+                               test_coupled_hessian), &
                   new_unittest("a_symmetric_guess_does_not_trap_the_optimiser", &
                                test_saddle), &
                   new_unittest("nitrogen_casscf_against_pyscf", test_nitrogen), &
                   new_unittest("restricted_space_optimisation", test_ormas_scf), &
+                  new_unittest("open_windows_reach_the_minimum", test_open_windows), &
+                  new_unittest("windows_wide_open_are_a_casscf", test_wide_windows), &
                   new_unittest("water_casscf_against_pyscf", test_water), &
                   new_unittest("casscf_improves_on_casci", test_variational), &
                   new_unittest("a_deck_asking_for_casscf_gets_one", test_deck_casscf), &
@@ -228,6 +237,19 @@ contains
       call check(error,.not. is_redundant(3, 1, 2, 4, [1, 3]), &
                  "active with inactive, restricted or not")
       if (allocated(error)) return
+      ! A subspace held full is inactive in all but name, and one held empty
+      ! virtual.
+      call check(error, is_redundant(3, 1, 2, 4, [1, 3], [2, -1]) .and. &
+                 .not. is_redundant(3, 5, 2, 4, [1, 3], [2, -1]) .and. &
+                 .not. is_redundant(3, 7, 2, 4, [1, 3], [2, -1]) .and. &
+                 .not. is_redundant(5, 1, 2, 4, [1, 3], [2, -1]), &
+                 "a full subspace with the inactive orbitals")
+      if (allocated(error)) return
+      call check(error, is_redundant(7, 5, 2, 4, [1, 3], [-1, 0]) .and. &
+                 .not. is_redundant(5, 3, 2, 4, [1, 3], [-1, 0]), &
+                 "an empty subspace with the virtual orbitals")
+      if (allocated(error)) return
+
       call check(error, is_redundant(1, 2, 2, 4, [1, 3]), &
                  "and inactive with inactive is still redundant")
    end subroutine test_redundant
@@ -582,6 +604,88 @@ contains
                  "and must not beat the complete space that contains it")
    end subroutine test_ormas_scf
 
+   subroutine test_open_windows(error)
+      !! An ORMAS-SCF whose windows let an electron change subspace
+      !!
+      !! The excitation the window allows does nearly what rotating the two
+      !! subspaces into one another does, so the orbital step has to carry the
+      !! CI vector's response. Without it N2 crept, and stopped a tenth of a
+      !! millihartree short after the hundred iterations a deck allows; water
+      !! in 6-31G sat on a saddle for a thousand and took 2300 in all.
+      !!
+      !! The references are `tools/ormas_reference/ormas_scf_reference.py`'s: the
+      !! same energy minimised by BFGS over PySCF's full CI, from several
+      !! starts. Two starts are asked for here too, the second with no symmetry.
+      type(error_type), allocatable, intent(out) :: error
+      type(casscf_result_t) :: result
+      real(dp) :: fixed_orbitals
+      type(error_t) :: err
+      logical :: ok
+      integer :: start
+
+      real(dp), parameter :: N2_REFERENCE = -107.541409650819_dp
+      real(dp), parameter :: WATER_REFERENCE = -76.038635064087_dp
+      real(dp), parameter :: KICK(2) = [0.0_dp, 0.4_dp]
+      real(dp), parameter :: REACHED(3, 3) = reshape( &
+                             [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.43_dp, 1.11_dp, &
+                              0.0_dp, -1.43_dp, 1.11_dp], [3, 3])
+
+      do start = 1, 2
+         call run_casscf(NITROGEN_Z, NITROGEN_SYM, N2_STRETCHED, "sto-3g", 14, 2, 8, 5, 5, &
+                         60, fixed_orbitals, result, err, ok, kick=KICK(start), &
+                         subspaces=[1, 2], min_electrons=[1, 8], max_electrons=[2, 9])
+         call check(error, ok, "the optimisation of N2 should run")
+         if (allocated(error)) return
+         call check(error, result%converged, "N2 should reach the threshold")
+         if (allocated(error)) return
+         call check(error, result%energy < fixed_orbitals - 1.0e-4_dp, &
+                    "and end below the same space on the reference orbitals")
+         if (allocated(error)) return
+         call check(error, result%energy, N2_REFERENCE, thr=1.0e-9_dp, &
+                    message="N2 with one hole against the brute-force minimum")
+         if (allocated(error)) return
+      end do
+
+      do start = 1, 2
+         call run_casscf(WATER_Z, WATER_SYM, REACHED, "6-31g", 10, 1, 6, 4, 4, &
+                         100, fixed_orbitals, result, err, ok, kick=KICK(start), &
+                         subspaces=[1, 3], min_electrons=[3, 0], max_electrons=[4, 8])
+         call check(error, ok, "the optimisation of water should run")
+         if (allocated(error)) return
+         call check(error, result%converged, "water should reach the threshold")
+         if (allocated(error)) return
+         call check(error, result%energy, WATER_REFERENCE, thr=1.0e-9_dp, &
+                    message="water with one hole against the brute-force minimum")
+         if (allocated(error)) return
+      end do
+   end subroutine test_open_windows
+
+   subroutine test_wide_windows(error)
+      !! Windows that exclude nothing give the CASSCF of the whole space
+      !!
+      !! The rotations between the subspaces are redundant here and are
+      !! parameters all the same, so this is also the optimiser among directions
+      !! with no curvature at all.
+      type(error_type), allocatable, intent(out) :: error
+      type(casscf_result_t) :: result
+      real(dp) :: fixed_orbitals
+      type(error_t) :: err
+      logical :: ok
+
+      real(dp), parameter :: REFERENCE = -107.542053461632_dp
+         !! PySCF's CASSCF(10,8), as `ormas_scf_reference.py` prints it
+
+      call run_casscf(NITROGEN_Z, NITROGEN_SYM, N2_STRETCHED, "sto-3g", 14, 2, 8, 5, 5, &
+                      100, fixed_orbitals, result, err, ok, kick=0.4_dp, &
+                      subspaces=[1, 2], min_electrons=[0, 0], max_electrons=[2, 10])
+      call check(error, ok, "the calculation should run")
+      if (allocated(error)) return
+      call check(error, result%converged, "and reach the threshold")
+      if (allocated(error)) return
+      call check(error, result%energy, REFERENCE, thr=1.0e-9_dp, &
+                 message="windows that exclude nothing against PySCF's CASSCF")
+   end subroutine test_wide_windows
+
    subroutine test_nitrogen(error)
       !! N2, cc-pVDZ, CAS(6,6)
       !!
@@ -930,6 +1034,167 @@ contains
       call space%destroy()
       call mol%destroy()
    end subroutine test_restricted_hessian
+
+   subroutine relaxed_gradient(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
+                               first, low, high, rows, cols, flat, err, ci, dm1, dm2)
+      !! The orbital gradient of the restricted energy, its CI solved here
+      type(czt_molecule_t), intent(in) :: mol
+      real(dp), intent(in) :: orbitals(:, :)
+      integer, intent(in) :: n_inactive, n_active, n_alpha, n_beta
+      integer, intent(in) :: first(:), low(:), high(:), rows(:), cols(:)
+      real(dp), intent(out) :: flat(:)
+      type(error_t), intent(inout) :: err
+      type(casci_result_t), intent(out) :: ci
+      real(dp), allocatable, intent(out) :: dm1(:, :), dm2(:, :, :, :)
+
+      type(mcscf_fock_t) :: fock
+      real(dp), allocatable :: gradient(:, :)
+      integer :: l
+
+      flat = 0.0_dp
+      call run_czt_ormas_ci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, first, &
+                            low, high, ci, err, tolerance=1.0e-11_dp)
+      if (err%has_error()) return
+      call ormas_density_matrices(ci%ormas, ci%ci_flat, dm1, dm2, err)
+      call generalized_fock(mol, orbitals, n_inactive, n_active, dm1, dm2, fock, err)
+      if (err%has_error()) return
+      call orbital_gradient(fock, n_inactive, n_active, gradient, first)
+      do l = 1, size(rows)
+         flat(l) = gradient(rows(l), cols(l))
+      end do
+   end subroutine relaxed_gradient
+
+   subroutine coupled_hessian_of(n_inactive, n_active, n_alpha, n_beta, first, low, high, &
+                                 softened, error)
+      !! One partition of water in STO-3G: every column of the coupled Hessian
+      integer, intent(in) :: n_inactive, n_active, n_alpha, n_beta
+      integer, intent(in) :: first(:), low(:), high(:)
+      real(dp), intent(out) :: softened
+         !! The largest change the CI vector's response makes to an element
+      type(error_type), allocatable, intent(inout) :: error
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(casci_result_t) :: ci, scratch
+      type(orbital_hessian_operator_t) :: operator
+      type(error_t) :: err
+      real(dp), allocatable, target :: a_block(:, :, :, :), b_block(:, :, :, :)
+      real(dp), allocatable :: dm1(:, :), dm2(:, :, :, :), other1(:, :), other2(:, :, :, :)
+      real(dp), allocatable :: start(:, :), moved(:, :), kappa(:, :), rotation(:, :)
+      real(dp), allocatable :: coupled(:, :), fixed(:, :), numerical(:, :), unit(:)
+      real(dp), allocatable :: here(:)
+      integer, allocatable :: rows(:), cols(:)
+      integer :: n_ao, n_mo, i, j, k, n_param
+      real(dp), parameter :: STEP = 5.0e-4_dp
+      real(dp), parameter :: POINT(4) = [-2.0_dp, -1.0_dp, 1.0_dp, 2.0_dp]
+      real(dp), parameter :: WEIGHT(4) = [1.0_dp, -8.0_dp, 8.0_dp, -1.0_dp]/12.0_dp
+
+      softened = 0.0_dp
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "sto-3g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error, scf%converged, "the SCF should converge")
+      if (allocated(error)) return
+      n_ao = size(scf%orbitals, 1)
+      n_mo = size(scf%orbitals, 2)
+      allocate (moved(n_ao, n_mo), start(n_ao, n_mo), kappa(n_mo, n_mo))
+      kappa = 0.0_dp
+      do j = 1, n_mo
+         do i = j + 1, n_mo
+            kappa(i, j) = 0.12_dp/real(i + j, dp)
+            kappa(j, i) = -kappa(i, j)
+         end do
+      end do
+      call rotation_matrix(kappa, rotation)
+      call pic_gemm(scf%orbitals, rotation, start)
+
+      call rotation_parameters(n_mo, n_inactive, n_active, rows, cols, first)
+      n_param = size(rows)
+      allocate (coupled(n_param, n_param), fixed(n_param, n_param))
+      allocate (numerical(n_param, n_param), unit(n_param))
+      allocate (here(n_param))
+      call relaxed_gradient(mol, start, n_inactive, n_active, n_alpha, n_beta, first, low, &
+                            high, rows, cols, here, err, ci, dm1, dm2)
+      call mo_integral_blocks(mol, start, n_inactive + n_active, a_block, b_block)
+      call fock_from_blocks(mol, start, n_inactive, n_active, dm1, dm2, a_block, b_block, &
+                            operator%fock)
+      operator%a_block => a_block
+      operator%b_block => b_block
+      operator%dm1 = dm1
+      operator%dm2 = dm2
+      operator%n_inactive = n_inactive
+      operator%n_active = n_active
+      operator%rows = rows
+      operator%cols = cols
+      do k = 1, n_param
+         unit = 0.0_dp
+         unit(k) = 1.0_dp
+         call operator%apply(unit, fixed(:, k), err)
+      end do
+      allocate (operator%response)
+      operator%response_tolerance = 1.0e-10_dp
+      associate (a => n_inactive + 1, b => n_inactive + n_active)
+         call operator%response%prepare(ci%ormas, operator%fock%inactive(a:b, a:b), &
+                                        a_block(a:b, a:b, a:b, a:b), ci%ci_flat, dm1, err)
+      end associate
+      do k = 1, n_param
+         unit = 0.0_dp
+         unit(k) = 1.0_dp
+         call operator%apply(unit, coupled(:, k), err)
+      end do
+      call check(error,.not. err%has_error(), "the coupled Hessian should build")
+      if (allocated(error)) return
+
+      ! Four points: with the two of a plain central difference the error of
+      ! the difference, not of the Hessian, is what is left.
+      numerical = 0.0_dp
+      do k = 1, n_param
+         do i = 1, 4
+            kappa = 0.0_dp
+            kappa(rows(k), cols(k)) = POINT(i)*STEP
+            kappa(cols(k), rows(k)) = -POINT(i)*STEP
+            call rotation_matrix(kappa, rotation)
+            call pic_gemm(start, rotation, moved)
+            call relaxed_gradient(mol, moved, n_inactive, n_active, n_alpha, n_beta, first, &
+                                  low, high, rows, cols, here, err, scratch, other1, other2)
+            numerical(:, k) = numerical(:, k) + WEIGHT(i)*here/STEP
+         end do
+      end do
+      call check(error,.not. err%has_error(), "the differenced gradients should build")
+      if (allocated(error)) return
+
+      ! The gradient at rotated orbitals is with respect to a further rotation,
+      ! so only the symmetric part of its derivative is the Hessian's.
+      numerical = 0.5_dp*(numerical + transpose(numerical))
+      coupled = 0.5_dp*(coupled + transpose(coupled))
+      fixed = 0.5_dp*(fixed + transpose(fixed))
+      call check(error, maxval(abs(numerical - coupled)) < 1.0e-6_dp, &
+                 "the coupled Hessian should be the derivative of the gradient "// &
+                 "with the CI solved again")
+      softened = maxval(abs(coupled - fixed))
+      call operator%response%destroy()
+      call mol%destroy()
+   end subroutine coupled_hessian_of
+
+   subroutine test_coupled_hessian(error)
+      !! The Hessian with the CI vector's response, for windows left open
+      !!
+      !! The energy an ORMAS-SCF minimises has its CI solved again at every set
+      !! of orbitals. The Hessian at fixed CI is not its second derivative, and
+      !! this checks both that and what is.
+      type(error_type), allocatable, intent(out) :: error
+      real(dp) :: softened
+
+      ! One hole in the lower two orbitals; the same with three of the other
+      ! spin, where nothing is halved; and beside a subspace held full, which
+      ! the CI leaves out.
+      call coupled_hessian_of(3, 4, 2, 2, [1, 3], [3, 0], [4, 1], softened, error)
+      if (allocated(error)) return
+      call check(error, softened > 0.1_dp, "the response should not be a correction")
+      if (allocated(error)) return
+      call coupled_hessian_of(1, 6, 5, 3, [1, 3], [3, 3], [4, 5], softened, error)
+      if (allocated(error)) return
+      call coupled_hessian_of(1, 6, 4, 4, [1, 2, 4], [2, 3, 2], [2, 4, 3], softened, error)
+   end subroutine test_coupled_hessian
 
    subroutine test_saddle(error)
       !! A symmetric starting guess must not decide where the optimisation stops

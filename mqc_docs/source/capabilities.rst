@@ -228,11 +228,12 @@ is GAMESS. The work is threaded with OpenMP throughout.
   active space can also be cut into subspaces with occupation windows (ORMAS),
   which expresses a truncated CI, a RAS, several non-communicating active spaces
   or a fragment model with limited charge transfer -- and keeps the determinant
-  count down where a complete space would be hopeless. Orbital optimisation is
-  complete-space only; a restricted space runs its CI on the reference orbitals.
+  count down where a complete space would be hopeless. Orbitals are optimised
+  for either kind of space, or left as the reference has them.
   The multiplicity names the spin of the state, for doublets and up too, and the
   lowest state of that spin is what comes back even where another lies below.
-  An odd electron count has an energy only. See :doc:`input_files`.
+  An odd electron count has an energy only, over a complete space. See
+  :doc:`input_files`.
 - **State-averaged CASSCF**: ``keywords.mcscf.n_states`` optimises one set of
   orbitals against several singlet roots. With equal weights, analytic
   gradients are available for any or all roots, and so are nonadiabatic

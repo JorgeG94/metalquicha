@@ -45,6 +45,8 @@ module mqc_ci
    public :: apply_excitations
    public :: excitations_block
    public :: beta_strings_per_block
+   public :: split_by_pair_symmetry
+   public :: ANTI_NONE
 
    integer(int64), parameter :: BLOCK_BYTES = 256_int64*1024_int64*1024_int64
       !! Working-set target for one block of the CI intermediate, per buffer

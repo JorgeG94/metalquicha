@@ -231,12 +231,15 @@ contains
       call basis%destroy()
    end subroutine build_correlating_molecule
 
-   subroutine inverse_sqrt(matrix, result, error, floor)
+   subroutine inverse_sqrt(matrix, result, error, floor, dependent)
       !! `A^(-1/2)` for a symmetric positive definite matrix
       real(dp), intent(in) :: matrix(:, :)
       real(dp), allocatable, intent(out) :: result(:, :)
       type(error_t), intent(inout) :: error
       real(dp), intent(in), optional :: floor
+      character(len=*), intent(in), optional :: dependent
+         !! What a linearly dependent `matrix` means to the caller, as whole
+         !! sentences. Absent, it is an overlap of the free-atom minimal basis.
 
       real(dp), allocatable :: vectors(:, :), values(:), scaled(:, :)
       real(dp) :: small
@@ -259,6 +262,10 @@ contains
       ! A minimal basis on well-separated atoms is far from linearly dependent,
       ! so a small eigenvalue here is a statement about the geometry rather than
       ! a threshold to be tuned.
+      if (values(1) < small .and. present(dependent)) then
+         call error%set(ERROR_VALIDATION, dependent)
+         return
+      end if
       if (values(1) < small) then
          call error%set(ERROR_VALIDATION, "the free-atom minimal basis is linearly "// &
                         "dependent on this geometry (smallest overlap eigenvalue "// &
@@ -426,9 +433,14 @@ contains
             allocate (sigma(width, count(iatom)))
             sigma = projection(first(k):last(k), &
                                offset(iatom) + 1:offset(iatom) + count(iatom))
-            call atom_adapted_block(sigma, block, error, weights=piece, n_wanted=m)
+            ! With the space cut up an atom's orbital may have nothing at all in
+            ! one of the pieces -- water's out-of-plane lone pair in the
+            ! subspace of its bonds -- and then it makes no claim there.
+            call atom_adapted_block(sigma, block, error, weights=piece, n_wanted=m, &
+                                    skip_absent=n_sub > 1)
             deallocate (sigma)
             if (error%has_error()) return
+            m = size(piece)
             do i = 1, m
                filled = filled + 1
                ! Confined to this subspace's rows, zero elsewhere.
@@ -440,6 +452,7 @@ contains
             deallocate (block, piece)
          end do
       end do
+      n_cand = filled
 
       ! Keep the strongest claims on each subspace until it is full.
       allocate (taken(n_cand), share(natm))
@@ -515,7 +528,7 @@ contains
       deallocate (pool, weight, pool_atom, pool_sub, taken, share)
    end subroutine select_atomic_claims
 
-   subroutine atom_adapted_block(sigma, block, error, weights, n_wanted)
+   subroutine atom_adapted_block(sigma, block, error, weights, n_wanted, skip_absent)
       !! The orbitals of one subspace that best match one atom's free-atom set
       !!
       !! `sigma` is the overlap of an orthonormal set of molecular orbitals with
@@ -533,6 +546,12 @@ contains
          !! How many vectors to return, default all of them. Fewer when the
          !! subspace is smaller than the atom's minimal basis and there are not
          !! that many dimensions to give.
+      logical, intent(in), optional :: skip_absent
+         !! Return only the vectors with a projection at all, rather than
+         !! refusing when one of those wanted has none
+
+      real(dp), parameter :: ABSENT = 1.0e-10_dp
+         !! Squared projection below which a vector is not in the space
 
       real(dp), allocatable :: gram(:, :), values(:), work(:, :)
       integer :: m, i, info, taken
@@ -559,11 +578,19 @@ contains
          return
       end if
       values = -values
+      if (present(skip_absent)) then
+         if (skip_absent) taken = min(taken, count(values >= ABSENT))
+      end if
+      if (taken < 1) then
+         allocate (block(size(sigma, 1), 0))
+         if (present(weights)) allocate (weights(0))
+         return
+      end if
 
       ! Only the vectors actually being taken have to be representable: where
       ! the subspace is smaller than the atom's minimal basis the trailing
       ! projections are legitimately zero.
-      if (values(taken) < 1.0e-10_dp) then
+      if (values(taken) < ABSENT) then
          call error%set(ERROR_VALIDATION, "one of this atom's free-atom orbitals has "// &
                         "no counterpart in the molecular orbital space (projection "// &
                         to_char(values(taken))//"). The orbital basis cannot represent "// &
@@ -962,7 +989,19 @@ contains
       ! what keeps them atomic.
       allocate (gram(n_val, n_val), orthogonal(n_val, n_val))
       call pic_gemm(claims, claims, gram, transa="T")
-      call inverse_sqrt(gram, half, error)
+      if (present(subspaces)) then
+         call inverse_sqrt(gram, half, error, dependent="the occupation-restricted "// &
+                           "subspaces cannot be divided among the atoms: with each "// &
+                           "atom's orbitals cut to one subspace at a time, two atoms "// &
+                           "claim the same combination of the orbitals in it. The "// &
+                           "subspaces have to hold whole atomic orbitals, each atom's "// &
+                           "lone pairs in one and all its bonding orbitals in another.")
+      else
+         call inverse_sqrt(gram, half, error, dependent="the orbitals the atoms claim "// &
+                           "are linearly dependent, so the orbital space cannot be "// &
+                           "divided among them. It is not the atoms' own shells, or two "// &
+                           "atoms are too close to tell apart.")
+      end if
       if (error%has_error()) return
       call pic_gemm(claims, half, orthogonal)
 

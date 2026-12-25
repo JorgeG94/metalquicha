@@ -363,6 +363,40 @@ The methods:
   orbitals: N2 CASSCF differed from PySCF by 8.5e-7 with the CAS energies
   equal to 1e-11. Validate on molecules without degenerate orbitals. Refused by name: CASPT2, PC- and QD-NEVPT2, `n_states > 1`,
   ORMAS, a gradient.
+- **An ORMAS-SCF whose windows let electrons change subspace needs the CI
+  vector's response in its Hessian.** The gradient was right all along (it
+  equals the finite difference, active-active pairs across subspaces included);
+  the curvature was not. The excitation a window allows does nearly what the
+  rotation between the subspaces does, so the Hessian at fixed CI sees nothing
+  (-5e-6 at water's Hartree-Fock orbitals in 6-31G, one lone-pair hole) where
+  the energy with its CI solved again has -0.24. The two-step optimiser sat
+  1500 iterations on a saddle at -76.037569 and took 2300 to -76.038635.
+  `mqc_ormas_response` solves `(H - E) x = -(V - <V>) c` per Hessian product
+  and `run_czt_casscf` uses it when any window is open; 16 iterations there, 8
+  for stretched N2, quadratic at the end. Fixed windows and complete spaces go
+  the old way. **Before this it could also be silently wrong**: water in STO-3G
+  with one electron let into the upper two of four active orbitals converged in
+  one iteration on the Hartree-Fock orbitals, at -74.962007, which are a saddle
+  26 millihartree above the minimum (`test_mqc_mcscf_gradient` was differencing
+  that energy). Three things that mattered:
+  - `MIN_CURVATURE` (1e-3) as the shift's floor holds back the real soft modes
+    of such a surface (1e-5) and brings the creeping back; the floor is 1e-6.
+  - A step cut to the trust radius keeps the direction of its softest mode. The
+    shift is raised until the step fits instead (`radius`).
+  - The Krylov space has to resolve the softest mode: at 40 vectors it crept.
+- **The minimum need not have the core inactive.** Water with one hole ends with
+  its out-of-plane lone pair inactive and the oxygen 1s in the lone pairs'
+  subspace, from any start, and the bonding analysis refuses that. Held out of
+  the lone pairs, the core gives a stationary point 1.0e-4 hartree higher that
+  is a saddle of the energy as posed (relaxed curvature -2.6e-3). Nothing in the
+  input asks for it yet.
+- **Nearly complete windows have many minima.** Water with two holes is within
+  1.5e-6 hartree of the CASSCF and different starts end between -76.0392270 and
+  -76.0392284, each converged. With one hole seven starts agree to 1e-10.
+- The reference for all of it is `tools/ormas_reference/ormas_scf_reference.py`,
+  BFGS on the energy with PySCF's full CI, which knows no Hessian.
+- **One coupled step is dear for a large CI**: up to one Hessian product per
+  rotation, each some ten to forty CI products and two density builds.
 
 ## CASCI and CASSCF: which state
 

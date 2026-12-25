@@ -1891,12 +1891,37 @@ of the partition can spare, so a maximum that promises more is reduced, and the
 numbers reported back may not be the numbers written. This removes promises that
 could not have been kept and never changes which determinants exist.
 
-**Orbital optimisation is not implemented for a restricted space** and is
-refused rather than approximated -- set ``optimize_orbitals`` to false and the
-CI runs on the reference orbitals. The reason is not effort: rotating one active
-orbital into another stops being redundant the moment the space is not complete,
-so the orbital gradient acquires a block a CASSCF has no term for, and running
-one anyway converges quietly to something that is not the answer.
+In place of the three lists, ``"ormas": {"lone_pair_holes": n}`` beside
+``"full_valence": true`` makes the partition from the molecule: the one-centre
+lone pairs, which may lose at most ``n`` electrons between them, and the rest
+of the valence space. It is meant for the bonding analysis, which needs
+subspaces of whole atomic orbitals; see :doc:`bonding_analysis`. A molecule
+without lone pairs is refused, and so are one with nothing else and any
+multiplicity but one: the lone pairs are told from the bonds in a closed-shell
+reference.
+
+``"lone_pairs": [...]`` beside it counts them, one number per atom, instead of
+leaving it to how much of each localized orbital lies on one atom. **A scan needs
+it**: a polar bond can cross that line as it stretches, and the partition and the
+energy jump with it.
+
+With ``optimize_orbitals`` the orbitals are optimised for the restricted space.
+Rotating one active orbital into another of a different subspace stops being
+redundant once the space is not complete, and those rotations are parameters
+like the rest; a subspace held full or empty is inactive or virtual in all but
+name. The optimiser alternates between the CI and the orbitals. Where the
+windows let electrons move between subspaces, its orbital step also carries how
+the CI vector follows the orbitals, since the excitations a window allows do
+nearly what those rotations do; each iteration is then dearer and there are few
+of them. A run that does not reach ``orbital_convergence`` is an error, not a
+result.
+
+The minimum is of the space as given, and an inactive orbital can change places
+with one of a nearly full subspace on the way there. Water in 6-31G with one
+lone-pair hole ends with a lone pair inactive and the oxygen core among the lone
+pairs, which the bonding analysis refuses. ``lone_pair_holes: 0``, or a CI on the
+reference orbitals, keeps the core where it was. A space whose windows exclude
+almost nothing can have several minima within a few microhartree.
 
 Reference: Ivanic, *J. Chem. Phys.* **119**, 9364 (2003). The implementation
 here is checked against GAMESS, which has had ORMAS since that paper: for water

@@ -7,6 +7,14 @@ module mqc_ormas_ci
    !! Only the bookkeeping differs: the determinants no longer form a rectangle,
    !! so a quantity indexed by one is a flat vector rather than a matrix, and
    !! reaching a determinant goes through `mqc_ormas_space`.
+   !!
+   !! **A subspace its window holds full is inactive, and one held empty is not
+   !! there.** `ormas_solve` and `ormas_density_matrices` work over the other
+   !! subspaces alone and put the closed ones back as the closed shell they are.
+   !! It is exact, and it is what makes twelve frozen lone pairs beside six
+   !! correlated bonds cost what the bonds do: otherwise the closure excites out
+   !! of every closed pair, twenty times the determinants and four times the
+   !! orbital pairs, for terms that a closed shell gives by formula.
    use pic_types, only: dp, int64
    use pic_io, only: to_char
    use pic_lapack_interfaces, only: pic_syev
@@ -17,7 +25,10 @@ module mqc_ormas_ci
    use mqc_davidson, only: sigma_operator_t, davidson_flat
    use pic_blas_interfaces, only: pic_gemm
    use mqc_ormas_space, only: ormas_space_t, ormas_closure_t, closure_address, &
-                              build_ormas_closure, ormas_strings, ormas_string_address
+                              build_ormas_closure, ormas_strings, ormas_string_address, &
+                              build_ormas_space
+   use mqc_ormas_product, only: ormas_plan_t, plan_ormas_product, ormas_product, &
+                                ormas_pair_products, average_exchange
    implicit none
    private
 
@@ -26,6 +37,7 @@ module mqc_ormas_ci
    public :: ormas_sigma
    public :: ormas_lowest
    public :: ormas_sigma_direct
+   public :: ormas_sigma_tiled
    public :: ormas_solve
    public :: ormas_gather
    public :: build_ormas_links
@@ -35,22 +47,195 @@ module mqc_ormas_ci
       !! run of alpha strings at a time and consumed before the next, so a
       !! larger space means more runs, not a larger array.
    public :: ormas_density_matrices
+   ! For `mqc_ormas_response`, which takes the closed subspaces out the same way.
+   public :: closed_split_t
+   public :: split_closed_subspaces
+   public :: fold_closed_shell
 
    type, extends(sigma_operator_t) :: ormas_operator_t
       !! The restricted Hamiltonian, as something Davidson can multiply by
       !!
-      !! Holds what `ormas_sigma_direct` needs and nothing else. The vector it
+      !! Holds what `ormas_product` and, for a tensor that one does not take,
+      !! `ormas_sigma_tiled` need, and nothing else. The vector it
       !! is handed is already flat: a restricted space has no rectangle to
       !! reshape into.
       type(ormas_space_t), pointer :: space => null()
       type(ormas_closure_t), pointer :: closure => null()
       real(dp), pointer :: folded(:, :) => null()
       type(link_table_t), pointer :: alpha_table => null(), beta_table => null()
+      type(ormas_plan_t), pointer :: plan => null()
    contains
       procedure :: apply => ormas_apply
    end type ormas_operator_t
 
+   type :: closed_split_t
+      !! A partition with its closed subspaces taken out
+      type(ormas_space_t) :: open
+         !! What is left. Its determinants are the whole space's, in the same
+         !! order: a closed subspace contributes one string to every class.
+      integer, allocatable :: open_orbital(:)   !! Active orbital of each of `open`'s
+      integer, allocatable :: full_orbital(:)   !! Active orbitals held doubly occupied
+      real(dp), allocatable :: sign(:)
+         !! (space%n_determinants) what a coefficient over `open` is multiplied
+         !! by to be one over the whole space: the creation operators of a full
+         !! subspace pass those of the open ones before it. Unallocated where
+         !! every sign is plus.
+      logical :: reduced = .false.
+         !! Whether there was a closed subspace to take out
+   contains
+      procedure :: destroy => closed_split_destroy
+   end type closed_split_t
+
 contains
+
+   subroutine split_closed_subspaces(space, split, error)
+      !! Take out the subspaces the windows hold full or empty
+      !!
+      !! Leaves `split%reduced` false when there is none, or nothing else.
+      type(ormas_space_t), intent(in) :: space
+      type(closed_split_t), intent(out) :: split
+      type(error_t), intent(inout) :: error
+
+      logical :: full(space%n_subspaces), open (space%n_subspaces)
+      integer, allocatable :: first(:), low(:), high(:)
+      integer(int64) :: at, a
+      integer :: k, p, n_open, n_full, ga, gb, hops_a, hops_b, n_here
+
+      if (error%has_error()) return
+      full = space%min_electrons == 2*space%n_orbitals
+      open = .not. (full .or. space%max_electrons == 0)
+      if (all(open) .or. .not. any(open)) return
+
+      n_open = 0
+      n_full = 0
+      allocate (first(0))
+      allocate (split%open_orbital(sum(space%n_orbitals, mask=open)))
+      allocate (split%full_orbital(sum(space%n_orbitals, mask=full)))
+      do k = 1, space%n_subspaces
+         if (open (k)) first = [first, n_open + 1]
+         do p = space%first_orbital(k), space%first_orbital(k) + space%n_orbitals(k) - 1
+            if (open (k)) then
+               n_open = n_open + 1
+               split%open_orbital(n_open) = p
+            else if (full(k)) then
+               n_full = n_full + 1
+               split%full_orbital(n_full) = p
+            end if
+         end do
+      end do
+      low = pack(space%min_electrons, open)
+      high = pack(space%max_electrons, open)
+      call build_ormas_space(first, n_open, space%n_alpha - n_full, &
+                             space%n_beta - n_full, low, high, split%open, error)
+      if (error%has_error()) return
+      if (split%open%n_determinants /= space%n_determinants) then
+         call error%set(ERROR_VALIDATION, "taking the closed subspaces out of the "// &
+                        "partition changed its determinants from "// &
+                        to_char(space%n_determinants)//" to "// &
+                        to_char(split%open%n_determinants)//".")
+         return
+      end if
+      split%reduced = .true.
+      if (all(mod(space%n_orbitals, 2) == 0 .or. .not. full)) return
+
+      allocate (split%sign(space%n_determinants))
+      split%sign = 1.0_dp
+      do ga = 1, space%n_alpha_classes
+         hops_a = 0
+         n_here = 0
+         do k = 1, space%n_subspaces
+            if (full(k)) hops_a = hops_a + space%n_orbitals(k)*n_here
+            if (open (k)) n_here = n_here + space%alpha_class(k, ga)
+         end do
+         do gb = 1, space%n_beta_classes
+            if (.not. space%compatible(gb, ga)) cycle
+            hops_b = 0
+            n_here = 0
+            do k = 1, space%n_subspaces
+               if (full(k)) hops_b = hops_b + space%n_orbitals(k)*n_here
+               if (open (k)) n_here = n_here + space%beta_class(k, gb)
+            end do
+            if (mod(hops_a + hops_b, 2) == 0) cycle
+            do a = space%alpha_offset(ga) + 1_int64, space%alpha_offset(ga + 1)
+               at = space%alpha_base(a) + space%block_offset(gb, ga)
+               split%sign(at + 1:at + space%beta_class_size(gb)) = -1.0_dp
+            end do
+         end do
+      end do
+   end subroutine split_closed_subspaces
+
+   subroutine closed_split_destroy(this)
+      !! Give back everything the split holds
+      class(closed_split_t), intent(inout) :: this
+
+      call this%open%destroy()
+      if (allocated(this%open_orbital)) deallocate (this%open_orbital)
+      if (allocated(this%full_orbital)) deallocate (this%full_orbital)
+      if (allocated(this%sign)) deallocate (this%sign)
+      this%reduced = .false.
+   end subroutine closed_split_destroy
+
+   subroutine fold_closed_shell(split, h1e, eri, h_open, eri_open, closed_energy)
+      !! The integrals the open subspaces see, with the full ones' mean field in
+      type(closed_split_t), intent(in) :: split
+      real(dp), intent(in) :: h1e(:, :), eri(:, :, :, :)   !! chemist (pq|rs)
+      real(dp), allocatable, intent(out) :: h_open(:, :), eri_open(:, :, :, :)
+      real(dp), intent(out) :: closed_energy   !! Of the full subspaces alone
+
+      integer :: i, j, p, q
+
+      closed_energy = 0.0_dp
+      associate (o => split%open_orbital, c => split%full_orbital)
+         h_open = h1e(o, o)
+         eri_open = eri(o, o, o, o)
+         do i = 1, size(c)
+            do q = 1, size(o)
+               do p = 1, size(o)
+                  h_open(p, q) = h_open(p, q) + 2.0_dp*eri(o(p), o(q), c(i), c(i)) &
+                                 - eri(o(p), c(i), c(i), o(q))
+               end do
+            end do
+            closed_energy = closed_energy + 2.0_dp*h1e(c(i), c(i))
+            do j = 1, size(c)
+               closed_energy = closed_energy + 2.0_dp*eri(c(i), c(i), c(j), c(j)) &
+                               - eri(c(i), c(j), c(j), c(i))
+            end do
+         end do
+      end associate
+   end subroutine fold_closed_shell
+
+   subroutine unfold_closed_shell(split, n_orbitals, dm1_open, dm2_open, dm1, dm2)
+      !! The density matrices with the full subspaces' closed shell put back
+      !!
+      !! The wave function is a product, so an element with a closed index has
+      !! no cumulant: it is `D_pq D_rs - D_ps D_rq/2`.
+      type(closed_split_t), intent(in) :: split
+      integer, intent(in) :: n_orbitals
+      real(dp), intent(in) :: dm1_open(:, :), dm2_open(:, :, :, :)
+      real(dp), allocatable, intent(out) :: dm1(:, :), dm2(:, :, :, :)
+
+      integer :: i, p, q, r, s
+
+      allocate (dm1(n_orbitals, n_orbitals))
+      allocate (dm2(n_orbitals, n_orbitals, n_orbitals, n_orbitals))
+      dm1 = 0.0_dp
+      do i = 1, size(split%full_orbital)
+         dm1(split%full_orbital(i), split%full_orbital(i)) = 2.0_dp
+      end do
+      dm1(split%open_orbital, split%open_orbital) = dm1_open
+      do s = 1, n_orbitals
+         do r = 1, n_orbitals
+            do q = 1, n_orbitals
+               do p = 1, n_orbitals
+                  dm2(p, q, r, s) = dm1(p, q)*dm1(r, s) - 0.5_dp*dm1(p, s)*dm1(r, q)
+               end do
+            end do
+         end do
+      end do
+      associate (o => split%open_orbital)
+         dm2(o, o, o, o) = dm2_open
+      end associate
+   end subroutine unfold_closed_shell
 
    pure subroutine occupied_orbitals(string, n_orbitals, orbitals, n_found)
       !! The orbitals a string occupies, ascending
@@ -370,6 +555,42 @@ contains
                                  ci, sigma, error, max_columns)
       !! `sigma = H c` without ever visiting the complete space
       !!
+      !! A tensor with the symmetries of a Hamiltonian over real orbitals goes
+      !! to `ormas_product`, any other to `ormas_sigma_tiled`. The tables the
+      !! first needs are built for this one product: a solver keeps them.
+      type(ormas_space_t), intent(in) :: space
+      type(ormas_closure_t), intent(in) :: closure
+      real(dp), intent(in) :: folded(:, :)
+      type(link_table_t), intent(in) :: alpha_table, beta_table
+         !! From `build_ormas_links`
+      real(dp), intent(in) :: ci(:)
+      real(dp), intent(out) :: sigma(:)
+      type(error_t), intent(inout) :: error
+      integer(int64), intent(in), optional :: max_columns
+         !! Testing only: the tiled route, in tiles of this many columns
+
+      type(ormas_plan_t) :: plan
+
+      if (error%has_error()) return
+      if (.not. present(max_columns)) then
+         call plan_ormas_product(space, alpha_table, beta_table, plan, error, folded)
+         if (error%has_error()) return
+         if (plan%usable) then
+            call ormas_product(space, closure, plan, ci, sigma)
+            return
+         end if
+      end if
+      call ormas_sigma_tiled(space, closure, folded, alpha_table, beta_table, ci, sigma, &
+                             error, max_columns)
+   end subroutine ormas_sigma_direct
+
+   subroutine ormas_sigma_tiled(space, closure, folded, alpha_table, beta_table, &
+                                ci, sigma, error, max_columns)
+      !! `ormas_sigma_direct` for any folded tensor, over ordered orbital pairs
+      !!
+      !! What `ormas_product` is checked against, and the route for a tensor it
+      !! does not take. One thread.
+      !!
       !! The same three passes as the unrestricted build -- apply an excitation
       !! to the vector for every orbital pair at once, contract that against the
       !! Hamiltonian, apply an excitation again -- with the intermediate living
@@ -450,7 +671,7 @@ contains
          alpha_lo = alpha_hi + 1
       end do
 
-   end subroutine ormas_sigma_direct
+   end subroutine ormas_sigma_tiled
 
    subroutine build_ormas_links(space, strings, alpha_spin, table, error)
       !! Every single excitation out of every string the space keeps
@@ -646,19 +867,42 @@ contains
       type(error_t), intent(inout) :: error
       integer(int64), intent(in), optional :: max_columns   !! Testing only
 
+      type(closed_split_t) :: split
+      real(dp), allocatable :: open_ci(:), dm1_open(:, :), dm2_open(:, :, :, :)
+
+      if (error%has_error()) return
+      call split_closed_subspaces(space, split, error)
+      if (error%has_error()) return
+      if (.not. split%reduced) then
+         call densities_in_space(space, ci, dm1, dm2, error, max_columns)
+         return
+      end if
+      open_ci = ci
+      if (allocated(split%sign)) open_ci = split%sign*ci
+      call densities_in_space(split%open, open_ci, dm1_open, dm2_open, error, max_columns)
+      if (error%has_error()) return
+      call unfold_closed_shell(split, space%n_active_orbitals, dm1_open, dm2_open, dm1, dm2)
+   end subroutine ormas_density_matrices
+
+   subroutine densities_in_space(space, ci, dm1, dm2, error, max_columns)
+      !! `ormas_density_matrices` with every subspace of the partition in play
+      type(ormas_space_t), intent(in) :: space
+      real(dp), intent(in) :: ci(:)
+      real(dp), allocatable, intent(out) :: dm1(:, :), dm2(:, :, :, :)
+      type(error_t), intent(inout) :: error
+      integer(int64), intent(in), optional :: max_columns
+         !! Testing only: the tiled route, in tiles of this many columns
+
       type(ormas_closure_t) :: closure
       type(link_table_t) :: alpha_table, beta_table
+      type(ormas_plan_t) :: plan
       integer(int64), allocatable :: alpha(:), beta(:)
-      real(dp), allocatable :: gathered(:, :), paired(:, :), embedded(:)
-      real(dp), allocatable :: block_pair(:, :)
-      integer :: norb, npair, p, q, r, s, pq, qp, rs, ia, ib, ga, gb
-      integer :: alpha_lo, alpha_hi
-      integer(int64) :: base, ncols
+      real(dp), allocatable :: paired(:, :)
+      integer :: norb, p, q, r, s, qp, rs
 
       if (error%has_error()) return
 
       norb = space%n_active_orbitals
-      npair = norb*norb
 
       call ormas_strings(space, alpha, beta, error)
       call build_ormas_closure(space, closure, error)
@@ -666,13 +910,70 @@ contains
       call build_ormas_links(space, beta, .false., beta_table, error)
       if (error%has_error()) return
 
+      allocate (dm1(norb, norb), paired(norb*norb, norb*norb))
+      if (present(max_columns)) then
+         call tiled_pair_products(space, closure, alpha_table, beta_table, ci, dm1, paired, &
+                                  max_columns)
+      else
+         call plan_ormas_product(space, alpha_table, beta_table, plan, error)
+         if (error%has_error()) return
+         call ormas_pair_products(space, closure, plan, ci, dm1, paired)
+      end if
+
+      allocate (dm2(norb, norb, norb, norb))
+      do s = 1, norb
+         do r = 1, norb
+            rs = r + (s - 1)*norb
+            do q = 1, norb
+               do p = 1, norb
+                  qp = q + (p - 1)*norb
+                  dm2(p, q, r, s) = paired(qp, rs)
+               end do
+            end do
+         end do
+      end do
+      do s = 1, norb
+         do r = 1, norb
+            do p = 1, norb
+               dm2(p, r, r, s) = dm2(p, r, r, s) - dm1(p, s)
+            end do
+         end do
+      end do
+
+      deallocate (paired)
+      call plan%destroy()
+      call closure%destroy()
+      call alpha_table%destroy()
+      call beta_table%destroy()
+   end subroutine densities_in_space
+
+   subroutine tiled_pair_products(space, closure, alpha_table, beta_table, ci, dm1, paired, &
+                                  max_columns)
+      !! What `ormas_pair_products` is checked against, by `ormas_gather`
+      !!
+      !! One thread, and a vector the length of the closure.
+      type(ormas_space_t), intent(in) :: space
+      type(ormas_closure_t), intent(in) :: closure
+      type(link_table_t), intent(in) :: alpha_table, beta_table
+      real(dp), intent(in) :: ci(:)
+      real(dp), intent(out) :: dm1(:, :)      !! (norb, norb)
+      real(dp), intent(out) :: paired(:, :)   !! (norb^2, norb^2)
+      integer(int64), intent(in) :: max_columns
+
+      real(dp), allocatable :: gathered(:, :), embedded(:), block_pair(:, :)
+      integer :: norb, npair, p, q, pq, ia, ib, ga, gb, alpha_lo, alpha_hi
+      integer(int64) :: base, ncols
+
+      norb = space%n_active_orbitals
+      npair = norb*norb
+
       ! The vector seen from the closure: itself where the space reaches, zero
       ! everywhere the closure went further.
       allocate (embedded(closure%n_determinants))
       embedded = 0.0_dp
-      do ia = 1, size(alpha)
+      do ia = 1, alpha_table%n_strings
          ga = space%alpha_string_class(ia)
-         do ib = 1, size(beta)
+         do ib = 1, beta_table%n_strings
             gb = space%beta_string_class(ib)
             if (.not. space%compatible(gb, ga)) cycle
             embedded(closure_address(closure, space, ia, ib)) = &
@@ -682,7 +983,6 @@ contains
 
       ! Both quantities are sums over closure determinants, so both accumulate
       ! run by run and neither needs the whole intermediate at once.
-      allocate (dm1(norb, norb), paired(npair, npair))
       dm1 = 0.0_dp
       paired = 0.0_dp
 
@@ -711,31 +1011,8 @@ contains
          alpha_lo = alpha_hi + 1
       end do
 
-      allocate (dm2(norb, norb, norb, norb))
-      do s = 1, norb
-         do r = 1, norb
-            rs = r + (s - 1)*norb
-            do q = 1, norb
-               do p = 1, norb
-                  qp = q + (p - 1)*norb
-                  dm2(p, q, r, s) = paired(qp, rs)
-               end do
-            end do
-         end do
-      end do
-      do s = 1, norb
-         do r = 1, norb
-            do p = 1, norb
-               dm2(p, r, r, s) = dm2(p, r, r, s) - dm1(p, s)
-            end do
-         end do
-      end do
-
-      deallocate (paired, embedded)
-      call closure%destroy()
-      call alpha_table%destroy()
-      call beta_table%destroy()
-   end subroutine ormas_density_matrices
+      deallocate (embedded)
+   end subroutine tiled_pair_products
 
    subroutine ormas_apply(this, vector, image, error)
       !! One matrix-vector product over the restricted space
@@ -744,8 +1021,12 @@ contains
       real(dp), intent(out) :: image(:)
       type(error_t), intent(inout) :: error
 
-      call ormas_sigma_direct(this%space, this%closure, this%folded, this%alpha_table, &
-                              this%beta_table, vector, image, error)
+      if (this%plan%usable) then
+         call ormas_product(this%space, this%closure, this%plan, vector, image)
+      else
+         call ormas_sigma_tiled(this%space, this%closure, this%folded, this%alpha_table, &
+                                this%beta_table, vector, image, error)
+      end if
    end subroutine ormas_apply
 
    subroutine ormas_solve(space, h1e, eri, n_roots, energies, vectors, error, &
@@ -773,9 +1054,67 @@ contains
          !! Added to the eigenvalue before printing, so the table shows the
          !! total rather than the active-space energy alone
 
+      type(closed_split_t) :: split
+      real(dp), allocatable :: h_open(:, :), eri_open(:, :, :, :), open_guess(:, :)
+      real(dp) :: closed_energy, offset
+      integer :: i
+
+      if (error%has_error()) return
+      call split_closed_subspaces(space, split, error)
+      if (error%has_error()) return
+      ! Integrals over another number of orbitals go to where they are refused.
+      if (.not. split%reduced .or. size(h1e, 1) /= space%n_active_orbitals .or. &
+          size(eri, 1) /= space%n_active_orbitals) then
+         call solve_in_space(space, h1e, eri, n_roots, energies, vectors, error, &
+                             tolerance, max_iterations, guess, verbose, energy_offset)
+         return
+      end if
+
+      call fold_closed_shell(split, h1e, eri, h_open, eri_open, closed_energy)
+      offset = closed_energy
+      if (present(energy_offset)) offset = offset + energy_offset
+      if (present(guess)) then
+         open_guess = guess
+         if (allocated(split%sign)) then
+            do i = 1, size(guess, 2)
+               open_guess(:, i) = split%sign*guess(:, i)
+            end do
+         end if
+         call solve_in_space(split%open, h_open, eri_open, n_roots, energies, vectors, &
+                             error, tolerance, max_iterations, open_guess, verbose, offset)
+      else
+         call solve_in_space(split%open, h_open, eri_open, n_roots, energies, vectors, &
+                             error, tolerance, max_iterations, verbose=verbose, &
+                             energy_offset=offset)
+      end if
+      if (error%has_error()) return
+      energies = energies + closed_energy
+      if (allocated(split%sign)) then
+         do i = 1, size(vectors, 2)
+            vectors(:, i) = split%sign*vectors(:, i)
+         end do
+      end if
+   end subroutine ormas_solve
+
+   subroutine solve_in_space(space, h1e, eri, n_roots, energies, vectors, error, &
+                             tolerance, max_iterations, guess, verbose, energy_offset)
+      !! `ormas_solve` with every subspace of the partition in play
+      type(ormas_space_t), intent(in), target :: space
+      real(dp), intent(in) :: h1e(:, :), eri(:, :, :, :)
+      integer, intent(in) :: n_roots
+      real(dp), allocatable, intent(out) :: energies(:)
+      real(dp), allocatable, intent(out) :: vectors(:, :)   !! (n_determinants, n_roots)
+      type(error_t), intent(inout) :: error
+      real(dp), intent(in), optional :: tolerance
+      integer, intent(in), optional :: max_iterations
+      real(dp), intent(in), optional :: guess(:, :)
+      logical, intent(in), optional :: verbose
+      real(dp), intent(in), optional :: energy_offset
+
       type(ormas_operator_t) :: operator
       type(ormas_closure_t), target :: closure
       type(link_table_t), target :: alpha_table, beta_table
+      type(ormas_plan_t), target :: plan
       real(dp), allocatable, target :: folded(:, :)
       real(dp), allocatable :: diagonal(:), residuals(:)
       integer(int64), allocatable :: alpha(:), beta(:)
@@ -790,13 +1129,22 @@ contains
       call absorb_one_electron(h1e, eri, space%n_alpha + space%n_beta, folded, error)
       call build_ormas_links(space, alpha, .true., alpha_table, error)
       call build_ormas_links(space, beta, .false., beta_table, error)
+      call plan_ormas_product(space, alpha_table, beta_table, plan, error, folded)
       if (error%has_error()) return
+
+      ! Even to the bit, where it is even to rounding as built. The solver
+      ! divides by it, and an even vector has to stay exactly even: near
+      ! convergence a residual is the difference of two long vectors, what is
+      ! left of an odd rounding there is a large part of it, and
+      ! `ormas_product` then works on the whole vector instead of half.
+      if (space%n_alpha == space%n_beta) call average_exchange(space, diagonal)
 
       operator%space => space
       operator%closure => closure
       operator%folded => folded
       operator%alpha_table => alpha_table
       operator%beta_table => beta_table
+      operator%plan => plan
 
       if (present(guess)) then
          call davidson_flat(operator, diagonal, n_roots, energies, vectors, residuals, &
@@ -817,9 +1165,10 @@ contains
                         "was "//to_char(maxval(residuals))//".")
       end if
 
+      call plan%destroy()
       call closure%destroy()
       call alpha_table%destroy()
       call beta_table%destroy()
-   end subroutine ormas_solve
+   end subroutine solve_in_space
 
 end module mqc_ormas_ci

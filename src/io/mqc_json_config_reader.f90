@@ -2547,15 +2547,42 @@ contains
       !!
       !! Absent leaves the arrays unallocated, which is what a complete active
       !! space looks like from here. The schema has already established that
-      !! all three lists are present and the same length, so this only reads.
+      !! there are three lists of one length or `lone_pair_holes` in their
+      !! place, so this only reads.
       type(json_file), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
-      integer :: n_spaces, i
+      integer :: n_spaces, n_atoms, i
       logical :: found
 
       if (error%has_error()) return
+      call json%info("keywords.mcscf.ormas.lone_pair_holes", found=found)
+      if (found) then
+         call require_int(json, "keywords.mcscf.ormas.lone_pair_holes", &
+                          config%mcscf_ormas_lone_pair_holes, error)
+         if (error%has_error()) return
+         if (config%mcscf_ormas_lone_pair_holes < 0) then
+            call error%set(ERROR_VALIDATION, "keywords.mcscf.ormas.lone_pair_holes is "// &
+                           "the most electrons the lone pairs may lose between them, "// &
+                           "so it is zero or more")
+            return
+         end if
+         call json%info("keywords.mcscf.ormas.lone_pairs", found=found, n_children=n_atoms)
+         if (.not. found) return
+         allocate (config%mcscf_ormas_lone_pairs(n_atoms))
+         do i = 1, n_atoms
+            call require_int(json, "keywords.mcscf.ormas.lone_pairs("//int_to_key(i)//")", &
+                             config%mcscf_ormas_lone_pairs(i), error)
+            if (error%has_error()) return
+         end do
+         if (n_atoms < 1 .or. any(config%mcscf_ormas_lone_pairs < 0)) then
+            call error%set(ERROR_VALIDATION, "keywords.mcscf.ormas.lone_pairs lists how "// &
+                           "many lone pairs each atom has, one entry per atom and none "// &
+                           "negative")
+         end if
+         return
+      end if
       call json%info("keywords.mcscf.ormas.subspaces", found=found, n_children=n_spaces)
       if (.not. found .or. n_spaces <= 0) return
 

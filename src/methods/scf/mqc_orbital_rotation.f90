@@ -87,6 +87,8 @@ module mqc_orbital_rotation
       !! it shrinks: an over-long step costs a wasted objective evaluation, an
       !! over-short one only an iteration.
 
+   integer, parameter :: SHIFT_HALVINGS = 60
+      !! Halvings that place the shift of a step held to a radius
    integer, parameter :: DEFAULT_SUBSPACE = 20
       !! Largest Krylov subspace `subspace_newton_step` builds unless told
    real(dp), parameter :: DEFAULT_SUBSPACE_TOLERANCE = 1.0e-3_dp
@@ -166,7 +168,7 @@ contains
    end subroutine rotation_matrix
 
    subroutine level_shifted_step(hessian, gradient, escape, step, lowest, &
-                                 predicted, error)
+                                 predicted, error, softest_allowed, radius, shift_used)
       !! The Newton step, level shifted, and pushed off a saddle when it is on one
       !!
       !! In the eigenbasis of the Hessian the step is one division per mode, and
@@ -204,9 +206,18 @@ contains
          !! energy decrease. The caller uses it to tell a step that is too small
          !! to measure from one that is too long to take.
       type(error_t), intent(inout) :: error
+      real(dp), intent(in), optional :: softest_allowed
+         !! In place of `MIN_CURVATURE`, for a Hessian exact enough that a mode
+         !! softer than that is one, and is to be followed to its minimum
+      real(dp), intent(in), optional :: radius
+         !! Longest step wanted, as a 2-norm in radians. The shift is then raised
+         !! until the step is no longer than this, which turns it towards the
+         !! gradient, where cutting it short afterwards would keep the direction
+         !! the softest mode dominates. The saddle escape is outside it.
+      real(dp), intent(out), optional :: shift_used   !! What every eigenvalue was raised by
 
       real(dp), allocatable :: vectors(:, :), values(:), projected(:), amplitude(:)
-      real(dp) :: shift
+      real(dp) :: shift, floor_at, below, above
       integer :: n_param, k, info
 
       lowest = 0.0_dp
@@ -214,6 +225,7 @@ contains
       n_param = size(gradient)
       allocate (step(n_param))
       step = 0.0_dp
+      if (present(shift_used)) shift_used = 0.0_dp
       if (error%has_error()) return
       if (n_param == 0) return
       if (size(hessian, 1) /= n_param .or. size(hessian, 2) /= n_param) then
@@ -233,10 +245,31 @@ contains
       end if
       lowest = values(1)
 
+      floor_at = MIN_CURVATURE
+      if (present(softest_allowed)) floor_at = softest_allowed
       shift = 0.0_dp
-      if (values(1) < MIN_CURVATURE) shift = MIN_CURVATURE - values(1)
+      if (values(1) < floor_at) shift = floor_at - values(1)
 
       call pic_gemv(vectors, gradient, projected, trans_a="T")
+
+      if (present(radius)) then
+         if (norm2(projected/(values + shift)) > radius) then
+            ! The length falls with the shift: bracket, then halve.
+            below = shift
+            above = shift + norm2(projected)/radius
+            do k = 1, SHIFT_HALVINGS
+               shift = 0.5_dp*(below + above)
+               if (norm2(projected/(values + shift)) > radius) then
+                  below = shift
+               else
+                  above = shift
+               end if
+            end do
+            shift = above
+         end if
+      end if
+
+      if (present(shift_used)) shift_used = shift
 
       do k = 1, n_param
          amplitude(k) = -projected(k)/(values(k) + shift)
@@ -256,7 +289,8 @@ contains
    end subroutine level_shifted_step
 
    subroutine subspace_newton_step(hessian, diagonal, gradient, escape, step, lowest, &
-                                   predicted, products, error, max_subspace, tolerance)
+                                   predicted, products, error, max_subspace, tolerance, &
+                                   softest_allowed, radius)
       !! The trust-region Newton step, from Hessian-vector products alone
       !!
       !! Builds a Krylov subspace off the preconditioned gradient, projects the
@@ -294,11 +328,13 @@ contains
          !! Default `DEFAULT_SUBSPACE`
       real(dp), intent(in), optional :: tolerance
          !! Default `DEFAULT_SUBSPACE_TOLERANCE`
+      real(dp), intent(in), optional :: softest_allowed   !! As `level_shifted_step`
+      real(dp), intent(in), optional :: radius            !! As `level_shifted_step`
 
       real(dp), allocatable :: basis(:, :), image(:, :)
       real(dp), allocatable :: small(:, :), small_gradient(:), amplitude(:)
       real(dp), allocatable :: residual(:), direction(:)
-      real(dp) :: norm, overlap, gradient_norm, stop_at
+      real(dp) :: norm, overlap, gradient_norm, stop_at, shift
       integer :: n_param, nmax, nsub, i, j, pass
 
       lowest = 0.0_dp
@@ -362,7 +398,7 @@ contains
 
          if (allocated(amplitude)) deallocate (amplitude)
          call level_shifted_step(small, small_gradient, escape, amplitude, lowest, &
-                                 predicted, error)
+                                 predicted, error, softest_allowed, radius, shift)
          if (error%has_error()) return
 
          step = 0.0_dp
@@ -371,6 +407,8 @@ contains
             step = step + amplitude(i)*basis(:, i)
             residual = residual + amplitude(i)*image(:, i)
          end do
+         ! What a step held to a radius solves has the shift in it.
+         if (present(radius)) residual = residual + shift*step
 
          if (nsub >= nmax) exit
          norm = sqrt(dot_product(residual, residual))

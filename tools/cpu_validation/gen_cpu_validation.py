@@ -4299,7 +4299,8 @@ def pyscf_rhf(atoms, basis, aux="", multiplicity=1, ecp=""):
 
 
 # Cases whose reference this script cannot compute. ORMAS is not in PySCF, so
-# these two energies come from GAMESS and are transcribed rather than generated.
+# two of these energies come from GAMESS and the one with optimised orbitals from
+# tools/ormas_reference/ormas_scf_reference.py, transcribed rather than generated.
 #
 # They used to live in the manifest by hand, which does not survive: the
 # generator rewrites the manifest wholesale and deletes any deck it did not just
@@ -4643,7 +4644,67 @@ MANUAL_CASES = [
                       "max_electrons": [6, 2]},
         },
     },
+    {
+        "stem": "cpu_n2_sto-3g_ormas_scf_one_hole",
+        "name": "ORMAS-SCF(10,8) N2 STO-3G at 1.6 A, one hole in the first active orbital (CPU)",
+        "expected_energy": -107.541409650819,
+        "tolerance": 1e-9,
+        "reference_note": (
+            "tools/ormas_reference/ormas_scf_reference.py: the determinants the windows "
+            "allow picked out of PySCF's full CI, and the energy minimised over the "
+            "orbitals by SciPy's BFGS, with this repository's basis JSON. Four starting "
+            "points reach this number, and with windows that exclude nothing the same "
+            "script gives PySCF's CASSCF to 3e-12. The window lets an electron change "
+            "subspace, which is what the orbital step needs the CI vector's response for."),
+        "xyz": "n2_stretched.xyz",
+        "basis": "sto-3g",
+        "method": "casscf",
+        "mcscf": {
+            "n_active_electrons": 10,
+            "n_active_orbitals": 8,
+            "ormas": {"subspaces": [1, 2], "min_electrons": [1, 8],
+                      "max_electrons": [2, 9]},
+        },
+    },
 ]
+
+
+def manual_entries(written, dry_run):
+    """Write the transcribed-reference decks and return their manifest entries.
+
+    Written the same way as the rest, so the deck on disk is the one the
+    manifest names.
+    """
+    entries = []
+    for case in MANUAL_CASES:
+        deck = deck_for(f"{CPU_MQC}/mcscf", case["stem"])
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            d = {
+                "schema": {"name": "mqc-frag", "version": "1.0"},
+                "molecules": [{"xyz": f"../../../sample_inputs/{case['xyz']}",
+                               "molecular_charge": 0,
+                               "molecular_multiplicity": 1}],
+                "model": {"method": case.get("method", "casci"), "basis": case["basis"]},
+                "keywords": {"scf": {"maxiter": 200, "tolerance": 1e-12},
+                             "mcscf": case["mcscf"]},
+                "system": {"logger": {"level": "Verbose"}},
+                "driver": "Energy",
+            }
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        entry = {
+            "name": case["name"],
+            "input": deck,
+            "expected_energy": case["expected_energy"],
+            "type": "unfragmented",
+        }
+        for key in ("tolerance", "reference_note"):
+            if key in case:
+                entry[key] = case[key]
+        entries.append(entry)
+        print(f"{case['name']}: transcribed reference "
+              f"E={case['expected_energy']:.12f}", flush=True)
+    return entries
 
 
 # Full-cluster-basis counterpoise (`counterpoise: "ssfc"`) on water clusters.
@@ -6255,19 +6316,26 @@ def nevpt2_entries(written, dry_run):
 #: +17.2 and -18.4 hartree. C2 is the case whose CI, started from its lowest
 #: determinant, converged on a triplet 44.7 millihartree above the lowest
 #: singlet: run by both `no_sharing_ci` routes, which are pinned to one table.
-#: The last two are measured against the multiconfigurational free atoms, in a
-#: basis with a d shell so that the spherical and the Cartesian atom differ.
+#: Two are measured against the multiconfigurational free atoms, in a basis
+#: with a d shell so that the spherical and the Cartesian atom differ.
+#: The water cases with a hole count are occupation-restricted wave functions
+#: of the calculation itself (`mcscf.ormas.lone_pair_holes`), analysed in their
+#: own space with the localization confined to it: one hole on fixed orbitals,
+#: and none on optimised ones, which is the ORMAS-SCF the bridge once dropped.
 #: (molecule, basis, whether the orbitals are optimised, no_sharing_ci or
-#: None for the default, free_atom or None for the default)
+#: None for the default, free_atom or None for the default, lone-pair holes or
+#: None for the complete space)
 FORMATION_CASES = [
-    ("h2", "6-31g", False, None, None),
-    ("water", "6-31g", False, None, None),
-    ("water", "6-31g", True, None, None),
-    ("kf", "def2-svp", False, None, None),
-    ("c2", "def2-svp", False, None, None),
-    ("c2", "def2-svp", False, "resolve", None),
-    ("c2", "def2-svp", False, None, "mcscf"),
-    ("water", "def2-svp", False, None, "mcscf_cartesian"),
+    ("h2", "6-31g", False, None, None, None),
+    ("water", "6-31g", False, None, None, None),
+    ("water", "6-31g", True, None, None, None),
+    ("water", "6-31g", False, None, None, 1),
+    ("water", "6-31g", True, None, None, 0),
+    ("kf", "def2-svp", False, None, None, None),
+    ("c2", "def2-svp", False, None, None, None),
+    ("c2", "def2-svp", False, "resolve", None, None),
+    ("c2", "def2-svp", False, None, "mcscf", None),
+    ("water", "def2-svp", False, None, "mcscf_cartesian", None),
 ]
 
 #: The same for open shells: a Hartree-Fock deck is restricted open-shell, a
@@ -6313,19 +6381,24 @@ def formation_entries(written, dry_run):
     steps = ("configurational_promotion", "orbital_modification",
              "antisymmetry_exclusion")
     entries = []
-    cases = [(*case, 1, None) for case in FORMATION_CASES] + OPEN_FORMATION_CASES
-    for name, basis, optimised, route, free_atoms, multiplicity, charges in cases:
+    cases = [(*case, 1, None) for case in FORMATION_CASES] \
+        + [(*case[:5], None, *case[5:]) for case in OPEN_FORMATION_CASES]
+    for name, basis, optimised, route, free_atoms, holes, multiplicity, charges in cases:
         mol = MOLECULES[name]
         atoms = [(s, (x, y, z)) for s, x, y, z in mol.atoms]
         ref = ieda_formation_reference.formation(atoms, basis, verbose=False,
                                                  unit="Angstrom", casscf=optimised,
                                                  free_atoms=free_atoms or "uhf",
                                                  spin=multiplicity - 1,
-                                                 atom_charges=charges)
+                                                 atom_charges=charges,
+                                                 lone_pair_holes=holes)
+        # Whether the calculation brings the wave function that is resolved.
+        inherited = optimised or holes is not None
         tag = normalize_basis_name(basis) \
             + (f"_m{multiplicity}" if multiplicity > 1 else "")
         stem = f"cpu_{name}_{tag}_quao_formation" + ("_casscf" if optimised else "") \
-            + (f"_{route}" if route else "") + (f"_{free_atoms}" if free_atoms else "")
+            + (f"_{route}" if route else "") + (f"_{free_atoms}" if free_atoms else "") \
+            + (f"_ormas{holes}" if holes is not None else "")
         deck = deck_for(f"{CPU_MQC}/quao", stem)
         written.add(str((VALIDATION / deck).relative_to(INPUTS)))
         if not dry_run:
@@ -6336,8 +6409,10 @@ def formation_entries(written, dry_run):
                 analysis["free_atom"] = free_atoms
             if charges:
                 analysis["atom_charges"] = charges
+            if holes is not None:
+                analysis["restrict_localization"] = True
             d = deck_json(xyz_for(mol), basis,
-                          method="casscf" if optimised else "hf",
+                          method="casscf" if optimised else "casci" if inherited else "hf",
                           multiplicity=multiplicity, charge=sum(charges or [0]),
                           properties={"bonding_analysis": analysis})
             if multiplicity > 1 and not optimised:
@@ -6348,6 +6423,10 @@ def formation_entries(written, dry_run):
                     "orbital_convergence": FORMATION_ORBITAL_CONVERGENCE,
                     "max_macro_iter": 200,
                 }
+            elif inherited:
+                d["keywords"]["mcscf"] = {"full_valence": True, "optimize_orbitals": False}
+            if holes is not None:
+                d["keywords"]["mcscf"]["ormas"] = {"lone_pair_holes": holes}
             _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
         rows = list(ref["rows"].values())
         pins = {
@@ -6383,11 +6462,13 @@ def formation_entries(written, dry_run):
                     f"{f' multiplicity {multiplicity}' if multiplicity > 1 else ''}"
                     f"{' full valence CASSCF' if optimised else ''}"
                     f"{f' by {route}' if route else ''}"
-                    f"{f' from {free_atoms} atoms' if free_atoms else ''} (CPU)",
+                    f"{f' from {free_atoms} atoms' if free_atoms else ''}"
+                    f"{f' ORMAS, at most {holes} lone-pair holes' if holes is not None else ''} (CPU)",
             "input": deck,
             # What the deck's own method reports: the SCF energy, or the
-            # CASSCF one, which is then also the wave function resolved.
-            "expected_energy": round(float(ref["e_psi" if optimised else "e_scf"]), 12),
+            # multiconfigurational one, which is then also the wave function
+            # resolved.
+            "expected_energy": round(float(ref["e_psi" if inherited else "e_scf"]), 12),
             "type": "unfragmented",
             "output_tolerance": FORMATION_TOLERANCE,
             "expected_output": pins,
@@ -6631,6 +6712,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dry-run", action="store_true",
                     help="compute and print, write nothing")
+    ap.add_argument("--only-manual", action="store_true",
+                    help="write only the decks whose references are transcribed "
+                         "(MANUAL_CASES) and splice their entries into the "
+                         "existing manifest as text")
     ap.add_argument("--only-counterpoise", action="store_true",
                     help="write only the counterpoise decks and splice their "
                          "entries into the existing manifest, leaving every "
@@ -6909,6 +6994,13 @@ def main():
                 if not args.dry_run:
                     write_xyz(INPUTS / mol.xyz, mol)
         print(json.dumps(soc_entries(set(), args.dry_run), indent=4))
+        return 0
+
+    if args.only_manual:
+        entries = manual_entries(set(), args.dry_run)
+        if not args.dry_run:
+            splice_entries_in_place(entries)
+            print(f"\nspliced {len(entries)} entries into {MANIFEST}")
         return 0
 
     if args.only_minimal_basis:
@@ -8145,35 +8237,7 @@ def main():
                 tests.append(entry)
                 print(f"kept hand-maintained {deck}", flush=True)
 
-    # The transcribed-reference cases, written the same way as the rest so the
-    # deck on disk is the one the manifest names.
-    for case in MANUAL_CASES:
-        deck = deck_for(f"{CPU_MQC}/mcscf", case["stem"])
-        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
-        if not args.dry_run:
-            d = {
-                "schema": {"name": "mqc-frag", "version": "1.0"},
-                "molecules": [{"xyz": f"../../../sample_inputs/{case['xyz']}",
-                               "molecular_charge": 0,
-                               "molecular_multiplicity": 1}],
-                "model": {"method": "casci", "basis": case["basis"]},
-                "keywords": {"scf": {"maxiter": 200, "tolerance": 1e-12},
-                             "mcscf": case["mcscf"]},
-                "system": {"logger": {"level": "Verbose"}},
-                "driver": "Energy",
-            }
-            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
-        entry = {
-            "name": case["name"],
-            "input": deck,
-            "expected_energy": case["expected_energy"],
-            "type": "unfragmented",
-        }
-        if "tolerance" in case:
-            entry["tolerance"] = case["tolerance"]
-        tests.append(entry)
-        print(f"{case['name']}: transcribed reference "
-              f"E={case['expected_energy']:.12f}", flush=True)
+    tests += manual_entries(written, args.dry_run)
 
     # The entries for hand-maintained decks this script neither generates nor
     # writes. Emitted before the read-back further up would have had a chance to
