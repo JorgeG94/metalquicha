@@ -1725,13 +1725,16 @@ and two things are refused, with the energy kept:
   AVAS does the same to orbitals it leaves inactive. More than 0.001 of an orbital there is refused,
   and any after an optimisation over a complete valence shell that left one
   full;
-- **a core that is another space**. More than 0.035 of a core orbital outside is
-  refused, unless what replaced it lies better in the atoms' core shells. Water
-  with one hole exchanges its oxygen core with a lone pair, which is 1.0;
-  NH\ :sub:`2`\ F moves 0.05 to 0.11, and its orbital modification is 9.5 hartree
-  for 0.7. A full valence CASSCF moves some by right -- 0.004 in water in 6-31G,
-  0.025 in AlF in cc-pVTZ, the most met -- so the line is a judgement, and the
-  printed number says how near a run came.
+- **a core that is another space**. Where more than 0.035 of a core orbital is
+  outside, what replaced it has to lie better in the atoms' core shells, and
+  that is asked of every direction the core lost. Water with one hole exchanges
+  its oxygen core with a lone pair, which is 1.0; NH\ :sub:`2`\ F moves 0.05 to
+  0.11, and its orbital modification is 9.5 hartree for 0.7. GaF's full valence
+  CASSCF moves 0.067 and is taken: Hartree--Fock's canonical orbitals mix the
+  gallium 3d with the fluorine 2s, whose levels lie close together, and the
+  optimised ones separate them. A full valence CASSCF moves some by right --
+  0.004 in water in 6-31G, 0.025 in AlF in cc-pVTZ, the most met -- so the line
+  is a judgement, and the printed number says how near a run came.
 
 ``"lone_pair_holes": 0`` keeps the core, since closed lone pairs are told from it
 by their orbital energies. So does a CI on the reference orbitals,

@@ -416,6 +416,8 @@ contains
                                optimised_restricted_space_is_inherited), &
                   new_unittest("core_turned_into_a_closed_lone_pair_is_refused", &
                                core_turned_into_a_closed_lone_pair_is_refused), &
+                  new_unittest("core_is_judged_direction_by_direction", &
+                               core_is_judged_direction_by_direction), &
                   new_unittest("lone_pairs_the_wave_function_leaves_open_are_chosen", &
                                lone_pairs_the_wave_function_leaves_open_are_chosen), &
                   new_unittest("windows_that_exclude_nothing_confine_nothing", &
@@ -3056,6 +3058,80 @@ contains
          call err%clear()
       end do
    end subroutine core_turned_into_a_closed_lone_pair_is_refused
+
+   subroutine core_is_judged_direction_by_direction(error)
+      !! Lithium fluoride's two cores, each turned into a lone pair of its own
+      !!
+      !! `REFERENCE` is what the Hartree-Fock orbitals are taken to have lost
+      !! and `ANALYSED` what the wave function's have, the fluorine 1s first.
+      !! The third case is a semicore shell the canonical orbitals mixed by
+      !! where the levels lie; in the fourth and fifth it covers for a 1s that
+      !! was lost, which a comparison of the worst direction of either lets by.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: LIF_Z(2) = [3, 9], N_CASES = 5
+      character(len=2), parameter :: LIF_SYM(2) = ["Li", "F "]
+      real(dp), parameter :: LIF(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                  0.0_dp, 0.0_dp, 2.955_dp], [3, 2])
+      real(dp), parameter :: REFERENCE(2, N_CASES) = reshape( &
+                             [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.1_dp, &
+                              0.0_dp, 0.12_dp, 0.0_dp, 0.1_dp], [2, N_CASES])
+      real(dp), parameter :: ANALYSED(2, N_CASES) = reshape( &
+                             [0.02_dp, 0.0_dp, 0.1_dp, 0.0_dp, 0.0_dp, 0.0_dp, &
+                              0.08_dp, 0.0_dp, 0.1_dp, 0.0_dp], [2, N_CASES])
+      logical, parameter :: REFUSED(N_CASES) = [.false., .true., .false., .true., .true.]
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: occupations(:)
+      character(len=1) :: which
+      integer :: k
+
+      call build_czt_molecule(LIF_Z, LIF_SYM, LIF, "6-31g", mol, err)
+      call run_czt_rhf(mol, 12, 300, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      ! Only the core is full, so nothing rivals it.
+      allocate (occupations(size(scf%orbitals, 2)), source=0.0_dp)
+      occupations(1:2) = 2.0_dp
+      occupations(3:6) = 1.98_dp
+      occupations(7) = 0.08_dp
+      do k = 1, N_CASES
+         write (which, "(i1)") k
+         call run_quao_analysis(mol, LIF_Z, LIF_SYM, LIF, turned(ANALYSED(:, k)), 12, err, &
+                                verbose=.false., occupations=occupations, &
+                                reference_orbitals=turned(REFERENCE(:, k)))
+         call check(error, err%has_error() .eqv. REFUSED(k), "case "//which// &
+                    " was judged wrongly: "//err%get_message())
+         if (allocated(error)) return
+         if (REFUSED(k)) then
+            call check(error, index(err%get_message(), "are not the molecule's") > 0, &
+                       "refused for another reason: "//err%get_message())
+            if (allocated(error)) return
+         end if
+         call err%clear()
+      end do
+      call mol%destroy()
+
+   contains
+
+      function turned(share) result(orbitals)
+         !! The two cores with a share of themselves in the two pi lone pairs
+         real(dp), intent(in) :: share(2)
+         real(dp), allocatable :: orbitals(:, :)
+
+         integer :: i
+
+         orbitals = scf%orbitals
+         do i = 1, 2
+            orbitals(:, i) = sqrt(1.0_dp - share(i))*scf%orbitals(:, i) &
+                             + sqrt(share(i))*scf%orbitals(:, 4 + i)
+            orbitals(:, 4 + i) = sqrt(1.0_dp - share(i))*scf%orbitals(:, 4 + i) &
+                                 - sqrt(share(i))*scf%orbitals(:, i)
+         end do
+      end function turned
+
+   end subroutine core_is_judged_direction_by_direction
 
    subroutine confined_and_free(settings, fragment, confined, free, error)
       !! One wave function, localized inside the subspaces and over all of them

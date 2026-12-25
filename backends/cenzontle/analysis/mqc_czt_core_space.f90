@@ -12,7 +12,7 @@ module mqc_czt_core_space
    !! where Hartree-Fock has it.
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
-   use pic_lapack_interfaces, only: pic_syev
+   use pic_lapack_interfaces, only: pic_syev, pic_gesvd
    use pic_io, only: to_char
    use pic_logger, only: logger => global_logger
    use mqc_error, only: error_t, ERROR_VALIDATION
@@ -206,6 +206,10 @@ contains
       !! and sixteen in CaO, by where the levels happen to lie, and against
       !! that a bad core does not show. `analysed` is what the analysis is
       !! about to set apart.
+      !!
+      !! More than `CORE_DEPARTURE_MAX` outside is refused unless what replaced
+      !! it lies better in the atoms' core shells, and that is asked of every
+      !! direction that left: see `core_was_lost`.
       real(dp), intent(in) :: overlap(:, :)   !! (n_ao, n_ao)
       type(projected_orbitals_t), intent(in) :: reference
          !! Hartree-Fock's, occupied ones first
@@ -216,10 +220,11 @@ contains
       type(core_departure_t), intent(out) :: departure
       type(error_t), intent(inout) :: error
 
-      real(dp), allocatable :: weight(:), work(:, :)
-      real(dp) :: least_kept, reference_character, character
+      real(dp), allocatable :: weight(:), work(:, :), cross(:, :)
+      real(dp) :: least_kept
       character(len=:), allocatable :: advice
       logical, allocatable :: is_core(:)
+      logical :: lost
       integer, allocatable :: core_index(:)
       integer :: i, n_ao
 
@@ -228,20 +233,21 @@ contains
       n_ao = size(overlap, 1)
       call pick_core_orbitals(reference%projection, shells, dims, is_core, weight)
       core_index = pack([(i, i=1, dims%n_occupied)], is_core)
-      allocate (work(n_ao, dims%n_core))
+      allocate (work(n_ao, dims%n_core), cross(dims%n_core, dims%n_core))
       call pic_gemm(overlap, reference%coefficients(:, core_index), work)
 
-      call extreme_share(work, analysed%coefficients(:, trial%core), error, least=least_kept)
       if (size(trial%also_full) > 0) then
-         call extreme_share(work, analysed%coefficients(:, trial%also_full), error, &
-                            greatest=departure%misplaced)
+         call greatest_share(work, analysed%coefficients(:, trial%also_full), &
+                             departure%misplaced, error)
       end if
-      call core_character(reference%projection, core_index, shells, reference_character, error)
-      call core_character(analysed%projection, trial%core, shells, character, error)
+      call pic_gemm(work, analysed%coefficients(:, trial%core), cross, transa="T")
+      call core_was_lost(cross, core_projection(reference%projection, core_index, shells), &
+                         core_projection(analysed%projection, trial%core, shells), &
+                         least_kept, lost, error)
       if (error%has_error()) return
+      departure%total = max(1.0_dp - least_kept, 0.0_dp)
       advice = way_out(trial%multiconfigurational, &
                        all(core_index == [(i, i=1, dims%n_core)]))
-      departure%total = max(1.0_dp - least_kept, 0.0_dp)
 
       if (departure%misplaced > MISPLACED_MAX .or. &
           (trial%n_undetermined > 0 .and. departure%total > CORE_UNMOVED)) then
@@ -253,17 +259,65 @@ contains
                         "orbital. "//advice)
          return
       end if
-      ! A core that lies better in the atoms' shells than the reference's did
-      ! was improved and not lost: GaF's moves by 0.067, and what of it lies
-      ! in the shells at the least goes from 0.957 to 0.977.
-      if (departure%total > CORE_DEPARTURE_MAX .and. character < reference_character) then
+      if (lost) then
          call error%set(ERROR_VALIDATION, "the orbitals this wave function keeps "// &
-                        "doubly occupied as its core are not the molecule's: "// &
+                        "doubly occupied as its core are not the molecule's: up to "// &
                         to_text(departure%total)//" of a Hartree-Fock core orbital is "// &
-                        "outside them, and at most "//to_text(CORE_DEPARTURE_MAX)// &
-                        " is taken. "//advice)
+                        "outside them, and where more than "//to_text(CORE_DEPARTURE_MAX)// &
+                        " is, what took its place lies worse in the atoms' core shells. "// &
+                        advice)
       end if
    end subroutine check_core_space
+
+   subroutine core_was_lost(cross, reference, analysed, least_kept, lost, error)
+      !! Whether a direction left the core for something less of a core
+      !!
+      !! The two spaces are paired direction by direction by the singular
+      !! vectors of their overlap. Over the directions that left by more than
+      !! `CORE_DEPARTURE_MAX`, the weight in the atoms' core shells is a
+      !! quadratic form before and after, and no combination of them may have
+      !! lost any. Looking at the worst direction of either space instead lets a
+      !! semicore shell that gained hide a 1s that did not: in CaO the canonical
+      !! calcium 3p has up to 0.16 of an oxygen 2s to lose.
+      real(dp), intent(in) :: cross(:, :)
+         !! (n_core, n_core), the reference's core orbitals over the analysed ones
+      real(dp), intent(in) :: reference(:, :), analysed(:, :)
+         !! (n_core, n_core_functions), `core_projection` of either
+      real(dp), intent(out) :: least_kept   !! The smallest squared singular value
+      logical, intent(out) :: lost
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: a(:, :), sigma(:), u(:, :), vt(:, :)
+      real(dp), allocatable :: before(:, :), after(:, :), gain(:, :), values(:)
+      integer :: n, left, info
+
+      least_kept = 0.0_dp
+      lost = .false.
+      if (error%has_error()) return
+      n = size(cross, 1)
+      a = cross
+      allocate (sigma(n), u(n, n), vt(n, n))
+      call pic_gesvd(a, sigma, u, vt, info=info)
+      if (info /= 0) then
+         call error%set(ERROR_VALIDATION, "the overlap of two sets of core orbitals "// &
+                        "could not be decomposed (info = "//to_char(info)//")")
+         return
+      end if
+      least_kept = sigma(n)**2
+      left = count(1.0_dp - sigma**2 > CORE_DEPARTURE_MAX)
+      if (left == 0) return
+      before = matmul(transpose(u(:, n - left + 1:)), reference)
+      after = matmul(vt(n - left + 1:, :), analysed)
+      gain = matmul(after, transpose(after)) - matmul(before, transpose(before))
+      allocate (values(left))
+      call pic_syev(gain, values, jobz="N", uplo="U", info=info)
+      if (info /= 0) then
+         call error%set(ERROR_VALIDATION, "the core shells' weight in two sets of core "// &
+                        "orbitals could not be compared (info = "//to_char(info)//")")
+         return
+      end if
+      lost = values(1) < 0.0_dp
+   end subroutine core_was_lost
 
    pure function way_out(multiconfigurational, counted_from_below) result(text)
       !! What a wrong core does to the analysis, and what to ask for instead
@@ -308,31 +362,41 @@ contains
       text = trim(adjustl(buffer))
    end function to_text
 
-   subroutine extreme_share(metric_core, set, error, least, greatest)
-      !! How much of a normalised core orbital lies in the span of `set`
+   subroutine greatest_share(metric_core, set, greatest, error)
+      !! The most of any normalised core orbital that lies in the span of `set`
       !!
-      !! Over every combination of the core orbitals: the squared singular
-      !! values of their overlap with an orthonormal `set`, so neither
-      !! number depends on how either space's orbitals were chosen.
+      !! Over every combination of the core orbitals: a squared singular value
+      !! of their overlap with an orthonormal `set`, so it does not depend on
+      !! how either space's orbitals were chosen.
       real(dp), intent(in) :: metric_core(:, :)   !! (n_ao, n_core) `S C`
       real(dp), intent(in) :: set(:, :)           !! (n_ao, n_set)
+      real(dp), intent(out) :: greatest
       type(error_t), intent(inout) :: error
-      real(dp), intent(out), optional :: least, greatest
 
-      real(dp), allocatable :: cross(:, :)
+      real(dp), allocatable :: cross(:, :), gram(:, :), values(:)
+      integer :: n, info
 
-      allocate (cross(size(metric_core, 2), size(set, 2)))
+      greatest = 0.0_dp
+      if (error%has_error()) return
+      n = size(metric_core, 2)
+      allocate (cross(n, size(set, 2)), gram(n, n), values(n))
       call pic_gemm(metric_core, set, cross, transa="T")
-      call squared_singular_values(cross, error, least, greatest)
-   end subroutine extreme_share
+      call pic_gemm(cross, cross, gram, transb="T")
+      call pic_syev(gram, values, jobz="N", uplo="U", info=info)
+      if (info /= 0) then
+         call error%set(ERROR_VALIDATION, "the overlap of two sets of core orbitals "// &
+                        "could not be diagonalized (info = "//to_char(info)//")")
+         return
+      end if
+      greatest = values(n)
+   end subroutine greatest_share
 
-   subroutine core_character(projection, index, shells, least, error)
-      !! The least any combination of the orbitals `index` lies in the core shells
+   pure function core_projection(projection, index, shells) result(rows)
+      !! Some orbitals over the atoms' core shells alone
       real(dp), intent(in) :: projection(:, :)   !! As `core_weights` takes it
-      integer, intent(in) :: index(:)
+      integer, intent(in) :: index(:)            !! The orbitals
       type(core_shells_t), intent(in) :: shells
-      real(dp), intent(out) :: least
-      type(error_t), intent(inout) :: error
+      real(dp), allocatable :: rows(:, :)        !! (size(index), n_core_functions)
 
       integer, allocatable :: functions(:)
       integer :: iatom, k
@@ -341,32 +405,7 @@ contains
       do iatom = 1, size(shells%count)
          functions = [functions, (shells%offset(iatom) + k, k=1, shells%count(iatom))]
       end do
-      call squared_singular_values(projection(index, functions), error, least)
-   end subroutine core_character
-
-   subroutine squared_singular_values(cross, error, least, greatest)
-      !! The extreme eigenvalues of `cross cross^T`
-      real(dp), intent(in) :: cross(:, :)
-      type(error_t), intent(inout) :: error
-      real(dp), intent(out), optional :: least, greatest
-
-      real(dp), allocatable :: gram(:, :), values(:)
-      integer :: n, info
-
-      if (present(least)) least = 0.0_dp
-      if (present(greatest)) greatest = 0.0_dp
-      if (error%has_error()) return
-      n = size(cross, 1)
-      allocate (gram(n, n), values(n))
-      call pic_gemm(cross, cross, gram, transb="T")
-      call pic_syev(gram, values, jobz="N", uplo="U", info=info)
-      if (info /= 0) then
-         call error%set(ERROR_VALIDATION, "the overlap of two sets of core orbitals "// &
-                        "could not be diagonalized (info = "//to_char(info)//")")
-         return
-      end if
-      if (present(least)) least = values(1)
-      if (present(greatest)) greatest = values(n)
-   end subroutine squared_singular_values
+      rows = projection(index, functions)
+   end function core_projection
 
 end module mqc_czt_core_space

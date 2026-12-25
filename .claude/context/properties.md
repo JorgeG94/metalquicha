@@ -561,6 +561,16 @@ Coulombic -36576, the total right and nothing flagged. What it cost to find out:
   holding the core removed only the first: 8.96 and 9.04 were still there with
   `freeze_core` (next paragraph). The wave function breaks no symmetry: Mulliken
   populations of its whole density are 9 to 1e-9.
+- *Judge every direction that left, not the worst of either space.* A core that
+  lies better in the atoms' shells than Hartree-Fock's was improved, and is
+  taken; but compared by the least character of each space, a calcium 3p the
+  optimisation freed of the oxygen 2s covered for 0.15 of an oxygen 1s put into
+  a lone pair. `core_was_lost` pairs the two spaces by singular vectors and asks
+  for a gain that is positive over all the directions past the line. GaF's
+  CASSCF still passes at 0.067: one direction left, the 3d/2s mixture of its
+  canonical orbitals, and it gained. **Two directions that lost equal shares have
+  arbitrary singular vectors**, so it is the smallest eigenvalue of the gain
+  over them that is asked and not each vector's own.
 
 **The subspaces need not be a property of the wave function, and then the
 confined table is not either** (`mqc_ormas_partition`,
