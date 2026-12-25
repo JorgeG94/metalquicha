@@ -21,8 +21,9 @@ module mqc_json_writer
    use mqc_result_types, only: STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET, &
                                STATE_SPIN_UNRESTRICTED, STATE_SPIN_SPIN_FLIP
    use json_module, only: json_core, json_value
-   use mqc_nmr_summary, only: shielding_summary
+   use mqc_nmr_summary, only: shielding_summary, field_gradient_summary
    use mqc_nmr_isotopes, only: nmr_isotope, reduced_to_hertz, reduced_to_si, &
+                               quadrupolar_isotope, quadrupole_coupling_mhz, &
                                ISOTOPE_LABEL_LEN
    use mqc_calculation_defaults, only: N_COUPLING_TERMS, COUPLING_FC, COUPLING_TERM_NAMES
    implicit none
@@ -274,6 +275,7 @@ contains
       call write_fmo_section(json, main_obj, data)
       call write_nmr_section(json, main_obj, data)
       call write_coupling_section(json, main_obj, data)
+      call write_field_gradient_section(json, main_obj, data)
       call write_polarizability_section(json, main_obj, data)
       call write_ieda_section(json, main_obj, data)
       call write_formation_section(json, main_obj, data)
@@ -848,6 +850,57 @@ contains
          end do
       end subroutine add_tensor
    end subroutine write_nmr_section
+
+   subroutine write_field_gradient_section(json, parent, data)
+      !! The electric field gradient at each nucleus
+      !!
+      !! One entry per atom, numbered from one with its element: the
+      !! `tensor` in atomic units as three rows, its `principal` values
+      !! `[Vxx, Vyy, Vzz]` ordered by magnitude, and the `asymmetry`
+      !! `(Vxx - Vyy)/Vzz`. An element with a quadrupolar isotope also has
+      !! `isotope`, `quadrupole_moment_barn` and
+      !! `quadrupole_coupling_mhz`, the constant `e Q Vzz / h`; one without
+      !! has none of the three.
+      type(json_core), intent(inout) :: json
+      type(json_value), pointer, intent(in) :: parent
+      type(json_output_data_t), intent(in) :: data
+
+      type(json_value), pointer :: section, atoms, atom, rows
+      character(len=ISOTOPE_LABEL_LEN) :: label
+      real(dp) :: principal(3)
+      real(dp) :: asymmetry, moment
+      integer :: ia, x
+
+      if (.not. allocated(data%electric_field_gradient)) return
+      if (.not. allocated(data%atomic_numbers)) return
+      call json%create_object(section, "electric_field_gradient")
+      call json%add(parent, section)
+      call json%add(section, "units", "atomic units")
+      call json%create_array(atoms, "atoms")
+      call json%add(section, atoms)
+      do ia = 1, size(data%electric_field_gradient, 3)
+         call field_gradient_summary(data%electric_field_gradient(:, :, ia), principal, &
+                                     asymmetry)
+         call json%create_object(atom, "")
+         call json%add(atoms, atom)
+         call json%add(atom, "atom", ia)
+         call json%add(atom, "element", trim(element_of(data, ia)))
+         call json%add(atom, "principal", principal)
+         call json%add(atom, "asymmetry", asymmetry)
+         call quadrupolar_isotope(data%atomic_numbers(ia), label, moment)
+         if (len_trim(label) > 0) then
+            call json%add(atom, "isotope", trim(label))
+            call json%add(atom, "quadrupole_moment_barn", moment)
+            call json%add(atom, "quadrupole_coupling_mhz", &
+                          quadrupole_coupling_mhz(principal(3), moment))
+         end if
+         call json%create_array(rows, "tensor")
+         call json%add(atom, rows)
+         do x = 1, 3
+            call json%add(rows, "", data%electric_field_gradient(x, :, ia))
+         end do
+      end do
+   end subroutine write_field_gradient_section
 
    subroutine write_polarizability_section(json, parent, data)
       !! The `polarizability` section: the static dipole polarizability

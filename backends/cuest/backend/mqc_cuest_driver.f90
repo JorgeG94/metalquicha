@@ -549,6 +549,11 @@ contains
                              "not implemented on the GPU backend. Run it on the CPU "// &
                              "backend.")
       end if
+      if (settings%electric_field_gradient) then
+         call logger%warning("  the electric field gradient could not be computed: "// &
+                             "properties.electric_field_gradient is not implemented "// &
+                             "on the GPU backend. Run it on the CPU backend.")
+      end if
       if (settings%polarizability) then
          call logger%warning("  the polarizability could not be computed: properties.polarizability is "// &
                              "not forwarded to cuEST. Run it on the CPU backend.")

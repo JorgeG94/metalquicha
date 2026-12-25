@@ -320,6 +320,8 @@ module mqc_json_output_types
          !! (3, 3, n_atoms) shielding tensors in ppm, first index the field's
          !! direction and second the nuclear moment's. Unallocated when none
          !! were computed.
+      real(dp), allocatable :: electric_field_gradient(:, :, :)
+         !! (3, 3, n_atoms) atomic units: the field gradient at each nucleus
       real(dp), allocatable :: nmr_probes(:, :)
          !! (3, n) Bohr: where the shielding was taken away from any nucleus
       real(dp), allocatable :: nmr_probe_shielding(:, :, :)

@@ -286,6 +286,8 @@ contains
       call read_coupling_terms(json, config, error)
       if (error%has_error()) return
       call json%info("properties.polarizability", found=config%polarizability)
+      call json%info("properties.electric_field_gradient", &
+                     found=config%electric_field_gradient)
       call optional_string(json, "properties.bonding_analysis.type", &
                            config%bonding_analysis)
       if (allocated(config%bonding_analysis)) then
@@ -341,6 +343,25 @@ contains
          call error%set(ERROR_VALIDATION, "properties.nmr.probes needs driver 'Energy', "// &
                         "'Gradient' or 'Hessian': the points are fixed in space and "// &
                         "this driver moves the atoms.")
+         return
+      end if
+      ! The field gradient is of one geometry, and only the Energy and
+      ! Gradient drivers carry it to the output: a Hessian differenced from
+      ! gradients computes it at every displaced geometry and writes none.
+      if (config%electric_field_gradient .and. config%calc_type /= CALC_TYPE_ENERGY &
+          .and. config%calc_type /= CALC_TYPE_GRADIENT) then
+         call error%set(ERROR_VALIDATION, "properties.electric_field_gradient needs "// &
+                        "driver 'Energy' or 'Gradient': it is the gradient at one "// &
+                        "geometry, and no other driver writes it.")
+         return
+      end if
+      ! An expectation value of a self-consistent density. A method with no
+      ! such density on this path would finish and say nothing of it.
+      if (config%electric_field_gradient .and. config%method /= METHOD_TYPE_HF &
+          .and. config%method /= METHOD_TYPE_DFT) then
+         call error%set(ERROR_VALIDATION, "properties.electric_field_gradient is "// &
+                        "implemented for Hartree-Fock and Kohn-Sham, not for method '"// &
+                        trim(method_type_to_string(config%method))//"'.")
          return
       end if
       ! Raman activities are a column beside the frequencies: without a

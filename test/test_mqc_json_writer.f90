@@ -65,6 +65,8 @@ contains
                   new_unittest("couplings_name_their_terms_and_add_up", test_coupling_terms), &
                   new_unittest("probe_shieldings_are_written_with_their_nics", &
                                test_probe_shieldings), &
+                  new_unittest("field_gradients_carry_their_coupling_constants", &
+                               test_field_gradient_section), &
                   new_unittest("efp_terms_and_fragment_gradients_are_written", &
                                test_efp_section), &
                   new_unittest("bond_matrices_say_whether_they_were_assembled", &
@@ -475,6 +477,72 @@ contains
       call json%initialize()
       call json%load_file(trim(get_output_json_filename()))
    end subroutine written_document
+
+   subroutine test_field_gradient_section(error)
+      !! A field gradient's entry: principal values, asymmetry, and the constant
+      !!
+      !! Nitrogen has a quadrupolar isotope and carbon none, so the first
+      !! entry carries `isotope`, its moment and the coupling constant and
+      !! the second carries none of the three: a constant of zero would read
+      !! as a measurement. The constant is the largest principal value times
+      !! the moment, 234.9647 MHz for an atomic unit and a barn.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(json_output_data_t) :: data
+      type(json_file) :: json
+      character(len=:), allocatable :: name
+      real(dp) :: value
+      logical :: found
+
+      data%output_mode = OUTPUT_MODE_UNFRAGMENTED
+      data%total_energy = -1.1_dp
+      data%has_energy = .true.
+      data%atomic_numbers = [7, 6]
+      allocate (data%electric_field_gradient(3, 3, 2))
+      data%electric_field_gradient = 0.0_dp
+      data%electric_field_gradient(1, 1, 1) = 0.2_dp
+      data%electric_field_gradient(2, 2, 1) = 0.8_dp
+      data%electric_field_gradient(3, 3, 1) = -1.0_dp
+      data%electric_field_gradient(1, 1, 2) = -0.5_dp
+      data%electric_field_gradient(2, 2, 2) = 0.25_dp
+      data%electric_field_gradient(3, 3, 2) = 0.25_dp
+
+      call written_document(data, json, "jw_field_gradient.json")
+      call json%get("jw_field_gradient.electric_field_gradient.atoms(1).isotope", name, found)
+      call check(error, found .and. name == "14N", "nitrogen's constant is not quoted for 14N")
+      if (allocated(error)) return
+      call json%get("jw_field_gradient.electric_field_gradient.atoms(1).principal(3)", &
+                    value, found)
+      call check(error, found .and. abs(value + 1.0_dp) < 1.0e-12_dp, &
+                 "the largest principal value is not written last")
+      if (allocated(error)) return
+      call json%get("jw_field_gradient.electric_field_gradient.atoms(1).asymmetry", value, found)
+      call check(error, found .and. abs(value - 0.6_dp) < 1.0e-12_dp, &
+                 "the asymmetry of (0.2, 0.8, -1) is not 0.6")
+      if (allocated(error)) return
+      call json%get("jw_field_gradient.electric_field_gradient.atoms(1)."// &
+                    "quadrupole_coupling_mhz", value, found)
+      call check(error, found .and. abs(value + 234.9647_dp*0.02044_dp) < 1.0e-4_dp, &
+                 "nitrogen's constant is not Vzz times its moment, in MHz")
+      if (allocated(error)) return
+      call json%get("jw_field_gradient.electric_field_gradient.atoms(1).tensor(2)(2)", &
+                    value, found)
+      call check(error, found .and. abs(value - 0.8_dp) < 1.0e-12_dp, &
+                 "the tensor is not written row by row")
+      if (allocated(error)) return
+      call json%get("jw_field_gradient.electric_field_gradient.atoms(2).principal(3)", &
+                    value, found)
+      call check(error, found .and. abs(value + 0.5_dp) < 1.0e-12_dp, &
+                 "carbon's principal values were not written")
+      if (allocated(error)) return
+      call json%info("jw_field_gradient.electric_field_gradient.atoms(2).isotope", found=found)
+      call check(error,.not. found, "carbon was given a quadrupolar isotope")
+      if (allocated(error)) return
+      call json%info("jw_field_gradient.electric_field_gradient.atoms(2)."// &
+                     "quadrupole_coupling_mhz", found=found)
+      call check(error,.not. found, "carbon was given a coupling constant")
+      call json%destroy()
+   end subroutine test_field_gradient_section
 
    subroutine test_probe_shieldings(error)
       !! A probe's entry: where it is, its tensor, and the shift read from it

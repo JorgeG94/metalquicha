@@ -362,6 +362,10 @@ if(MQC_ENABLE_CZT)
   addtest(mqc_czt_spin_coupling)
   target_link_libraries(test_mqc_czt_spin_coupling
                         PRIVATE ${MQC_INTEGRALS_LIBS})
+  # Electric field gradients at the nuclei: PySCF's tensors at Hartree-Fock and
+  # at B3LYP, the latter skipped without libxc.
+  addtest(mqc_czt_efg)
+  target_link_libraries(test_mqc_czt_efg PRIVATE ${MQC_INTEGRALS_LIBS})
 
   # The restricted open-shell SCF: PySCF's energies, the shared orbital spaces,
   # and the stationary conditions on the effective Fock matrix.

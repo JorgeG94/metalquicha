@@ -3709,6 +3709,42 @@ contains
       call expect_refused('"raman": {"method": "resp"}', "properties.raman.method is 'resp'")
       if (allocated(error)) return
 
+      ! The field gradient is a request by its presence and takes no settings.
+      call read_request('"nmr": {}')
+      call check(error,.not. parse_error%has_error() .and. &
+                 .not. config%electric_field_gradient, &
+                 "the field gradient must be off unless asked for")
+      if (allocated(error)) return
+      call read_request('"electric_field_gradient": {}')
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%electric_field_gradient, &
+                 "properties.electric_field_gradient was not read")
+      if (allocated(error)) return
+      call expect_refused('"electric_field_gradient": {"isotope": "2H"}', "isotope")
+      if (allocated(error)) return
+      call expect_refused('"electric_field_gradient": true', "electric_field_gradient")
+      if (allocated(error)) return
+      ! Only an Energy or a Gradient deck writes it, and only a
+      ! self-consistent density has it.
+      call read_request('"electric_field_gradient": {}', driver="Gradient")
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call read_request('"electric_field_gradient": {}', driver="Hessian")
+      call check(error, parse_error%has_error() .and. &
+                 index(parse_error%get_message(), &
+                       "properties.electric_field_gradient needs driver") > 0, &
+                 "a field gradient on a Hessian deck was not refused: "// &
+                 parse_error%get_message())
+      if (allocated(error)) return
+      call write_deck('"method": "mp2", "basis": "sto-3g"', "Energy", "", "", two_atoms(), &
+                      '"properties": {"electric_field_gradient": {}}')
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error() .and. &
+                 index(parse_error%get_message(), "not for method") > 0, &
+                 "a field gradient with MP2 was not refused: "//parse_error%get_message())
+      if (allocated(error)) return
+
       ! Points to take the shielding at: kept as written, in angstrom, a
       ! column per point, and a point that is not three numbers is refused.
       call read_request('"nmr": {}')

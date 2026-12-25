@@ -1639,6 +1639,9 @@ contains
          call error%set(ERROR_VALIDATION, "keywords.dft.radial_points/angular_points "// &
                         "have no terco counterpart; terco takes a grid level. Give "// &
                         "keywords.dft.grid_level instead.")
+      else if (settings%electric_field_gradient) then
+         call error%set(ERROR_VALIDATION, "properties.electric_field_gradient has no terco "// &
+                        "implementation. Ask for backend 'libcint'.")
       else if (settings%nmr_shielding .and. allocated(settings%nmr_probes)) then
          call error%set(ERROR_VALIDATION, "properties.nmr.probes has no terco counterpart: "// &
                         "terco returns the shieldings of the nuclei alone. Ask for "// &

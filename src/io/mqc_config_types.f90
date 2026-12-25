@@ -149,6 +149,9 @@ module mqc_config_types
          !! `properties.nmr.probes`, (3, n) as the deck wrote them, in the
          !! unit of its geometry: points with no nucleus at which to take the
          !! shielding as well. Unallocated when none were given.
+      logical :: electric_field_gradient = .false.
+         !! `properties.electric_field_gradient` was given: the field
+         !! gradient at each nucleus and its quadrupole coupling constant.
       logical :: spin_spin_coupling = .false.
          !! `properties.spin_spin_coupling` was given: the indirect nuclear
          !! spin-spin couplings.

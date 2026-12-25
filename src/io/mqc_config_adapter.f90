@@ -493,6 +493,8 @@ contains
       driver_config%method_config%properties%spin_spin_terms_named = &
          mqc_config%spin_spin_terms_named
       driver_config%method_config%properties%polarizability = mqc_config%polarizability
+      driver_config%method_config%properties%electric_field_gradient = &
+         mqc_config%electric_field_gradient
       if (allocated(mqc_config%bond_order_scheme)) then
          driver_config%method_config%properties%bond_order_scheme = &
             mqc_config%bond_order_scheme
@@ -1604,6 +1606,13 @@ contains
          call error%set(ERROR_VALIDATION, "properties.spin_spin_coupling is not "// &
                         "assembled over fragments: a coupling joins two nuclei that "// &
                         "may sit in different ones. Run it unfragmented.")
+         return
+      end if
+      if (driver_config%method_config%properties%electric_field_gradient) then
+         call error%set(ERROR_VALIDATION, "properties.electric_field_gradient is not "// &
+                        "assembled over fragments: the gradient at a nucleus is of "// &
+                        "the whole molecule's field, and the terms' are computed "// &
+                        "and nothing sums them. Run it unfragmented.")
          return
       end if
       if (driver_config%method_config%properties%polarizability) then

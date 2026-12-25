@@ -431,10 +431,17 @@ contains
       ! fragmented path was fixed for this; this one was not.
       if (present(result_out)) result_out = result
 
-      ! Shieldings go out whichever writer follows: a Hessian deck may ask for
-      ! them too, and they were dropped there while only the energy branch
-      ! below copied them.
+      ! The field gradient, which only an Energy or a Gradient deck may ask
+      ! for. Then shieldings, which go out whichever writer follows: a Hessian
+      ! deck may ask for them too, and they were dropped there while only the
+      ! energy branch below copied them.
       if (present(json_data)) then
+         if (allocated(result%electric_field_gradient)) then
+            json_data%electric_field_gradient = result%electric_field_gradient
+            if (.not. allocated(json_data%atomic_numbers)) then
+               json_data%atomic_numbers = sys_geom%element_numbers
+            end if
+         end if
          if (allocated(result%nmr_shielding)) then
             json_data%nmr_shielding = result%nmr_shielding
             ! The element travels with each shielding: a spectrum is of one
