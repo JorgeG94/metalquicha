@@ -135,6 +135,7 @@ contains
                   new_unittest("triplet_by_both_ci_routes", triplet_by_both_ci_routes), &
                   new_unittest("doublet_on_casscf", doublet_on_casscf), &
                   new_unittest("triplet_on_casscf", triplet_on_casscf), &
+                  new_unittest("triplet_in_a_restricted_space", triplet_in_ormas), &
                   new_unittest("open_determinant_energy_adds_up", open_determinant_energy), &
                   new_unittest("doublet_casci_energy", doublet_casci_energy), &
                   new_unittest("charges_have_to_be_said", charges_have_to_be_said), &
@@ -417,6 +418,32 @@ contains
                        "O2 CASSCF", error)
    end subroutine triplet_on_casscf
 
+   subroutine triplet_in_ormas(error)
+      !! O2 again, the full valence space given as a partition into one subspace
+      !!
+      !! The same wave function by the restricted code: its CI vector is flat,
+      !! has six alpha electrons and four beta ones, and is rotated, projected
+      !! and contracted without the rectangle.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+
+      call split_settings(.true., settings)
+      settings%bonding_restrict_localization = .true.
+      settings%mcscf%ormas_subspaces = [1]
+      settings%mcscf%ormas_min_electrons = [12]
+      settings%mcscf%ormas_max_electrons = [12]
+      call molecule([8, 8], O2, 0, 3, fragment)
+      call run(settings, fragment, result, error)
+      if (allocated(error)) return
+      call check(error, result%energy%scf, O2_E_PSI, thr=TOL_ENERGY, more="O2 ORMAS energy")
+      if (allocated(error)) return
+      call check_table(result%formation_resolution, O2_E_PSI, O2_E_ZERO, 2.0_dp, O2_ROWS, &
+                       "O2 in one subspace", error)
+   end subroutine triplet_in_ormas
+
    subroutine open_determinant_energy(error)
       !! The atom and atom-pair tables of a restricted open shell sum to its energy
       !!
@@ -636,6 +663,21 @@ contains
       settings%mcscf%use_pt2 = .true.
       call expect_refusal(settings, fragment, [character(len=24) :: "odd number", &
                                                "nevpt2"], error)
+      if (allocated(error)) return
+      settings%mcscf%use_pt2 = .false.
+      settings%mcscf%ormas_subspaces = [1]
+      settings%mcscf%ormas_min_electrons = [7]
+      settings%mcscf%ormas_max_electrons = [7]
+      call expect_refusal(settings, fragment, [character(len=24) :: "odd number", &
+                                               "keywords.mcscf.ormas"], error)
+      if (allocated(error)) return
+
+      ! The lone pairs are looked for in a closed shell, odd count or even.
+      deallocate (settings%mcscf%ormas_subspaces)
+      settings%mcscf%ormas_lone_pair_holes = 0
+      call molecule([8, 8], O2, 0, 3, fragment)
+      call expect_refusal(settings, fragment, [character(len=24) :: "lone_pair_holes", &
+                                               "molecular_multiplicity 3"], error)
    end subroutine odd_electron_mcscf_refusals
 
 end module test_mqc_open_shell_bonding
