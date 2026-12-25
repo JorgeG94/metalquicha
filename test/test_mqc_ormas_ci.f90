@@ -48,6 +48,7 @@ module test_mqc_ormas_ci
                                 ormas_exchange_parity, ormas_team_size, average_exchange, &
                                 ormas_one_electron, ormas_one_electron_overlaps
    use mqc_ormas_response, only: ormas_response_t
+   use mqc_ormas_memory, only: SUBSPACE_LEAST
    use omp_lib, only: omp_get_max_threads, omp_set_num_threads
    implicit none
    private
@@ -75,6 +76,7 @@ contains
                   new_unittest("other_tensors_take_the_tiled_route", test_other_tensor), &
                   new_unittest("iterative_solver_finds_the_same_states", test_iterative), &
                   new_unittest("even_solve_stays_even", test_stays_even), &
+                  new_unittest("a_small_subspace_finds_the_same_state", test_small_subspace), &
                   new_unittest("nearly_even_guess_does_not_stall", test_noisy_parity), &
                   new_unittest("chained_solves_do_not_stall", test_chained), &
                   new_unittest("densities_rebuild_the_energy", test_densities), &
@@ -1057,6 +1059,36 @@ contains
                         [-27.880210126288_dp, -27.766902778851_dp, -25.947416001524_dp], error)
       if (allocated(error)) return
    end subroutine test_iterative
+
+   subroutine test_small_subspace(error)
+      !! The fewest vectors a run short of memory solves with, and two, for the
+      !! same state. Two are more products, or the limit is not passed on.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ormas_space_t) :: space
+      type(error_t) :: err
+      real(dp), allocatable :: h1e(:, :), eri(:, :, :, :)
+      real(dp), allocatable :: energies(:), few(:), vectors(:, :), cramped(:, :)
+      integer :: products, more, k
+
+      call model_integrals(7, h1e, eri, dominant=.true.)
+      call build_ormas_space([1, 4], 7, 3, 3, [4, 0], [6, 2], space, err)
+      products = 0
+      call ormas_solve(space, h1e, eri, 1, energies, vectors, err, products=products)
+      do k = 1, 2
+         more = 0
+         call ormas_solve(space, h1e, eri, 1, few, cramped, err, products=more, &
+                          max_subspace=merge(SUBSPACE_LEAST, 2, k == 1))
+         call check(error,.not. err%has_error(), err%get_message())
+         if (allocated(error)) return
+         call check(error, few(1), energies(1), thr=1.0e-10_dp)
+         if (allocated(error)) return
+         call check(error, abs(dot_product(vectors(:, 1), cramped(:, 1))), 1.0_dp, &
+                    thr=1.0e-10_dp)
+         if (allocated(error)) return
+      end do
+      call check(error, more > products, "the subspace was not held to two vectors")
+   end subroutine test_small_subspace
 
    subroutine test_stays_even(error)
       !! A solve from a closed-shell determinant ends exactly even

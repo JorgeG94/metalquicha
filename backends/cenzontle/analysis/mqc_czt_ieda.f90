@@ -287,6 +287,9 @@ contains
 
       integer(int64), allocatable :: alpha(:), beta(:)
       integer, allocatable :: count_alpha(:, :), count_beta(:, :)
+      real(dp), allocatable :: kept(:)
+         !! Squared norm each alpha string keeps, added up in order so that the
+         !! sum does not depend on the threads
       integer(int64) :: at
       integer :: ia, ib, ga, gb
 
@@ -308,20 +311,26 @@ contains
       call tally(alpha, atom_of, n_atoms, count_alpha)
       call tally(beta, atom_of, n_atoms, count_beta)
 
+      allocate (kept(size(alpha)))
+      !$omp parallel do default(shared) schedule(static) private(ia, ib, ga, gb, at) &
+      !$omp   reduction(+: n_kept)
       do ia = 1, size(alpha)
          ga = space%alpha_string_class(ia)
+         kept(ia) = 0.0_dp
          do ib = 1, size(beta)
             gb = space%beta_string_class(ib)
             if (.not. space%compatible(gb, ga)) cycle
             at = determinant_address(space, ia, ib)
             if (all(count_alpha(:, ia) + count_beta(:, ib) == neutral)) then
                n_kept = n_kept + 1
-               recovered = recovered + ci(at)**2
+               kept(ia) = kept(ia) + ci(at)**2
             else
                ci(at) = 0.0_dp
             end if
          end do
       end do
+      !$omp end parallel do
+      recovered = sum(kept)
 
       if (recovered <= NEUTRAL_FLOOR) then
          call error%set(ERROR_VALIDATION, "no determinant of the "// &

@@ -37,8 +37,9 @@ module mqc_ormas_coupled
    use pic_lapack_interfaces, only: pic_syevd
    use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
-   use mqc_memory, only: memory_budget
-   use mqc_davidson, only: tall_combine, tall_dot, tall_overlap, tall_remove, tall_rotate
+   use mqc_ormas_memory, only: coupled_room
+   use mqc_davidson, only: tall_combine, tall_dot, tall_fill, tall_normalize, &
+                           tall_overlap, tall_remove, tall_rotate, tall_store
    use mqc_ormas_product, only: average_exchange
    use mqc_ormas_response, only: ormas_response_t
    use mqc_orbital_rotation, only: rotation_hessian_t, SADDLE_CURVATURE
@@ -53,12 +54,6 @@ module mqc_ormas_coupled
 
    integer, parameter :: MAX_ROUNDS = 300
       !! Rounds of one step, or of one search for the softest mode
-   integer, parameter :: LEAST_ROOM = 12, MOST_ROOM = 64
-      !! Vectors `X` may hold, by the memory there is
-   real(dp), parameter :: MEMORY_SHARE = 0.5_dp
-      !! Of what the machine has free, for `X` and its images
-   real(dp), parameter :: MEMORY_BLIND = 4.0e9_dp
-      !! Bytes, where the machine does not say
    real(dp), parameter :: DIAGONAL_FLOOR = 1.0e-2_dp
       !! Smallest `<D|H|D> - E` a residual is divided by, in hartree
    real(dp), parameter :: ALREADY_SPANNED = 1.0e-10_dp
@@ -354,7 +349,7 @@ contains
       wanted = min(MODES, n_param)
       call open_basis(basis, ci, n_param)
       room = size(basis%vectors, 2)
-      allocate (waiting(size(ci%vector), wanted))
+      allocate (waiting(size(ci%vector, kind=int64), wanted))
       n_generic = 0
       since_empty = 0
       probed = .false.
@@ -396,7 +391,7 @@ contains
             end if
             if (remaining <= max(CURVATURE_TOLERANCE, CURVATURE_SHARE*abs(values(k)))) cycle
             n_waiting = n_waiting + 1
-            waiting(:, n_waiting) = residual
+            call tall_store(residual, waiting(:, n_waiting))
          end do
 
          ! Converged modes are the lowest of what `X` has met. Before they are
@@ -414,7 +409,7 @@ contains
                rotation = generic_direction(n_param, n_generic)
                call ci_residual(basis, orbitals, ci, rotation, residual, error)
                if (error%has_error()) return
-               waiting(:, k) = residual
+               call tall_store(residual, waiting(:, k))
             end do
             n_waiting = wanted
          end if
@@ -451,9 +446,7 @@ contains
       integer :: room
 
       n_determinants = size(ci%vector, kind=int64)
-      room = int(min(real(MOST_ROOM, dp), memory_budget(MEMORY_BLIND, MEMORY_SHARE)/ &
-                     (16.0_dp*real(n_determinants, dp))))
-      room = max(LEAST_ROOM, room)
+      room = coupled_room(ci%space)
       allocate (basis%vectors(n_determinants, room), basis%images(n_determinants, room))
       allocate (basis%slopes(n_param, room), basis%small(room, room))
       allocate (basis%levels(0), basis%turn(0, 0), basis%root(0, 0), basis%family(2, 0))
@@ -531,7 +524,7 @@ contains
       associate (f => basis%n_family)
          call tall_remove(basis%images(:, 1:basis%n), -weights(f + 1:), residual)
          if (f > 0) then
-            allocate (undone(size(residual)), image(size(residual)))
+            allocate (undone(size(residual, kind=int64)), image(size(residual, kind=int64)))
             call family_change(basis, ci, weights(1:f), undone)
             call ci%multiply(undone, image)
             call tall_remove(as_column(image), [-1.0_dp], residual)
@@ -559,11 +552,11 @@ contains
       real(dp), intent(in) :: vector(:)
       real(dp), allocatable, intent(out) :: scaled(:)
 
-      integer :: i
+      integer(int64) :: i
 
-      allocate (scaled(size(vector)))
+      allocate (scaled(size(vector, kind=int64)))
       !$omp parallel do default(shared) schedule(static) private(i)
-      do i = 1, size(vector)
+      do i = 1_int64, size(vector, kind=int64)
          scaled(i) = vector(i)/max(ci%diagonal(i), DIAGONAL_FLOOR)
       end do
       !$omp end parallel do
@@ -616,14 +609,14 @@ contains
          end if
          left = sqrt(tall_dot(vector, vector))
          if (left <= ALREADY_SPANNED*length) return
-         vector = vector/left
+         call tall_normalize(left, vector)
          length = 1.0_dp
       end do
       if (ci%even) call average_exchange(ci%space, vector)
 
       n = basis%n + 1
       f = basis%n_family
-      basis%vectors(:, n) = vector
+      call tall_store(vector, basis%vectors(:, n))
       call ci%multiply(vector, basis%images(:, n))
       call ci%change_of_densities(vector, ddm1, ddm2, error)
       if (error%has_error()) return
@@ -663,7 +656,8 @@ contains
       deallocate (basis%small, basis%slopes)
       allocate (basis%small(basis%n_family + room, basis%n_family + room), source=0.0_dp)
       allocate (basis%slopes(size(pairs, 2), basis%n_family + room), source=0.0_dp)
-      allocate (undone(size(ci%vector)), image(size(ci%vector)), unit(basis%n_family))
+      allocate (undone(size(ci%vector, kind=int64)), image(size(ci%vector, kind=int64)))
+      allocate (unit(basis%n_family))
       if (allocated(basis%squares)) deallocate (basis%squares)
       allocate (basis%squares(basis%n_family), source=0.0_dp)
       do k = 1, basis%n_family
@@ -711,7 +705,7 @@ contains
       real(dp), intent(in), target, contiguous :: vector(:)
       real(dp), pointer, contiguous :: column(:, :)
 
-      column(1:size(vector), 1:1) => vector
+      column(1:size(vector, kind=int64), 1:1) => vector
    end function as_column
 
    subroutine overlap_with(held, vector, overlaps)
@@ -825,7 +819,7 @@ contains
       if (error%has_error() .or. basis%n == 0) return
       if (basis%levels(1) > SUSPICIOUS .and. basis%least > BELOW) return
       if (basis%levels(1) > BELOW .and. .not. ci%no_more_partners) then
-         allocate (suspect(size(ci%vector), 1))
+         allocate (suspect(size(ci%vector, kind=int64), 1))
          call tall_combine(basis%vectors(:, 1:basis%n), basis%turn(:, 1:1), suspect)
          call ci%find_partner(suspect(:, 1), suspect(:, 1), found)
          if (found) then
@@ -880,8 +874,8 @@ contains
 
       real(dp), allocatable :: weights(:)
 
-      allocate (change(size(ci%vector)))
-      change = 0.0_dp
+      allocate (change(size(ci%vector, kind=int64)))
+      call tall_fill(0.0_dp, change)
       call best_weights(basis, rotation, weights)
       if (basis%n_family > 0) call family_change(basis, ci, weights(1:basis%n_family), change)
       if (basis%n > 0) then

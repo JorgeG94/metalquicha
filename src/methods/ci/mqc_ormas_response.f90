@@ -42,7 +42,7 @@ module mqc_ormas_response
    use mqc_ormas_product, only: ormas_plan_t, plan_ormas_product, ormas_product, &
                                 average_exchange, ormas_exchange_parity, ormas_one_electron, &
                                 ormas_one_electron_overlaps
-   use mqc_davidson, only: tall_dot
+   use mqc_davidson, only: tall_dot, tall_fill, tall_store
    implicit none
    private
 
@@ -155,7 +155,8 @@ contains
       this%dm1 = dm1
       call split_closed_subspaces(space, this%split, error)
       if (error%has_error()) return
-      this%vector = ci
+      allocate (this%vector, mold=ci)
+      call tall_store(ci, this%vector)
       this%h1e = h1e
       this%eri = eri
       if (this%split%reduced) then
@@ -186,6 +187,7 @@ contains
       real(dp), allocatable :: h_open(:, :), eri_open(:, :, :, :), folded(:, :), image(:)
       integer(int64), allocatable :: alpha(:), beta(:)
       real(dp) :: closed_energy
+      integer(int64) :: i
 
       if (error%has_error()) return
       active = this%eri
@@ -214,10 +216,14 @@ contains
          call average_exchange(this%space, this%diagonal)
       end if
 
-      allocate (image(size(this%vector)))
+      allocate (image(this%space%n_determinants))
       call ormas_product(this%space, this%closure, this%plan, this%vector, image)
       this%energy = tall_dot(this%vector, image)
-      this%diagonal = this%diagonal - this%energy
+      !$omp parallel do default(shared) schedule(static) private(i)
+      do i = 1_int64, size(this%diagonal, kind=int64)
+         this%diagonal(i) = this%diagonal(i) - this%energy
+      end do
+      !$omp end parallel do
    end subroutine build_hamiltonian
 
    subroutine response_respond(this, dh1e, deri, ddm1, ddm2, error, tolerance)
@@ -247,7 +253,7 @@ contains
       call this%perturb(dh1e, deri, right, error)
       if (error%has_error()) return
       right = -right
-      allocate (shift(size(right)))
+      allocate (shift(size(right, kind=int64)))
       call solve_response(this, right, tol, shift, solved)
       ! The usual way to fail is a state of another spin below this one. The
       ! penalty takes it away; it is not there from the start because the
@@ -290,8 +296,8 @@ contains
       real(dp) :: closed_energy, length
 
       if (error%has_error()) return
-      allocate (image(size(this%vector)))
-      image = 0.0_dp
+      allocate (image(this%space%n_determinants))
+      call tall_fill(0.0_dp, image)
       if (this%split%reduced) then
          ! Linear in the integrals, so the change folds as they do.
          call fold_closed_shell(this%split, dh1e, deri, even1, even2, closed_energy)
@@ -328,12 +334,12 @@ contains
       real(dp), intent(in) :: vector(:)   !! (space%n_determinants), orthogonal to them
       real(dp), intent(out) :: image(:)
 
-      integer :: i
+      integer(int64) :: i
 
       call ormas_product(this%space, this%closure, this%plan, vector, image)
       this%products = this%products + 1
       !$omp parallel do default(shared) schedule(static) private(i)
-      do i = 1, size(image)
+      do i = 1_int64, size(image, kind=int64)
          image(i) = image(i) - this%energy*vector(i)
       end do
       !$omp end parallel do
@@ -468,11 +474,11 @@ contains
       real(dp), intent(inout) :: vector(:)
 
       real(dp) :: overlap
-      integer :: i
+      integer(int64) :: i
 
       overlap = tall_dot(unit, vector)
       !$omp parallel do default(shared) schedule(static) private(i)
-      do i = 1, size(vector)
+      do i = 1_int64, size(vector, kind=int64)
          vector(i) = vector(i) - overlap*unit(i)
       end do
       !$omp end parallel do
@@ -516,7 +522,7 @@ contains
       length = sqrt(dot_product(vector, vector))
       if (length <= 0.0_dp) return
       vector = vector/length
-      allocate (image(size(vector)))
+      allocate (image(size(vector, kind=int64)))
       do step = 1, PARTNER_STEPS
          call solve_response(this, vector, DEFAULT_TOLERANCE, image, solved, PARTNER_SHIFT)
          if (.not. solved) return
@@ -533,7 +539,7 @@ contains
       if (.not. found) return
       this%no_more_partners = .false.
       if (.not. allocated(this%partners)) then
-         allocate (this%partners(size(vector), MAX_PARTNERS))
+         allocate (this%partners(size(vector, kind=int64), MAX_PARTNERS))
       end if
       this%n_partners = this%n_partners + 1
       this%partners(:, this%n_partners) = vector
@@ -563,7 +569,7 @@ contains
       if (present(shift)) level = level - shift
       residual = right
       if (this%n_partners > 0) call project_states(this, residual)
-      allocate (scaled(size(right)), direction(size(right)), image(size(right)))
+      allocate (scaled, direction, image, mold=right)
       direction = 0.0_dp
       previous = 1.0_dp
       do cycle_count = 1, MAX_CYCLES

@@ -28,7 +28,7 @@ module mqc_ormas_ci
                               build_ormas_closure, ormas_strings, ormas_string_address, &
                               build_ormas_space
    use mqc_ormas_product, only: ormas_plan_t, plan_ormas_product, ormas_product, &
-                                ormas_pair_products, average_exchange
+                                ormas_pair_products, average_exchange, ormas_team_size
    implicit none
    private
 
@@ -315,11 +315,6 @@ contains
       !! Coulomb and exchange within a spin, Coulomb only between the two,
       !! because electrons of opposite spin do not exchange.
       !!
-      !! Filled by walking the space in storage order -- alpha class, alpha
-      !! string, each compatible beta class, its strings -- which is the order
-      !! the offsets in `mqc_ormas_space` were accumulated in, so a plain
-      !! counter tracks the address.
-      !!
       !! Takes the raw integrals, **not** the folded tensor: folding rearranges
       !! the Hamiltonian for `E_pq E_rs` and its diagonal is not the diagonal of
       !! anything physical.
@@ -371,23 +366,26 @@ contains
 
       allocate (diagonal(space%n_determinants))
 
-      at = 0_int64
-      do ga = 1, space%n_alpha_classes
-         do a = space%alpha_offset(ga) + 1_int64, space%alpha_offset(ga + 1)
-            alpha_part = one_a(a) + same_a(a)
-            do gb = 1, space%n_beta_classes
-               if (.not. space%compatible(gb, ga)) cycle
-               do b = space%beta_offset(gb) + 1_int64, space%beta_offset(gb + 1)
-                  cross = 0.0_dp
-                  do iq = 1, space%n_beta
-                     cross = cross + screen_a(occ_b(iq, b), a)
-                  end do
-                  at = at + 1_int64
-                  diagonal(at) = alpha_part + one_b(b) + same_b(b) + cross
+      !$omp parallel do default(shared) schedule(static) &
+      !$omp   num_threads(ormas_team_size(space)) &
+      !$omp   private(a, b, at, ga, gb, iq, alpha_part, cross)
+      do a = 1_int64, size(alpha, kind=int64)
+         ga = space%alpha_string_class(a)
+         alpha_part = one_a(a) + same_a(a)
+         do gb = 1, space%n_beta_classes
+            if (.not. space%compatible(gb, ga)) cycle
+            at = space%alpha_base(a) + space%block_offset(gb, ga)
+            do b = space%beta_offset(gb) + 1_int64, space%beta_offset(gb + 1)
+               cross = 0.0_dp
+               do iq = 1, space%n_beta
+                  cross = cross + screen_a(occ_b(iq, b), a)
                end do
+               at = at + 1_int64
+               diagonal(at) = alpha_part + one_b(b) + same_b(b) + cross
             end do
          end do
       end do
+      !$omp end parallel do
 
       deallocate (coulomb, exchange, one_a, same_a, screen_a, one_b, same_b, screen_b)
       deallocate (occ_a, occ_b)
@@ -721,6 +719,8 @@ contains
       table%dest = 0
       table%phase = 0
 
+      !$omp parallel do default(shared) schedule(static) &
+      !$omp   private(s, p, q, row, excited, target_index)
       do s = 1, n_strings
          row = 0
          ! The diagonals first, matching the complete-space table's layout.
@@ -746,6 +746,7 @@ contains
             end do
          end do
       end do
+      !$omp end parallel do
    end subroutine build_ormas_links
 
    pure function tile_end(space, closure, alpha_lo, n_alpha_strings, max_columns) result(alpha_hi)
@@ -1076,7 +1077,8 @@ contains
    end subroutine ormas_apply
 
    subroutine ormas_solve(space, h1e, eri, n_roots, energies, vectors, error, &
-                          tolerance, max_iterations, guess, verbose, energy_offset, products)
+                          tolerance, max_iterations, guess, verbose, energy_offset, products, &
+                          max_subspace)
       !! The lowest states of a restricted active space, iteratively
       !!
       !! Everything from the partition and the integrals: the strings, the
@@ -1101,6 +1103,8 @@ contains
          !! total rather than the active-space energy alone
       integer, intent(inout), optional :: products
          !! Hamiltonian products spent are added to it
+      integer, intent(in), optional :: max_subspace
+         !! Vectors the solver may keep, as `davidson_flat` has it
 
       type(closed_split_t) :: split
       real(dp), allocatable :: h_open(:, :), eri_open(:, :, :, :), open_guess(:, :)
@@ -1115,7 +1119,7 @@ contains
           size(eri, 1) /= space%n_active_orbitals) then
          call solve_in_space(space, h1e, eri, n_roots, energies, vectors, error, &
                              tolerance, max_iterations, guess, verbose, energy_offset, &
-                             products)
+                             products, max_subspace)
          return
       end if
 
@@ -1131,11 +1135,12 @@ contains
          end if
          call solve_in_space(split%open, h_open, eri_open, n_roots, energies, vectors, &
                              error, tolerance, max_iterations, open_guess, verbose, offset, &
-                             products)
+                             products, max_subspace)
       else
          call solve_in_space(split%open, h_open, eri_open, n_roots, energies, vectors, &
                              error, tolerance, max_iterations, verbose=verbose, &
-                             energy_offset=offset, products=products)
+                             energy_offset=offset, products=products, &
+                             max_subspace=max_subspace)
       end if
       ! Unconverged is an error that leaves its vectors, for a caller that goes
       ! on from them: they are over the whole space like any others.
@@ -1149,7 +1154,8 @@ contains
    end subroutine ormas_solve
 
    subroutine solve_in_space(space, h1e, eri, n_roots, energies, vectors, error, &
-                             tolerance, max_iterations, guess, verbose, energy_offset, products)
+                             tolerance, max_iterations, guess, verbose, energy_offset, products, &
+                             max_subspace)
       !! `ormas_solve` with every subspace of the partition in play
       type(ormas_space_t), intent(in), target :: space
       real(dp), intent(in) :: h1e(:, :), eri(:, :, :, :)
@@ -1163,6 +1169,7 @@ contains
       logical, intent(in), optional :: verbose
       real(dp), intent(in), optional :: energy_offset
       integer, intent(inout), optional :: products   !! As `ormas_solve`
+      integer, intent(in), optional :: max_subspace
 
       type(ormas_operator_t) :: operator
       type(ormas_closure_t), target :: closure
@@ -1204,12 +1211,12 @@ contains
       if (present(guess)) then
          call davidson_flat(operator, diagonal, n_roots, energies, vectors, residuals, &
                             iterations_taken, sigma_products, converged, error, &
-                            tolerance, limit, guess=guess, &
+                            tolerance, limit, max_subspace, guess=guess, &
                             verbose=verbose, energy_offset=energy_offset)
       else
          call davidson_flat(operator, diagonal, n_roots, energies, vectors, residuals, &
                             iterations_taken, sigma_products, converged, error, &
-                            tolerance, limit, verbose=verbose, &
+                            tolerance, limit, max_subspace, verbose=verbose, &
                             energy_offset=energy_offset)
       end if
       if (present(products)) products = products + sigma_products

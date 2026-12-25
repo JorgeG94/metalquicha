@@ -2665,7 +2665,7 @@ contains
             else if (allocated(offered%ci_flat)) then
                n_total = size(spread_ci, kind=int64)
                write (line, "(a,i0,a,i0,a)") "     restricted wave function written "// &
-                  "out over the complete space (", size(offered%ci_flat), " of ", &
+                  "out over the complete space (", size(offered%ci_flat, kind=int64), " of ", &
                   n_total, " determinants carried amplitude)"
                call logger%info(trim(line))
             else

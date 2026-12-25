@@ -27,7 +27,7 @@ module test_mqc_davidson
    !! solver against a system its central approximation does not describe
    !! measures nothing.
    use testdrive, only: new_unittest, unittest_type, error_type, check
-   use pic_types, only: dp
+   use pic_types, only: dp, int64
    use pic_lapack_interfaces, only: pic_syev
    use mqc_error, only: error_t
    use mqc_determinants, only: link_table_t, build_link_table
@@ -36,7 +36,8 @@ module test_mqc_davidson
    use mqc_davidson, only: davidson_lowest, davidson_lowest_singlet, &
                            davidson_lowest_of_spin, &
                            davidson_result_t, davidson_flat, &
-                           sigma_operator_t
+                           sigma_operator_t, group_rows, starting_vectors, &
+                           flat_starting_vectors
    use omp_lib, only: omp_get_max_threads, omp_set_num_threads
    implicit none
    private
@@ -189,6 +190,8 @@ contains
                   new_unittest("thread_count_changes_nothing", test_thread_count), &
                   new_unittest("dominant_coefficient_does_not_stall", test_dominant_guess), &
                   new_unittest("nearly_even_guess_does_not_stall", test_noisy_parity), &
+                  new_unittest("pieces_cover_more_rows_than_an_integer", test_long_pieces), &
+                  new_unittest("flat_starts_are_the_shaped_ones", test_flat_starts), &
                   new_unittest("refusals", test_refusals) &
                   ]
    end subroutine collect_mqc_davidson_tests
@@ -929,6 +932,54 @@ contains
       call check(error, all(one_vectors == three_vectors), &
                  "the thread count changed an eigenvector")
    end subroutine test_thread_count
+
+   subroutine test_long_pieces(error)
+      !! The pieces a sum over determinants is cut into, for a vector too long
+      !! for a default integer: they follow one another and end at the last row
+      type(error_type), allocatable, intent(out) :: error
+
+      integer(int64), parameter :: ROWS(3) = [2147483648_int64, 2927242164_int64, &
+                                              1099511627776_int64]
+      integer, parameter :: PIECES = 256
+      integer(int64) :: low, high, before
+      integer :: k, group
+
+      do k = 1, size(ROWS)
+         before = 0_int64
+         do group = 1, PIECES
+            call group_rows(ROWS(k), PIECES, group, low, high)
+            call check(error, low == before + 1_int64 .and. &
+                       abs(high - low + 1_int64 - ROWS(k)/PIECES) <= 1_int64, &
+                       "a piece does not follow the one before it")
+            if (allocated(error)) return
+            before = high
+         end do
+         call check(error, before == ROWS(k), "the pieces do not end at the last row")
+         if (allocated(error)) return
+      end do
+   end subroutine test_long_pieces
+
+   subroutine test_flat_starts(error)
+      !! Starting vectors of a list of determinants and of a rectangle of them
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp) :: diagonal(6, 5), flat(30, 3)
+      real(dp), allocatable :: shaped(:, :, :)
+      integer :: k
+
+      diagonal = reshape([(sin(real(7*k, dp)), k=1, 30)], [6, 5])
+      call starting_vectors(diagonal, 3, .false., shaped)
+      call flat_starting_vectors(30_int64, diagonal, 3, flat)
+      call check(error, maxval(abs(flat - reshape(shaped, [30, 3]))), 0.0_dp, thr=0.0_dp)
+      if (allocated(error)) return
+      ! Each has its own determinant, the lowest first.
+      call check(error, maxloc(abs(flat(:, 1)), 1), minloc(reshape(diagonal, [30]), 1), &
+                 "the first start is not on the lowest determinant")
+      if (allocated(error)) return
+      call check(error, maxloc(abs(flat(:, 1)), 1) /= maxloc(abs(flat(:, 2)), 1) .and. &
+                 maxloc(abs(flat(:, 2)), 1) /= maxloc(abs(flat(:, 3)), 1), &
+                 "two starts are on one determinant")
+   end subroutine test_flat_starts
 
    subroutine test_noisy_parity(error)
       !! A guess that is even under exchanging the two spins' strings but for

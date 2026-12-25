@@ -29,6 +29,7 @@ module mqc_davidson
    public :: davidson_lowest_singlet
    public :: davidson_lowest_of_spin
    public :: starting_vectors
+   public :: flat_starting_vectors
    public :: SPIN_PENALTY
    public :: davidson_flat
    public :: davidson_result_t
@@ -36,6 +37,10 @@ module mqc_davidson
    ! The arithmetic of vectors one element per determinant long, threaded and
    ! the same to the bit on any number of threads.
    public :: tall_combine, tall_dot, tall_overlap, tall_remove, tall_rotate
+   ! And what writes a long vector first, which decides the memory it lies in:
+   ! on two sockets, one written on one thread is read by half of them across.
+   public :: tall_fill, tall_normalize, tall_store
+   public :: group_rows   ! For the unit tests, past what a default integer counts
 
    real(dp), parameter :: DEFAULT_TOLERANCE = 1.0e-10_dp
       !! On the residual norm, not the energy: near an eigenvector the energy
@@ -59,7 +64,7 @@ module mqc_davidson
       !! measuring what survives against the column's own length, so that a
       !! guess it means to keep is handed on with its arithmetic untouched.
 
-   integer, parameter :: ROW_CHUNK = 4096
+   integer(int64), parameter :: ROW_CHUNK = 4096_int64
       !! Determinants one thread takes at a time in the subspace arithmetic:
       !! a few columns of that length stay in its cache.
 
@@ -499,37 +504,53 @@ contains
       real(dp), allocatable, intent(out) :: guess(:, :, :)
          !! (n_alpha_strings, n_beta_strings, n_start)
 
-      integer(int64), parameter :: MULTIPLIER = 48271_int64, MODULUS = 2147483647_int64
-      logical, allocatable :: taken(:)
-      real(dp), allocatable :: flat(:)
-      real(dp) :: lowest
-      integer(int64) :: state
-      integer :: na, nb, pick, k, ia, ib
+      integer :: na, nb
 
       na = size(diagonal, 1)
       nb = size(diagonal, 2)
-      flat = reshape(diagonal, [na*nb])
-      lowest = minval(flat)
-      allocate (taken(na*nb), guess(na, nb, n_start))
-      taken = .false.
+      allocate (guess(na, nb, n_start))
+      call flat_starting_vectors(int(na, int64)*nb, diagonal, n_start, guess, &
+                                 swapped_na=merge(na, 0, swapped))
+   end subroutine starting_vectors
+
+   subroutine flat_starting_vectors(n_determinants, diagonal, n_start, guess, swapped_na)
+      !! `starting_vectors` over determinants that need not form a rectangle
+      integer(int64), intent(in) :: n_determinants
+      real(dp), intent(in) :: diagonal(n_determinants)
+      integer, intent(in) :: n_start
+      real(dp), intent(out) :: guess(n_determinants, n_start)
+      integer, intent(in), optional :: swapped_na
+         !! Alpha strings of a square rectangle whose determinants and their
+         !! alpha/beta swaps count as one. Absent or zero, each is its own.
+
+      integer(int64), parameter :: MULTIPLIER = 48271_int64, MODULUS = 2147483647_int64
+      integer(int64), allocatable :: taken(:)
+      real(dp) :: lowest
+      integer(int64) :: state, pick, i, ia, ib
+      integer :: k, na
+
+      na = 0
+      if (present(swapped_na)) na = swapped_na
+      lowest = minval(diagonal)
+      allocate (taken(0))
       state = 1_int64
       do k = 1, n_start
-         do ib = 1, nb
-            do ia = 1, na
-               state = mod(MULTIPLIER*state, MODULUS)
-               guess(ia, ib, k) = (2.0_dp*real(state, dp)/real(MODULUS, dp) - 1.0_dp) &
-                                  /(1.0_dp + diagonal(ia, ib) - lowest)
-            end do
+         do i = 1_int64, n_determinants
+            state = mod(MULTIPLIER*state, MODULUS)
+            guess(i, k) = (2.0_dp*real(state, dp)/real(MODULUS, dp) - 1.0_dp) &
+                          /(1.0_dp + diagonal(i) - lowest)
          end do
-         guess(:, :, k) = guess(:, :, k)*GENERIC_SHARE/norm2(guess(:, :, k))
-         pick = lowest_free(flat, taken)
-         ia = mod(pick - 1, na) + 1
-         ib = (pick - 1)/na + 1
-         taken(pick) = .true.
-         if (swapped) taken(ib + (ia - 1)*na) = .true.
-         guess(ia, ib, k) = guess(ia, ib, k) + 1.0_dp
+         guess(:, k) = guess(:, k)*GENERIC_SHARE/norm2(guess(:, k))
+         pick = lowest_free(diagonal, taken)
+         taken = [taken, pick]
+         if (na > 0) then
+            ia = mod(pick - 1_int64, int(na, int64)) + 1_int64
+            ib = (pick - 1_int64)/na + 1_int64
+            taken = [taken, ib + (ia - 1_int64)*na]
+         end if
+         guess(pick, k) = guess(pick, k) + 1.0_dp
       end do
-   end subroutine starting_vectors
+   end subroutine flat_starting_vectors
 
    subroutine davidson_flat(operator, diagonal, n_roots, values, vectors, residuals, &
                             iterations_taken, sigma_products, converged, error, &
@@ -614,12 +635,13 @@ contains
       logical :: loud
       real(dp), allocatable :: ritz(:, :), hritz(:, :), correction(:, :)
       real(dp) :: tol, norm, denominator
-      integer :: ndet, nsub, nmax, nstart, iterations, iroot, i, info, added
+      integer(int64) :: ndet, i
+      integer :: nsub, nmax, nstart, iterations, iroot, info, added
       integer :: iteration, keep, nc, n_wait
       logical, allocatable :: root_converged(:)
 
       if (error%has_error()) return
-      ndet = size(diagonal)
+      ndet = size(diagonal, kind=int64)
       iterations_taken = 0
       sigma_products = 0
       converged = .false.
@@ -634,7 +656,7 @@ contains
       if (present(max_iterations)) iterations = max_iterations
       nmax = max(2*n_roots + 8, 16)
       if (present(max_subspace)) nmax = max_subspace
-      nmax = min(nmax, ndet)
+      nmax = int(min(int(nmax, int64), ndet))
 
       if (n_roots < 1 .or. n_roots > ndet) then
          call error%set(ERROR_VALIDATION, "asked for "//to_char(n_roots)// &
@@ -659,7 +681,6 @@ contains
       allocate (correction(ndet, 1))
       allocate (root_converged(n_roots))
       allocate (values(n_roots), residuals(n_roots))
-      allocate (vectors(ndet, n_roots))
 
       loud = .false.
       if (present(verbose)) loud = verbose
@@ -735,7 +756,6 @@ contains
 
          if (all(root_converged(1:n_wait))) then
             converged = .true.
-            call tall_copy(ritz, vectors)
             deallocate (small, small_values)
             exit
          end if
@@ -815,7 +835,6 @@ contains
          ! is already spanned. The answer is as converged as this subspace can
          ! make it, which for a full space is exactly converged.
          if (added == 0) then
-            vectors = ritz
             converged = all(root_converged(1:n_wait))
             exit
          end if
@@ -832,9 +851,9 @@ contains
       end do
 
       call convergence_footer(loud, converged, iterations_taken, "iterations", 74)
-      if (.not. converged) vectors = ritz
+      call move_alloc(ritz, vectors)
 
-      deallocate (basis, sigma, ritz, hritz, correction)
+      deallocate (basis, sigma, hritz, correction)
       deallocate (root_converged)
    end subroutine davidson_flat
 
@@ -869,12 +888,13 @@ contains
       real(dp), intent(out) :: c(:, :)           !! (m, n)
 
       real(dp), allocatable :: part(:, :), grouped(:, :, :)
-      integer :: n, n_groups, group, low, high, first, last
+      integer(int64) :: n, low, high, first, last
+      integer :: n_groups, group
 
-      n = size(a, 1)
+      n = size(a, 1, kind=int64)
       c = 0.0_dp
       if (n < 1 .or. size(c) < 1) return
-      n_groups = min(ROW_GROUPS, (n + ROW_CHUNK - 1)/ROW_CHUNK)
+      n_groups = int(min(int(ROW_GROUPS, int64), (n + ROW_CHUNK - 1)/ROW_CHUNK))
       allocate (grouped(size(c, 1), size(c, 2), n_groups))
 
       !$omp parallel default(shared) private(group, low, high, first, last, part)
@@ -901,11 +921,12 @@ contains
 
    pure subroutine group_rows(n, n_groups, group, low, high)
       !! The rows of one of the pieces `ROW_GROUPS` describes
-      integer, intent(in) :: n, n_groups, group
-      integer, intent(out) :: low, high
+      integer(int64), intent(in) :: n
+      integer, intent(in) :: n_groups, group
+      integer(int64), intent(out) :: low, high
 
-      low = int((int(group - 1, int64)*int(n, int64))/int(n_groups, int64)) + 1
-      high = int((int(group, int64)*int(n, int64))/int(n_groups, int64))
+      low = (int(group - 1, int64)*n)/int(n_groups, int64) + 1_int64
+      high = (int(group, int64)*n)/int(n_groups, int64)
    end subroutine group_rows
 
    subroutine tall_residual(image, vector, value, residual)
@@ -914,10 +935,10 @@ contains
       real(dp), intent(in) :: value
       real(dp), intent(out) :: residual(:)
 
-      integer :: i
+      integer(int64) :: i
 
       !$omp parallel do default(shared) schedule(static) private(i)
-      do i = 1, size(residual)
+      do i = 1_int64, size(residual, kind=int64)
          residual(i) = image(i) - value*vector(i)
       end do
       !$omp end parallel do
@@ -929,11 +950,12 @@ contains
       real(dp), intent(in) :: coefficients(:, :)   !! (m, n)
       real(dp), intent(out) :: out(:, :)           !! (n_determinants, n)
 
-      integer :: n, first, last, j, k
+      integer(int64) :: n, first, last
+      integer :: j, k
 
-      n = size(a, 1)
+      n = size(a, 1, kind=int64)
       !$omp parallel do default(shared) schedule(static) private(first, last, j, k)
-      do first = 1, n, ROW_CHUNK
+      do first = 1_int64, n, ROW_CHUNK
          last = min(first + ROW_CHUNK - 1, n)
          do k = 1, size(out, 2)
             out(first:last, k) = 0.0_dp
@@ -955,13 +977,14 @@ contains
       real(dp), intent(in) :: coefficients(:, :)   !! (m, n), `n <= m`
 
       real(dp), allocatable :: piece(:, :)
-      integer :: rows, first, last, width, j, k
+      integer(int64) :: rows, first, last, width
+      integer :: j, k
 
-      rows = size(a, 1)
+      rows = size(a, 1, kind=int64)
       !$omp parallel default(shared) private(first, last, width, j, k, piece)
       allocate (piece(ROW_CHUNK, size(coefficients, 2)))
       !$omp do schedule(static)
-      do first = 1, rows, ROW_CHUNK
+      do first = 1_int64, rows, ROW_CHUNK
          last = min(first + ROW_CHUNK - 1, rows)
          width = last - first + 1
          do k = 1, size(coefficients, 2)
@@ -985,11 +1008,12 @@ contains
       real(dp), intent(in) :: overlaps(:)    !! (m)
       real(dp), intent(inout) :: v(:)        !! (n_determinants)
 
-      integer :: n, first, last, j
+      integer(int64) :: n, first, last
+      integer :: j
 
-      n = size(a, 1)
+      n = size(a, 1, kind=int64)
       !$omp parallel do default(shared) schedule(static) private(first, last, j)
-      do first = 1, n, ROW_CHUNK
+      do first = 1_int64, n, ROW_CHUNK
          last = min(first + ROW_CHUNK - 1, n)
          do j = 1, size(a, 2)
             v(first:last) = v(first:last) - overlaps(j)*a(first:last, j)
@@ -1003,11 +1027,12 @@ contains
       real(dp), intent(in) :: from(:, :)
       real(dp), intent(out) :: to(:, :)
 
-      integer :: n, first, last, k
+      integer(int64) :: n, first, last
+      integer :: k
 
-      n = size(from, 1)
+      n = size(from, 1, kind=int64)
       !$omp parallel do default(shared) schedule(static) private(first, last, k)
-      do first = 1, n, ROW_CHUNK
+      do first = 1_int64, n, ROW_CHUNK
          last = min(first + ROW_CHUNK - 1, n)
          do k = 1, size(from, 2)
             to(first:last, k) = from(first:last, k)
@@ -1016,21 +1041,65 @@ contains
       !$omp end parallel do
    end subroutine tall_copy
 
+   subroutine tall_store(from, to)
+      !! `tall_copy` for one vector
+      real(dp), intent(in) :: from(:)
+      real(dp), intent(out) :: to(:)
+
+      integer(int64) :: i
+
+      !$omp parallel do default(shared) schedule(static) private(i)
+      do i = 1_int64, size(from, kind=int64)
+         to(i) = from(i)
+      end do
+      !$omp end parallel do
+   end subroutine tall_store
+
+   subroutine tall_fill(value, v)
+      !! `v = value`, threaded
+      real(dp), intent(in) :: value
+      real(dp), intent(out) :: v(:)
+
+      integer(int64) :: i
+
+      !$omp parallel do default(shared) schedule(static) private(i)
+      do i = 1_int64, size(v, kind=int64)
+         v(i) = value
+      end do
+      !$omp end parallel do
+   end subroutine tall_fill
+
    subroutine tall_scale(factor, v)
       !! `v = factor v`, threaded
       real(dp), intent(in) :: factor
       real(dp), intent(inout) :: v(:, :)
 
-      integer :: i, k
+      integer(int64) :: i
+      integer :: k
 
       do k = 1, size(v, 2)
          !$omp parallel do default(shared) schedule(static) private(i)
-         do i = 1, size(v, 1)
+         do i = 1_int64, size(v, 1, kind=int64)
             v(i, k) = factor*v(i, k)
          end do
          !$omp end parallel do
       end do
    end subroutine tall_scale
+
+   subroutine tall_normalize(length, v)
+      !! `v = v/length`, threaded; not `tall_scale` by the inverse, which rounds
+      !! twice
+      real(dp), intent(in) :: length
+      real(dp), intent(inout) :: v(:)
+
+      integer(int64) :: i
+
+      !$omp parallel do default(shared) schedule(static) private(i)
+      do i = 1_int64, size(v, kind=int64)
+         v(i) = v(i)/length
+      end do
+      !$omp end parallel do
+   end subroutine tall_normalize
 
    function tall_norm(v) result(norm)
       !! The Euclidean length of the first column of `v`, from `tall_dot`
@@ -1054,17 +1123,18 @@ contains
 
       real(dp), allocatable :: grouped(:)
       real(dp) :: partial, lost, term, next
-      integer :: n, n_groups, group, low, high, i
+      integer(int64) :: n, low, high, i
+      integer :: n_groups, group
 
       ! TODO(mqc): the compensation is arithmetic a compiler allowed to
       ! reassociate floating point may simplify away -- Intel's default model,
       ! `nvfortran -fast` -- which would bring back the stall this exists to
       ! prevent. Checked with gfortran only; `dominant_coefficient_does_not_stall`
       ! in `test_mqc_davidson` is the test that would show it.
-      n = size(a)
+      n = size(a, kind=int64)
       total = 0.0_dp
       if (n < 1) return
-      n_groups = min(ROW_GROUPS, (n + ROW_CHUNK - 1)/ROW_CHUNK)
+      n_groups = int(min(int(ROW_GROUPS, int64), (n + ROW_CHUNK - 1)/ROW_CHUNK))
       allocate (grouped(n_groups))
       !$omp parallel do default(shared) schedule(dynamic) &
       !$omp   private(group, low, high, i, partial, lost, term, next)
@@ -1164,7 +1234,7 @@ contains
          !! Columns of `basis` to fill. More than the roots asked for is a
          !! wider starting subspace; a guess narrower than this is topped up
          !! from the lowest free diagonal elements, as an absent one is.
-      integer, intent(in) :: ndet
+      integer(int64), intent(in) :: ndet
       real(dp), intent(inout) :: basis(:, :)
       type(error_t), intent(inout) :: error
          !! Set when a guess column cannot be replaced by any determinant
@@ -1178,19 +1248,19 @@ contains
          !! rather than seeding the subspace with a vector the operator will
          !! never move.
 
-      logical, allocatable :: taken(:)
+      integer(int64), allocatable :: taken(:)
+      integer(int64) :: pick
       real(dp) :: norm, length
-      integer :: iroot, pick, n_guess
+      integer :: iroot, n_guess
 
-      allocate (taken(ndet))
-      taken = .false.
+      allocate (taken(0))
 
       if (present(singlet_na)) then
          n_guess = 0
          if (present(guess)) n_guess = size(guess, 2)
          do iroot = 1, n_start
             if (iroot <= n_guess) then
-               basis(:, iroot) = guess(:, iroot)
+               call tall_copy(guess(:, iroot:iroot), basis(:, iroot:iroot))
             else
                basis(:, iroot) = 0.0_dp
             end if
@@ -1207,14 +1277,14 @@ contains
                   deallocate (taken)
                   return
                end if
-               taken(pick) = .true.
+               taken = [taken, pick]
                basis(:, iroot) = 0.0_dp
                basis(pick, iroot) = 1.0_dp
                call symmetrize_singlet_vector(basis(:, iroot), singlet_na)
                length = sqrt(tall_dot(basis(:, iroot), basis(:, iroot)))
                norm = project_out_earlier(basis, iroot)
             end do
-            basis(:, iroot) = basis(:, iroot)/norm
+            call tall_normalize(norm, basis(:, iroot))
          end do
          deallocate (taken)
          return
@@ -1223,7 +1293,7 @@ contains
       if (present(guess)) then
          do iroot = 1, n_start
             if (iroot <= size(guess, 2)) then
-               basis(:, iroot) = guess(:, iroot)
+               call tall_copy(guess(:, iroot:iroot), basis(:, iroot:iroot))
             else
                ! Past the end of the guess. A zero column has zero length, so
                ! the fallback below takes it as dependent and fills it from the
@@ -1251,13 +1321,13 @@ contains
                   deallocate (taken)
                   return
                end if
-               taken(pick) = .true.
+               taken = [taken, pick]
                basis(:, iroot) = 0.0_dp
                basis(pick, iroot) = 1.0_dp
                length = 1.0_dp
                norm = project_out_earlier(basis, iroot)
             end do
-            basis(:, iroot) = basis(:, iroot)/norm
+            call tall_normalize(norm, basis(:, iroot))
          end do
          deallocate (taken)
          return
@@ -1267,30 +1337,29 @@ contains
       do iroot = 1, n_start
          ! Never zero here; see the note on the routine.
          pick = lowest_free(diagonal, taken)
-         taken(pick) = .true.
+         taken = [taken, pick]
          basis(pick, iroot) = 1.0_dp
       end do
       deallocate (taken)
    end subroutine initial_basis
 
-   function lowest_free(diagonal, taken) result(pick)
+   pure function lowest_free(diagonal, taken) result(pick)
       !! The determinant of lowest diagonal energy not already spoken for
       real(dp), intent(in) :: diagonal(:)
-      logical, intent(in) :: taken(:)
-      integer :: pick
+      integer(int64), intent(in) :: taken(:)   !! Those that are
+      integer(int64) :: pick
          !! Zero when every determinant has been taken
 
       real(dp) :: best
-      integer :: i
+      integer(int64) :: i
 
-      pick = 0
+      pick = 0_int64
       best = huge(1.0_dp)
-      do i = 1, size(diagonal)
-         if (taken(i)) cycle
-         if (diagonal(i) < best) then
-            best = diagonal(i)
-            pick = i
-         end if
+      do i = 1_int64, size(diagonal, kind=int64)
+         if (.not. diagonal(i) < best) cycle
+         if (any(taken == i)) cycle
+         best = diagonal(i)
+         pick = i
       end do
    end function lowest_free
 

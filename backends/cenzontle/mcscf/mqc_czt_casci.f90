@@ -40,8 +40,11 @@ module mqc_czt_casci
    use mqc_ormas_ci, only: ormas_solve, ormas_density_matrices, ormas_diagonal, &
                            penalise_spin
    use mqc_ormas_product, only: average_exchange
+   use mqc_ormas_memory, only: ormas_memory_t, plan_ormas_memory, WATCHED
+   use mqc_memory, only: memory_budget
    use mqc_davidson, only: davidson_lowest, davidson_lowest_of_spin, davidson_result_t, &
-                           starting_vectors, SPIN_PENALTY
+                           starting_vectors, flat_starting_vectors, tall_store, &
+                           SPIN_PENALTY
    use mqc_timing, only: timing_report_t
    implicit none
    private
@@ -99,7 +102,7 @@ module mqc_czt_casci
          !! The ground root needed a penalty on `S^2` to have the spin asked
          !! for, so a re-solve at nearby orbitals should ask for it from the
          !! start (`run_czt_casci`'s `spin_penalty`)
-      integer :: n_determinants = 0
+      integer(int64) :: n_determinants = 0_int64
       integer :: iterations = 0
       integer :: sigma_products = 0
       logical :: converged = .false.
@@ -368,7 +371,16 @@ contains
       call build_link_table(n_active, n_beta, beta, error)
       if (error%has_error()) return
       call clk%lap("excitation tables")
-      result%n_determinants = alpha%n_strings*beta%n_strings
+      result%n_determinants = int(alpha%n_strings, int64)*beta%n_strings
+      ! `cas_operator_t` and the density matrices number them so.
+      if (result%n_determinants > int(huge(1), int64)) then
+         call error%set(ERROR_VALIDATION, "CAS("//to_char(n_alpha + n_beta)//","// &
+                        to_char(n_active)//") has "//to_char(result%n_determinants)// &
+                        " determinants, past the "//to_char(huge(1))//" a complete "// &
+                        "active space may have here. An occupation-restricted one "// &
+                        "(keywords.mcscf.ormas) may have more.")
+         return
+      end if
 
       if (n_alpha + n_beta == 0) then
          ! No active electrons: the CI is one determinant with no electrons in
@@ -559,15 +571,15 @@ contains
       type(error_t), intent(inout) :: error
 
       integer(int64), allocatable :: alpha(:), beta(:)
-      real(dp), allocatable :: diagonal(:), shaped(:, :, :)
+      real(dp), allocatable :: diagonal(:)
       integer :: k
 
       if (error%has_error()) return
       call ormas_strings(space, alpha, beta, error)
       call ormas_diagonal(space, alpha, beta, h_eff, eri_act, diagonal, error)
       if (error%has_error()) return
-      call starting_vectors(reshape(diagonal, [size(diagonal), 1]), n_start, .false., shaped)
-      guess = shaped(:, 1, :)
+      allocate (guess(space%n_determinants, n_start))
+      call flat_starting_vectors(space%n_determinants, diagonal, n_start, guess)
       if (space%n_alpha /= space%n_beta) return
       do k = 1, n_start
          call average_exchange(space, guess(:, k))
@@ -575,7 +587,8 @@ contains
    end subroutine ormas_starting_vectors
 
    subroutine ormas_solve_of_spin(space, h_eff, eri_act, spin_wanted, energies, vectors, &
-                                  error, tolerance, guess, verbose, energy_offset, products)
+                                  error, tolerance, guess, verbose, energy_offset, products, &
+                                  max_subspace)
       !! The lowest state of one spin in a restricted space
       !!
       !! `penalise_spin` puts a multiple of `S^2` in the integrals and
@@ -593,17 +606,23 @@ contains
       logical, intent(in) :: verbose
       real(dp), intent(in) :: energy_offset     !! Added to what is printed
       integer, intent(inout) :: products        !! As `ormas_solve`
+      integer, intent(in), optional :: max_subspace   !! Of the tight solve
 
       integer, parameter :: FOLLOWED = 8
          !! Roots of the loose solve
+      integer, parameter :: LOOSE_VECTORS = 84
+         !! Vectors it holds: the subspace of 24 and its images, the Ritz
+         !! vectors and theirs, the starting ones and a few of work
       real(dp), parameter :: LOOSE = 1.0e-3_dp
          !! Its residual norm
+      real(dp), parameter :: LOOSE_SHARE = 0.95_dp
+         !! Of the memory there is, for them
       integer, parameter :: LOOSE_ITERATIONS = 200
          !! And how long it may look, since it need not settle
       real(dp), allocatable :: penalised(:, :, :, :), start(:, :), found(:, :)
       type(error_t) :: unsettled
       real(dp) :: lift
-      integer :: n_electrons, n_determinants
+      integer :: n_electrons, few
 
       if (error%has_error()) return
       penalised = eri_act
@@ -614,11 +633,21 @@ contains
       if (present(guess)) then
          start = guess
       else
-         n_determinants = int(space%n_determinants)
-         call ormas_starting_vectors(space, h_eff, penalised, min(2*FOLLOWED, n_determinants), &
-                                     found, error)
+         if (real(LOOSE_VECTORS, dp)*8.0_dp*real(space%n_determinants, dp) > &
+             memory_budget(huge(1.0_dp), LOOSE_SHARE)) then
+            call error%set(ERROR_VALIDATION, "the lowest state of the occupation-"// &
+                           "restricted space has another spin than the one asked for, "// &
+                           "and the search for that one follows "//to_char(FOLLOWED)// &
+                           " roots at once: "//to_char(LOOSE_VECTORS)//" vectors of "// &
+                           to_char(space%n_determinants)//" determinants, more than "// &
+                           "the memory there is.")
+            return
+         end if
+         few = int(min(int(2*FOLLOWED, int64), space%n_determinants))
+         call ormas_starting_vectors(space, h_eff, penalised, few, found, error)
          if (error%has_error()) return
-         call ormas_solve(space, h_eff, penalised, min(FOLLOWED, n_determinants), energies, &
+         few = int(min(int(FOLLOWED, int64), space%n_determinants))
+         call ormas_solve(space, h_eff, penalised, few, energies, &
                           start, unsettled, tolerance=LOOSE, guess=found, verbose=verbose, &
                           max_iterations=LOOSE_ITERATIONS, &
                           energy_offset=energy_offset - lift, products=products)
@@ -634,7 +663,8 @@ contains
       end if
       call ormas_solve(space, h_eff, penalised, 1, energies, vectors, error, &
                        tolerance=tolerance, guess=start(:, 1:1), verbose=verbose, &
-                       energy_offset=energy_offset - lift, products=products)
+                       energy_offset=energy_offset - lift, products=products, &
+                       max_subspace=max_subspace)
       if (error%has_error()) return
       energies = energies - lift
    end subroutine ormas_solve_of_spin
@@ -642,7 +672,7 @@ contains
    subroutine run_czt_ormas_ci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
                                subspaces, min_electrons, max_electrons, result, &
                                error, n_roots, verbose, tolerance, guess, eri_packed, &
-                               spin_penalty)
+                               spin_penalty, max_subspace)
       !! A CI over an occupation-restricted active space, on converged orbitals
       !!
       !! The same integrals as a CASCI -- a restricted space changes which
@@ -665,6 +695,8 @@ contains
       type(error_t), intent(inout) :: error
       integer, intent(in), optional :: n_roots
       logical, intent(in), optional :: verbose
+         !! Report the solve. Left out, one of `WATCHED` determinants or more
+         !! still prints its iterations, which can be minutes apart.
       real(dp), intent(in), optional :: tolerance
       real(dp), intent(in), optional :: guess(:, :)   !! (n_determinants, n_roots)
       real(dp), intent(in), optional :: eri_packed(:, :)
@@ -672,15 +704,20 @@ contains
       logical, intent(in), optional :: spin_penalty
          !! One root: penalise other spins from the start instead of looking
          !! first, for a caller that has seen `spin_penalised` come back set
+      integer, intent(in), optional :: max_subspace
+         !! One root: vectors the Davidson may keep, from a caller that has
+         !! planned its memory. Absent, it is planned here.
 
       real(dp), allocatable :: h_eff(:, :), eri_act(:, :, :, :)
       real(dp), allocatable :: energies(:), vectors(:, :), start(:, :)
+      type(ormas_memory_t) :: memory
       type(ormas_space_t) :: space
       type(timing_report_t) :: clk
       character(len=128) :: line
       real(dp) :: spin_wanted
       integer :: roots, i
-      logical :: loud, penalised
+      integer, allocatable :: subspace   !! Unallocated is an absent argument
+      logical :: loud, watch, penalised
 
       if (error%has_error()) return
       roots = 1
@@ -696,6 +733,17 @@ contains
       call build_ormas_space(subspaces, n_active, n_alpha, n_beta, min_electrons, &
                              max_electrons, space, error)
       if (error%has_error()) return
+      watch = loud
+      if (.not. present(verbose)) watch = space%n_determinants >= WATCHED
+      if (roots == 1) then
+         if (present(max_subspace)) then
+            subspace = max_subspace
+         else
+            call plan_ormas_memory(space, .false., memory, error, loud)
+            if (error%has_error()) return
+            subspace = memory%subspace
+         end if
+      end if
 
       call clk%lap("restricted space")
       call active_space_integrals(mol, orbitals, n_inactive, n_active, h_eff, &
@@ -703,7 +751,7 @@ contains
       if (error%has_error()) return
       call clk%lap("active space integrals")
 
-      result%n_determinants = int(space%n_determinants)
+      result%n_determinants = space%n_determinants
       if (n_alpha + n_beta == 0) then
          result%active_energy = 0.0_dp
          result%energy = result%core_energy
@@ -716,17 +764,20 @@ contains
 
       if (penalised) then
          call ormas_solve_of_spin(space, h_eff, eri_act, spin_wanted, energies, vectors, &
-                                  error, tolerance, guess, loud, result%core_energy, &
-                                  result%sigma_products)
+                                  error, tolerance, guess, watch, result%core_energy, &
+                                  result%sigma_products, subspace)
       else if (roots == 1 .and. .not. present(guess)) then
          call ormas_starting_vectors(space, h_eff, eri_act, 1, start, error)
          call ormas_solve(space, h_eff, eri_act, roots, energies, vectors, error, &
-                          tolerance=tolerance, guess=start, verbose=loud, &
-                          energy_offset=result%core_energy, products=result%sigma_products)
+                          tolerance=tolerance, guess=start, verbose=watch, &
+                          energy_offset=result%core_energy, products=result%sigma_products, &
+                          max_subspace=subspace)
+         if (allocated(start)) deallocate (start)
       else
          call ormas_solve(space, h_eff, eri_act, roots, energies, vectors, error, &
-                          tolerance=tolerance, guess=guess, verbose=loud, &
-                          energy_offset=result%core_energy, products=result%sigma_products)
+                          tolerance=tolerance, guess=guess, verbose=watch, &
+                          energy_offset=result%core_energy, products=result%sigma_products, &
+                          max_subspace=subspace)
       end if
       if (error%has_error()) return
       call clk%lap("Davidson")
@@ -739,8 +790,8 @@ contains
          if (loud) call report_wrong_spin(result%spin_square, spin_wanted)
          penalised = .true.
          call ormas_solve_of_spin(space, h_eff, eri_act, spin_wanted, energies, vectors, &
-                                  error, tolerance, guess, loud, result%core_energy, &
-                                  result%sigma_products)
+                                  error, tolerance, guess, watch, result%core_energy, &
+                                  result%sigma_products, subspace)
          if (error%has_error()) return
          call ormas_density_matrices(space, vectors(:, 1), result%dm1, result%dm2, error)
          if (error%has_error()) return
@@ -761,7 +812,8 @@ contains
       do i = 1, roots
          result%energies(i) = result%core_energy + energies(i)
       end do
-      result%ci_flat = vectors(:, 1)
+      allocate (result%ci_flat(space%n_determinants))
+      call tall_store(vectors(:, 1), result%ci_flat)
       ! Deep-copied rather than referenced: the flat coefficients are unreadable
       ! without the addressing that produced them.
       result%ormas = space

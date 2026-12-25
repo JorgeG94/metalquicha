@@ -34,6 +34,7 @@ module mqc_ci_transform
    use pic_blas_interfaces, only: pic_gemm
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_determinants, only: generate_strings, n_strings, string_address
+   use mqc_davidson, only: tall_dot, tall_fill
    use mqc_ormas_space, only: ormas_space_t, ormas_strings, determinant_address
    implicit none
    private
@@ -55,6 +56,9 @@ module mqc_ci_transform
       !! `scatter_restricted_ci`, which spends the complete space even where the
       !! space being written out is a restricted one. Public because a caller
       !! that would need the rectangle can refuse before computing anything.
+   integer(int64), parameter :: TURN_ELEMENTS = 32768_int64
+      !! Elements a thread takes at a time in `transform_restricted_ci`, a
+      !! quarter of a megabyte
    real(dp), parameter :: TOL_NORM = 1.0e-8_dp
       !! How far the transformed vector's norm may drift from the original's.
       !! An orthogonal transformation preserves it exactly, so this tolerates
@@ -286,9 +290,9 @@ contains
                         "affordable to solve for and not to rotate.")
          return
       end if
-      if (int(size(flat), int64) /= space%n_determinants) then
+      if (size(flat, kind=int64) /= space%n_determinants) then
          call error%set(ERROR_VALIDATION, "the coefficient list holds "// &
-                        to_char(size(flat))//" values and the restricted space has "// &
+                        to_char(size(flat, kind=int64))//" values and the restricted space has "// &
                         to_char(space%n_determinants)//" determinants.")
          return
       end if
@@ -402,7 +406,7 @@ contains
       real(dp) :: before, after
 
       if (error%has_error()) return
-      if (int(size(flat), int64) /= space%n_determinants .or. &
+      if (size(flat, kind=int64) /= space%n_determinants .or. &
           size(rotation, 1) /= space%n_active_orbitals) then
          call error%set(ERROR_VALIDATION, "the coefficient list or the orbital "// &
                         "rotation does not belong to this restricted space.")
@@ -427,8 +431,8 @@ contains
          end do
       end do
 
-      allocate (transformed(size(flat)))
-      transformed = 0.0_dp
+      allocate (transformed, mold=flat)
+      call tall_fill(0.0_dp, transformed)
       do ga = 1, space%n_alpha_classes
          na = int(space%alpha_class_size(ga))
          do gb = 1, space%n_beta_classes
@@ -437,11 +441,13 @@ contains
             ! One dense block, beta running fastest and, within either spin, the
             ! last subspace fastest.
             allocate (block(int(na, int64)*nb))
+            !$omp parallel do default(shared) schedule(static) private(ia, a, at)
             do ia = 1, na
                a = space%alpha_offset(ga) + ia
                at = space%alpha_base(a) + space%block_offset(gb, ga)
                block((ia - 1_int64)*nb + 1:int(ia, int64)*nb) = flat(at + 1:at + nb)
             end do
+            !$omp end parallel do
             ! Every factor turns the index it acted on to the back, so after all
             ! of them the block is in its first order again.
             do k = space%n_subspaces, 1, -1
@@ -450,17 +456,19 @@ contains
             do k = space%n_subspaces, 1, -1
                call apply_and_turn(minors(k, space%alpha_class(k, ga))%m, block)
             end do
+            !$omp parallel do default(shared) schedule(static) private(ia, a, at)
             do ia = 1, na
                a = space%alpha_offset(ga) + ia
                at = space%alpha_base(a) + space%block_offset(gb, ga)
                transformed(at + 1:at + nb) = block((ia - 1_int64)*nb + 1:int(ia, int64)*nb)
             end do
+            !$omp end parallel do
             deallocate (block)
          end do
       end do
 
-      before = sum(flat**2)
-      after = sum(transformed**2)
+      before = tall_dot(flat, flat)
+      after = tall_dot(transformed, transformed)
       if (abs(after - before) > TOL_NORM*max(1.0_dp, before)) then
          call error%set(ERROR_VALIDATION, "the restricted CI vector changed norm "// &
                         "under an orthogonal rotation, by "//to_char(after - before)//".")
@@ -470,29 +478,42 @@ contains
    subroutine apply_and_turn(minor, block)
       !! `X^T M` for the block seen as `X`, with `M`'s index the fastest of `X`
       !!
-      !! The index acted on comes out slowest, and the next one fastest.
+      !! The index acted on comes out slowest, and the next one fastest. The
+      !! BLAS is called from inside the threads.
       real(dp), intent(in) :: minor(:, :)
-      real(dp), intent(inout) :: block(:)
+      real(dp), allocatable, intent(inout) :: block(:)
 
-      real(dp), allocatable :: before(:, :), after(:, :)
-      integer(int64) :: j
-      integer :: d, rest
+      real(dp), allocatable :: turned(:), before(:, :), after(:, :)
+      integer(int64) :: rest, first, last, width, j
+      integer :: d, k
 
       d = size(minor, 1)
-      rest = int(size(block, kind=int64)/d)
       if (d == 1) then
          ! A subspace held empty or full has one string, whose minor is a sign.
          block = minor(1, 1)*block
          return
       end if
-      allocate (before(d, rest), after(rest, d))
-      do j = 1, rest
-         before(:, j) = block((j - 1)*d + 1:j*d)
+      rest = size(block, kind=int64)/d
+      width = max(1_int64, TURN_ELEMENTS/d)
+      allocate (turned, mold=block)
+      !$omp parallel default(shared) private(first, last, j, k, before, after)
+      allocate (before(d, width), after(width, d))
+      !$omp do schedule(static)
+      do first = 1_int64, rest, width
+         last = min(first + width - 1_int64, rest)
+         do j = first, last
+            before(:, j - first + 1) = block((j - 1)*d + 1:j*d)
+         end do
+         call pic_gemm(before(:, :last - first + 1), minor, after(:last - first + 1, :), &
+                       transa="T")
+         do k = 1, d
+            turned((k - 1)*rest + first:(k - 1)*rest + last) = after(:last - first + 1, k)
+         end do
       end do
-      call pic_gemm(before, minor, after, transa="T")
-      do j = 1, d
-         block((j - 1)*rest + 1:j*rest) = after(:, j)
-      end do
+      !$omp end do
+      deallocate (before, after)
+      !$omp end parallel
+      call move_alloc(turned, block)
    end subroutine apply_and_turn
 
    subroutine transform_ci_vector(m_alpha, m_beta, ci, transformed, error)

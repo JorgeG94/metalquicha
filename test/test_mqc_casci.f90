@@ -40,7 +40,7 @@ module test_mqc_casci
    !! those differ in the eighth decimal on some sets, which looks exactly like
    !! a bug in whichever code is being checked.
    use testdrive, only: new_unittest, unittest_type, error_type, check
-   use pic_types, only: dp
+   use pic_types, only: dp, int64
    use mqc_error, only: error_t
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
@@ -146,7 +146,7 @@ contains
       call check(error, scf_energy, RHF, "the RHF energy", thr=1.0e-9_dp)
       if (allocated(error)) return
 
-      call check(error, result%n_determinants, 36, "six alpha strings by six beta")
+      call check(error, result%n_determinants, 36_int64, "six alpha strings by six beta")
       if (allocated(error)) return
       call check(error, result%core_energy, CORE, &
                  "the inactive plus nuclear constant", thr=1.0e-7_dp)
@@ -264,7 +264,7 @@ contains
 
       call check(error, scf_energy, RHF, "the RHF energy", thr=1.0e-9_dp)
       if (allocated(error)) return
-      call check(error, result%n_determinants, 400, "twenty alpha strings by twenty")
+      call check(error, result%n_determinants, 400_int64, "twenty alpha strings by twenty")
       if (allocated(error)) return
       call check(error, result%core_energy, CORE, "the constant", thr=1.0e-7_dp)
       if (allocated(error)) return
@@ -305,7 +305,7 @@ contains
 
       call check(error, scf_energy, RHF, "the RHF energy", thr=1.0e-9_dp)
       if (allocated(error)) return
-      call check(error, result%n_determinants, 225, "fifteen strings each way")
+      call check(error, result%n_determinants, 225_int64, "fifteen strings each way")
       if (allocated(error)) return
       call check(error, result%core_energy, CORE, "the constant", thr=1.0e-7_dp)
       if (allocated(error)) return
@@ -332,7 +332,7 @@ contains
                     scf_energy, result, err, ok)
       call check(error, ok, "the calculation should succeed")
       if (allocated(error)) return
-      call check(error, result%n_determinants, 1, "one determinant, and it is empty")
+      call check(error, result%n_determinants, 1_int64, "one determinant, and it is empty")
       if (allocated(error)) return
       call check(error, result%core_energy, scf_energy, &
                  "with no active electrons the constant is the whole energy, and "// &
@@ -349,8 +349,9 @@ contains
       type(casci_result_t) :: result
       type(czt_molecule_t) :: mol
       type(rhf_result_t) :: scf
-      real(dp), allocatable :: h_eff(:, :), eri_act(:, :, :, :)
+      real(dp), allocatable :: h_eff(:, :), eri_act(:, :, :, :), any_orbitals(:, :)
       real(dp) :: core
+      integer :: p
 
       call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "sto-3g", mol, err)
       call run_czt_rhf(mol, 10, 200, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
@@ -368,7 +369,20 @@ contains
       call run_czt_casci(mol, scf%orbitals, 1, 2, 3, 3, result, err)
       call check(error, err%has_error(), &
                  "three electrons of one spin in two orbitals should be refused")
+      if (allocated(error)) return
       call err%clear()
+      call mol%destroy()
+
+      ! CAS(18,18), 48620 strings by 48620, which wraps a default integer. The
+      ! orbitals do not have to be anybody's: no CI is come to.
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "cc-pvdz", mol, err)
+      allocate (any_orbitals(mol%nao, mol%nao), source=0.0_dp)
+      do p = 1, mol%nao
+         any_orbitals(p, p) = 1.0_dp
+      end do
+      call run_czt_casci(mol, any_orbitals, 0, 18, 9, 9, result, err)
+      call check(error, index(err%get_message(), "2363904400 determinants") > 0, &
+                 "CAS(18,18) was not refused by its count: "//err%get_message())
       call mol%destroy()
    end subroutine test_refusals
 
