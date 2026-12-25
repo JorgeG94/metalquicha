@@ -53,7 +53,7 @@ module mqc_czt_bonding
                                scatter_restricted_ci, gather_restricted_ci, &
                                rotation_stays_within, transform_restricted_ci, &
                                MAX_RECTANGLE
-   use mqc_ormas_space, only: ormas_space_t
+   use mqc_ormas_space, only: ormas_space_t, describes_a_cas
    use mqc_ormas_ci, only: ormas_density_matrices
    use mqc_czt_ieda, only: kinetic_decomposition, print_kinetic_decomposition, &
                            nuclear_attraction_per_atom, quao_nuclear_attraction, &
@@ -2064,8 +2064,11 @@ contains
       end if
    end subroutine adopt_valence_space
 
-   subroutine choose_partition(offered, atoms, loud, adapted, moved, restriction, error)
+   subroutine choose_partition(offered, atoms, loud, adapted, moved, &
+                               restriction, error)
       !! The subspaces the localization is confined to, and the wave function in them
+      !!
+      !! None where the windows exclude no determinant.
       type(valence_wavefunction_t), intent(in) :: offered   !! A restricted one
       type(atomic_claims_t), intent(in) :: atoms
       logical, intent(in) :: loud
@@ -2073,30 +2076,32 @@ contains
          !! `offered` in the orbitals of another partition, where `moved`
       logical, intent(out) :: moved
       integer, allocatable, intent(out) :: restriction(:)
-         !! The orbital each subspace starts at. Unallocated where the windows
-         !! exclude nothing and the localization is free.
+         !! The orbital each subspace starts at. Unallocated where the
+         !! localization is free.
       type(error_t), intent(inout) :: error
 
       type(settled_partition_t) :: settled
       real(dp), allocatable :: flat(:)
+      character(len=:), allocatable :: rule
       character(len=160) :: line
 
       moved = .false.
+      restriction = offered%ormas%first_orbital
       if (allocated(offered%ci_flat)) then
-         call settle_partition(offered%ormas, offered%ci_flat, offered%orbitals, atoms, &
-                               settled, error)
+         flat = offered%ci_flat
       else if (allocated(offered%ci)) then
          call gather_restricted_ci(offered%ormas, offered%ci, flat, error)
-         if (error%has_error()) return
-         call settle_partition(offered%ormas, flat, offered%orbitals, atoms, settled, error)
       end if
       if (error%has_error()) return
-      if (settled%complete) then
-         if (loud) call logger%info("    localization                free: the windows of "// &
-                                    "the occupation-restricted subspaces exclude nothing")
-         return
+      if (allocated(flat)) then
+         if (belongs_to_the_complete_space()) then
+            deallocate (restriction)
+            return
+         end if
+         if (error%has_error()) return
+         call settle_partition(offered%ormas, flat, offered%orbitals, atoms, settled, error)
+         if (error%has_error()) return
       end if
-      restriction = offered%ormas%first_orbital
       if (loud) then
          write (line, "(a,i0,a)") "    localization                confined to ", &
             size(restriction), " occupation-restricted subspaces"
@@ -2115,13 +2120,27 @@ contains
       allocate (adapted%orbitals, mold=offered%orbitals)
       call pic_gemm(offered%orbitals, settled%rotation, adapted%orbitals)
       if (loud) then
-         call logger%info("    lone pairs                  the wave function lies in many "// &
-                          "partitions; the most atomic is used")
+         rule = "the most atomic is used"
+         if (settled%holds_free) rule = "one that holds the free orbitals is used"
+         call logger%info("    lone pairs                  the wave function lies in several "// &
+                          "partitions; "//rule)
          write (line, "(a,f8.5,a,f8.5,a)") "    atomic character            ", &
             settled%character, ", and ", settled%character_given, &
             " where the calculation left them"
          call logger%info(trim(line))
       end if
+
+   contains
+
+      logical function belongs_to_the_complete_space() result(belongs)
+         !! Whether the restriction restricts anything at all
+         belongs = describes_a_cas(offered%ormas)
+         if (belongs .and. loud) then
+            call logger%info("    localization                free: the windows of the "// &
+                             "occupation-restricted subspaces exclude nothing")
+         end if
+      end function belongs_to_the_complete_space
+
    end subroutine choose_partition
 
    pure function offers_valence_space(offered, dims, n_vvo, n_electrons, n_ao) &

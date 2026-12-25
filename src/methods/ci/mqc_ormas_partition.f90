@@ -9,17 +9,15 @@ module mqc_ormas_partition
    !!
    !! `partition_leak` says which rotations between two subspaces leave the wave
    !! function in the space to first order, and `carry_to_partition` expands it
-   !! in another partition known to hold it.
+   !! in another partition that holds it.
    use, intrinsic :: iso_fortran_env, only: int64
    use pic_types, only: dp
    use pic_io, only: to_char
-   use pic_lapack_interfaces, only: pic_getrf, pic_getrs
    use mqc_error, only: error_t, ERROR_VALIDATION
-   use mqc_determinants, only: link_table_t
-   use mqc_ci_transform, only: expand_restricted_ci
-   use mqc_ormas_space, only: ormas_space_t, ormas_strings
-   use mqc_ormas_ci, only: build_ormas_links, ormas_density_matrices
-   use mqc_ormas_product, only: ormas_one_electron
+   use mqc_ci_transform, only: string_rotation_matrix, transform_ci_vector, &
+                               scatter_restricted_ci, gather_restricted_ci
+   use mqc_ormas_space, only: ormas_space_t
+   use mqc_ormas_ci, only: ormas_density_matrices
    implicit none
    private
 
@@ -126,94 +124,25 @@ contains
    subroutine carry_to_partition(space, rotation, ci, carried, error)
       !! Expand a restricted wave function in another partition that holds it
       !!
-      !! For two subspaces, the first able to be full. The rotation is taken
-      !! apart into three: electrons moved into the first subspace, a
-      !! transformation inside each, electrons moved out of the first. The first
-      !! only closes holes and the last only opens them, so what the space cuts
-      !! off on the way never comes back, and the result is exact when the new
-      !! partition holds the wave function. That it does is checked by the norm.
+      !! By way of the complete space, which has to fit. That the partition
+      !! holds the wave function is checked by the norm.
       type(ormas_space_t), intent(in) :: space   !! Counts and windows of both partitions
       real(dp), intent(in) :: rotation(:, :)
-         !! (n_active, n_active) orthogonal, a new orbital in each column. Its
-         !! block within the first subspace has to be well away from singular.
+         !! (n_active, n_active) orthogonal, a new orbital in each column
       real(dp), intent(in) :: ci(:)              !! (space%n_determinants)
       real(dp), allocatable, intent(out) :: carried(:)
       type(error_t), intent(inout) :: error
 
-      type(link_table_t) :: alpha_table, beta_table
-      integer(int64), allocatable :: alpha(:), beta(:)
-      real(dp), allocatable :: filling(:, :), emptying(:, :), within(:, :), moved(:)
-      real(dp), allocatable :: solved(:, :), factors(:, :)
+      real(dp), allocatable :: whole(:, :), turned(:, :), alpha(:, :), beta(:, :)
       real(dp) :: before, after
-      integer, allocatable :: pivots(:)
-      integer :: n, n1, info
 
       if (error%has_error()) return
-      n = space%n_active_orbitals
-      if (space%n_subspaces /= 2 .or. size(rotation, 1) /= n .or. size(rotation, 2) /= n) then
-         call error%set(ERROR_VALIDATION, "a wave function is carried from one "// &
-                        "partition to another only between two subspaces of the same "// &
-                        "orbitals.")
-         return
-      end if
-      if (space%max_electrons(1) /= 2*space%n_orbitals(1)) then
-         call error%set(ERROR_VALIDATION, "a wave function is carried to another "// &
-                        "partition only where the first subspace may be full.")
-         return
-      end if
-      n1 = space%n_orbitals(1)
-      allocate (filling(n, n), emptying(n, n), within(n, n), source=0.0_dp)
-
-      ! With U the rotation, lone block l and bond block b, coefficients go by
-      !   U^T = [1, 0; Z, 1] [U_ll^T, 0; 0, U_bb^-1] [1, Y; 0, 1],
-      ! Y = U_ll^-T U_bl^T and Z = U_lb^T U_ll^-T.
-      factors = transpose(rotation(:n1, :n1))
-      allocate (pivots(n1))
-      call pic_getrf(factors, pivots, info)
-      if (info == 0) then
-         solved = transpose(rotation(n1 + 1:, :n1))
-         call pic_getrs(factors, pivots, solved, info=info)
-         filling(:n1, n1 + 1:) = solved
-         factors = rotation(:n1, :n1)
-         call pic_getrf(factors, pivots, info)
-      end if
-      if (info == 0) then
-         solved = rotation(:n1, n1 + 1:)
-         call pic_getrs(factors, pivots, solved, info=info)
-         emptying(n1 + 1:, :n1) = transpose(solved)
-      end if
-      if (info == 0) then
-         within(:n1, :n1) = rotation(:n1, :n1)
-         ! Handed over as its transpose: U_bb^-T
-         deallocate (pivots)
-         allocate (pivots(n - n1))
-         factors = transpose(rotation(n1 + 1:, n1 + 1:))
-         call pic_getrf(factors, pivots, info)
-      end if
-      if (info == 0) then
-         solved = identity(n - n1)
-         call pic_getrs(factors, pivots, solved, info=info)
-         within(n1 + 1:, n1 + 1:) = solved
-      end if
-      if (info /= 0) then
-         call error%set(ERROR_VALIDATION, "two partitions share no orbital in one "// &
-                        "direction, so a wave function is not carried between them in "// &
-                        "one step.")
-         return
-      end if
-
-      call ormas_strings(space, alpha, beta, error)
-      call build_ormas_links(space, alpha, .true., alpha_table, error)
-      call build_ormas_links(space, beta, .false., beta_table, error)
+      call scatter_restricted_ci(space, ci, whole, error)
+      call string_rotation_matrix(rotation, space%n_alpha, alpha, error)
+      call string_rotation_matrix(rotation, space%n_beta, beta, error)
+      call transform_ci_vector(alpha, beta, whole, turned, error)
+      call gather_restricted_ci(space, turned, carried, error)
       if (error%has_error()) return
-      moved = ci
-      call exponentiate(filling, moved)
-      call expand_restricted_ci(space, within, moved, carried, error)
-      if (error%has_error()) return
-      call exponentiate(emptying, carried)
-      call alpha_table%destroy()
-      call beta_table%destroy()
-
       before = sum(ci**2)
       after = sum(carried**2)
       if (abs(after - before) > NORM_LOST_MAX*before) then
@@ -221,40 +150,6 @@ contains
                         "carried to does not hold it: its norm changes by "// &
                         to_char(after - before)//".")
       end if
-
-   contains
-
-      subroutine exponentiate(generator, vector)
-         !! `exp(sum_pq g_pq E_pq)` on a vector, for a `g` that moves electrons
-         !! one way between the subspaces, so that the series ends
-         real(dp), intent(in) :: generator(:, :)
-         real(dp), intent(inout) :: vector(:)
-
-         real(dp), allocatable :: term(:), next(:)
-         integer :: k
-
-         term = vector
-         allocate (next(size(vector)))
-         do k = 1, space%max_electrons(1) - space%min_electrons(1)
-            call ormas_one_electron(space, alpha_table, beta_table, generator, term, next)
-            term = next/real(k, dp)
-            vector = vector + term
-         end do
-      end subroutine exponentiate
-
    end subroutine carry_to_partition
-
-   pure function identity(n) result(unit)
-      !! The unit matrix
-      integer, intent(in) :: n
-      real(dp) :: unit(n, n)
-
-      integer :: i
-
-      unit = 0.0_dp
-      do i = 1, n
-         unit(i, i) = 1.0_dp
-      end do
-   end function identity
 
 end module mqc_ormas_partition

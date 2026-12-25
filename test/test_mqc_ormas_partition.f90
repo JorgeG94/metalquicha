@@ -25,10 +25,10 @@ contains
 
       testsuite = [ &
                   new_unittest("leak_is_what_leaves_the_space", leak_is_what_leaves_the_space), &
-                  new_unittest("carried_vector_is_the_rotated_one", &
-                               carried_vector_is_the_rotated_one), &
                   new_unittest("hole_pair_moves_along_its_cone", hole_pair_moves_along_its_cone), &
                   new_unittest("other_partition_is_refused", other_partition_is_refused), &
+                  new_unittest("both_families_lead_to_one_partition", &
+                               both_families_lead_to_one_partition), &
                   new_unittest("full_bond_orbital_is_refused", full_bond_orbital_is_refused) &
                   ]
    end subroutine collect_mqc_ormas_partition_tests
@@ -130,36 +130,6 @@ contains
       end do
    end subroutine leak_is_what_leaves_the_space
 
-   subroutine carried_vector_is_the_rotated_one(error)
-      !! Windows that exclude nothing hold a wave function in every partition,
-      !! so any vector and any rotation will do, with up to four holes to fill
-      type(error_type), allocatable, intent(out) :: error
-
-      type(ormas_space_t) :: space
-      type(error_t) :: err
-      real(dp), allocatable :: flat(:), carried(:), kappa(:, :), rectangle(:, :), kept(:)
-      integer :: i, j
-
-      call build_ormas_space([1, 3], 5, 3, 2, [0, 1], [4, 5], space, err)
-      call check(error,.not. err%has_error(), err%get_message())
-      if (allocated(error)) return
-      flat = scrambled(int(space%n_determinants), 0.53_dp)
-      allocate (kappa(5, 5), source=0.0_dp)
-      do j = 1, 5
-         do i = j + 1, 5
-            kappa(i, j) = 0.4_dp*sin(real(3*i + 7*j, dp))
-            kappa(j, i) = -kappa(i, j)
-         end do
-      end do
-      call carry_to_partition(space, rotation_by(kappa), flat, carried, err)
-      call in_the_complete_space(space, rotation_by(kappa), flat, rectangle, err)
-      call gather_restricted_ci(space, rectangle, kept, err)
-      call check(error,.not. err%has_error(), err%get_message())
-      if (allocated(error)) return
-      call check(error, maxval(abs(carried - kept)), 0.0_dp, thr=TOL, &
-                 more="a carried vector is not the rotated one")
-   end subroutine carried_vector_is_the_rotated_one
-
    subroutine pair_of_holes(space, flat, partners, err)
       !! Four electrons in three orbitals, at most one hole in the first
       !!
@@ -251,6 +221,132 @@ contains
       if (allocated(error)) return
       call check(error, index(err%get_message(), "does not hold it") > 0, err%get_message())
    end subroutine other_partition_is_refused
+
+   subroutine both_families_lead_to_one_partition(error)
+      !! A stretched single bond: two families of partitions, one wave function
+      !!
+      !! `M` has two eigenvalues of either sign, and the lone pairs that hold
+      !! the wave function are planes of two families with no way from one to
+      !! the other through a third. A reflection in the metric of `M` leads
+      !! across. Whichever family a calculation ended in, and wherever on it,
+      !! the answer is one, and none it could have ended on is more atomic.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: N = 8, LONE = 6, STARTS = 24
+      type(ormas_space_t) :: space
+      type(atomic_claims_t) :: atoms
+      type(settled_partition_t) :: settled
+      type(error_t) :: err
+      real(dp), allocatable :: flat(:), chosen(:, :)
+      real(dp) :: pair(N, N), over(N, N), ci(N, N), start(N, N), v(N), first(N, N), height
+      integer :: way, turn, p, q
+
+      call build_ormas_space([1, LONE + 1], N, N - 1, N - 1, [2*LONE - 1, 2], [2*LONE, 3], &
+                             space, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      pair = 0.0_dp
+      pair(1, 7) = 0.35_dp
+      pair(1, 8) = 0.10_dp
+      pair(2, 7) = -0.08_dp
+      pair(2, 8) = 0.30_dp
+      pair(7, 7) = 0.55_dp
+      pair(7, 8) = 0.07_dp
+      pair(8, 8) = -0.45_dp
+      do p = 1, N
+         pair(p, :p - 1) = pair(:p - 1, p)
+      end do
+      pair = pair/norm2(pair)
+
+      ! Two atoms of four functions, a little off any partition there is
+      allocate (atoms%atomic_numbers, source=[9, 9])
+      allocate (atoms%offset, source=[0, 4])
+      allocate (atoms%count, source=[4, 4])
+      atoms%mixed = rotation_by(antisymmetric())
+      atoms%mixed = atoms%mixed(:, [1, 3, 4, 7, 2, 5, 6, 8])
+
+      height = 0.0_dp
+      do way = 1, STARTS
+         start = 0.0_dp
+         do p = 1, N
+            start(p, p) = 1.0_dp
+         end do
+         ! One reflection leads to the other family, and two back again.
+         do turn = 1, modulo(way - 1, 3)
+            v = scrambled(N, 0.29_dp*real(way + STARTS*turn, dp))
+            do p = 1, N
+               start(:, p) = start(:, p) - 2.0_dp*v*dot_product(matmul(pair, v), start(:, p))/ &
+                             dot_product(v, matmul(pair, v))
+            end do
+            call orthonormal(start)
+         end do
+         over = matmul(transpose(start), matmul(pair, start))
+         call check(error, maxval(abs(over(:LONE, :LONE))), 0.0_dp, thr=TOL, &
+                    more="the partition to start from does not hold the wave function")
+         if (allocated(error)) return
+         do q = 1, N
+            do p = 1, N
+               ci(N + 1 - p, N + 1 - q) = over(p, q)*(-1.0_dp)**(p + q)
+            end do
+         end do
+         call gather_restricted_ci(space, ci, flat, err)
+         call settle_partition(space, flat, start, atoms, settled, err)
+         call check(error,.not. err%has_error(), err%get_message())
+         if (allocated(error)) return
+         call check(error, settled%moved, "nothing was chosen")
+         if (allocated(error)) return
+         call check(error, settled%character > settled%character_given - TOL, &
+                    "a partition more atomic than the one chosen was given")
+         if (allocated(error)) return
+         chosen = matmul(start, settled%rotation(:, :LONE))
+         if (way == 1) then
+            height = settled%character
+            first = matmul(chosen, transpose(chosen))
+            cycle
+         end if
+         call check(error, settled%character, height, thr=TOL, more="how atomic it is")
+         if (allocated(error)) return
+         call check(error, maxval(abs(matmul(chosen, transpose(chosen)) - first)), 0.0_dp, &
+                    thr=1.0e-8_dp, more="the lone pairs depend on where the search began")
+      end do
+
+   contains
+
+      function antisymmetric() result(kappa)
+         !! How the atoms' functions lie to the orbitals
+         real(dp) :: kappa(N, N)
+
+         integer :: i, j
+
+         kappa = 0.0_dp
+         do j = 1, N
+            do i = j + 1, N
+               kappa(i, j) = 0.35_dp*sin(real(3*i + 5*j, dp))
+               kappa(j, i) = -kappa(i, j)
+            end do
+         end do
+      end function antisymmetric
+
+      subroutine orthonormal(columns)
+         !! Each subspace's columns, the lone pairs' span kept
+         real(dp), intent(inout) :: columns(:, :)
+
+         integer :: i, pass
+
+         ! The bonds are what the lone pairs leave, from the unit vectors.
+         columns(:, LONE + 1:) = 0.0_dp
+         columns(7, LONE + 1) = 1.0_dp
+         columns(8, LONE + 2) = 1.0_dp
+         do i = 1, size(columns, 2)
+            do pass = 1, 2
+               columns(:, i) = columns(:, i) - matmul(columns(:, :i - 1), &
+                                                      matmul(columns(:, i), columns(:, :i - 1)))
+            end do
+            columns(:, i) = columns(:, i)/norm2(columns(:, i))
+         end do
+      end subroutine orthonormal
+
+   end subroutine both_families_lead_to_one_partition
 
    subroutine full_bond_orbital_is_refused(error)
       !! An orbital of the bonds that is full in every determinant is as much a
