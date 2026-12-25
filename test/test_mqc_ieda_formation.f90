@@ -429,6 +429,8 @@ contains
                                windows_that_took_nothing_confine_nothing), &
                   new_unittest("lone_pair_between_equal_atoms_is_refused", &
                                lone_pair_between_equal_atoms_is_refused), &
+                  new_unittest("semicore_does_not_cover_for_a_core_orbital", &
+                               semicore_does_not_cover_for_a_core_orbital), &
                   new_unittest("windows_that_exclude_nothing_confine_nothing", &
                                windows_that_exclude_nothing_confine_nothing), &
                   new_unittest("core_lost_to_the_lone_pairs_is_refused", &
@@ -3352,6 +3354,58 @@ contains
       call triplet_oxygen(3, settings, fragment)
       call expect_no_table(settings, fragment, "O2", error)
    end subroutine lone_pair_between_equal_atoms_is_refused
+
+   subroutine semicore_does_not_cover_for_a_core_orbital(error)
+      !! One direction with an oxygen 1s and a calcium 3p in it, turned into a
+      !! valence orbital: the 1s loses 0.11 and the 3p gains more
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: CAO(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                  0.0_dp, 0.0_dp, 3.443081_dp], [3, 2])
+      real(dp), parameter :: TURNS(5) = [0.0_dp, 0.4_dp, -0.4_dp, 0.4_dp, -0.4_dp]
+      real(dp), parameter :: SEMICORE(5) = [0.6_dp, 0.6_dp, 0.6_dp, -0.6_dp, -0.6_dp]
+         !! The sine of the turn into the valence orbital, and the angle between
+         !! the two in what is turned. Whether the 3p gains depends on the signs
+         !! of three orbitals, which are the eigensolver's, so all are tried.
+      integer, parameter :: OXYGEN_1S = 2, CALCIUM_3P = 8, OXYGEN_2S = 11
+         !! By orbital energy
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: orbitals(:, :), occupations(:), both(:)
+      integer :: k
+
+      call build_czt_molecule([20, 8], ["Ca", "O "], CAO, "def2-svp", mol, err)
+      call run_czt_rhf(mol, 28, 300, 1.0e-12_dp, 1.0e-9_dp, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      allocate (occupations(size(scf%orbitals, 2)), source=0.0_dp)
+      occupations(:10) = 2.0_dp
+      occupations(11:14) = 1.98_dp
+      occupations(15) = 0.08_dp
+      do k = 1, size(TURNS)
+         orbitals = scf%orbitals
+         associate (s => scf%orbitals(:, OXYGEN_1S), p => scf%orbitals(:, CALCIUM_3P), &
+                    valence => scf%orbitals(:, OXYGEN_2S))
+            both = cos(SEMICORE(k))*s + sin(SEMICORE(k))*p
+            orbitals(:, CALCIUM_3P) = cos(SEMICORE(k))*p - sin(SEMICORE(k))*s
+            orbitals(:, OXYGEN_1S) = sqrt(1.0_dp - TURNS(k)**2)*both + TURNS(k)*valence
+            orbitals(:, OXYGEN_2S) = sqrt(1.0_dp - TURNS(k)**2)*valence - TURNS(k)*both
+         end associate
+         call run_quao_analysis(mol, [20, 8], ["Ca", "O "], CAO, orbitals, 28, err, &
+                                verbose=.false., occupations=occupations, &
+                                reference_orbitals=scf%orbitals)
+         call check(error, err%has_error() .eqv. k > 1, "the canonical core was refused, "// &
+                    "or one without its oxygen 1s was not: "//err%get_message())
+         if (allocated(error)) return
+         if (k == 1) cycle
+         call check(error, index(err%get_message(), "are not the molecule's") > 0, &
+                    "refused for another reason: "//err%get_message())
+         if (allocated(error)) return
+         call err%clear()
+      end do
+      call mol%destroy()
+   end subroutine semicore_does_not_cover_for_a_core_orbital
 
    subroutine windows_that_exclude_nothing_confine_nothing(error)
       !! HF with two holes: its two bond orbitals hold no more, so the space is
