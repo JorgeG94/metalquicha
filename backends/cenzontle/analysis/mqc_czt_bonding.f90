@@ -34,7 +34,10 @@ module mqc_czt_bonding
                            kinetic_bond_orders
    use mqc_czt_core_space, only: core_shells_t, projected_orbitals_t, core_trial_t, &
                                  core_departure_t, pick_core_orbitals, &
-                                 select_core_orbitals, check_core_space
+                                 select_core_orbitals, check_core_space, &
+                                 CORE_FROM_DENSITY, CORE_FROM_VALENCE_SHELL, &
+                                 CORE_FROM_ACTIVE_SPACE, CORE_UNMOVED
+   use mqc_elements, only: core_orbital_count
    use mqc_czt_confinement, only: confinement_t, measure_confinement, &
                                   check_confinement, report_confinement
    use mqc_czt_lone_pair_space, only: atomic_claims_t, settled_partition_t, &
@@ -503,6 +506,7 @@ contains
                            valence_wavefunction, &
                            offers_valence_space(valence_wavefunction, dims, vvo%n_vvo, &
                                                 n_electrons, size(orbitals, 1)))
+         trial%n_frozen_default = core_orbital_count(atomic_numbers)
          call check_core_space(s_ao, started_from, analysed, core_shells, dims, trial, &
                                departure, error)
          deallocate (s_ao)
@@ -1213,7 +1217,16 @@ contains
                                    atom_charges)
          end if
          if (error%has_error()) return
-         if (loud) call print_formation_resolution(resolution, element_symbols)
+         if (loud) then
+            call print_formation_resolution(resolution, element_symbols)
+            if (resolution%available .and. departure%total > CORE_UNMOVED) then
+               write (line, "(a,es8.1,a)") "    core: ", departure%total, &
+                  " of an orbital lies outside the Hartree-Fock core. Rows that involve "// &
+                  "the core"
+               call logger%info(trim(line))
+               call logger%info("    are not comparable with those of a frozen-core table.")
+            end if
+         end if
          if (present(formation_table)) formation_table = resolution
          call clk%lap("formation resolution")
       end if
@@ -2162,8 +2175,13 @@ contains
       trial%core = pack([(i, i=1, dims%n_occupied)], is_core)
       is_full(trial%core) = .false.
       trial%also_full = pack([(i, i=1, n_mo)], is_full)
-      trial%multiconfigurational = present(offered)
+      trial%source = CORE_FROM_DENSITY
+      if (present(offered)) trial%source = CORE_FROM_ACTIVE_SPACE
       if (.not. adopted) return
+      trial%source = CORE_FROM_VALENCE_SHELL
+      if (offered%ormas%n_subspaces > 1) then
+         trial%lone_pairs_open = any(offered%ormas%min_electrons < offered%ormas%max_electrons)
+      end if
 
       trial%n_undetermined = size(trial%also_full)
       do k = 1, offered%ormas%n_subspaces

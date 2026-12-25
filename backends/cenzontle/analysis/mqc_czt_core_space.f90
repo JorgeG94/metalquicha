@@ -24,9 +24,17 @@ module mqc_czt_core_space
    public :: projected_orbitals_t
    public :: core_trial_t
    public :: core_departure_t
+   public :: CORE_FROM_DENSITY, CORE_FROM_VALENCE_SHELL, CORE_FROM_ACTIVE_SPACE
    public :: pick_core_orbitals
    public :: select_core_orbitals
    public :: check_core_space
+
+   integer, parameter :: CORE_FROM_DENSITY = 1
+      !! The core is among the natural orbitals of a relaxed density
+   integer, parameter :: CORE_FROM_VALENCE_SHELL = 2
+      !! It is the inactive orbitals below a complete valence shell
+   integer, parameter :: CORE_FROM_ACTIVE_SPACE = 3
+      !! It is among the inactive orbitals of an active space of another size
 
    real(dp), parameter :: CORE_WEIGHT_SLACK = 0.25_dp
       !! How far an occupied orbital's weight in the atoms' core shells may
@@ -54,7 +62,7 @@ module mqc_czt_core_space
       !! most, which moved one by 4, and closed lone pairs told from the core
       !! by their Fock matrix 5e-5.
 
-   real(dp), parameter :: CORE_UNMOVED = 1.0e-8_dp
+   real(dp), parameter, public :: CORE_UNMOVED = 1.0e-8_dp
       !! Below this the core is the reference's own, which no orbital
       !! optimisation has touched, and what the energy leaves open does not
       !! matter. Rounding leaves 1e-14, and an optimisation that did move the
@@ -82,8 +90,15 @@ module mqc_czt_core_space
          !! How many of those the orbital optimisation left mixed with the
          !! core as its path had it. Not the ones of a subspace held full,
          !! which `run_czt_casscf` separates by their Fock matrix at the end.
-      logical :: multiconfigurational = .true.
-         !! Whether an MCSCF or a CI made it, rather than a relaxed density
+      integer :: source = CORE_FROM_VALENCE_SHELL
+         !! What made the orbitals, one of `CORE_FROM_*`: it decides what a deck
+         !! can do about them
+      logical :: lone_pairs_open = .false.
+         !! An occupation-restricted space lets electrons change subspace
+      integer :: n_frozen_default = -1
+         !! How many orbitals `keywords.mcscf.freeze_core` holds when it is not
+         !! told, which stops short of a filled d shell the minimal basis counts
+         !! as core
    end type core_trial_t
 
    type :: core_departure_t
@@ -222,9 +237,8 @@ contains
 
       real(dp), allocatable :: weight(:), work(:, :), cross(:, :)
       real(dp) :: least_kept
-      character(len=:), allocatable :: advice
       logical, allocatable :: is_core(:)
-      logical :: lost
+      logical :: lost, lowest
       integer, allocatable :: core_index(:)
       integer :: i, n_ao
 
@@ -246,8 +260,7 @@ contains
                          least_kept, lost, error)
       if (error%has_error()) return
       departure%total = max(1.0_dp - least_kept, 0.0_dp)
-      advice = way_out(trial%multiconfigurational, &
-                       all(core_index == [(i, i=1, dims%n_core)]))
+      lowest = all(core_index == [(i, i=1, dims%n_core)])
 
       if (departure%misplaced > MISPLACED_MAX .or. &
           (trial%n_undetermined > 0 .and. departure%total > CORE_UNMOVED)) then
@@ -256,7 +269,7 @@ contains
                         "determinant, as the core does, so the energy does not say "// &
                         "which is which, and they hold "// &
                         to_text(departure%misplaced)//" of a Hartree-Fock core "// &
-                        "orbital. "//advice)
+                        "orbital. "//way_out(trial, dims%n_core, lowest, .true.))
          return
       end if
       if (lost) then
@@ -265,7 +278,7 @@ contains
                         to_text(departure%total)//" of a Hartree-Fock core orbital is "// &
                         "outside them, and where more than "//to_text(CORE_DEPARTURE_MAX)// &
                         " is, what took its place lies worse in the atoms' core shells. "// &
-                        advice)
+                        way_out(trial, dims%n_core, lowest, .false.))
       end if
    end subroutine check_core_space
 
@@ -319,32 +332,58 @@ contains
       lost = values(1) < 0.0_dp
    end subroutine core_was_lost
 
-   pure function way_out(multiconfigurational, counted_from_below) result(text)
+   function way_out(trial, n_core, counted_from_below, undetermined) result(text)
       !! What a wrong core does to the analysis, and what to ask for instead
-      logical, intent(in) :: multiconfigurational
+      !!
+      !! Only what works for the calculation that got here. Freezing the core is
+      !! named for one the wave function leaves open and for no other: it is not
+      !! variational in the core, and moves the kinetic and potential parts of
+      !! an energy of formation by tens of millihartree.
+      type(core_trial_t), intent(in) :: trial
+      integer, intent(in) :: n_core
       logical, intent(in) :: counted_from_below
-         !! The reference's core is its lowest orbitals, as
-         !! `mcscf.full_valence` takes it to be
+         !! The reference's core is its lowest orbitals, which is what
+         !! `mcscf.full_valence` and `mcscf.freeze_core` take it to be
+      logical, intent(in) :: undetermined
+         !! Other orbitals are as full as the core, rather than the core another
       character(len=:), allocatable :: text
 
-      if (.not. multiconfigurational) then
+      if (trial%source == CORE_FROM_DENSITY) then
+         ! No count of frozen orbitals is named: in KF every one is refused.
          text = "The analysis would count electrons and bonds in the wrong orbitals. "// &
-                "Set keywords.correlation.n_frozen_core so that the frozen orbitals and "// &
-                "the active ones lie apart in energy, or analyse the Hartree-Fock "// &
-                "wave function."
+                "Analyse the Hartree-Fock wave function instead, properties.density: "// &
+                "'scf'."
          return
       end if
       text = "A core orbital is tens of hartrees deep, so the quasi-atomic analysis "// &
              "would move hartrees between its rows with their sum unchanged. "
-      if (counted_from_below) then
-         text = text//"Close the lone pairs with keywords.mcscf.ormas.lone_pair_holes: 0, "// &
-                "or analyse a CI on the reference orbitals with keywords.mcscf."// &
-                "full_valence: true and optimize_orbitals: false."
-      else
+      if (.not. counted_from_below) then
          text = text//"The core is not this molecule's lowest orbitals, and "// &
                 "keywords.mcscf.full_valence takes those for it: analyse the "// &
-                "Hartree-Fock wave function, which is not asked to."
+                "Hartree-Fock wave function, model.method: 'hf', which is not asked to."
+         return
       end if
+      if (trial%source == CORE_FROM_ACTIVE_SPACE) then
+         text = text//"Ask for the whole valence shell in place of this active space, "// &
+                "keywords.mcscf.full_valence: true."
+         return
+      end if
+      if (undetermined) then
+         text = text//"Hold the core where Hartree-Fock has it with "// &
+                "keywords.mcscf.freeze_core: true"
+         if (trial%n_frozen_default /= n_core) then
+            text = text//" and n_frozen_core: "//to_char(n_core)
+         end if
+         text = text//", for the energy of one state from optimised orbitals"
+      else
+         text = text//"Analyse a CI on the reference orbitals, "// &
+                "keywords.mcscf.optimize_orbitals: false"
+      end if
+      if (trial%lone_pairs_open) then
+         text = text//", or close the lone pairs with keywords.mcscf.ormas."// &
+                "lone_pair_holes: 0"
+      end if
+      text = text//"."
    end function way_out
 
    pure function to_text(share) result(text)

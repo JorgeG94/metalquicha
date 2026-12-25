@@ -728,8 +728,8 @@ the same ones. **Compare tables made with the same partition.**
 
 **A wave function can have its lone pairs in more than one place.** In a
 diatomic molecule with a single bond and one hole allowed, the holes are a pair
-in the sigma orbitals, a symmetric matrix `M`, and the condition that a lone pair
-`l` has at most one of them is `l.M l = 0`. A whole curve of orbitals `l` meets
+in the sigma orbitals, a symmetric matrix ``M``, and the condition that a lone pair
+``l`` has at most one of them is ``l.M l = 0``. A whole curve of orbitals ``l`` meets
 it, all for one wave function and one energy, and an orbital optimisation stops
 anywhere on it. The density, the kinetic energy and the freely localized table
 are then the same to every digit from run to run, and the confined one is not:
@@ -801,7 +801,7 @@ to localize freely (``restrict_localization: false``) or to close the lone pairs
 (``lone_pair_holes: 0``).
 
 The rows still follow the orbitals the optimisation left. At the default
-``orbital_convergence`` of 1e-8, F\ :sub:`2` in 6-31G repeats to 7e-6 millihartree
+``orbital_convergence`` of 1e-8, F\ :sub:`2` in 6-31G repeats to 1e-5 millihartree
 over thread counts, and at 1e-10 to 4e-8.
 
 **In a larger molecule the partition is determined, by very little.** None of
@@ -1736,9 +1736,62 @@ and two things are refused, with the energy kept:
   0.004 in water in 6-31G, 0.025 in AlF in cc-pVTZ, the most met -- so the line
   is a judgement, and the printed number says how near a run came.
 
-``"lone_pair_holes": 0`` keeps the core, since closed lone pairs are told from it
-by their orbital energies. So does a CI on the reference orbitals,
-``"optimize_orbitals": false`` with ``"full_valence": true``.
+Neither is about how far a sound core relaxed: the optimised core of a complete
+valence CASSCF, or of an ORMAS-SCF with its lone pairs closed, is the one to
+analyse, and it passes. ``keywords.mcscf.freeze_core: true`` is for the first
+refusal, a core the wave function leaves open, which is what one or more holes in
+the lone pairs lead to; ``"lone_pair_holes": 0`` settles it too, since closed lone
+pairs are told from the core by their orbital energies. For the second there is a
+CI on the reference orbitals, ``"optimize_orbitals": false`` with
+``"full_valence": true``. An AVAS space is best replaced by ``full_valence``. A
+relaxed density's core comes with it: analyse the Hartree--Fock one.
+
+**Freezing the core has a price that the energy does not show.** A frozen core is
+not variational, so the kinetic and potential energies no longer balance.
+Ethane in the paper's basis, full valence CASSCF, against ``mcscf_cartesian``
+atoms, in millihartree:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 46 18 18 18
+
+   * -
+     - Core relaxed
+     - Core frozen
+     - Paper
+   * - Energy of the molecule, above relaxed
+     - 0
+     - 0.012
+     -
+   * - Energy of formation, E
+     - -1005.0
+     - -1005.0
+     - -1005.0
+   * - its kinetic part T
+     - 1009.3
+     - 1031.5
+     -
+   * - its potential part V
+     - -2014.4
+     - -2036.5
+     -
+   * - T + E, zero by the virial theorem at the minimum
+     - 4.3
+     - 26.5
+     -
+   * - Antisymmetry exclusion
+     - 3802.7
+     - 3746.9
+     - 3801.5
+
+So freeze it where it is undetermined and nowhere else.
+
+A core that relaxed moves the rows it is in: by 20 to 45 millihartree in the core
+shell of the orbital modification per 0.001 of an orbital, in water's CASSCF in
+6-31G, whose orbital modification is 496 millihartree with the core relaxed and
+697 with it frozen. The share is printed again below the resolution of the energy
+of formation. Rows that involve the core are not comparable between a table with
+a frozen core and one without.
 
 When the orientation is slow
 ----------------------------

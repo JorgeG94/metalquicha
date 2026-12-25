@@ -453,6 +453,9 @@ The methods:
   `freeze_core` leaves out every rotation of the lowest orbitals, not only those
   with the lone pairs, which core-bond and bond-lone pair rotations combine to.
   Water is then a minimum at -76.038532517672, 0.10 millihartree up.
+  It is for runs with a hole and not a default: the energy is then not
+  variational in the core, and T and V of an energy of formation move by tens of
+  millihartree for hundredths in E (ethane; `properties.md`).
 - **With one hole in one sigma lone pair the lone pair is not unique**, frozen
   core or no. HF is the plain case. Four electrons in its three sigma orbitals
   are two holes, a singlet pair of them is a symmetric matrix `M`, and at most

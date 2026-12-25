@@ -571,6 +571,19 @@ Coulombic -36576, the total right and nothing flagged. What it cost to find out:
   canonical orbitals, and it gained. **Two directions that lost equal shares have
   arbitrary singular vectors**, so it is the smallest eigenvalue of the gain
   over them that is asked and not each vector's own.
+- *Advice in a refusal has to work for the route that hit it.* A relaxed density
+  is not told a frozen count (every one from 5 to 10 is refused for KF), and an
+  AVAS space is sent to `full_valence`, having neither lone pairs to close nor
+  `freeze_core`. That is named for a core left open and no other; it counts nine
+  orbitals for gallium where the minimal basis has fourteen, so the count is
+  given where the two differ.
+- **A frozen core is the remedy for a core left open and not an improvement.** It
+  is not variational in the core. Ethane in the paper's basis: 0.012 mEh in the
+  energy, 22 in T and in V of formation, T + E of formation 26.5 against 4.3
+  relaxed (both on `mcscf_cartesian` atoms), and the exclusion row 3746.9 where
+  the paper has 3801.5 and the relaxed core 3802.7. So the owner freezes only
+  runs with lone-pair holes; full valence CASSCFs and zero-hole ORMAS relax it,
+  and rows with the core in them do not compare across the two.
 
 **The subspaces need not be a property of the wave function, and then the
 confined table is not either** (`mqc_ormas_partition`,
@@ -616,7 +629,7 @@ mEh of orbital modification at one energy, HF 330 to 510. What it cost to find o
   analysis: a CI on Hartree-Fock orbitals keeps the localized lone pairs for its
   partition, and water's hydrogens are then equal. The warning
   on atomic character (0.05) catches CF2 and N2 and not H2O2 (0.041).
-- *The rest is the optimiser's threshold.* F2 in 6-31G repeats to 7e-6 mEh at an
+- *The rest is the optimiser's threshold.* F2 in 6-31G repeats to 1e-5 mEh at an
   orbital gradient of 1e-8, 4e-6 at 1e-9 and 4e-8 at 1e-10.
 
 **A relaxed density's core does not hold two electrons per orbital.** The

@@ -1712,7 +1712,10 @@ per macro-iteration on 4 threads. There is no keyword for the choice.
 orbitals, with the virtual ones and with the other inactive ones. Convergence,
 and whether the orbitals are at a minimum, are then of the rotations left. The
 energy is a little higher than with the core let go, by 0.01 millihartree for N2
-at 1.6 Angstrom, CAS(6,6)/6-31G. It is PySCF's ``frozen`` and GAMESS's ``FCORE``.
+at 1.6 Angstrom, CAS(6,6)/6-31G. The kinetic and potential energies change by far
+more, since the energy is no longer at its minimum in the core: by 22 millihartree
+each in ethane's energy of formation, where the energy changes by 0.012
+(:doc:`bonding_analysis`). It is PySCF's ``frozen`` and GAMESS's ``FCORE``.
 It matters most for a space that lets electrons out of the lone pairs, where a
 core orbital let go changes places with one of them (see
 `Restricting the Occupations`_ below). It is for the energy of one

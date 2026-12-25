@@ -56,6 +56,9 @@ module test_mqc_ieda_formation
    use mqc_czt_ieda_formation, only: adapted_atomic_orbitals, free_atom_hybrids, &
                                      intra_atomic_parts, resolve_state, state_energy, &
                                      state_resolution_t, quao_operators_t
+   use mqc_czt_core_space, only: core_shells_t, projected_orbitals_t, core_trial_t, &
+                                 core_departure_t, check_core_space, CORE_FROM_DENSITY, &
+                                 CORE_FROM_VALENCE_SHELL, CORE_FROM_ACTIVE_SPACE
    use mqc_ieda_formation_types, only: ieda_formation_t, IEDA_N_ROWS, IEDA_N_STEPS, &
                                        IEDA_N_PARTS, IEDA_N_SHELLS, IEDA_N_COLUMNS, &
                                        IEDA_ROW_PROMOTION, IEDA_ROW_ORBITAL, &
@@ -418,6 +421,8 @@ contains
                                core_turned_into_a_closed_lone_pair_is_refused), &
                   new_unittest("core_is_judged_direction_by_direction", &
                                core_is_judged_direction_by_direction), &
+                  new_unittest("core_refusal_names_what_works", &
+                               core_refusal_names_what_works), &
                   new_unittest("lone_pairs_the_wave_function_leaves_open_are_chosen", &
                                lone_pairs_the_wave_function_leaves_open_are_chosen), &
                   new_unittest("windows_that_exclude_nothing_confine_nothing", &
@@ -3052,7 +3057,8 @@ contains
          call check(error,.not. formation%available, "a refused core left a table")
          if (allocated(error)) return
          call check(error, index(err%get_message(), "is not determined") > 0 &
-                    .and. index(err%get_message(), "lone_pair_holes: 0") > 0, &
+                    .and. index(err%get_message(), "lone_pair_holes: 0") > 0 &
+                    .and. index(err%get_message(), "freeze_core: true") > 0, &
                     "the refusal does not say why, or what to do: "//err%get_message())
          if (allocated(error)) return
          call err%clear()
@@ -3132,6 +3138,90 @@ contains
       end function turned
 
    end subroutine core_is_judged_direction_by_direction
+
+   subroutine core_refusal_names_what_works(error)
+      !! One core by every route that has one, lost or left open, and what each
+      !! is told to do. Freezing it is for the core left open alone.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: N_ROUTES = 8, N_NAMES = 7
+      integer, parameter :: SOURCES(N_ROUTES) = [CORE_FROM_VALENCE_SHELL, &
+                                                 CORE_FROM_VALENCE_SHELL, &
+                                                 CORE_FROM_VALENCE_SHELL, &
+                                                 CORE_FROM_VALENCE_SHELL, &
+                                                 CORE_FROM_ACTIVE_SPACE, &
+                                                 CORE_FROM_ACTIVE_SPACE, &
+                                                 CORE_FROM_DENSITY, CORE_FROM_VALENCE_SHELL]
+      logical, parameter :: LEFT_OPEN(N_ROUTES) = [.true., .true., .false., .false., &
+                                                   .true., .false., .false., .true.]
+      logical, parameter :: WINDOWS_OPEN(N_ROUTES) = [.true., .false., .true., .false., &
+                                                      .false., .false., .false., .false.]
+      integer, parameter :: DEFAULT_COUNT(N_ROUTES) = [1, 0, 1, 1, 1, 1, 1, 1]
+      integer, parameter :: AT(N_ROUTES) = [1, 1, 1, 1, 1, 1, 1, 2]
+         !! Which Hartree-Fock orbital is the core
+      character(len=24), parameter :: NAMES(N_NAMES) = ["freeze_core             ", &
+                                                        "n_frozen_core: 1        ", &
+                                                        "lone_pair_holes: 0      ", &
+                                                        "optimize_orbitals: false", &
+                                                        "full_valence: true      ", &
+                                                        "properties.density      ", &
+                                                        "model.method: 'hf'      "]
+      logical, parameter :: Y = .true., N = .false.
+      logical, parameter :: NAMED(N_NAMES, N_ROUTES) = reshape( &
+                            [Y, N, Y, N, N, N, N, &
+                             Y, Y, N, N, N, N, N, &
+                             N, N, Y, Y, N, N, N, &
+                             N, N, N, Y, N, N, N, &
+                             N, N, N, N, Y, N, N, &
+                             N, N, N, N, Y, N, N, &
+                             N, N, N, N, N, Y, N, &
+                             N, N, N, N, N, N, Y], [N_NAMES, N_ROUTES])
+      type(core_shells_t) :: shells
+      type(projected_orbitals_t) :: reference, analysed
+      type(core_trial_t) :: trial
+      type(core_departure_t) :: departure
+      type(aambs_dimensions_t) :: dims
+      type(error_t) :: err
+      real(dp) :: unit(3, 3)
+      integer :: i, k
+
+      ! Three orthonormal functions, the first an atom's core, and a core
+      ! orbital changed for the other occupied one altogether.
+      unit = 0.0_dp
+      do i = 1, 3
+         unit(i, i) = 1.0_dp
+      end do
+      shells%offset = [0]
+      shells%count = [1]
+      dims%n_core = 1
+      dims%n_occupied = 2
+      do k = 1, N_ROUTES
+         reference%coefficients = unit
+         if (AT(k) == 2) reference%coefficients = unit(:, [2, 1, 3])
+         reference%projection = transpose(reference%coefficients)
+         analysed%coefficients = unit
+         analysed%projection = unit
+         trial%core = [2]
+         ! What was the core is full in every determinant, or is not.
+         trial%also_full = pack([1], LEFT_OPEN(k))
+         trial%source = SOURCES(k)
+         trial%lone_pairs_open = WINDOWS_OPEN(k)
+         trial%n_frozen_default = DEFAULT_COUNT(k)
+         call check_core_space(unit, reference, analysed, shells, dims, trial, departure, err)
+         call check(error, err%has_error(), "a core lost altogether was taken")
+         if (allocated(error)) return
+         call check(error, (index(err%get_message(), "is not determined") > 0) &
+                    .eqv. LEFT_OPEN(k), "refused for the other reason: "//err%get_message())
+         if (allocated(error)) return
+         do i = 1, N_NAMES
+            call check(error, (index(err%get_message(), trim(NAMES(i))) > 0) .eqv. NAMED(i, k), &
+                       trim(NAMES(i))//" is named where it does not work, or not where it "// &
+                       "does: "//err%get_message())
+            if (allocated(error)) return
+         end do
+         call err%clear()
+      end do
+   end subroutine core_refusal_names_what_works
 
    subroutine confined_and_free(settings, fragment, confined, free, error)
       !! One wave function, localized inside the subspaces and over all of them
