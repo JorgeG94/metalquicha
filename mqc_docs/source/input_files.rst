@@ -83,6 +83,22 @@ Here is a complete example with all available options:
      "driver": "Energy"
    }
 
+Types of Values
+---------------
+
+Every value has to be of the type its key takes, and one that is not is refused
+with the key, the type expected and the type given, as in
+``molecules[0].geometry[5] must be a number, and the deck gives it a string``.
+Entries of a list are counted from zero in such a message.
+
+- A whole number does where a real is wanted, and ``50.0`` does for ``50``.
+  ``1.5`` is not a count, ``"0.74 A"`` is not a number and ``"yes"`` is not
+  ``true``.
+- A section is an object: ``"scf": "tight"`` is refused, and ``"scf": {}`` asks
+  for the defaults.
+- ``null`` is no value of any key, section or list entry. To leave a key at its
+  default, leave the key out.
+
 Backend Selection
 -----------------
 
@@ -2688,9 +2704,7 @@ Troubleshooting
    the usual cause is a misspelling or a key written at the wrong level.
 
 **"... must be an integer, and the deck gives it a string"**
-   A known key with a value of the wrong JSON type. ``"yes"`` is not ``true``,
-   ``1.5`` is not a count and ``null`` is not a way to leave a key out. A whole
-   number does where a real is wanted, and so does ``50.0`` for ``50``.
+   A known key with a value of the wrong JSON type: see `Types of Values`_.
 
 **"fragment charges sum to N but the molecular charge is M"**
    ``fragment_charges`` must add up to ``molecular_charge``. This is checked

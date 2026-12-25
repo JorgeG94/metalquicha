@@ -144,6 +144,9 @@ contains
                   new_unittest("mcscf_frozen_core", test_mcscf_frozen_core), &
                   new_unittest("frozen_core_count", test_frozen_core_count), &
                   new_unittest("wrong_types_are_refused", test_wrong_types), &
+                  new_unittest("wrong_entries_are_refused", test_wrong_entries), &
+                  new_unittest("a_block_is_an_object", test_blocks), &
+                  new_unittest("schema_strings_are_strings", test_schema_strings), &
                   new_unittest("optimization_hess_end", test_hess_end), &
                   new_unittest("optimization_target", test_opt_target), &
                   new_unittest("conical_intersection_keys", test_conical_keys), &
@@ -212,6 +215,224 @@ contains
       text = '"symbols": ["H", "H"], "geometry": [0.0, 0.0, 0.0, 0.7, 0.0, 0.0], '// &
              '"molecular_charge": 0, "molecular_multiplicity": 1'
    end function two_atoms
+
+   subroutine refuse(error, says)
+      !! Read the scratch deck, which has to be refused in these words
+      type(error_type), allocatable, intent(out) :: error
+      character(len=*), intent(in) :: says
+
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+
+      call read_deck(config, parse_error)
+      call check(error, parse_error%has_error(), "accepted, where it should say: "//says)
+      if (allocated(error)) return
+      call check(error, index(parse_error%get_message(), says) > 0, &
+                 "wanted: "//says//" and got: "//parse_error%get_message())
+   end subroutine refuse
+
+   subroutine test_wrong_entries(error)
+      !! An entry of a list is held to its type as a value by itself is
+      !!
+      !! `true` as a coordinate was read as one, which moved an atom an Angstrom,
+      !! and 1.9 as an atom index as 1.
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+      integer :: k
+
+      character(len=*), parameter :: FOUR = '"symbols": ["H", "H", "H", "H"], '// &
+                                     '"molecular_charge": 0, "molecular_multiplicity": 1, '
+      character(len=*), parameter :: PLACED = FOUR// &
+                                     '"geometry": [0, 0, 0, 0, 0, 0.74, 3, 0, 0, 3, 0, 0.74], '
+      character(len=*), parameter :: PAIRS = '"fragments": [[0, 1], [2, 3]], '
+      character(len=*), parameter :: AN_INTEGER = " must be an integer, and the deck gives it "
+
+      character(len=240), parameter :: MOLECULES(17) = [character(len=240) :: &
+                                                      FOUR//'"geometry": [true, 0, 0, 0, 0, 0.74, 3, 0, 0, 3, 0, 0.74]', &
+                                                     FOUR//'"geometry": [0, 0, 0, 0, 0, "0.74 A", 3, 0, 0, 3, 0, 0.74]', &
+                                                      FOUR//'"geometry": [null, 0, 0, 0, 0, 0.74, 3, 0, 0, 3, 0, 0.74]', &
+                                                        FOUR//'"geometry": "0 0 0"', &
+                                                        PLACED//'"cell": [10, "10", 10]', &
+                                                        PLACED//'"cell": null', &
+                                                        PLACED//'"fragments": [[0.9, 1.9], [2, 3]]', &
+                                                        PLACED//'"fragments": [["0", 1], [2, 3]]', &
+                                                        PLACED//'"fragments": [0, 1, 2, 3]', &
+                                                        PLACED//'"fragments": null', &
+                                                        PLACED//PAIRS//'"fragment_charges": [0, 0.5]', &
+                                                        PLACED//PAIRS//'"fragment_charges": null', &
+                                                        PLACED//PAIRS//'"fragment_multiplicities": 1', &
+                                                        PLACED//'"connectivity": [[0, 1.5, 1]]', &
+                                                        PLACED//'"connectivity": [[0, 1, 1], ["2", 3, 1]]', &
+                                                        PLACED//'"connectivity": null', &
+                                                        PLACED//PAIRS//'"fragment_potentials": ["water.efp", null]']
+      character(len=96), parameter :: SAID(17) = [character(len=96) :: &
+                                       "molecules[0].geometry[0] must be a number, and the deck gives it true or false", &
+                                            "molecules[0].geometry[5] must be a number, and the deck gives it a string", &
+                                                "molecules[0].geometry[0] must be a number, and the deck gives it null", &
+                                      "molecules[0].geometry must be a list of numbers, and the deck gives it a string", &
+                                                "molecules[0].cell[1] must be a number, and the deck gives it a string", &
+                                              "molecules[0].cell must be a list of numbers, and the deck gives it null", &
+                                                  "molecules[0].fragments[0][0]"//AN_INTEGER//"a number", &
+                                                  "molecules[0].fragments[0][0]"//AN_INTEGER//"a string", &
+                                           "molecules[0].fragments[0] must be a list, and the deck gives it an integer", &
+                                           "molecules[0].fragments must be a list of lists, and the deck gives it null", &
+                                                  "molecules[0].fragment_charges[1]"//AN_INTEGER//"a number", &
+                                                  "molecules[0].fragment_charges must be a list of integers", &
+                                                  "molecules[0].fragment_multiplicities must be a list of integers", &
+                                                  "molecules[0].connectivity[0][1]"//AN_INTEGER//"a number", &
+                                                  "molecules[0].connectivity[1][0]"//AN_INTEGER//"a string", &
+                                                  "molecules[0].connectivity must be a list of lists", &
+                                                  "molecules[0].fragment_potentials[1] must be a string"]
+
+      character(len=112), parameter :: KEYWORDS(15) = [character(len=112) :: &
+                        '"mcscf": {"ormas": {"subspaces": [1, 2.7], "min_electrons": [1, 2], "max_electrons": [2, 3]}}', &
+                       '"mcscf": {"ormas": {"subspaces": [1, 2], "min_electrons": [null, 2], "max_electrons": [2, 3]}}', &
+                       '"mcscf": {"ormas": {"subspaces": [1, 2], "min_electrons": [1, 2], "max_electrons": [2, true]}}', &
+                             '"mcscf": {"full_valence": true, "ormas": {"lone_pair_holes": 1, "lone_pairs": [1.5, 1]}}', &
+                                                       '"mcscf": {"avas": {"orbitals": ["H 1s", 1]}}', &
+                                                       '"mcscf": {"n_states": 2, "weights": ["0.5", 0.5]}', &
+                                                       '"mcscf": {"n_states": 2, "gradient_roots": [1.5]}', &
+                                                       '"mcscf": {"n_states": 2, "nac_pairs": [[1, 2.5]]}', &
+                                                       '"fragmentation": {"method": "MBE", "detached_atoms": [0.5]}', &
+                                                       '"fragmentation": {"method": "MBE", "detached_atoms": 1}', &
+                                                       '"optimization": {"frozen_atoms": [0, 1.5]}', &
+                                               '"optimization": {"constraints": [{"type": "bond", "atoms": [0, "1"]}]}', &
+                                                       '"optimization": {"constraints": ["bond"]}', &
+                                                       '"neo": {"quantum_nuclei": [0, "H"]}', &
+                                                       '"neo": {"quantum_nuclei": ["H", 1]}']
+      character(len=72), parameter :: NAMED(15) = [character(len=72) :: &
+                                                   "keywords.mcscf.ormas.subspaces[1] must be an integer", &
+                                                   "keywords.mcscf.ormas.min_electrons[0] must be an integer", &
+                                                   "keywords.mcscf.ormas.max_electrons[1] must be an integer", &
+                                                   "keywords.mcscf.ormas.lone_pairs[0] must be an integer", &
+                                                   "keywords.mcscf.avas.orbitals[1] must be a string", &
+                                                   "keywords.mcscf.weights[0] must be a number", &
+                                                   "keywords.mcscf.gradient_roots[0] must be an integer", &
+                                                   "keywords.mcscf.nac_pairs[0][1] must be an integer", &
+                                                   "keywords.fragmentation.detached_atoms[0] must be an integer", &
+                                                   "keywords.fragmentation.detached_atoms must be a list of integers", &
+                                                   "keywords.optimization.frozen_atoms[1] must be an integer", &
+                                                   "keywords.optimization.constraints[0].atoms[1] must be an integer", &
+                                                   "keywords.optimization.constraints[0] must be an object", &
+                                                   "keywords.neo.quantum_nuclei[1] must be an integer", &
+                                                   "keywords.neo.quantum_nuclei[1] must be a string"]
+
+      do k = 1, size(MOLECULES)
+         call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", trim(MOLECULES(k)))
+         call refuse(error, trim(SAID(k)))
+         if (allocated(error)) return
+      end do
+      do k = 1, size(KEYWORDS)
+         call write_deck('"method": "casscf", "basis": "sto-3g"', "Energy", trim(KEYWORDS(k)), &
+                         "", two_atoms())
+         call refuse(error, trim(NAMED(k)))
+         if (allocated(error)) return
+      end do
+      ! A message made where the value is read counts the same way.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      '"symbols": ["H"], "geometry": [0, 0, 0], "molecular_charge": 0.5, '// &
+                      '"molecular_multiplicity": 2')
+      call refuse(error, "molecules[0].molecular_charge must be an integer")
+      if (allocated(error)) return
+
+      ! What stood for an entry before still does.
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", &
+                      PLACED//'"fragments": [[0.0, 1.0], [2, 3]], "fragment_charges": [0.0, 0], '// &
+                      '"connectivity": [[0, 1.0, 1]]')
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, all(config%fragments(1)%indices == [0, 1]) .and. &
+                 config%bonds(1)%atom_j == 1 .and. close_enough(config%geometry%coords(1, 3), 3.0_dp), &
+                 "1.0 is an index and 3 is a coordinate")
+   end subroutine test_wrong_entries
+
+   subroutine test_blocks(error)
+      !! A block that is not an object has no keys to be wrong, and set nothing
+      type(error_type), allocatable, intent(out) :: error
+      integer :: k
+
+      character(len=48), parameter :: VALUES(4) = [character(len=48) :: '"tight"', "5", "null", "[]"]
+      character(len=24), parameter :: TYPES(4) = [character(len=24) :: "a string", "an integer", &
+                                                                                                         "null", "a list"]
+      character(len=24), parameter :: NESTED(13) = [character(len=24) :: &
+                                                    "scf", "correlation", "cc", "dft", "mcscf", &
+                                                    "pcm", "efp", "efmo", "guess", "hessian", "xtb", &
+                                                    "optimization", "fragmentation"]
+      character(len=48), parameter :: DEEPER(5) = [character(len=48) :: &
+                                                   '"mcscf": {"avas": 5}', &
+                                                   '"mcscf": {"ormas": 5}', &
+                                                   '"correlation": {"local": 5}', &
+                                                   '"fragmentation": {"method": "MBE", "cutoffs": 5}', &
+                                                   '"aimd": 5']
+      character(len=32), parameter :: PATHS(5) = [character(len=32) :: &
+                                                  "keywords.mcscf.avas", "keywords.mcscf.ormas", &
+                                                  "keywords.correlation.local", &
+                                                  "keywords.fragmentation.cutoffs", "keywords.aimd"]
+
+      do k = 1, size(VALUES)
+         call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
+                         '"scf": '//trim(VALUES(k)), "", two_atoms())
+         call refuse(error, "keywords.scf must be an object, and the deck gives it "//trim(TYPES(k)))
+         if (allocated(error)) return
+         call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", two_atoms(), &
+                         root='"keywords": '//trim(VALUES(k)))
+         call refuse(error, "keywords must be an object, and the deck gives it "//trim(TYPES(k)))
+         if (allocated(error)) return
+         call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", "", two_atoms(), &
+                         root='"system": '//trim(VALUES(k)))
+         call refuse(error, "system must be an object, and the deck gives it "//trim(TYPES(k)))
+         if (allocated(error)) return
+      end do
+      do k = 1, size(NESTED)
+         call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", &
+                         '"'//trim(NESTED(k))//'": null', "", two_atoms())
+         call refuse(error, "keywords."//trim(NESTED(k))//" must be an object")
+         if (allocated(error)) return
+      end do
+      do k = 1, size(DEEPER)
+         call write_deck('"method": "casscf", "basis": "sto-3g"', "Energy", trim(DEEPER(k)), "", &
+                         two_atoms())
+         call refuse(error, trim(PATHS(k))//" must be an object")
+         if (allocated(error)) return
+      end do
+      call write_deck('"method": "hf", "basis": "sto-3g"', "Energy", "", '"logger": "debug"', &
+                      two_atoms())
+      call refuse(error, "system.logger must be an object")
+   end subroutine test_blocks
+
+   subroutine test_schema_strings(error)
+      !! `schema.name` and `schema.version` are strings, 1.0 no less than null
+      type(error_type), allocatable, intent(out) :: error
+      integer :: unit, k
+
+      character(len=48), parameter :: BLOCKS(4) = [character(len=48) :: &
+                                                   '{"name": "x", "version": 1.0}', &
+                                                   '{"name": 5, "version": "1.0"}', &
+                                                   '{"name": "x", "version": null}', "5"]
+      character(len=48), parameter :: SAID(4) = [character(len=48) :: &
+                                                 "schema.version must be a string", &
+                                                 "schema.name must be a string", &
+                                                 "schema.version must be a string", &
+                                                 "schema must be an object"]
+
+      do k = 1, size(BLOCKS)
+         open (newunit=unit, file=DECK, status="replace", action="write")
+         write (unit, "(A)") '{"schema": '//trim(BLOCKS(k))//','
+         write (unit, "(A)") '"model": {"method": "hf", "basis": "sto-3g"}, "driver": "Energy",'
+         write (unit, "(A)") '"molecules": [{'//two_atoms()//'}]}'
+         close (unit)
+         call refuse(error, trim(SAID(k)))
+         if (allocated(error)) return
+      end do
+      open (newunit=unit, file=DECK, status="replace", action="write")
+      write (unit, "(A)") '{"schema": {"name": "x", "version": "1.0"},'
+      write (unit, "(A)") '"model": {"method": "hf", "basis": "sto-3g"}, "driver": "Energy",'
+      write (unit, "(A)") '"molecules": {'//two_atoms()//'}}'
+      close (unit)
+      call refuse(error, "molecules must be a list of objects, and the deck gives it an object")
+   end subroutine test_schema_strings
 
    subroutine test_scf_eri_path(error)
       !! `keywords.scf.eri_path`: absent leaves it unset, a spelling is kept
