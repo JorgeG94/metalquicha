@@ -64,6 +64,7 @@ module mqc_czt_mcscf
    use pic_lapack_interfaces, only: pic_syev
    use mqc_orbital_rotation, only: rotation_matrix, level_shifted_step, &
                                    rotation_hessian_t, subspace_newton_step, &
+                                   step_control_t, &
                                    MIN_CURVATURE, SADDLE_CURVATURE, MAX_ROTATION, &
                                    MIN_ROTATION, ENERGY_RESOLUTION, TRUST_GROWTH
    implicit none
@@ -696,7 +697,7 @@ contains
    end subroutine softest_rotation
 
    subroutine iterative_newton_step(operator, gradient, escape, kappa, lowest, predicted, &
-                                    products, error, tolerance, softest_allowed, radius)
+                                    products, error, control)
       !! `newton_step` without building or diagonalising the Hessian
       !!
       !! `mqc_orbital_rotation`'s `subspace_newton_step` on the operator, with
@@ -716,19 +717,15 @@ contains
       integer, intent(out) :: products
          !! Hessian-vector products spent
       type(error_t), intent(inout) :: error
-      real(dp), intent(in), optional :: tolerance
-         !! In place of `ITERATIVE_TOLERANCE`
-      real(dp), intent(in), optional :: softest_allowed   !! As `level_shifted_step`
-      real(dp), intent(in), optional :: radius            !! As `level_shifted_step`
+      type(step_control_t), intent(in), optional :: control
+         !! `ITERATIVE_SUBSPACE` and `ITERATIVE_TOLERANCE` if absent
 
+      type(step_control_t) :: how
       real(dp), allocatable :: flat_gradient(:), step(:)
-      real(dp) :: stop_at
-      integer :: n_mo, n_param, l, subspace
+      integer :: n_mo, n_param, l
 
-      subspace = ITERATIVE_SUBSPACE
-      if (allocated(operator%response)) subspace = COUPLED_SUBSPACE
-      stop_at = ITERATIVE_TOLERANCE
-      if (present(tolerance)) stop_at = tolerance
+      how = step_control_t(max_subspace=ITERATIVE_SUBSPACE, tolerance=ITERATIVE_TOLERANCE)
+      if (present(control)) how = control
       lowest = 0.0_dp
       predicted = 0.0_dp
       products = 0
@@ -746,9 +743,7 @@ contains
       call subspace_newton_step(operator, &
                                 approximate_hessian_diagonal(operator%fock, operator%rows, &
                                                              operator%cols), &
-                                flat_gradient, escape, step, lowest, predicted, products, error, &
-                                max_subspace=subspace, tolerance=stop_at, &
-                                softest_allowed=softest_allowed, radius=radius)
+                                flat_gradient, escape, step, lowest, predicted, products, error, how)
       if (error%has_error()) return
 
       do l = 1, n_param
@@ -1736,9 +1731,10 @@ contains
                                                          RESPONSE_SHARE*newton_tolerance)
                call iterative_newton_step(hessian_operator, gradient, MAX_ROTATION, kappa, &
                                           lowest, predicted, hessian_products, error, &
-                                          tolerance=newton_tolerance, &
-                                          softest_allowed=COUPLED_CURVATURE, &
-                                          radius=RADIUS_PER_ELEMENT*trust)
+                                          step_control_t(max_subspace=COUPLED_SUBSPACE, &
+                                                         tolerance=newton_tolerance, &
+                                                         softest_allowed=COUPLED_CURVATURE, &
+                                                         radius=RADIUS_PER_ELEMENT*trust))
             else
                call iterative_newton_step(hessian_operator, gradient, MAX_ROTATION, kappa, &
                                           lowest, predicted, hessian_products, error)
