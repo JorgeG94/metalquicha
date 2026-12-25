@@ -20,8 +20,19 @@ module mqc_czt_lone_pair_space
    !!   the lone pairs are its null vectors and a plane in the rest: one of the
    !!   two closed families of planes a quadric has. Both are followed, and they
    !!   run into one where an eigenvalue vanishes.
+   !! - *the images of the partition under the wave function's own symmetries*.
+   !!   Changing the sign of some natural orbitals is one where it leaves the
+   !!   two-particle density as it is, and it takes a partition that holds the
+   !!   wave function to another, whatever its windows and however many
+   !!   subspaces it has. A symmetric molecule whose optimised lone pairs lean
+   !!   to one side has the mirror image too.
+   !!
    !! Any other freedom is refused by name, and so are two partitions that are
    !! as atomic as each other and give the atoms different electrons.
+   ! TODO(mqc): an isolated partition no symmetry leads to is not found, and
+   ! the table is then that of the one given. A search from every exchange of a
+   ! lone pair with a bond orbital found none in 13 molecules, and missed the
+   ! mirror image in O2.
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
    use pic_lapack_interfaces, only: pic_syev
@@ -60,6 +71,14 @@ module mqc_czt_lone_pair_space
    integer, parameter :: MAX_BISECTIONS = 200
    real(dp), parameter :: FLAT = 1.0e-15_dp
       !! Slope of the character, per radian, that is rounding's
+   real(dp), parameter :: EXACTLY = 1.0e-10_dp
+      !! How far an occupation may be from two, or from none, and be that
+   real(dp), parameter :: NOT_ZERO = 1.0e-6_dp
+      !! An element of the two-particle density a symmetry has to respect. What
+      !! convergence leaves of one that should vanish is under 1e-8; water with
+      !! one hole, whose wave function leans to one side, has 1e-4.
+   integer, parameter :: MAX_SIGNS = 31       !! Orbitals whose signs fit an integer
+   integer, parameter :: MAX_PATTERNS = 256   !! Symmetries looked at, or twice that
    real(dp), parameter :: SAME = 1.0e-9_dp
       !! Under this two characters, or two occupations, are equal
    real(dp), parameter :: SAME_POPULATION = 1.0e-4_dp
@@ -181,7 +200,6 @@ contains
                            LOCALIZE_FREELY)
             return
          end if
-         return
       end if
 
       call ormas_density_matrices(space, ci, judge%dm1, dm2, error)
@@ -193,7 +211,11 @@ contains
       given%rotation = identity(space%n_active_orbitals)
       call measure(judge, given)
       call measure_free(judge)
-      call follow_planes(judge, planes, candidates, error)
+      if (is_family) then
+         call follow_planes(judge, planes, candidates, error)
+      else
+         call find_images(judge, dm2, candidates, error)
+      end if
       if (error%has_error()) return
       call take_the_most_atomic(space, ci, judge, given,.not. is_family, candidates, &
                                 settled, error)
@@ -454,6 +476,132 @@ contains
          angle(j + 1) = held
       end do
    end function angles_to_look_at
+
+   subroutine find_images(judge, dm2, candidates, error)
+      !! The partition given under the sign changes that leave the wave function
+      !!
+      !! Over natural orbitals, a sign for each. Every element of the
+      !! two-particle density that is not zero says that the product of its four
+      !! signs is one: a system of equations over two elements, whose solutions
+      !! are the symmetries.
+      type(judge_t), intent(in) :: judge
+      real(dp), intent(in) :: dm2(:, :, :, :)   !! In the orbitals given
+      type(point_t), allocatable, intent(out) :: candidates(:)
+      type(error_t), intent(inout) :: error
+
+      type(point_t) :: point
+      real(dp), allocatable :: natural(:, :), occupation(:), d(:, :, :, :), sign_of(:)
+      integer, allocatable :: equation(:), solutions(:)
+      logical, allocatable :: moves(:)
+      integer :: n, p, q, r, t, k, i, bit, row
+
+      allocate (candidates(0))
+      if (error%has_error()) return
+      n = size(judge%dm1, 1)
+      if (n > MAX_SIGNS) return
+      natural = judge%dm1
+      call eigen(natural, occupation, error)
+      if (error%has_error()) return
+      ! A full or an empty orbital changes sign for nothing.
+      moves = occupation > EXACTLY .and. occupation < 2.0_dp - EXACTLY
+      call rotated_tensor(dm2, natural, d)
+
+      ! Gauss elimination, a row for each leading bit
+      allocate (equation(0:n - 1), source=0)
+      do t = 1, n
+         do r = 1, n
+            do q = 1, n
+               do p = 1, n
+                  if (abs(d(p, q, r, t)) < NOT_ZERO) cycle
+                  row = 0
+                  do i = 1, 4
+                     k = merge(merge(p, q, i == 1), merge(r, t, i == 3), i <= 2)
+                     if (moves(k)) row = ieor(row, ibset(0, k - 1))
+                  end do
+                  do bit = n - 1, 0, -1
+                     if (.not. btest(row, bit)) cycle
+                     if (equation(bit) == 0) then
+                        equation(bit) = row
+                        exit
+                     end if
+                     row = ieor(row, equation(bit))
+                  end do
+               end do
+            end do
+         end do
+      end do
+      solutions = solved()
+
+      allocate (sign_of(n))
+      do k = 1, size(solutions)
+         do i = 1, n
+            sign_of(i) = merge(-1.0_dp, 1.0_dp, btest(solutions(k), i - 1))
+         end do
+         point%rotation = matmul(natural*spread(sign_of, 1, n), transpose(natural))
+         if (is_known(point%rotation)) cycle
+         call measure(judge, point)
+         candidates = [candidates, point]
+      end do
+
+   contains
+
+      function solved() result(patterns)
+         !! The patterns of changed signs that satisfy every equation
+         integer, allocatable :: patterns(:)
+
+         integer :: bit, k, held
+
+         patterns = [0]
+         ! A bit no equation leads with is free, and one that leads is settled
+         ! by the bits below it.
+         do bit = 0, n - 1
+            if (.not. moves(bit + 1)) cycle
+            if (equation(bit) == 0) then
+               if (size(patterns) >= MAX_PATTERNS) cycle
+               patterns = [patterns, ibset(patterns, bit)]
+            else
+               do k = 1, size(patterns)
+                  held = iand(patterns(k), equation(bit))
+                  if (mod(popcnt(held), 2) == 1) patterns(k) = ibset(patterns(k), bit)
+               end do
+            end if
+         end do
+      end function solved
+
+      logical function is_known(rotation) result(known)
+         !! Whether this is the partition given, or one of those already found
+         real(dp), intent(in) :: rotation(:, :)
+
+         integer :: k
+
+         known = distance(rotation, identity(n), judge%first) < SAME_PARTITION
+         do k = 1, size(candidates)
+            if (known) return
+            known = distance(rotation, candidates(k)%rotation, judge%first) < SAME_PARTITION
+         end do
+      end function is_known
+
+   end subroutine find_images
+
+   subroutine rotated_tensor(tensor, rotation, rotated)
+      !! A two-particle density in other orbitals
+      real(dp), intent(in) :: tensor(:, :, :, :)
+      real(dp), intent(in) :: rotation(:, :)   !! The other orbitals, one per column
+      real(dp), allocatable, intent(out) :: rotated(:, :, :, :)
+
+      real(dp), allocatable :: before(:, :), after(:, :)
+      integer :: n, turn
+
+      n = size(tensor, 1)
+      before = reshape(tensor, [n, n**3])
+      allocate (after(n**3, n))
+      ! Each product turns the index it acted on to the back.
+      do turn = 1, 4
+         call pic_gemm(before, rotation, after, transa="T")
+         before = reshape(after, [n, n**3])
+      end do
+      rotated = reshape(before, [n, n, n, n])
+   end subroutine rotated_tensor
 
    pure function distance(one, other, first) result(length)
       !! Between the projectors on the subspaces of two partitions, the largest

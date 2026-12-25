@@ -8,20 +8,24 @@ module mqc_ormas_partition
    !! is `l.M l = 0`, which a whole cone of `l` meets.
    !!
    !! `partition_leak` says which rotations between two subspaces leave the wave
-   !! function in the space to first order, and `carry_to_partition` expands it
+   !! function in the space to first order, `leaves_the_space` whether the
+   !! windows took anything from it at all, and `carry_to_partition` expands it
    !! in another partition that holds it.
    use, intrinsic :: iso_fortran_env, only: int64
    use pic_types, only: dp
    use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
+   use mqc_ci, only: absorb_one_electron, sigma_vector
    use mqc_ci_transform, only: string_rotation_matrix, transform_ci_vector, &
                                scatter_restricted_ci, gather_restricted_ci
+   use mqc_determinants, only: link_table_t, build_link_table
    use mqc_ormas_space, only: ormas_space_t
    use mqc_ormas_ci, only: ormas_density_matrices
    implicit none
    private
 
    public :: partition_leak
+   public :: leaves_the_space
    public :: carry_to_partition
 
    real(dp), parameter :: NORM_LOST_MAX = 1.0e-10_dp
@@ -120,6 +124,40 @@ contains
          end do
       end do
    end subroutine at_the_edge
+
+   subroutine leaves_the_space(space, ci, h1e, eri, outside, error)
+      !! How far a restricted state is from one of the complete space
+      !!
+      !! The norm of what the complete space's Hamiltonian puts outside the
+      !! restricted one. Zero for a state the windows took nothing from, which
+      !! then belongs to the complete space and to no partition of it.
+      type(ormas_space_t), intent(in) :: space
+      real(dp), intent(in) :: ci(:)              !! (space%n_determinants), an eigenvector
+      real(dp), intent(in) :: h1e(:, :)          !! (n_active, n_active)
+      real(dp), intent(in) :: eri(:, :, :, :)    !! `(pq|rs)`, active
+      real(dp), intent(out) :: outside           !! Hartree
+      type(error_t), intent(inout) :: error
+
+      type(link_table_t) :: alpha, beta
+      real(dp), allocatable :: whole(:, :), image(:, :), folded(:, :), inside(:)
+
+      outside = huge(1.0_dp)
+      if (error%has_error()) return
+      call scatter_restricted_ci(space, ci, whole, error)
+      call absorb_one_electron(h1e, eri, space%n_alpha + space%n_beta, folded, error)
+      call build_link_table(space%n_active_orbitals, space%n_alpha, alpha, error)
+      call build_link_table(space%n_active_orbitals, space%n_beta, beta, error)
+      if (error%has_error()) return
+      allocate (image, mold=whole)
+      call sigma_vector(folded, whole, alpha, beta, image, error)
+      call gather_restricted_ci(space, image, inside, error)
+      if (error%has_error()) return
+      ! The part inside taken out before anything is squared: it is the energy.
+      call scatter_restricted_ci(space, inside, whole, error)
+      outside = norm2(image - whole)
+      call alpha%destroy()
+      call beta%destroy()
+   end subroutine leaves_the_space
 
    subroutine carry_to_partition(space, rotation, ci, carried, error)
       !! Expand a restricted wave function in another partition that holds it

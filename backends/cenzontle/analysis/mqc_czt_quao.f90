@@ -69,6 +69,9 @@ module mqc_czt_quao
       !! Size of `G_A - G_B`'s traceless part below which every angle gives the
       !! same functional and the pair is left alone
    integer, parameter :: REFINE_MAX_SWEEPS = 5000
+   real(dp), parameter :: CLAIM_TIE = 1.0e-6_dp
+      !! Two atoms' squared projections on one subspace are equal under this.
+      !! Convergence leaves 1e-8 between equivalent atoms.
       !! The refinement normally settles in a few tens of sweeps. The cap only
       !! stops a run that cannot settle, and is set high enough that one
       !! converging linearly at 0.995 per sweep from an angle of 0.1 still
@@ -406,7 +409,7 @@ contains
       real(dp), allocatable :: pool(:, :), weight(:), sigma(:, :), block(:, :)
       real(dp), allocatable :: piece(:)
       integer, allocatable :: pool_atom(:), pool_sub(:), taken(:), share(:)
-      integer :: n_val, n_sub, k, iatom, m, width, i, j, n_cand, filled, best, kept
+      integer :: n_val, n_sub, k, iatom, m, width, i, j, n_cand, filled, best, kept, tied
       real(dp) :: top
 
       if (error%has_error()) return
@@ -458,6 +461,7 @@ contains
       allocate (taken(n_cand), share(natm))
       taken = 0
       share = 0
+      tied = 0
       do k = 1, n_sub
          width = last(k) - first(k) + 1
          do kept = 1, width
@@ -479,6 +483,7 @@ contains
             taken(best) = 1
             share(pool_atom(best)) = share(pool_atom(best)) + 1
          end do
+         if (any(taken == 0 .and. pool_sub == k .and. weight > top - CLAIM_TIE)) tied = k
       end do
 
       ! Every atom that had something to claim must end up with something: an
@@ -501,6 +506,17 @@ contains
             return
          end if
       end do
+
+      if (tied > 0) then
+         call error%set(ERROR_VALIDATION, "subspace "//to_char(tied)//" has "// &
+                        to_char(last(tied) - first(tied) + 1)//" orbitals and two "// &
+                        "claims on the last of them are equal, so which atom it "// &
+                        "belongs to is arbitrary: equivalent atoms cannot share a "// &
+                        "subspace that does not divide among them. Give each its own "// &
+                        "lone pairs, or localize over the complete space with "// &
+                        "properties.bonding_analysis.restrict_localization: false.")
+         return
+      end if
 
       ! Laid out subspace by subspace and, inside each, atom by atom, so with
       ! one subspace the ordering is atom-major.

@@ -29,6 +29,7 @@ contains
                   new_unittest("other_partition_is_refused", other_partition_is_refused), &
                   new_unittest("both_families_lead_to_one_partition", &
                                both_families_lead_to_one_partition), &
+                  new_unittest("mirror_image_is_refused", mirror_image_is_refused), &
                   new_unittest("full_bond_orbital_is_refused", full_bond_orbital_is_refused) &
                   ]
    end subroutine collect_mqc_ormas_partition_tests
@@ -347,6 +348,77 @@ contains
       end subroutine orthonormal
 
    end subroutine both_families_lead_to_one_partition
+
+   subroutine mirror_image_is_refused(error)
+      !! A symmetric wave function in a partition that leans to one side
+      !!
+      !! Three holes in four orbitals, one of them of the other spin. Changing
+      !! the sign of the second orbital leaves the wave function alone and takes
+      !! the lone pair `(0.8, 0.6)`, which has one hole at most, to
+      !! `(0.8, -0.6)`, which has too. The one lies on the first atom and the
+      !! other on the second, and nothing says which is meant.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ormas_space_t) :: space
+      type(atomic_claims_t) :: atoms
+      type(settled_partition_t) :: settled
+      type(error_t) :: err
+      real(dp), allocatable :: ci(:, :), turned(:, :), alpha(:, :), beta(:, :), flat(:)
+      real(dp) :: lean(4, 4)
+      real(dp), parameter :: H = 1.0_dp/sqrt(2.0_dp)
+
+      allocate (ci(4, 6), source=0.0_dp)
+      ! 0.64 of the first and 0.36 of the second cancel in either lone pair.
+      call put(1, 1, 3, 0.36_dp*0.5_dp)
+      call put(2, 2, 3, -0.64_dp*0.5_dp)
+      call put(1, 1, 4, 0.36_dp*0.3_dp)
+      call put(2, 2, 4, -0.64_dp*0.3_dp)
+      call put(1, 3, 4, 0.6_dp)
+      call put(3, 1, 3, 0.25_dp)
+      call put(3, 1, 4, -0.35_dp)
+      call put(3, 3, 4, 0.2_dp)
+      call put(4, 1, 3, 0.4_dp)
+      call put(4, 1, 4, 0.15_dp)
+      call put(4, 3, 4, -0.3_dp)
+      ci = ci/norm2(ci)
+      lean = reshape([0.8_dp, 0.6_dp, 0.0_dp, 0.0_dp, -0.6_dp, 0.8_dp, 0.0_dp, 0.0_dp, &
+                      0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp], [4, 4])
+      call string_rotation_matrix(lean, 3, alpha, err)
+      call string_rotation_matrix(lean, 2, beta, err)
+      call transform_ci_vector(alpha, beta, ci, turned, err)
+      call build_ormas_space([1, 2], 4, 3, 2, [1, 3], [2, 4], space, err)
+      call gather_restricted_ci(space, turned, flat, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, sum(flat**2), 1.0_dp, thr=TOL, more="the lone pair has two holes")
+      if (allocated(error)) return
+
+      allocate (atoms%atomic_numbers, source=[9, 9])
+      allocate (atoms%offset, source=[0, 2])
+      allocate (atoms%count, source=[2, 2])
+      atoms%mixed = reshape([H, H, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, H, H, &
+                             H, -H, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, H, -H], [4, 4])
+      call settle_partition(space, flat, lean, atoms, settled, err)
+      call check(error, err%has_error(), "one of two mirror images was used")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "are the most atomic alike") > 0, &
+                 "refused for another reason: "//err%get_message())
+
+   contains
+
+      subroutine put(p, q, r, amplitude)
+         !! The determinant without `p` of one spin, and `q < r` of the other
+         integer, intent(in) :: p, q, r
+         real(dp), intent(in) :: amplitude
+
+         integer, parameter :: OF_PAIR(4, 4) = reshape([0, 6, 5, 3, 6, 0, 4, 2, &
+                                                        5, 4, 0, 1, 3, 2, 1, 0], [4, 4])
+            !! The string without two orbitals, in ascending order
+
+         ci(5 - p, OF_PAIR(q, r)) = amplitude*(-1.0_dp)**(p + q + r)
+      end subroutine put
+
+   end subroutine mirror_image_is_refused
 
    subroutine full_bond_orbital_is_refused(error)
       !! An orbital of the bonds that is full in every determinant is as much a

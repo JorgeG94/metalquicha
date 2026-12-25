@@ -425,6 +425,10 @@ contains
                                core_refusal_names_what_works), &
                   new_unittest("lone_pairs_the_wave_function_leaves_open_are_chosen", &
                                lone_pairs_the_wave_function_leaves_open_are_chosen), &
+                  new_unittest("windows_that_took_nothing_confine_nothing", &
+                               windows_that_took_nothing_confine_nothing), &
+                  new_unittest("lone_pair_between_equal_atoms_is_refused", &
+                               lone_pair_between_equal_atoms_is_refused), &
                   new_unittest("windows_that_exclude_nothing_confine_nothing", &
                                windows_that_exclude_nothing_confine_nothing), &
                   new_unittest("core_lost_to_the_lone_pairs_is_refused", &
@@ -3296,6 +3300,58 @@ contains
       call check(error, confined%rows(1, IEDA_ROW_ORBITAL) < 0.2_dp, &
                  "F2's orbital modification is that of another partition")
    end subroutine lone_pairs_the_wave_function_leaves_open_are_chosen
+
+   subroutine triplet_oxygen(n_lone, settings, fragment)
+      !! O2 with its first orbitals allowed one hole
+      integer, intent(in) :: n_lone
+      type(cuest_scf_settings_t), intent(out) :: settings
+      type(physical_fragment_t), intent(out) :: fragment
+
+      real(dp), parameter :: O2(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 2.2828_dp], [3, 2])
+
+      call lone_pair_settings(settings)
+      settings%basis_set = "sto-3g"
+      settings%max_iter = 300
+      settings%mcscf%optimize_orbitals = .true.
+      settings%mcscf%freeze_core = .true.
+      settings%mcscf%ormas_lone_pair_holes = -1
+      settings%mcscf%ormas_subspaces = [1, n_lone + 1]
+      settings%mcscf%ormas_min_electrons = [2*n_lone - 1, 12 - 2*n_lone]
+      settings%mcscf%ormas_max_electrons = [2*n_lone, 13 - 2*n_lone]
+      call small_fragment([8, 8], O2, 0, 3, fragment)
+   end subroutine triplet_oxygen
+
+   subroutine windows_that_took_nothing_confine_nothing(error)
+      !! One orbital of O2 with at most one hole: symmetry forbids the second,
+      !! so the state is the complete space's, in a partition that leans to one
+      !! atom. Confined to it the atoms had 7.986 and 8.014 electrons and the
+      !! orbital modification was 1353 millihartree for 261.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(ieda_formation_t) :: confined, free
+
+      call triplet_oxygen(1, settings, fragment)
+      call confined_and_free(settings, fragment, confined, free, error)
+      if (allocated(error)) return
+      call check(error, maxval(abs(confined%rows - free%rows)), 0.0_dp, thr=TOL_IDENTITY, &
+                 more="a row of O2")
+   end subroutine windows_that_took_nothing_confine_nothing
+
+   subroutine lone_pair_between_equal_atoms_is_refused(error)
+      !! Three orbitals of O2 with at most one hole. State and partition are
+      !! symmetric, and one atom got two of the three by rounding: 7.54 and
+      !! 8.46 electrons.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      call triplet_oxygen(3, settings, fragment)
+      call expect_no_table(settings, fragment, "O2", error)
+   end subroutine lone_pair_between_equal_atoms_is_refused
 
    subroutine windows_that_exclude_nothing_confine_nothing(error)
       !! HF with two holes: its two bond orbitals hold no more, so the space is

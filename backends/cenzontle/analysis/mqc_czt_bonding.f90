@@ -54,6 +54,7 @@ module mqc_czt_bonding
                                rotation_stays_within, transform_restricted_ci, &
                                MAX_RECTANGLE
    use mqc_ormas_space, only: ormas_space_t, describes_a_cas
+   use mqc_ormas_partition, only: leaves_the_space
    use mqc_ormas_ci, only: ormas_density_matrices
    use mqc_czt_ieda, only: kinetic_decomposition, print_kinetic_decomposition, &
                            nuclear_attraction_per_atom, quao_nuclear_attraction, &
@@ -134,6 +135,14 @@ module mqc_czt_bonding
       !! How far a natural occupation may sit from two for its orbital to be
       !! one that every determinant holds full. Rounding leaves 1e-15 and the
       !! fullest orbital with a hole in it, water's lone pair, 1.3e-6.
+
+   real(dp), parameter :: UNRESTRICTED = 1.0e-6_dp
+      !! Hartree. What the complete space's Hamiltonian may put outside a
+      !! restricted space for its state to be one of the complete space. The
+      !! energy missed is of the order of its square.
+   integer(int64), parameter :: MAX_COMPLETE_PRODUCT = 20000000_int64
+      !! Determinants of a complete space past which that is not asked: one
+      !! product with its Hamiltonian. A CAS(14,14) has 11.8 million.
 
    integer, parameter :: NO_SHARING_CI_TRANSFORM = 0
       !! Carry a CI vector into the quasi-atomic basis rather than solving
@@ -572,7 +581,7 @@ contains
       if (present(restrict_localization)) restrict = restrict_localization
       if (restrict .and. adopted .and. present(valence_wavefunction)) then
          if (valence_wavefunction%ormas%n_subspaces > 1) then
-            call choose_partition(valence_wavefunction, &
+            call choose_partition(mol, core_orbitals, valence_wavefunction, &
                                   atomic_claims_t(atomic_numbers, mixed, val_off, val_n), &
                                   loud, adapted, moved, restriction, error)
             if (error%has_error()) return
@@ -2064,11 +2073,14 @@ contains
       end if
    end subroutine adopt_valence_space
 
-   subroutine choose_partition(offered, atoms, loud, adapted, moved, &
+   subroutine choose_partition(mol, core_orbitals, offered, atoms, loud, adapted, moved, &
                                restriction, error)
       !! The subspaces the localization is confined to, and the wave function in them
       !!
-      !! None where the windows exclude no determinant.
+      !! None where the windows took nothing from the wave function: they exclude
+      !! no determinant, or it is a state of the complete space all the same.
+      type(czt_molecule_t), intent(in) :: mol
+      real(dp), intent(in) :: core_orbitals(:, :)           !! (n_ao, n_inactive)
       type(valence_wavefunction_t), intent(in) :: offered   !! A restricted one
       type(atomic_claims_t), intent(in) :: atoms
       logical, intent(in) :: loud
@@ -2133,11 +2145,33 @@ contains
    contains
 
       logical function belongs_to_the_complete_space() result(belongs)
-         !! Whether the restriction restricts anything at all
+         !! Whether the restriction restricts this wave function at all
+         real(dp), allocatable :: h_eff(:, :), eri_act(:, :, :, :), all_orbitals(:, :)
+         real(dp) :: core_energy, outside
+
          belongs = describes_a_cas(offered%ormas)
+         if (belongs) then
+            if (loud) call logger%info("    localization                free: the windows "// &
+                                       "of the occupation-restricted subspaces exclude "// &
+                                       "nothing")
+            return
+         end if
+         if (n_strings(offered%n_active, offered%n_alpha)* &
+             n_strings(offered%n_active, offered%n_beta) > MAX_COMPLETE_PRODUCT) return
+         allocate (all_orbitals(size(offered%orbitals, 1), &
+                                offered%n_inactive + offered%n_active))
+         all_orbitals(:, :offered%n_inactive) = core_orbitals
+         all_orbitals(:, offered%n_inactive + 1:) = offered%orbitals
+         call active_space_integrals(mol, all_orbitals, offered%n_inactive, &
+                                     offered%n_active, h_eff, eri_act, core_energy, error)
+         call leaves_the_space(offered%ormas, flat, h_eff, eri_act, outside, error)
+         if (error%has_error()) return
+         belongs = outside < UNRESTRICTED
          if (belongs .and. loud) then
-            call logger%info("    localization                free: the windows of the "// &
-                             "occupation-restricted subspaces exclude nothing")
+            call logger%info("    localization                free: the wave function is one "// &
+                             "of the complete space, which the")
+            call logger%info("                                occupation-restricted subspaces "// &
+                             "took nothing from")
          end if
       end function belongs_to_the_complete_space
 
