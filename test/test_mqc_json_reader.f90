@@ -142,6 +142,7 @@ contains
                   new_unittest("ormas_partition", test_ormas_keywords), &
                   new_unittest("full_valence_space", test_full_valence), &
                   new_unittest("mcscf_frozen_core", test_mcscf_frozen_core), &
+                  new_unittest("mcscf_checkpoint", test_mcscf_checkpoint), &
                   new_unittest("frozen_core_count", test_frozen_core_count), &
                   new_unittest("wrong_types_are_refused", test_wrong_types), &
                   new_unittest("wrong_entries_are_refused", test_wrong_entries), &
@@ -4985,6 +4986,57 @@ contains
                  index(parse_error%get_message(), "derivative") == 0, &
                  "refused for something else: "//parse_error%get_message())
    end subroutine test_mcscf_frozen_core
+
+   subroutine test_mcscf_checkpoint(error)
+      !! `keywords.mcscf.checkpoint`, unset unless asked for, and what it is
+      !! refused with
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+      integer :: k
+
+      character(len=*), parameter :: SPACE = '"n_active_electrons": 6, "n_active_orbitals": 6'
+      character(len=*), parameter :: PAIRS = '"symbols": ["N", "N", "N", "N"], '// &
+                                     '"geometry": [0,0,0, 1.1,0,0, 5,0,0, 6.1,0,0], '// &
+                                     '"molecular_charge": 0, "molecular_multiplicity": 1, '// &
+                                     '"fragments": [[0, 1], [2, 3]]'
+
+      call write_deck('"method": "casscf", "basis": "cc-pvdz"', "Energy", &
+                      '"mcscf": {'//SPACE//'}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. allocated(config%mcscf_checkpoint), &
+                 "no file should be written unless a deck names one")
+      if (allocated(error)) return
+      call write_deck('"method": "casscf", "basis": "cc-pvdz"', "Energy", &
+                      '"mcscf": {'//SPACE//', "checkpoint": "n2.orb"}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%mcscf_checkpoint, "n2.orb")
+      if (allocated(error)) return
+
+      do k = 1, 4
+         select case (k)
+         case (1)
+            call write_deck('"method": "casci", "basis": "cc-pvdz"', "Energy", &
+                            '"mcscf": {'//SPACE//', "checkpoint": "n2.orb"}', "", two_atoms())
+         case (2)
+            call write_deck('"method": "casscf", "basis": "cc-pvdz"', "Gradient", &
+                            '"mcscf": {'//SPACE//', "checkpoint": "n2.orb"}', "", two_atoms())
+         case (3)
+            call write_deck('"method": "casscf", "basis": "cc-pvdz"', "Energy", &
+                            '"mcscf": {'//SPACE//', "checkpoint": ""}', "", two_atoms())
+         case (4)
+            call write_deck('"method": "casscf", "basis": "cc-pvdz"', "Energy", &
+                            '"mcscf": {'//SPACE//', "checkpoint": "n2.orb"}, '// &
+                            '"fragmentation": {"method": "MBE", "level": 2}', "", PAIRS)
+         end select
+         call read_deck(config, parse_error)
+         call check(error, index(parse_error%get_message(), "keywords.mcscf.checkpoint") > 0, &
+                    "accepted, or refused for something else: "//parse_error%get_message())
+         if (allocated(error)) return
+      end do
+   end subroutine test_mcscf_checkpoint
 
    subroutine test_frozen_core_count(error)
       !! How many core orbitals a deck may ask for: any number, or -1 to have

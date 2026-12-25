@@ -600,6 +600,9 @@ module mqc_method_config
          !! others are optimised
       integer :: n_frozen_core = -1
          !! How many of them; -1 counts them from the elements
+      character(len=:), allocatable :: checkpoint
+         !! File the orbitals are written to at every macro-iteration, and
+         !! started from where it exists. Unallocated is neither.
 
       ! State averaging
       integer :: n_states = 1
@@ -979,6 +982,7 @@ contains
       this%mcscf%optimize_orbitals = .true.
       this%mcscf%freeze_core = .false.
       this%mcscf%n_frozen_core = -1
+      if (allocated(this%mcscf%checkpoint)) deallocate (this%mcscf%checkpoint)
       this%mcscf%n_states = 1
       if (allocated(this%mcscf%state_weights)) deallocate (this%mcscf%state_weights)
       if (allocated(this%mcscf%gradient_roots)) deallocate (this%mcscf%gradient_roots)

@@ -379,6 +379,9 @@ module mqc_config_types
          !! reference SCF made them while the others are optimised
       integer :: mcscf_n_frozen_core = -1
          !! `keywords.mcscf.n_frozen_core`, -1 counts the core from the elements
+      character(len=:), allocatable :: mcscf_checkpoint
+         !! `keywords.mcscf.checkpoint`: a file the orbitals are written to at
+         !! every macro-iteration, and started from where it exists
       integer :: mcscf_max_macro_iter = 100
       real(dp) :: mcscf_orbital_convergence = 1.0e-6_dp
       logical :: mcscf_orbital_convergence_set = .false.

@@ -491,6 +491,7 @@ contains
                             config%mcscf_optimize_orbitals)
       call optional_logical(json, "keywords.mcscf.freeze_core", config%mcscf_freeze_core)
       call optional_int(json, "keywords.mcscf.n_frozen_core", config%mcscf_n_frozen_core)
+      call optional_string(json, "keywords.mcscf.checkpoint", config%mcscf_checkpoint)
       call read_mcscf_state_averaging(json, config, error)
       if (error%has_error()) return
       call read_mcscf_pt2(json, config, error)
@@ -736,6 +737,8 @@ contains
       call check_cosx_run(config, error)
       if (error%has_error()) return
       call check_state_averaged_run(config, error)
+      if (error%has_error()) return
+      call check_orbital_checkpoint(config, error)
       if (error%has_error()) return
       call check_frozen_core_run(config, error)
       if (error%has_error()) return
@@ -1308,6 +1311,35 @@ contains
                      "core orbitals to freeze, or -1, or leave the key out, to have them "// &
                      "counted from the elements.")
    end subroutine check_core_count
+
+   subroutine check_orbital_checkpoint(config, error)
+      !! Refuse `keywords.mcscf.checkpoint` where there is no one set of orbitals
+      !! for the file to hold
+      type(mqc_config_t), intent(in) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.mcscf.checkpoint "
+
+      if (.not. allocated(config%mcscf_checkpoint)) return
+      if (len_trim(config%mcscf_checkpoint) == 0) then
+         call error%set(ERROR_VALIDATION, KEY//"is empty. Name the file, or leave the key out.")
+      else if (.not. config%mcscf_optimize_orbitals) then
+         call error%set(ERROR_VALIDATION, KEY//"keeps the orbitals of an optimisation, "// &
+                        "and a CASCI optimises none. Drop it, or ask for 'casscf'.")
+      else if (is_fragmented(config)) then
+         call error%set(ERROR_VALIDATION, KEY//"is one file, and a fragmented run has "// &
+                        "orbitals for every term. It is for a run without fragments; "// &
+                        "system.checkpoint keeps the energies of the terms.")
+      else if (config%calc_type /= CALC_TYPE_ENERGY) then
+         call error%set(ERROR_VALIDATION, KEY//"is for driver 'Energy', whose one geometry "// &
+                        "the orbitals belong to.")
+      else if (allocated(config%molecules)) then
+         if (size(config%molecules) > 1) then
+            call error%set(ERROR_VALIDATION, KEY//"is one file, and this deck has several "// &
+                           "molecules.")
+         end if
+      end if
+   end subroutine check_orbital_checkpoint
 
    pure function is_fragmented(config) result(fragmented)
       !! Whether the deck asks for a many-body expansion: fragments declared on

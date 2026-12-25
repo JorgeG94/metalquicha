@@ -1713,6 +1713,9 @@ alongside the CI coefficients.
 - ``n_frozen_core``: How many of them, the lowest inactive orbitals. The default,
   -1, counts them from the elements and may be written; anything below it is
   refused, and so is a count without ``freeze_core``
+- ``checkpoint``: A file the orbitals are written to at the start of every
+  macro-iteration and at the end, and that a run starts from where it exists
+  (default: none). See below
 - ``max_macro_iter``: Orbital optimisation iterations (default: 100)
 - ``orbital_convergence``: Largest orbital gradient element accepted as
   converged (default: 1e-6, or 1e-8 when ``properties.bonding_analysis`` asks
@@ -1747,6 +1750,22 @@ core orbital let go changes places with one of them (see
 state: a gradient or any other driver, a state average, ``avas`` and a CASCI are
 refused with it.
 ``keywords.correlation.freeze_core`` is another keyword and does not reach here.
+
+A long optimisation is worth a ``checkpoint``::
+
+    "mcscf": {"full_valence": true, "checkpoint": "molecule.orb"}
+
+Run the same deck again after the job was stopped and it goes on from the
+orbitals of the last macro-iteration, or, where the optimisation had finished,
+from the converged ones. The file has the orbitals and not the CI vector, so what
+is lost is the CI solve that was under way and one more. It is text, replaced
+whole at every step. Orbitals that are not orthonormal under the run's overlap
+matrix, which are those of another geometry or basis, are refused, as are another
+active space and a frozen core that is not the reference's. The windows of
+``ormas`` are not looked at: a run with two lone-pair holes may start from the
+orbitals of one with a single hole, by copying that run's file to its own name.
+A different start can lead to a different minimum. It is for driver ``Energy``
+without fragments, and not for a CASCI, which has no orbitals to keep.
 
 The spin split is not a keyword. ``molecular_multiplicity`` settles it: every
 inactive orbital is doubly occupied and contributes nothing to Ms, so the whole
@@ -1948,6 +1967,14 @@ reference.
 leaving it to how much of each localized orbital lies on one atom. **A scan needs
 it**: a polar bond can cross that line as it stretches, and the partition and the
 energy jump with it.
+
+A run says how many determinants the space has and what it will hold at its peak
+before it allocates any of it: a CI solve keeps 37 vectors of that length, and an
+orbital optimisation whose windows are open four more during a solve and up to 139
+during a step, as many as half the free memory holds. Where the machine, or
+``system.memory_gb``, has less than a solve needs, the Davidson is given a
+smaller subspace, down to six vectors in place of sixteen, and takes more
+iterations. What does not fit then is refused with the two numbers.
 
 With ``optimize_orbitals`` the orbitals are optimised for the restricted space.
 Rotating one active orbital into another of a different subspace stops being

@@ -45,7 +45,7 @@ module mqc_czt_mcscf
    !! by `C kappa` and the Hessian is read out of it through the gradient
    !! formula above. Nothing here can have a Hessian that disagrees with its
    !! gradient.
-   use pic_types, only: dp
+   use pic_types, only: dp, int64
    use pic_blas_interfaces, only: pic_gemm, pic_dgemm_x
    use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
@@ -54,7 +54,10 @@ module mqc_czt_mcscf
    use mqc_czt_mp2, only: transform_block
    use mqc_czt_casci, only: run_czt_casci, casci_result_t, &
                             run_czt_ormas_ci, SPIN_TOL, report_spin_square
+   use mqc_czt_orbital_file, only: write_orbital_file
    use mqc_determinants, only: link_table_t, build_link_table
+   use mqc_davidson, only: tall_store
+   use mqc_ormas_memory, only: ormas_memory_t, plan_ormas_memory
    use mqc_rdm, only: active_space_rdms, spin_squared
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
    use mqc_ormas_response, only: ormas_response_t
@@ -149,7 +152,7 @@ module mqc_czt_mcscf
       real(dp) :: spin_square = 0.0_dp
          !! `<S^2>` of the one state, zero under state averaging
       integer :: iterations = 0
-      integer :: n_determinants = 0
+      integer(int64) :: n_determinants = 0_int64
       integer :: ci_products = 0
          !! Products of the CI Hamiltonian a restricted space's optimisation
          !! took, those of its CI solves included; zero for a complete space
@@ -1516,7 +1519,7 @@ contains
    end subroutine newton_step
 
    subroutine run_czt_casscf(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
-                             result, error, max_iterations, gradient_tol, verbose, &
+                             result, error, max_iterations, gradient_tol, verbose, checkpoint, &
                              subspaces, min_electrons, max_electrons, n_states, weights, &
                              iterative_hessian, n_frozen)
       !! Two-step CASSCF: solve the CI, move the orbitals, repeat
@@ -1557,6 +1560,8 @@ contains
       integer, intent(in), optional :: max_iterations
       real(dp), intent(in), optional :: gradient_tol
       logical, intent(in), optional :: verbose
+      character(len=*), intent(in), optional :: checkpoint
+         !! File the orbitals are written to at every macro-iteration
       integer, intent(in), optional :: subspaces(:), min_electrons(:), max_electrons(:)
          !! An occupation-restricted space, as `keywords.mcscf.ormas` gives it.
          !! Absent is a complete active space. All three or none.
@@ -1584,6 +1589,7 @@ contains
       ! between bonds and lone pairs combine to the same thing.
 
       type(ormas_space_t) :: space
+      type(ormas_memory_t) :: memory
       integer :: frozen
       logical :: restricted
       type(casci_result_t) :: ci, trial_ci
@@ -1595,6 +1601,7 @@ contains
       type(orbital_hessian_operator_t), target :: hessian_operator
       logical :: iterative
       logical :: coupled   !! Whether the Hessian carries the CI vector's response
+      logical :: steps     !! Whether it is ever stepped along with that
       real(dp), allocatable :: current(:, :), updated(:, :)
       real(dp), allocatable :: dm1(:, :), dm2(:, :, :, :)
       real(dp), allocatable :: gradient(:, :), hessian(:, :), kappa(:, :), rotation(:, :)
@@ -1727,10 +1734,19 @@ contains
          hessian_operator%cols = cols
       end if
 
+      ! Before the first vector. With no rotation to make there is no coupled
+      ! step, and the run is a series of CI solves.
+      if (restricted) then
+         steps = coupled .and. size(rows) > 0
+         call plan_ormas_memory(space, steps, memory, error)
+         if (error%has_error()) return
+      end if
+
       if (loud) then
          call logger%info("")
          if (restricted) then
             call logger%info("  occupation-restricted active space SCF")
+            call memory%report(space)
          else if (averaged) then
             call logger%info("  state-averaged complete active space SCF, "// &
                              to_char(n_roots)//" states")
@@ -1759,7 +1775,8 @@ contains
       if (restricted) then
          call solve_ci(mol, current, n_inactive, n_active, n_alpha, n_beta, alpha, beta, &
                        guess, have_guess, penalise, ci, error, subspaces, min_electrons, &
-                       max_electrons, flat_guess, eri_packed=eri_packed)
+                       max_electrons, flat_guess, eri_packed=eri_packed, &
+                       max_subspace=memory%subspace)
       else
          call solve_ci(mol, current, n_inactive, n_active, n_alpha, n_beta, alpha, beta, &
                        guess, have_guess, penalise, ci, error, n_roots=n_roots, &
@@ -1775,6 +1792,10 @@ contains
 
       do iteration = 1, cycles
          result%iterations = iteration
+         if (present(checkpoint)) then
+            call write_orbital_file(checkpoint, current, &
+                                    [n_inactive, n_active, n_alpha, n_beta], iteration, energy)
+         end if
 
          ! One AO integral pass per macro-iteration: the generalised Fock
          ! matrix and the Hessian are both read out of these blocks.
@@ -1808,7 +1829,8 @@ contains
             ci_residual = CI_TOLERANCE
             call solve_ci(mol, current, n_inactive, n_active, n_alpha, n_beta, alpha, beta, &
                           guess, have_guess, penalise, ci, error, subspaces, min_electrons, &
-                          max_electrons, flat_guess, eri_packed=eri_packed)
+                          max_electrons, flat_guess, eri_packed=eri_packed, &
+                          max_subspace=memory%subspace)
             if (error%has_error()) return
             ci_products = ci_products + ci%sigma_products
             energy = ci%energy
@@ -1949,7 +1971,8 @@ contains
                call solve_ci(mol, updated, n_inactive, n_active, n_alpha, n_beta, &
                              alpha, beta, guess, have_guess, penalise, trial_ci, error, &
                              subspaces, min_electrons, max_electrons, flat_guess, &
-                             eri_packed=eri_packed, tolerance=ci_residual)
+                             eri_packed=eri_packed, tolerance=ci_residual, &
+                             max_subspace=memory%subspace)
                ci_products = ci_products + trial_ci%sigma_products
             else
                call solve_ci(mol, updated, n_inactive, n_active, n_alpha, n_beta, &
@@ -2032,6 +2055,11 @@ contains
       if (restricted) result%ci_products = ci_products
       result%n_determinants = ci%n_determinants
       result%orbitals = current
+      if (present(checkpoint)) then
+         call write_orbital_file(checkpoint, current, &
+                                 [n_inactive, n_active, n_alpha, n_beta], result%iterations, &
+                                 energy)
+      end if
       ! Whichever of the two the CI actually produced. A restricted space fills
       ! the flat one and leaves the rectangle unallocated, and copying an
       ! unallocated allocatable is undefined rather than empty.
@@ -2320,7 +2348,7 @@ contains
    subroutine solve_ci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
                        alpha, beta, guess, have_guess, penalise, ci, error, &
                        subspaces, min_electrons, max_electrons, flat_guess, n_roots, &
-                       eri_packed, tolerance)
+                       eri_packed, tolerance, max_subspace)
       !! One CASCI, started from the previous vector when there is one
       !!
       !! After the first couple of macro-iterations the orbitals barely move, so
@@ -2350,6 +2378,7 @@ contains
       real(dp), intent(in), optional :: tolerance
          !! Residual norm of a restricted CI that has a guess, `CI_TOLERANCE` if
          !! absent. Every other solve goes to that.
+      integer, intent(in), optional :: max_subspace   !! As `run_czt_ormas_ci`
 
       real(dp) :: wanted
 
@@ -2362,17 +2391,19 @@ contains
             call run_czt_ormas_ci(mol, orbitals, n_inactive, n_active, n_alpha, &
                                   n_beta, subspaces, min_electrons, max_electrons, &
                                   ci, error, tolerance=wanted, guess=flat_guess, &
-                                  eri_packed=eri_packed, spin_penalty=penalise)
+                                  eri_packed=eri_packed, spin_penalty=penalise, &
+                                  max_subspace=max_subspace)
          else
             call run_czt_ormas_ci(mol, orbitals, n_inactive, n_active, n_alpha, &
                                   n_beta, subspaces, min_electrons, max_electrons, &
-                                  ci, error, tolerance=CI_TOLERANCE, eri_packed=eri_packed)
+                                  ci, error, tolerance=CI_TOLERANCE, eri_packed=eri_packed, &
+                                  max_subspace=max_subspace)
          end if
          if (error%has_error()) return
          if (present(flat_guess)) then
             if (allocated(flat_guess)) deallocate (flat_guess)
-            allocate (flat_guess(size(ci%ci_flat), 1))
-            flat_guess(:, 1) = ci%ci_flat
+            allocate (flat_guess(size(ci%ci_flat, kind=int64), 1))
+            call tall_store(ci%ci_flat, flat_guess(:, 1))
             have_guess = .true.
          end if
          penalise = penalise .or. ci%spin_penalised

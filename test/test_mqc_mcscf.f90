@@ -31,6 +31,7 @@ module test_mqc_mcscf
                             run_czt_ormas_ci
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
    use mqc_ormas_ci, only: ormas_density_matrices
+   use mqc_czt_orbital_file, only: write_orbital_file, read_orbital_file
    use mqc_ormas_coupled, only: coupled_step_t, coupled_newton_step, coupled_softest_mode, &
                                 rotating_orbitals_t
    use mqc_ormas_response, only: ormas_response_t
@@ -122,6 +123,7 @@ contains
                   new_unittest("open_windows_reach_the_minimum", test_open_windows), &
                   new_unittest("signs_do_not_choose_the_minimum", test_signs), &
                   new_unittest("a_frozen_core_stays_where_it_was", test_frozen_core), &
+                  new_unittest("a_stopped_run_goes_on_from_its_file", test_checkpoint), &
                   new_unittest("windows_wide_open_are_a_casscf", test_wide_windows), &
                   new_unittest("a_slow_restricted_ci_gets_there", test_slow_ci), &
                   new_unittest("the_lowest_curvature_is_found", test_softest_rotation), &
@@ -809,6 +811,115 @@ contains
                  thr=1.0e-14_dp, more="the oxygen core moved")
       call mol%destroy()
    end subroutine test_frozen_core
+
+   subroutine test_checkpoint(error)
+      !! The orbitals a run leaves in its file, and a second run from them
+      !!
+      !! Water with one lone-pair hole and its core held, stopped after two
+      !! macro-iterations and gone on from the file. The minimum is the one
+      !! `a_frozen_core_stays_where_it_was` has from an uninterrupted run and
+      !! from the reference. Orbitals of another geometry or another active
+      !! space are refused.
+      type(error_type), allocatable, intent(out) :: error
+      type(casscf_result_t) :: result, resumed
+      type(czt_molecule_t) :: mol, moved
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: start(:, :), overlap(:, :)
+      logical :: found
+      integer :: unit
+
+      character(len=*), parameter :: PATH = "test_mcscf_scratch.orb"
+      real(dp), parameter :: WATER_HELD = -76.038532517672_dp
+      real(dp), parameter :: BENT(3, 3) = reshape( &
+                             [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.43_dp, 1.11_dp, &
+                              0.0_dp, -1.43_dp, 1.11_dp], [3, 3])
+      real(dp), parameter :: WIDER(3, 3) = reshape( &
+                             [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.431_dp, 1.11_dp, &
+                              0.0_dp, -1.431_dp, 1.11_dp], [3, 3])
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, BENT, "6-31g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error, scf%converged, "the SCF of water should converge")
+      if (allocated(error)) return
+      allocate (overlap(mol%nao, mol%nao))
+      call mol%overlap(overlap)
+
+      start = scf%orbitals
+      call read_orbital_file("no_such_file.orb", overlap, [1, 6, 4, 4], 1, start, found, err)
+      call check(error,.not. (found .or. err%has_error()), "a first run has no file")
+      if (allocated(error)) return
+
+      call run_czt_casscf(mol, scf%orbitals, 1, 6, 4, 4, result, err, max_iterations=2, &
+                          gradient_tol=1.0e-6_dp, subspaces=[1, 3], min_electrons=[3, 0], &
+                          max_electrons=[4, 8], n_frozen=1, checkpoint=PATH)
+      call check(error,.not. (err%has_error() .or. result%converged), &
+                 "two iterations were to be too few")
+      if (allocated(error)) return
+      call read_orbital_file(PATH, overlap, [1, 6, 4, 4], 1, start, found, err)
+      call check(error, found .and. .not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(start - result%orbitals)), 0.0_dp, thr=0.0_dp, &
+                 more="the file does not give the run's orbitals back to the bit")
+      if (allocated(error)) return
+      call run_czt_casscf(mol, start, 1, 6, 4, 4, resumed, err, max_iterations=100, &
+                          gradient_tol=1.0e-6_dp, subspaces=[1, 3], min_electrons=[3, 0], &
+                          max_electrons=[4, 8], n_frozen=1)
+      call check(error,.not. err%has_error() .and. resumed%converged, err%get_message())
+      if (allocated(error)) return
+      call check(error, resumed%energy, WATER_HELD, thr=1.0e-9_dp)
+      if (allocated(error)) return
+
+      ! ---- files of something else ----
+      call read_orbital_file(PATH, overlap, [2, 5, 3, 3], 1, start, found, err)
+      call check(error, index(err%get_message(), "another active space") > 0, err%get_message())
+      if (allocated(error)) return
+      call err%clear()
+      call build_czt_molecule(WATER_Z, WATER_SYM, WIDER, "6-31g", moved, err)
+      call moved%overlap(overlap)
+      call read_orbital_file(PATH, overlap, [1, 6, 4, 4], 1, start, found, err)
+      call check(error, index(err%get_message(), "another geometry") > 0, err%get_message())
+      if (allocated(error)) return
+      call err%clear()
+      call moved%destroy()
+
+      ! Another core, and a file cut short.
+      call mol%overlap(overlap)
+      start(:, [1, 2]) = scf%orbitals(:, [2, 1])
+      call read_orbital_file(PATH, overlap, [1, 6, 4, 4], 1, start, found, err)
+      call check(error, index(err%get_message(), "freeze_core") > 0, err%get_message())
+      if (allocated(error)) return
+      call err%clear()
+      call truncate_file(PATH)
+      start = scf%orbitals
+      call read_orbital_file(PATH, overlap, [1, 6, 4, 4], 1, start, found, err)
+      call check(error, index(err%get_message(), "cut short") > 0, err%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(start - scf%orbitals)), 0.0_dp, thr=0.0_dp, &
+                 more="a refused file changed the orbitals")
+      open (newunit=unit, file=PATH, status="old")
+      close (unit, status="delete")
+      call mol%destroy()
+   end subroutine test_checkpoint
+
+   subroutine truncate_file(path)
+      !! Leave the first ten lines of a file
+      character(len=*), intent(in) :: path
+
+      character(len=200) :: lines(10)
+      integer :: unit, i
+
+      open (newunit=unit, file=path, status="old", action="read")
+      do i = 1, size(lines)
+         read (unit, "(a)") lines(i)
+      end do
+      close (unit)
+      open (newunit=unit, file=path, status="replace", action="write")
+      do i = 1, size(lines)
+         write (unit, "(a)") trim(lines(i))
+      end do
+      close (unit)
+   end subroutine truncate_file
 
    subroutine test_wide_windows(error)
       !! Windows that exclude nothing give the CASSCF of the whole space
