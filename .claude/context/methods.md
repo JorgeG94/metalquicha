@@ -475,7 +475,11 @@ The methods:
   of 54 small molecules and windows: higher for nine (CO in 6-31G by 12
   millihartree, NH3 in STO-3G by 0.7, singlet CH2 by 0.5, the rest under 0.4) and
   lower for nine (CO at 1.6 A by 49). All are minima. None is a reason to change a
-  constant: another set of molecules would ask for another.
+  constant: another set of molecules would ask for another. The order of the atoms
+  and the orientation decide too, through the signs and the generic directions: CO
+  in 6-31G at 1.13 A, six electrons in six orbitals with one hole in three of them,
+  ends at -112.747822810 with C first and at -112.759657310 with O first, and one
+  of nine random orientations with C first found the lower as well.
 - **An eigenvector's sign must not reach a decision.** The search for the softest
   modes adds a fixed direction to each, so that it leaves the symmetry, and mode
   plus direction is not mode minus direction. The sign is the diagonaliser's, from

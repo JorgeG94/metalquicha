@@ -1977,7 +1977,10 @@ microhartree.
 ORMAS-SCF has several more often than a CASSCF. That same water has another, 1.0
 millihartree higher. CO in 6-31G at 1.13 Angstrom, six electrons in six orbitals
 with a hole allowed in the first three, has one at -112.7478 and one at -112.7597
-hartree, and from the Hartree-Fock orbitals the higher is found. Nothing in the
+hartree, and with C written first the higher is found from the Hartree-Fock
+orbitals. The order of the atoms and the orientation of the molecule decide it as
+well: the same molecule with O written first ends in the lower, 11.8 millihartree
+down, and so did one of nine random orientations with C first. Nothing in the
 output says that a lower one exists: ``converged`` means that every small rotation
 of the orbitals raises the energy. Where the energy itself matters, compare it
 with that of another active space or window, or follow the state along a geometry
