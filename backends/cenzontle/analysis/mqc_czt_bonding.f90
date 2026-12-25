@@ -2184,7 +2184,10 @@ contains
             " where the calculation left them"
          call logger%info(trim(line))
       end if
-      if (settled%faint > FAINT_LOW .and. settled%faint < FAINT_HIGH) then
+      ! A partition that holds the free orbitals gives the free table, which knows
+      ! of no family.
+      if (settled%faint > FAINT_LOW .and. settled%faint < FAINT_HIGH .and. &
+          .not. settled%holds_free) then
          write (line, "(a,es8.1)") "  the fourth eigenvalue of this bond's pair of "// &
             "holes is only ", settled%faint
          call logger%warning(trim(line)//". The bond is near the length where a second "// &
