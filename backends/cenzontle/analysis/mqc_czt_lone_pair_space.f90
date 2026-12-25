@@ -20,19 +20,17 @@ module mqc_czt_lone_pair_space
    !!   the lone pairs are its null vectors and a plane in the rest: one of the
    !!   two closed families of planes a quadric has. Both are followed, and they
    !!   run into one where an eigenvalue vanishes.
-   !! - *the images of the partition under the wave function's own symmetries*.
-   !!   Changing the sign of some natural orbitals is one where it leaves the
-   !!   two-particle density as it is, and it takes a partition that holds the
-   !!   wave function to another, whatever its windows and however many
-   !!   subspaces it has. A symmetric molecule whose optimised lone pairs lean
-   !!   to one side has the mirror image too.
+   !! - *images of the partition under sign changes of natural orbitals*. One
+   !!   that leaves the two-particle density as it is takes a partition that
+   !!   holds the wave function to another, whatever its windows and however many
+   !!   subspaces it has. Reflections and an inversion are of this kind, so the
+   !!   mirror image of lone pairs that lean to one side is found. A rotation
+   !!   that mixes degenerate natural orbitals, as a threefold axis has, is not.
    !!
    !! Any other freedom is refused by name, and so are two partitions that are
    !! as atomic as each other and give the atoms different electrons.
-   ! TODO(mqc): an isolated partition no symmetry leads to is not found, and
-   ! the table is then that of the one given. A search from every exchange of a
-   ! lone pair with a bond orbital found none in 13 molecules, and missed the
-   ! mirror image in O2.
+   ! TODO(mqc): an isolated partition no such sign change leads to is not found,
+   ! and the table is then that of the one given, without a word.
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
    use pic_lapack_interfaces, only: pic_syev
@@ -107,6 +105,9 @@ module mqc_czt_lone_pair_space
       !! What became of a partition
       logical :: moved = .false.
          !! The wave function lies in others as well, and one was chosen
+      real(dp) :: faint = 0.0_dp
+         !! Modulus of the fourth eigenvalue of a normalised pair of holes, on
+         !! which a second family of partitions rests; zero for any other state
       logical :: holds_free = .false.
          !! The one chosen holds the freely localized orbitals
       real(dp) :: character_given = 0.0_dp, character = 0.0_dp
@@ -148,6 +149,7 @@ module mqc_czt_lone_pair_space
          !! Moduli of the eigenvalues of one sign, and of the other, which has
          !! the smallest of the four
       real(dp), allocatable :: vp(:, :), vq(:, :)   !! (n, 2), their vectors
+      real(dp) :: faint = 0.0_dp   !! The smallest of the four, as it was read
    end type planes_t
 
 contains
@@ -212,6 +214,7 @@ contains
       call measure(judge, given)
       call measure_free(judge)
       if (is_family) then
+         settled%faint = planes%faint
          call follow_planes(judge, planes, candidates, error)
       else
          call find_images(judge, dm2, candidates, error)
@@ -288,6 +291,7 @@ contains
       planes%vp = vectors(:, positive)
       planes%vq = vectors(:, negative)
       planes%null_space = vectors(:, order(5:))
+      planes%faint = abs(values(order(4)))
       is_family = .true.
 
    contains
@@ -482,8 +486,8 @@ contains
       !!
       !! Over natural orbitals, a sign for each. Every element of the
       !! two-particle density that is not zero says that the product of its four
-      !! signs is one: a system of equations over two elements, whose solutions
-      !! are the symmetries.
+      !! signs is one: a system of equations over two elements. A symmetry that
+      !! mixes natural orbitals is not among its solutions.
       type(judge_t), intent(in) :: judge
       real(dp), intent(in) :: dm2(:, :, :, :)   !! In the orbitals given
       type(point_t), allocatable, intent(out) :: candidates(:)

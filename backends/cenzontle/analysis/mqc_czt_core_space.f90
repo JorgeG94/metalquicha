@@ -290,9 +290,10 @@ contains
       !! `CORE_DEPARTURE_MAX`, the weight in the atoms' core shells is a
       !! quadratic form before and after, and no combination of them may have
       !! lost any. Nor may any combination of one atom's core functions have
-      !! lost more than `CORE_DEPARTURE_MAX` of itself. Looking at the worst direction of either space instead lets a
-      !! semicore shell that gained hide a 1s that did not: in CaO the canonical
-      !! calcium 3p has up to 0.16 of an oxygen 2s to lose.
+      !! lost more than `CORE_DEPARTURE_MAX` of itself, however little any one
+      !! direction moved. Looking at the worst direction of either space instead
+      !! lets a semicore shell that gained hide a 1s that did not: in CaO the
+      !! canonical calcium 3p has up to 0.16 of an oxygen 2s to lose.
       real(dp), intent(in) :: cross(:, :)
          !! (n_core, n_core), the reference's core orbitals over the analysed ones
       real(dp), intent(in) :: reference(:, :), analysed(:, :)
@@ -319,15 +320,8 @@ contains
          return
       end if
       least_kept = sigma(n)**2
-      left = count(1.0_dp - sigma**2 > CORE_DEPARTURE_MAX)
-      if (left == 0) return
-      before = matmul(transpose(u(:, n - left + 1:)), reference)
-      after = matmul(vt(n - left + 1:, :), analysed)
-      loss = matmul(before, transpose(before)) - matmul(after, transpose(after))
-      lost = greatest_eigenvalue(loss, error) > 0.0_dp
-
-      ! One direction can hold a core orbital that was lost and a semicore one
-      ! that gained, and come out ahead. The atoms' functions keep them apart.
+      ! Of each atom's own functions first. A canonical core orbital that was a
+      ! mixture already loses more of a function than of itself.
       at = 0
       do iatom = 1, size(shells%count)
          if (shells%count(iatom) == 0) cycle
@@ -338,6 +332,13 @@ contains
          lost = lost .or. greatest_eigenvalue(loss, error) > CORE_DEPARTURE_MAX
          at = at + shells%count(iatom)
       end do
+
+      left = count(1.0_dp - sigma**2 > CORE_DEPARTURE_MAX)
+      if (left == 0) return
+      before = matmul(transpose(u(:, n - left + 1:)), reference)
+      after = matmul(vt(n - left + 1:, :), analysed)
+      loss = matmul(before, transpose(before)) - matmul(after, transpose(after))
+      lost = lost .or. greatest_eigenvalue(loss, error) > 0.0_dp
    end subroutine core_was_lost
 
    function greatest_eigenvalue(matrix, error) result(greatest)

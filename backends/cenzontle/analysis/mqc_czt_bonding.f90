@@ -136,10 +136,18 @@ module mqc_czt_bonding
       !! one that every determinant holds full. Rounding leaves 1e-15 and the
       !! fullest orbital with a hole in it, water's lone pair, 1.3e-6.
 
-   real(dp), parameter :: UNRESTRICTED = 1.0e-6_dp
+   real(dp), parameter :: UNRESTRICTED = 2.0e-4_dp
       !! Hartree. What the complete space's Hamiltonian may put outside a
-      !! restricted space for its state to be one of the complete space. The
+      !! restricted space for its state to be one of the complete space. Half
+      !! converged orbitals put some there: 5.7e-5 at the most at a gradient of
+      !! 1e-6 (water with three holes), 4.7e-7 at 1e-8. The least met of a state
+      !! the windows did take something from is 7.8e-4 (HF at 3.4 Angstrom). The
       !! energy missed is of the order of its square.
+   real(dp), parameter :: FAINT_LOW = 1.0e-10_dp, FAINT_HIGH = 5.0e-4_dp
+      !! Between these the fourth eigenvalue of a normalised pair of holes makes
+      !! the rows depend on how the orbitals were converged. F2 and Cl2 in STO-3G
+      !! from five starts at 1e-8: 0.01 to 0.4 millihartree between them, and
+      !! under 0.01 on either side of it.
    integer(int64), parameter :: MAX_COMPLETE_PRODUCT = 20000000_int64
       !! Determinants of a complete space past which that is not asked: one
       !! product with its Hamiltonian. A CAS(14,14) has 11.8 million.
@@ -2153,6 +2161,9 @@ contains
       end if
       if (.not. settled%moved) return
 
+      ! TODO(mqc): of a stretched bond's several states the one resolved is the
+      ! one the orbital optimisation ended in, by its starting orbitals and up to
+      ! 1.6e-4 hartree above another. The rows of a scan jump with it.
       moved = .true.
       adapted%ormas = offered%ormas
       adapted%n_inactive = offered%n_inactive
@@ -2173,6 +2184,16 @@ contains
             " where the calculation left them"
          call logger%info(trim(line))
       end if
+      if (settled%faint > FAINT_LOW .and. settled%faint < FAINT_HIGH) then
+         write (line, "(a,es8.1)") "  the fourth eigenvalue of this bond's pair of "// &
+            "holes is only ", settled%faint
+         call logger%warning(trim(line)//". The bond is near the length where a second "// &
+                             "family of partitions appears: the exclusion, Coulombic and "// &
+                             "interference rows depend on the convergence of the orbitals "// &
+                             "by 0.01 to 0.4 millihartree, and step as the bond is "// &
+                             "stretched. A tighter keywords.mcscf.orbital_convergence "// &
+                             "helps, except at that length itself.")
+      end if
 
    contains
 
@@ -2189,7 +2210,11 @@ contains
             return
          end if
          if (n_strings(offered%n_active, offered%n_alpha)* &
-             n_strings(offered%n_active, offered%n_beta) > MAX_COMPLETE_PRODUCT) return
+             n_strings(offered%n_active, offered%n_beta) > MAX_COMPLETE_PRODUCT) then
+            if (loud) call logger%info("    complete space              too large to ask "// &
+                                       "whether the subspaces took anything from the state")
+            return
+         end if
          allocate (all_orbitals(size(offered%orbitals, 1), &
                                 offered%n_inactive + offered%n_active))
          all_orbitals(:, :offered%n_inactive) = core_orbitals
@@ -2199,6 +2224,11 @@ contains
          call leaves_the_space(offered%ormas, flat, h_eff, eri_act, outside, error)
          if (error%has_error()) return
          belongs = outside < UNRESTRICTED
+         if (loud) then
+            write (line, "(a,es8.1,a)") "    complete space              its Hamiltonian "// &
+               "puts ", outside, " hartree of the state outside the subspaces"
+            call logger%info(trim(line))
+         end if
          if (belongs .and. loud) then
             call logger%info("    localization                free: the wave function is one "// &
                              "of the complete space, which the")

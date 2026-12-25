@@ -431,6 +431,12 @@ contains
                                lone_pair_between_equal_atoms_is_refused), &
                   new_unittest("semicore_does_not_cover_for_a_core_orbital", &
                                semicore_does_not_cover_for_a_core_orbital), &
+                  new_unittest("core_function_lost_a_little_everywhere_is_refused", &
+                               core_function_lost_a_little_everywhere_is_refused), &
+                  new_unittest("subspaces_across_the_atoms_are_refused", &
+                               subspaces_across_the_atoms_are_refused), &
+                  new_unittest("windows_are_judged_alike_at_every_convergence", &
+                               windows_are_judged_alike_at_every_convergence), &
                   new_unittest("windows_that_exclude_nothing_confine_nothing", &
                                windows_that_exclude_nothing_confine_nothing), &
                   new_unittest("core_lost_to_the_lone_pairs_is_refused", &
@@ -3404,6 +3410,120 @@ contains
       end do
       call mol%destroy()
    end subroutine semicore_does_not_cover_for_a_core_orbital
+
+   subroutine core_function_lost_a_little_everywhere_is_refused(error)
+      !! Calcium oxide's 3p with 0.010 of itself in the oxygen 2s
+      !!
+      !! No direction of the core moved by more than that, but the canonical 3p
+      !! is a mixture already. With one sign a calcium core function loses 0.07;
+      !! with the other it gains. Which is which is the eigensolver's.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: CAO(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                  0.0_dp, 0.0_dp, 3.443081_dp], [3, 2])
+      real(dp), parameter :: SHARE = 0.010_dp
+      integer, parameter :: CALCIUM_3P = 8, OXYGEN_2S = 11
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: orbitals(:, :), occupations(:)
+      integer :: k, n_refused
+
+      call build_czt_molecule([20, 8], ["Ca", "O "], CAO, "def2-svp", mol, err)
+      call run_czt_rhf(mol, 28, 300, 1.0e-12_dp, 1.0e-9_dp, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      allocate (occupations(size(scf%orbitals, 2)), source=0.0_dp)
+      occupations(:10) = 2.0_dp
+      occupations(11:14) = 1.98_dp
+      occupations(15) = 0.08_dp
+      n_refused = 0
+      do k = -1, 1, 2
+         orbitals = scf%orbitals
+         orbitals(:, CALCIUM_3P) = sqrt(1.0_dp - SHARE)*scf%orbitals(:, CALCIUM_3P) &
+                                   + k*sqrt(SHARE)*scf%orbitals(:, OXYGEN_2S)
+         orbitals(:, OXYGEN_2S) = sqrt(1.0_dp - SHARE)*scf%orbitals(:, OXYGEN_2S) &
+                                  - k*sqrt(SHARE)*scf%orbitals(:, CALCIUM_3P)
+         call run_quao_analysis(mol, [20, 8], ["Ca", "O "], CAO, orbitals, 28, err, &
+                                verbose=.false., occupations=occupations, &
+                                reference_orbitals=scf%orbitals)
+         if (.not. err%has_error()) cycle
+         n_refused = n_refused + 1
+         call check(error, index(err%get_message(), "are not the molecule's") > 0, &
+                    "refused for another reason: "//err%get_message())
+         if (allocated(error)) return
+         call err%clear()
+      end do
+      call check(error, n_refused, 1, "the sign that loses is refused and the other not")
+      call mol%destroy()
+   end subroutine core_function_lost_a_little_everywhere_is_refused
+
+   subroutine subspaces_across_the_atoms_are_refused(error)
+      !! Boron fluoride with one lone-pair hole. Confined to the subspaces the
+      !! quasi-atomic orbitals overlap what their atom claims by 0.46, and the
+      !! table read -1998 millihartree of Coulombic energy for -146.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: BF(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 2.38672_dp], [3, 2])
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+
+      call lone_pair_settings(settings)
+      settings%basis_set = "sto-3g"
+      settings%max_iter = 300
+      settings%mcscf%optimize_orbitals = .true.
+      settings%mcscf%ormas_lone_pair_holes = 1
+      settings%mcscf%freeze_core = .true.
+      call small_fragment([5, 9], BF, 0, 1, fragment)
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error, result%has_quao_rows, "BF's bonds were refused with its resolution")
+      if (allocated(error)) return
+      call check(error,.not. result%formation_resolution%available, &
+                 "BF was resolved over orbitals that are not its atoms'")
+      if (allocated(error)) return
+      ! The way out the refusal names
+      call result%destroy()
+      settings%bonding_restrict_localization = .false.
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error, result%formation_resolution%available, &
+                 "localized freely BF has no table either")
+   end subroutine subspaces_across_the_atoms_are_refused
+
+   subroutine windows_are_judged_alike_at_every_convergence(error)
+      !! Water with three holes, whose windows take nothing: at the default
+      !! orbital convergence without the resolution, at the one the resolution
+      !! asks for, and at a looser one the deck names
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: by_default, tight, loose
+
+      call lone_pair_settings(settings)
+      settings%basis_set = "sto-3g"
+      settings%bonding_adaptation_split = .false.
+      settings%bonding_energy = .true.
+      settings%mcscf%optimize_orbitals = .true.
+      settings%mcscf%ormas_lone_pair_holes = 3
+      settings%mcscf%freeze_core = .true.
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      call run_czt_mcscf(settings, fragment, by_default)
+      call check(error, by_default%has_ieda, "nothing at the default convergence")
+      if (allocated(error)) return
+      settings%mcscf%orbital_convergence_set = .true.
+      settings%mcscf%orbital_convergence = 1.0e-8_dp
+      call run_czt_mcscf(settings, fragment, tight)
+      call check(error, tight%has_ieda, "nothing at 1e-8")
+      if (allocated(error)) return
+      call check(error, maxval(abs(by_default%ieda_atom - tight%ieda_atom)), 0.0_dp, &
+                 thr=TOL_IDENTITY, more="the default is not converged as tightly")
+      if (allocated(error)) return
+      settings%mcscf%orbital_convergence = 1.0e-6_dp
+      call run_czt_mcscf(settings, fragment, loose)
+      call check(error, loose%has_ieda, "nothing at 1e-6")
+   end subroutine windows_are_judged_alike_at_every_convergence
 
    subroutine windows_that_exclude_nothing_confine_nothing(error)
       !! HF with two holes: its two bond orbitals hold no more, so the space is

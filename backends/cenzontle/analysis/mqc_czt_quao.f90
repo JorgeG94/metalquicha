@@ -69,13 +69,13 @@ module mqc_czt_quao
       !! Size of `G_A - G_B`'s traceless part below which every angle gives the
       !! same functional and the pair is left alone
    integer, parameter :: REFINE_MAX_SWEEPS = 5000
-   real(dp), parameter :: CLAIM_TIE = 1.0e-6_dp
-      !! Two atoms' squared projections on one subspace are equal under this.
-      !! Convergence leaves 1e-8 between equivalent atoms.
       !! The refinement normally settles in a few tens of sweeps. The cap only
       !! stops a run that cannot settle, and is set high enough that one
       !! converging linearly at 0.995 per sweep from an angle of 0.1 still
       !! reaches `REFINE_ANGLE_TOL` inside it.
+   real(dp), parameter :: CLAIM_TIE = 1.0e-6_dp
+      !! Two squared projections on one subspace are equal under this.
+      !! Convergence leaves 1e-8 between those of equivalent atoms.
 
    type :: vvo_result_t
       !! What the valence-virtual extraction leaves behind
@@ -510,10 +510,10 @@ contains
       if (tied > 0) then
          call error%set(ERROR_VALIDATION, "subspace "//to_char(tied)//" has "// &
                         to_char(last(tied) - first(tied) + 1)//" orbitals and two "// &
-                        "claims on the last of them are equal, so which atom it "// &
-                        "belongs to is arbitrary: equivalent atoms cannot share a "// &
-                        "subspace that does not divide among them. Give each its own "// &
-                        "lone pairs, or localize over the complete space with "// &
+                        "claims on the last of them are equal, of equivalent atoms or "// &
+                        "of equivalent orbitals of one atom, so which of the two is "// &
+                        "kept is arbitrary. Let the subspace hold both or neither, "// &
+                        "or localize over the complete space with "// &
                         "properties.bonding_analysis.restrict_localization: false.")
          return
       end if
