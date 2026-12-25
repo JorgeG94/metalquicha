@@ -1931,10 +1931,10 @@ the CI vector follows the orbitals, since the excitations a window allows do
 nearly what those rotations do; an iteration then costs some twenty to thirty
 products of the CI Hamiltonian, and showing at the end that the orbitals are at
 a minimum about a hundred and one or two more for every pair of orbitals in
-different subspaces. The log says how many were spent. A run that does not reach ``orbital_convergence``, or reaches it where
-the orbitals cannot be shown to be at a minimum, is an error, not a result; the
-message says which. A negative curvature smaller than 1e-5 hartree per radian
-squared counts as none.
+different subspaces. The log says how many were spent. A run that does not reach
+``orbital_convergence``, or reaches it where the orbitals cannot be shown to be
+at a minimum, is an error, not a result; the message says which. A negative
+curvature smaller than 1e-5 hartree per radian squared counts as none.
 
 The minimum is of the space as given, and an inactive orbital can change places
 with one of a nearly full subspace on the way there. Water in 6-31G with one
@@ -1944,10 +1944,12 @@ hole, and nothing in the energy tells those from the core: the two come out
 mixed, differently on every run. The energy is right in both cases, and the
 bonding analysis refuses both, as it does any core that is not the Hartree-Fock
 one. ``"freeze_core": true`` keeps the core where it was, at 0.1 millihartree in
-that water; so do ``lone_pair_holes: 0`` and a CI on the reference orbitals. A
-space whose windows exclude
-almost nothing can have several minima within a few microhartree. The minimum is
-a local one, as for any orbital optimisation: that same water has another, 1.0
+that water; so do ``lone_pair_holes: 0`` and a CI on the reference orbitals. HF
+and F\ :sub:`2` with one hole have another freedom left, between the sigma lone
+pair and the bond, which costs no energy (the last curvature in the log is zero)
+and moves the rows of the bonding analysis from run to run; water has none. A
+space whose windows exclude almost nothing can have several minima within a few
+microhartree. The minimum is a local one, as for any orbital optimisation: that same water has another, 1.0
 millihartree higher, that other starts lead to.
 
 Reference: Ivanic, *J. Chem. Phys.* **119**, 9364 (2003). The implementation

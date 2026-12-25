@@ -121,6 +121,11 @@ Things worth knowing before optimising anything here, all of them measured.
   CI from nothing, 40 products and up to 300 with the penalty, and the check of
   the curvature at the end, 70 to 180, are now half of a short run. The gain
   grows with the rotations, since a step no longer costs by how many there are.
+  C2F4 in STO-3G with one hole and its core frozen (18.4 million determinants,
+  144 rotations) took 557 products and 258 densities in 8 iterations, 271 and
+  174 of them in the last check. The first step alone used to take 2 h 20 min.
+  Of that check's time, some 60 per cent is products, 20 the densities and 8 the
+  one-electron overlaps.
 * **What limits an ORMAS solve now is the Davidson's memory**, 16 vectors and
   their images and a few more: 5 GB for C2F4 with one hole, 50 GB with two.
 * **Once the product was fast, the Davidson around it was a third of the
