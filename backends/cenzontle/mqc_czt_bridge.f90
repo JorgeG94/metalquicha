@@ -6837,7 +6837,8 @@ contains
       !! The orbital gradient a CASSCF is converged to, and a word where that matters
       !!
       !! The deck's, or the default. For the resolution of the energy of
-      !! formation a default is tightened to `FORMATION_ORBITAL_TOL`, and a
+      !! formation, and for any analysis confined to occupation-restricted
+      !! subspaces, a default is tightened to `FORMATION_ORBITAL_TOL`, and a
       !! looser value the deck names is kept with a warning.
       type(cuest_scf_settings_t), intent(in) :: settings
       real(dp) :: threshold
@@ -6847,29 +6848,47 @@ contains
       if (threshold <= FORMATION_ORBITAL_TOL) return
       if (settings%mcscf%orbital_convergence_set) then
          call logger%warning("  keywords.mcscf.orbital_convergence is "// &
-                             to_real_text(threshold)//", and the resolution of the "// &
-                             "energy of formation is first order in the orbitals where "// &
-                             "the energy is second: its rows can be wrong by far more "// &
-                             "than the energy, with every sum in the table still "// &
+                             to_real_text(threshold)//", and "// &
+                             tight_purpose(settings)//" is first order in the orbitals "// &
+                             "where the energy is second: its rows can be wrong by far "// &
+                             "more than the energy, with every sum in the table still "// &
                              "closing. Use "//to_real_text(FORMATION_ORBITAL_TOL)// &
                              " or tighter, or leave the keyword out.")
       else
          threshold = FORMATION_ORBITAL_TOL
          call logger%info("  orbital convergence tightened from "// &
                           to_real_text(settings%mcscf%orbital_convergence)//" to "// &
-                          to_real_text(threshold)//" for the resolution of the energy "// &
-                          "of formation, whose rows are first order in the orbitals")
+                          to_real_text(threshold)//" for "//tight_purpose(settings)// &
+                          ", whose rows are first order in the orbitals")
       end if
    end function orbital_threshold
 
    pure function needs_tight_orbitals(settings) result(needed)
-      !! Whether an optimised wave function is to be resolved into its energy of formation
+      !! Whether what is asked of an optimised wave function is first order in its orbitals
+      !!
+      !! The resolution of its energy of formation is. So is an analysis
+      !! confined to occupation-restricted subspaces, which chooses them by what
+      !! the wave function has outside.
       type(cuest_scf_settings_t), intent(in) :: settings
       logical :: needed
 
-      needed = settings%mcscf%optimize_orbitals .and. settings%bonding_adaptation_split &
-               .and. bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO
+      needed = settings%mcscf%optimize_orbitals .and. &
+               bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO .and. &
+               (settings%bonding_adaptation_split .or. &
+                (settings%bonding_restrict_localization .and. asks_for_ormas(settings)))
    end function needs_tight_orbitals
+
+   pure function tight_purpose(settings) result(purpose)
+      !! What `needs_tight_orbitals` is needed for, for a message
+      type(cuest_scf_settings_t), intent(in) :: settings
+      character(len=:), allocatable :: purpose
+
+      if (settings%bonding_adaptation_split) then
+         purpose = "the resolution of the energy of formation"
+      else
+         purpose = "the bonding analysis confined to occupation-restricted subspaces"
+      end if
+   end function tight_purpose
 
    pure function tightened_note(settings, threshold) result(note)
       !! Where a threshold the deck did not ask for came from, for an error message
@@ -6879,9 +6898,11 @@ contains
 
       note = ""
       if (threshold >= settings%mcscf%orbital_convergence) return
-      note = " The deck names no threshold and this one is the resolution of the "// &
-             "energy of formation's (properties.bonding_analysis.adaptation_split); "// &
-             "without that table the default is "// &
+      note = " The deck names no threshold and this one is for "//tight_purpose(settings)// &
+             " (properties.bonding_analysis."// &
+             trim(merge("adaptation_split     ", "restrict_localization", &
+                        settings%bonding_adaptation_split))// &
+             "); without that the default is "// &
              to_real_text(settings%mcscf%orbital_convergence)//"."
    end function tightened_note
 

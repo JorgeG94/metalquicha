@@ -1716,9 +1716,10 @@ alongside the CI coefficients.
 - ``max_macro_iter``: Orbital optimisation iterations (default: 100)
 - ``orbital_convergence``: Largest orbital gradient element accepted as
   converged (default: 1e-6, or 1e-8 when ``properties.bonding_analysis`` asks
-  for ``adaptation_split``, whose rows are first order in the orbitals). Because
-  of that second default, writing ``1e-6`` out is not the same request as leaving
-  the key out, and a ``system.checkpoint`` of the one is refused by the other
+  for ``adaptation_split``, or for ``restrict_localization`` beside ``ormas``,
+  which are first order in the orbitals). Because of that second default,
+  writing ``1e-6`` out is not the same request as leaving the key out, and a
+  ``system.checkpoint`` of the one is refused by the other
 
 Each macro-iteration solves the CI exactly at the current orbitals, then takes
 one trust-region Newton step on the orbitals and backtracks if the energy rises.
@@ -1736,7 +1737,10 @@ per macro-iteration on 4 threads. There is no keyword for the choice.
 orbitals, with the virtual ones and with the other inactive ones. Convergence,
 and whether the orbitals are at a minimum, are then of the rotations left. The
 energy is a little higher than with the core let go, by 0.01 millihartree for N2
-at 1.6 Angstrom, CAS(6,6)/6-31G. It is PySCF's ``frozen`` and GAMESS's ``FCORE``.
+at 1.6 Angstrom, CAS(6,6)/6-31G. The kinetic and potential energies change by far
+more, since the energy is no longer at its minimum in the core: by 22 millihartree
+each in ethane's energy of formation, where the energy changes by 0.012
+(:doc:`bonding_analysis`). It is PySCF's ``frozen`` and GAMESS's ``FCORE``.
 It matters most for a space that lets electrons out of the lone pairs, where a
 core orbital let go changes places with one of them (see
 `Restricting the Occupations`_ below). It is for the energy of one
@@ -1970,10 +1974,11 @@ bonding analysis refuses both, as it does any core that is not the Hartree-Fock
 one. ``"freeze_core": true`` keeps the core where it was, at 0.1 millihartree in
 that water; so do ``lone_pair_holes: 0`` and a CI on the reference orbitals. HF
 and F\ :sub:`2` with one hole have another freedom left, between the sigma lone
-pair and the bond, which costs no energy (the last curvature in the log is zero)
-and moves the rows of the bonding analysis from run to run; water has none. A
-space whose windows exclude almost nothing can have several minima within a few
-microhartree.
+pair and the bond, which costs no energy: the last curvature in the log is zero,
+and which orbital is the lone pair differs from run to run. The wave function is
+the same one, and the bonding analysis chooses among its lone pairs by a rule of
+its own (:doc:`bonding_analysis`). A space whose windows exclude almost nothing
+can have several minima within a few microhartree.
 
 **The minimum is a local one, and which one it is depends on the start.** An
 ORMAS-SCF has several more often than a CASSCF. That same water has another, 1.0

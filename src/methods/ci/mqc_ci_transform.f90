@@ -41,6 +41,7 @@ module mqc_ci_transform
    public :: string_rotation_matrix
    public :: transform_ci_vector
    public :: scatter_restricted_ci
+   public :: gather_restricted_ci
    public :: rotation_stays_within
    public :: transform_restricted_ci
    public :: MAX_RECTANGLE
@@ -323,6 +324,33 @@ contains
 
       deallocate (alpha, beta)
    end subroutine scatter_restricted_ci
+
+   subroutine gather_restricted_ci(space, ci, flat, error)
+      !! What of a complete space's rectangle lies in a restricted space
+      !!
+      !! `scatter_restricted_ci` backwards, for a rectangle it wrote.
+      type(ormas_space_t), intent(in) :: space
+      real(dp), intent(in) :: ci(:, :)   !! (n_alpha_strings, n_beta_strings)
+      real(dp), allocatable, intent(out) :: flat(:)   !! (space%n_determinants)
+      type(error_t), intent(inout) :: error
+
+      integer(int64), allocatable :: alpha(:), beta(:)
+      integer :: ia, ib
+
+      if (error%has_error()) return
+      call ormas_strings(space, alpha, beta, error)
+      if (error%has_error()) return
+      allocate (flat(space%n_determinants))
+      do ia = 1, size(alpha)
+         do ib = 1, size(beta)
+            if (.not. space%compatible(space%beta_string_class(ib), &
+                                       space%alpha_string_class(ia))) cycle
+            flat(determinant_address(space, ia, ib)) = &
+               ci(string_address(space%n_active_orbitals, space%n_alpha, alpha(ia)), &
+                  string_address(space%n_active_orbitals, space%n_beta, beta(ib)))
+         end do
+      end do
+   end subroutine gather_restricted_ci
 
    pure function rotation_stays_within(first_orbital, rotation) result(within)
       !! Whether a rotation mixes no two subspaces of a partition
