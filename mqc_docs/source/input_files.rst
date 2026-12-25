@@ -1694,7 +1694,8 @@ alongside the CI coefficients.
 - ``max_macro_iter``: Orbital optimisation iterations (default: 100)
 - ``orbital_convergence``: Largest orbital gradient element accepted as
   converged (default: 1e-6, or 1e-8 when ``properties.bonding_analysis`` asks
-  for ``adaptation_split``, whose rows are first order in the orbitals)
+  for ``adaptation_split``, or for ``restrict_localization`` beside ``ormas``,
+  which are first order in the orbitals)
 
 Each macro-iteration solves the CI exactly at the current orbitals, then takes
 one trust-region Newton step on the orbitals and backtracks if the energy rises.

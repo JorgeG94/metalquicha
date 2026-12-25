@@ -592,7 +592,7 @@ the expansion genuinely will not fit.
 One more thing can go wrong, and it says something about the method rather than
 the implementation. Quasi-atomic orbitals are atomic; occupation-restricted
 subspaces are usually grouped by orbital energy. The two need not be compatible,
-and then a strong atom takes the orbitals the others need. Three outcomes are
+and then a strong atom takes the orbitals the others need. Four outcomes are
 told apart:
 
 - **An atom gets no orbital at all.** GAMESS stops there (``ISVMOR HAS VALUES
@@ -609,8 +609,14 @@ told apart:
   printed. Where the confinement costs more than 0.05 of the mean atomic
   character, a warning gives both characters and each atom's valence electrons
   in either set: N\ :sub:`2` with its two lowest orbitals apart keeps 43% of the
-  norm and the right charges, and reads an orbital modification of 4841
-  millihartree, against 1150 with its two lone pairs apart instead.
+  norm and the right charges, and in 6-31G reads a Coulombic interaction of
+  -3280 millihartree, against -369 with its two lone pairs apart instead.
+- **An atom's orbitals are not the ones it claims.** The overlap of its
+  quasi-atomic orbitals with its own claims on the whole valence space falls
+  under 0.5 in some direction, and the resolution of the energy of formation is
+  refused, the bond orders not. Boron fluoride (0.46), carbon monoxide (0.37)
+  and nitrogen (0.32) in STO-3G with one hole and optimised orbitals are. Localized
+  freely all three have a table, at 0.88 to 0.92.
 
 The norm ``Psi-0`` keeps does not decide the second, because it falls with every
 atom the molecule has: 2% is right for ethane, and 0.04% is wrong for sodium
@@ -686,19 +692,19 @@ function localized freely.
      - Two holes
      - Complete space
    * - Configurational promotion
-     - 309.9
-     - 293.7
-     - 288.0
+     - 298.9
+     - 282.7
+     - 277.0
      - 344.9
    * - Orbital modification
-     - 215.5
-     - 215.5
-     - 215.6
+     - 315.5
+     - 315.9
+     - 316.1
      - 315.2
    * - Antisymmetry exclusion
-     - 801.8
-     - 805.3
-     - 806.3
+     - 712.8
+     - 716.0
+     - 716.8
      - 736.3
    * - Coulombic interaction
      - 11.0
@@ -723,7 +729,7 @@ function localized freely.
 
 The holes change little and the confinement of the orbitals changes more: at
 two holes the energy is the complete space's to a microhartree and the rows are
-still up to 100 millihartree away, because the quasi-atomic orbitals are not
+still up to 87 millihartree away, because the quasi-atomic orbitals are not
 the same ones. **Compare tables made with the same partition.**
 
 **A wave function can have its lone pairs in more than one place.** In a
@@ -734,8 +740,8 @@ closed curve of partitions near equilibrium and by two separate ones when the
 bond is stretched, all for one wave function and one energy, and an orbital
 optimisation stops anywhere on them. The density, the kinetic energy and the
 freely localized table are then the same from run to run, and the confined one is
-not: F\ :sub:`2` in 6-31G, with its core held, gave an orbital modification between
-1466 and 4978 millihartree and atoms of 8.96 and 9.04 electrons.
+not: wherever the optimisation of F\ :sub:`2` in 6-31G stops, with its core held,
+its two atoms can have 8.96 and 9.04 electrons.
 
 The analysis writes both curves down from ``M``, looks all the way round each,
 and uses **the partition whose confined quasi-atomic orbitals are the most
@@ -764,15 +770,15 @@ first place. The log says which of two rules gave the table::
      - F\ :sub:`2`, free
    * - Configurational promotion
      - 206.2
-     - 18.5
+     - 19.9
      - 36.5
    * - Orbital modification
      - 478.4
-     - 183.6
+     - 134.2
      - 132.8
    * - Antisymmetry exclusion
      - 661.6
-     - 213.8
+     - 261.7
      - 386.0
    * - Coulombic interaction
      - -363.2
@@ -791,29 +797,69 @@ What else can leave the partition open:
 
 - *The restriction took nothing from the wave function.* The windows exclude no
   determinant, as with two holes in HF or F\ :sub:`2`, or symmetry keeps the state
-  out of the ones they do, as in triplet O\ :sub:`2` with one hole allowed in one
-  orbital. The state is one of the complete space, there is nothing to confine
-  to, and the localization is free. The second is asked by one product with the
-  complete Hamiltonian, up to 20 million determinants.
+  out of the ones they do, as in triplet O\ :sub:`2` in STO-3G at 1.208 Angstrom
+  with one hole allowed in one orbital. The state is one of the complete space,
+  there is nothing to confine to, and the localization is free. The second is
+  asked by one product with the complete Hamiltonian, which may put at most 2e-4
+  hartree outside the subspaces: half converged orbitals leave up to 6e-5, and
+  the least a restriction that does take something has shown is 8e-4. In 6-31G
+  the same O\ :sub:`2` has 4e-3 outside, and is refused as the next kind is. Above
+  20 million determinants in the complete space the question is not asked, and
+  the log says so.
 - *A symmetric wave function in a partition that leans to one side.* It has the
   mirror image too. Where that gives the atoms other electrons the analysis is
   refused by name.
 - *A subspace that does not divide among equivalent atoms*, such as three lone
   pairs for the two atoms of O\ :sub:`2`, or the bond orbitals at one minimum of
-  CF\ :sub:`2` in STO-3G with two holes. Two claims on the last orbital are equal, and rounding gave it to one
-  atom: 7.54 and 8.46 electrons in O\ :sub:`2`. Refused by name.
+  CF\ :sub:`2` in STO-3G with two holes. Two claims on the last orbital are equal,
+  and rounding gave it to one atom: 7.54 and 8.46 electrons in O\ :sub:`2`.
+  Refused by name.
 - *Any other free rotation* between subspaces is refused as well.
 
 The ways out are to localize freely (``restrict_localization: false``) or to
-close the lone pairs (``lone_pair_holes: 0``). An isolated partition that no
-symmetry of the wave function leads to is not looked for.
+close the lone pairs (``lone_pair_holes: 0``). Of isolated partitions the ones
+looked for are the images of the one given under sign changes of the natural
+orbitals, which covers reflections and an inversion. A rotation that mixes
+degenerate orbitals, as about a threefold axis, is not tried.
 
-The rows follow the orbitals the optimisation left, and the partition does the
-more so where an eigenvalue of ``M`` is small. At the default
-``orbital_convergence`` of 1e-8 the orbital modification of F\ :sub:`2` in 6-31G
-repeats to 1e-5 millihartree at 1.41 Angstrom, that of Cl\ :sub:`2` in STO-3G to
-2e-3 at 3.6 and to 0.05 at 3.45, where a second curve is about to appear. At
-1e-10 F\ :sub:`2` repeats to 4e-8 and Cl\ :sub:`2` at 3.6 to 2e-5.
+The rows follow the orbitals the optimisation left. Near equilibrium they do so
+to 1e-4 millihartree at the default ``orbital_convergence`` of 1e-8. **As a single
+bond is stretched there is a length where the second curve appears**, and the
+fourth eigenvalue of ``M`` passes through zero there. Orbital modification does not
+notice; the exclusion, Coulombic and interference rows do. In STO-3G, over five
+starts of the optimisation, a row spreads by
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 30 30
+
+   * - Largest spread of a row, millihartree
+     - Cl\ :sub:`2`
+     - F\ :sub:`2`
+   * - Equilibrium
+     - 9e-5 (1.99 Angstrom)
+     - 5e-5 (1.41)
+   * - Approaching that length
+     - 0.03 to 0.10 (3.40 to 3.47)
+     - 0.03 (2.45)
+   * - At it
+     - 0.14 (3.475)
+     - 0.37 (2.455)
+   * - Beyond it
+     - 0.007 (3.50)
+     - 0.01 (2.49)
+
+and the exclusion falls from 33.0 to 25.1 millihartree between 3.475 and 3.480
+Angstrom in Cl\ :sub:`2`, from 28.7 to 19.8 between 2.45 and 2.46 in F\ :sub:`2`. The
+log warns where the eigenvalue is between 1e-10 and 5e-4, which is where a
+row spreads by 0.01 millihartree or more. At a convergence of 1e-10 the spread is
+5e-4 to 8e-4 short of that length and still 0.14 at 2.455 Angstrom in F\ :sub:`2`.
+
+**A bond scan can also jump because the wave function does.** Past those lengths the
+orbital optimisation has more than one state to end in, by its starting
+orbitals. F\ :sub:`2` in STO-3G at 2.60 Angstrom ends at -195.973357 hartree or
+1.5e-4 above it, Cl\ :sub:`2` at 3.65 1.6e-4 apart and ClF at 2.60 1.5e-4, and
+each state has rows of its own. Compare the energies along a scan first.
 
 **In a larger molecule the partition is the energy's choice and not the atoms'.**
 None of the polyatomic molecules tried has a free rotation, so the table repeats.
@@ -822,14 +868,42 @@ millihartree against the partition made of atomic orbitals in water,
 H\ :sub:`2`\ O\ :sub:`2`, N\ :sub:`2`\ H\ :sub:`2` and CF\ :sub:`2` with one or two holes, and
 the optimisation takes it whatever becomes of the atoms. Water with one hole ends
 with its two hydrogens at 0.619 and 0.660 electrons, where the free localization
-of the same wave function has them equal to 4e-5; H\ :sub:`2`\ O\ :sub:`2` in STO-3G has
-an orbital modification of 1597 millihartree against 364 localized freely. The
-lone pairs of a run without holes tilt too: 811 against 363 there, and 1648
-against 418 in CF\ :sub:`2`. Such a table says as much about the partition as about
-the molecule. **Where the partition is spanned by quasi-atomic orbitals the
-confined table is the free one to the last row**, which was checked on those
-molecules and on F\ :sub:`2`, HF and HCl. Compare the two characters printed, and
-the equivalent atoms.
+of the same wave function has them equal to 4e-5.
+
+The tilt does not show in every row. Orbital modification comes close to its free
+value, since the molecule-adapted orbitals are claimed of the whole valence space
+whatever the partition; **antisymmetry exclusion and the Coulombic interaction
+take the tilt up, and neither is comparable from one partition to another**:
+
+.. list-table:: STO-3G, optimised orbitals, core held, confined and free, millihartree
+   :header-rows: 1
+   :widths: 31 23 23 23
+
+   * - Molecule
+     - Orbital modification
+     - Antisymmetry exclusion
+     - Coulombic interaction
+   * - H\ :sub:`2`\ O\ :sub:`2`, no hole
+     - 373 and 363
+     - 1494 and 1228
+     - -575 and -127
+   * - H\ :sub:`2`\ O\ :sub:`2`, one hole
+     - 376 and 364
+     - 2183 and 1230
+     - -1242 and -129
+   * - CF\ :sub:`2`, no hole
+     - 461 and 418
+     - 1976 and 1306
+     - -1386 and -339
+   * - CF\ :sub:`2`, two holes
+     - 534 and 425
+     - 7241 and 1308
+     - -6814 and -349
+
+Such a table says as much about the partition as about the molecule. **Where the
+partition is spanned by quasi-atomic orbitals the confined table is the free one
+to the last row**, which was checked on those molecules and on F\ :sub:`2`, HF and
+HCl. Compare the two characters printed, and the equivalent atoms.
 
 **Tetrafluoroethylene** is what this is for: 36 valence electrons in 24
 orbitals, 18,116,083,216 determinants. With the twelve fluorine lone pairs
@@ -845,17 +919,17 @@ C--F 1.32 Angstrom, F--C--F 113 degrees:
      - 6-31G, HF orbitals
      - 6-31G, optimised
    * - Configurational promotion
-     - 1169.5
-     - 1165.3
-     - 567.5
+     - 1131.4
+     - 1127.7
+     - 567.6
    * - Orbital modification
-     - 3029.3
-     - 3431.1
-     - 3566.4
+     - 1432.6
+     - 1847.8
+     - 3043.7
    * - Antisymmetry exclusion
-     - 2966.4
-     - 2909.4
-     - 3638.9
+     - 4601.2
+     - 4530.4
+     - 4161.5
    * - Coulombic interaction
      - -2653.6
      - -2826.7
@@ -1117,11 +1191,12 @@ orthogonalised symmetrically *among themselves*. Nothing is done between
 atoms, so two atoms' sets overlap: the "minimally deformed free-atom orbitals
 that lie in the molecular orbital space".
 
-The paper has each atom claim of the whole valence space. With
-``restrict_localization`` it claims of one subspace at a time, which puts the
-molecule-adapted orbitals, and the first three rows, a little elsewhere; where
-the confined quasi-atomic orbitals are the freely localized ones the claims are
-those of the whole space.
+Each atom claims of the whole valence space, as in the paper, and it does so with
+``restrict_localization`` too: the quasi-atomic orbitals are then confined to
+the subspaces and the molecule-adapted ones are not. An atom the subspaces give
+another number of orbitals than the free localization does keeps their claims,
+with a warning. Where an atom's quasi-atomic orbitals and its claims do not
+correspond, an overlap under 0.5 in any direction, the resolution is refused.
 
 The free atom, and which one
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -1320,7 +1395,8 @@ good to 1e-12 hartree and rows 5e-6 from where they settle, and ethane in
 6-311++G(3df,3pd) rows 1.1e-4 from it. None of the sums checked above sees
 this: they close at any orbitals.
 
-So a deck that asks for ``adaptation_split`` and does not name
+So a deck that asks for ``adaptation_split``, or for ``restrict_localization``
+over occupation-restricted subspaces, and does not name
 ``mcscf.orbital_convergence`` is converged to **1e-8**, and the log says so::
 
     orbital convergence tightened from 1.00E-06 to 1.00E-08 for the resolution
