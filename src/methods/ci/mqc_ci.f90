@@ -661,7 +661,9 @@ contains
             if (halved .and. ib >= first) then
                gathered(ib - first + 1, :) = 0.5_dp*gathered(ib - first + 1, :)
             end if
-            call pic_gemm(gathered, symmetric, contracted)
+            ! Rows of `gathered` are determinants, so it is the transpose of the
+            ! tensor that multiplies them. A Hamiltonian is its own.
+            call pic_gemm(gathered, symmetric, contracted, transb="T")
 
             if (with_anti) then
                gathered_anti = 0.0_dp
@@ -684,7 +686,7 @@ contains
                   gathered_anti(ib - first + 1, :) = 0.5_dp*gathered_anti(ib - first + 1, :)
                end if
                if (anti_kind == ANTI_FULL) then
-                  call pic_gemm(gathered_anti, antisymmetric, contracted_anti)
+                  call pic_gemm(gathered_anti, antisymmetric, contracted_anti, transb="T")
                else
                   do pair = 1, n_anti
                      contracted_anti(:, pair) = antisymmetric(pair, 1)*gathered_anti(:, pair)

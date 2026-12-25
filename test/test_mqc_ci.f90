@@ -467,8 +467,10 @@ contains
       !!
       !! * the tensor: a Hamiltonian; one with the spin penalty, whose
       !!   antisymmetric pairs carry a diagonal; one with a full antisymmetric
-      !!   block; and one that mixes the two kinds of pair, which the paired
-      !!   route cannot take and has to notice;
+      !!   block; one that mixes the two kinds of pair, which the paired
+      !!   route cannot take and has to notice; and one it can take that is not
+      !!   its own transpose, as every Hamiltonian is, so that multiplying by
+      !!   the transpose would show;
       !! * the vector: no symmetry, even, odd;
       !! * the electrons: as many of each spin, where the half-vector route
       !!   applies, and not.
@@ -511,7 +513,7 @@ contains
             end do
          end do
 
-         do tensor = 1, 4
+         do tensor = 1, 5
             folded = plain
             select case (tensor)
             case (2)
@@ -527,9 +529,14 @@ contains
                do rs = 1, WIDE*WIDE
                   folded(:, rs) = folded(:, rs) + 0.3_dp*odd_pair*even_pair(rs)
                end do
+            case (5)
+               do rs = 1, WIDE*WIDE
+                  folded(:, rs) = folded(:, rs) + 0.3_dp*even_pair*even_pair(rs)**2 &
+                                  + 0.3_dp*odd_pair*odd_pair(rs)**3
+               end do
             end select
 
-            ! The first three have to take the paired route and the fourth
+            ! All but the fourth have to take the paired route and the fourth
             ! must not: agreement alone would hold if every tensor were sent
             ! down the general one.
             call check(error, takes_paired_route(folded, WIDE) .eqv. (tensor /= 4), &
