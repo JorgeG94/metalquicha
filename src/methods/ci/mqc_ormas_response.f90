@@ -13,8 +13,13 @@ module mqc_ormas_response
    !!
    !! The state need not be the lowest of the space, only the lowest of its
    !! spin. `x` has the spin of `c`, since no `V` made of integrals changes it,
-   !! so a penalty on the other spins leaves `x` what it was and makes
-   !! `H - E` positive over the vectors the solver meets.
+   !! so a penalty on the other spins leaves `x` what it was and makes `H - E`
+   !! positive on them. It is put on where a solve fails without it.
+   !!
+   !! A state may also be degenerate with another of its spin, as either
+   !! component of the first singlet of O2 is. A change that keeps them so mixes
+   !! them freely, at no cost in energy, and the response is taken without the
+   !! partner.
    !!
    !! Second-order MCSCF with the orbitals and the CI vector coupled is
    !! Lengsfield's, J. Chem. Phys. 73, 382 (1980), and Werner and Meyer's,
@@ -52,6 +57,25 @@ module mqc_ormas_response
       !! integrals it came from and moves no vector. A rotation of an inactive
       !! orbital into a closed subspace leaves nothing else.
 
+   real(dp), parameter :: ROUNDING = 1.0e-13_dp
+      !! What `V c` has beside a multiple of `c` is nothing below this share of
+      !! it, and the vector has no response
+
+   integer, parameter :: MAX_PARTNERS = 4
+      !! States degenerate with the one responding that are looked for
+   real(dp), parameter :: DEGENERATE = 1.0e-6_dp
+      !! Hartree. Two states this close are taken for degenerate
+   real(dp), parameter :: PARTNER_COUPLING = 1.0e-5_dp
+      !! Hartree per radian. A change that couples the state to a partner by
+      !! more than this splits them, and the lower one then has a cusp there
+      !! and no curvature
+   real(dp), parameter :: PARTNER_SHIFT = 1.0e-4_dp
+      !! What the inverse iteration for a partner adds to `H - E`
+   real(dp), parameter :: PARTNER_RESIDUAL = 1.0e-9_dp
+      !! Residual norm of a partner found
+   integer, parameter :: PARTNER_STEPS = 12
+      !! Steps of that iteration, each some hundred times nearer
+
    type :: ormas_response_t
       !! A restricted CI and its lowest state, ready to be perturbed
       integer :: n_orbitals = 0                 !! Active orbitals, closed ones included
@@ -60,7 +84,15 @@ module mqc_ormas_response
       type(ormas_closure_t) :: closure
       type(link_table_t) :: alpha_table, beta_table
       type(ormas_plan_t) :: plan
+      real(dp), allocatable :: h1e(:, :), eri(:, :, :, :)
+         !! The active integrals `prepare` was given, for `build_hamiltonian`
+      logical :: penalised = .false.
+         !! Whether the Hamiltonian carries the penalty on other spins
       real(dp), allocatable :: vector(:)        !! (space%n_determinants), normalised
+      real(dp), allocatable :: partners(:, :)
+         !! (space%n_determinants, MAX_PARTNERS), orthonormal states degenerate
+         !! with `vector`, the first `n_partners` of them
+      integer :: n_partners = 0
       real(dp), allocatable :: diagonal(:)      !! (space%n_determinants), `<D|H|D> - E`
       real(dp), allocatable :: dm1(:, :)        !! (n_orbitals, n_orbitals), of the state
       real(dp) :: energy = 0.0_dp
@@ -88,13 +120,11 @@ contains
       real(dp), intent(in) :: dm1(:, :)    !! Its one-particle density
       type(error_t), intent(inout) :: error
       logical, intent(in), optional :: spin_penalty
-         !! Solve the response with a penalty on other spins than that of `ci`,
-         !! for a state that is not the lowest root of the space. Absent is no.
+         !! Penalise other spins than that of `ci` from the start, for a state
+         !! known to have one of them below it. Absent is no, and `respond` finds
+         !! out: what it costs is the solve that failed.
 
-      real(dp), allocatable :: active(:, :, :, :)
-      real(dp), allocatable :: h_open(:, :), eri_open(:, :, :, :), folded(:, :), image(:)
       integer(int64), allocatable :: alpha(:), beta(:)
-      real(dp) :: closed_energy
 
       call this%destroy()
       if (error%has_error()) return
@@ -103,27 +133,48 @@ contains
       call split_closed_subspaces(space, this%split, error)
       if (error%has_error()) return
       this%vector = ci
-      active = eri
-      if (present(spin_penalty)) then
-         if (spin_penalty) call penalise_spin(active)
-      end if
+      this%h1e = h1e
+      this%eri = eri
       if (this%split%reduced) then
          this%space = this%split%open
          if (allocated(this%split%sign)) this%vector = this%split%sign*ci
-         call fold_closed_shell(this%split, h1e, active, h_open, eri_open, closed_energy)
       else
          this%space = space
-         h_open = h1e
-         call move_alloc(active, eri_open)
       end if
 
       call ormas_strings(this%space, alpha, beta, error)
       call build_ormas_closure(this%space, this%closure, error)
+      call build_ormas_links(this%space, alpha, .true., this%alpha_table, error)
+      call build_ormas_links(this%space, beta, .false., this%beta_table, error)
+      if (present(spin_penalty)) this%penalised = spin_penalty
+      call build_hamiltonian(this, error)
+   end subroutine response_prepare
+
+   subroutine build_hamiltonian(this, error)
+      !! The product's tables, the diagonal and the energy, with the penalty on
+      !! spin if `penalised`
+      type(ormas_response_t), intent(inout) :: this
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: active(:, :, :, :)
+      real(dp), allocatable :: h_open(:, :), eri_open(:, :, :, :), folded(:, :), image(:)
+      integer(int64), allocatable :: alpha(:), beta(:)
+      real(dp) :: closed_energy
+
+      if (error%has_error()) return
+      active = this%eri
+      if (this%penalised) call penalise_spin(active)
+      if (this%split%reduced) then
+         call fold_closed_shell(this%split, this%h1e, active, h_open, eri_open, closed_energy)
+      else
+         h_open = this%h1e
+         call move_alloc(active, eri_open)
+      end if
+      call ormas_strings(this%space, alpha, beta, error)
+      if (allocated(this%diagonal)) deallocate (this%diagonal)
       call ormas_diagonal(this%space, alpha, beta, h_open, eri_open, this%diagonal, error)
       call absorb_one_electron(h_open, eri_open, this%space%n_alpha + this%space%n_beta, &
                                folded, error)
-      call build_ormas_links(this%space, alpha, .true., this%alpha_table, error)
-      call build_ormas_links(this%space, beta, .false., this%beta_table, error)
       call plan_ormas_product(this%space, this%alpha_table, this%beta_table, this%plan, &
                               error, folded)
       if (error%has_error()) return
@@ -141,7 +192,7 @@ contains
       call ormas_product(this%space, this%closure, this%plan, this%vector, image)
       this%energy = dot_product(this%vector, image)
       this%diagonal = this%diagonal - this%energy
-   end subroutine response_prepare
+   end subroutine build_hamiltonian
 
    subroutine response_respond(this, dh1e, deri, ddm1, ddm2, error, tolerance)
       !! The densities' first-order change under a change of the integrals
@@ -162,8 +213,9 @@ contains
       real(dp), allocatable :: right(:), shift(:), up1(:, :), up2(:, :, :, :)
       real(dp), allocatable :: down1(:, :), down2(:, :, :, :)
       type(ormas_plan_t) :: change
-      real(dp) :: closed_energy, length, tol
-      logical :: solved
+      real(dp) :: closed_energy, length, tol, coupling
+      integer :: k
+      logical :: solved, found
 
       if (error%has_error()) return
       tol = DEFAULT_TOLERANCE
@@ -200,9 +252,35 @@ contains
       this%products = this%products + 1
       call change%destroy()
       right = -right
+      ! Twice: what one projection leaves of the state is rounding of `V c`, and
+      ! where the change moves the vector little or not at all that is a large
+      ! part of the right-hand side. `H - E` is zero on it, and the solve took
+      ! it to curvatures of 1e14.
+      length = sqrt(dot_product(right, right))
       call project_out(this%vector, right)
+      call project_out(this%vector, right)
+      if (sqrt(dot_product(right, right)) <= ROUNDING*length) right = 0.0_dp
       call solve_response(this, right, tol, shift, solved)
-      if (.not. solved) this%unsolved = this%unsolved + 1
+      ! The usual way to fail is a state of another spin below this one. The
+      ! penalty takes it away; it is not there from the start because the
+      ! products with it cost up to half as much again, and most states are
+      ! their space's lowest.
+      if (.not. solved .and. .not. this%penalised) then
+         this%penalised = .true.
+         call build_hamiltonian(this, error)
+         if (error%has_error()) return
+         call solve_response(this, right, tol, shift, solved)
+      end if
+      do while (.not. solved .and. this%n_partners < MAX_PARTNERS)
+         call find_partner(this, right, shift, found)
+         if (.not. found) exit
+         call solve_response(this, right, tol, shift, solved)
+      end do
+      coupling = 0.0_dp
+      do k = 1, this%n_partners
+         coupling = max(coupling, abs(dot_product(this%partners(:, k), right)))
+      end do
+      if (.not. solved .or. coupling > PARTNER_COUPLING) this%unsolved = this%unsolved + 1
 
       ! `<c|..|x> + <x|..|c>`, as half the difference of the densities of
       ! `c + x` and `c - x`: exact, whatever the length of `x`, which is made
@@ -261,17 +339,77 @@ contains
       vector = vector - dot_product(unit, vector)*unit
    end subroutine project_out
 
-   subroutine solve_response(this, right, tolerance, solution, solved)
-      !! `(H - E) x = right` over what is orthogonal to the state, by conjugate
-      !! gradients with the diagonal as the preconditioner
+   subroutine project_states(this, vector)
+      !! Take the state and its partners out of a vector
+      type(ormas_response_t), intent(in) :: this
+      real(dp), intent(inout) :: vector(:)
+
+      integer :: k
+
+      call project_out(this%vector, vector)
+      do k = 1, this%n_partners
+         call project_out(this%partners(:, k), vector)
+      end do
+   end subroutine project_states
+
+   subroutine find_partner(this, right, start, found)
+      !! Look for a state degenerate with this one, and keep it if there is one
+      !!
+      !! By inverse iteration, from what a failed solve left: such a state is
+      !! what `H - E` makes nothing of, so most of it is that already.
       type(ormas_response_t), intent(inout) :: this
-      real(dp), intent(in) :: right(:)      !! Orthogonal to `this%vector`
+      real(dp), intent(in) :: right(:)   !! What was solved for
+      real(dp), intent(in) :: start(:)   !! What came out, zero if nothing did
+      logical, intent(out) :: found
+
+      real(dp), allocatable :: vector(:), image(:)
+      real(dp) :: length, excess
+      integer :: step
+      logical :: solved
+
+      found = .false.
+      vector = start
+      call project_states(this, vector)
+      if (maxval(abs(vector)) <= 0.0_dp) vector = right
+      call project_states(this, vector)
+      length = sqrt(dot_product(vector, vector))
+      if (length <= 0.0_dp) return
+      vector = vector/length
+      allocate (image(size(vector)))
+      do step = 1, PARTNER_STEPS
+         call solve_response(this, vector, DEFAULT_TOLERANCE, image, solved, PARTNER_SHIFT)
+         if (.not. solved) return
+         vector = image
+         call project_states(this, vector)
+         vector = vector/sqrt(dot_product(vector, vector))
+         call ormas_product(this%space, this%closure, this%plan, vector, image)
+         this%products = this%products + 1
+         excess = dot_product(vector, image)
+         image = image - excess*vector
+         if (sqrt(dot_product(image, image)) <= PARTNER_RESIDUAL) exit
+      end do
+      found = step <= PARTNER_STEPS .and. abs(excess - this%energy) < DEGENERATE
+      if (.not. found) return
+      if (.not. allocated(this%partners)) then
+         allocate (this%partners(size(vector), MAX_PARTNERS))
+      end if
+      this%n_partners = this%n_partners + 1
+      this%partners(:, this%n_partners) = vector
+   end subroutine find_partner
+
+   subroutine solve_response(this, right, tolerance, solution, solved, shift)
+      !! `(H - E) x = right` over what is orthogonal to the state and to its
+      !! partners, by conjugate gradients with the diagonal as the preconditioner
+      type(ormas_response_t), intent(inout) :: this
+      real(dp), intent(in) :: right(:)
+         !! Orthogonal to `this%vector`; what it has of the partners is left out
       real(dp), intent(in) :: tolerance     !! Relative to `right`
       real(dp), intent(out) :: solution(:)
       logical, intent(out) :: solved        !! Whether `tolerance` was reached
+      real(dp), intent(in), optional :: shift   !! Added to `H - E`, zero if absent
 
       real(dp), allocatable :: residual(:), scaled(:), direction(:), image(:)
-      real(dp) :: stop_at, work, previous, curvature, step
+      real(dp) :: stop_at, work, previous, curvature, step, level
       integer :: cycle_count
 
       solution = 0.0_dp
@@ -279,13 +417,16 @@ contains
       if (solved) return
       stop_at = tolerance*sqrt(dot_product(right, right))
 
+      level = this%energy
+      if (present(shift)) level = level - shift
       residual = right
+      if (this%n_partners > 0) call project_states(this, residual)
       allocate (scaled(size(right)), direction(size(right)), image(size(right)))
       direction = 0.0_dp
       previous = 1.0_dp
       do cycle_count = 1, MAX_CYCLES
          scaled = residual/max(this%diagonal, DIAGONAL_FLOOR)
-         call project_out(this%vector, scaled)
+         call project_states(this, scaled)
          work = dot_product(residual, scaled)
          if (cycle_count == 1) then
             direction = scaled
@@ -296,11 +437,12 @@ contains
 
          call ormas_product(this%space, this%closure, this%plan, direction, image)
          this%products = this%products + 1
-         image = image - this%energy*direction
-         call project_out(this%vector, image)
+         image = image - level*direction
+         call project_states(this, image)
          curvature = dot_product(direction, image)
-         ! Not positive only where the state is not the lowest and rounding has
-         ! brought in one below it. What is solved so far is what there is.
+         ! Not positive only where a state lies below this one: of its own spin,
+         ! or of another without the penalty, since the diagonal the residual is
+         ! divided by mixes spins. What is solved so far is what there is.
          if (curvature <= 0.0_dp) exit
          step = work/curvature
          solution = solution + step*direction
@@ -357,13 +499,18 @@ contains
       call this%alpha_table%destroy()
       call this%beta_table%destroy()
       call this%plan%destroy()
+      if (allocated(this%h1e)) deallocate (this%h1e)
+      if (allocated(this%eri)) deallocate (this%eri)
       if (allocated(this%vector)) deallocate (this%vector)
+      if (allocated(this%partners)) deallocate (this%partners)
       if (allocated(this%diagonal)) deallocate (this%diagonal)
       if (allocated(this%dm1)) deallocate (this%dm1)
       this%n_orbitals = 0
       this%energy = 0.0_dp
       this%products = 0
       this%unsolved = 0
+      this%n_partners = 0
+      this%penalised = .false.
    end subroutine response_destroy
 
 end module mqc_ormas_response

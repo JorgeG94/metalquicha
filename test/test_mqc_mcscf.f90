@@ -1302,7 +1302,7 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       logical, intent(in), optional :: above_another_spin
          !! Whether the state is one with the next higher spin below it, which
-         !! is checked, and the CI and its response are solved with the penalty
+         !! is checked, and the CI is solved with the penalty
       real(dp), intent(in), optional :: step
          !! Of the differences, in radians, 5e-4 if absent
 
@@ -1379,8 +1379,7 @@ contains
       operator%response_tolerance = 1.0e-10_dp
       associate (a => n_inactive + 1, b => n_inactive + n_active)
          call operator%response%prepare(ci%ormas, operator%fock%inactive(a:b, a:b), &
-                                        a_block(a:b, a:b, a:b, a:b), ci%ci_flat, dm1, err, &
-                                        spin_penalty=penalised)
+                                        a_block(a:b, a:b, a:b, a:b), ci%ci_flat, dm1, err)
       end associate
       do k = 1, n_param
          unit = 0.0_dp
@@ -1388,6 +1387,12 @@ contains
          call operator%apply(unit, coupled(:, k), err)
       end do
       call check(error,.not. err%has_error(), "the coupled Hessian should build")
+      if (allocated(error)) return
+      ! Nothing above told the response that another spin lies below.
+      call check(error, operator%response%unsolved, 0, "a CI response was not solved")
+      if (allocated(error)) return
+      call check(error, operator%response%penalised .eqv. penalised, &
+                 "the response should take the penalty on spin where it needs it, and only there")
       if (allocated(error)) return
 
       ! Four points: with the two of a plain central difference the error of

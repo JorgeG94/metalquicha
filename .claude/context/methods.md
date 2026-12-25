@@ -398,7 +398,9 @@ The methods:
 - **The CI inside needs more than 200 iterations now and then.** A long first
   step can leave the last vector with an overlap of 1e-6 with the new lowest
   state; stretched N2 took 252, and at a limit of 200 one optimisation in twenty
-  to fifty died of it. `ormas_solve` allows 600.
+  to fifty died of it. `ormas_solve` allows 600, whoever calls it and penalised
+  or not; `mqc_czt_casci`'s 400 is a complete space's. The loose solve that
+  looks for a spin has 200, since it need not settle.
 - **The minimum need not have the core inactive.** Water with one hole ends with
   its out-of-plane lone pair inactive and the oxygen 1s in the lone pairs'
   subspace, and the bonding analysis refuses that. Held out of
@@ -414,13 +416,27 @@ The methods:
   1.5e-6 hartree of the CASSCF, and ends between -76.0392270 and -76.0392284 by
   the start and, through rounding, the thread count: distinct shallow minima,
   not one badly converged.
-- **The response is solved with the CI's spin penalty where the CI needed one.**
-  The state is then not the lowest root, `H - E` is not positive, and the
-  conjugate gradients let the lower spins in through rounding. Triplet B2 in
-  STO-3G at 1.6 A with one hole has a quintet below it: solved without, the
-  optimiser stopped at a gradient of 2e-6 on a curvature of -0.04 that is not
-  there. No perturbation made of integrals changes the spin, so the penalty
-  leaves the response what it was.
+- **The response needs `H - E` positive, and three things take that away.**
+  - *A state of another spin below this one.* The diagonal that preconditions
+    the solve mixes spins, so it is met every time. Triplet B2 in STO-3G at 1.6 A
+    with one hole has a quintet below it, and stopped at a gradient of 2e-6 on a
+    curvature of -0.04 that is not there. No change made of integrals changes
+    the spin, so the penalty on spin leaves the response what it was. It is on
+    from the start where the CI needed it, and otherwise from the first solve
+    that fails. Not always: it costs 5 to 20 per cent more products and up to
+    half as much again in time (O2 in 6-31G, 640,332 determinants, six
+    responses: 22.9 s and 34.8), and most states are the lowest of their space.
+  - *A degenerate partner of the same spin.* The first singlet of O2 has two
+    components at one energy to 1e-14. No orbital rotation couples them but by
+    what the orbitals lack of the symmetry, and dividing that by zero gave
+    curvatures of -0.02 to -50, and no result from 8 runs in 40.
+    `find_partner` takes the partner from the failed solve by inverse iteration,
+    and the response is taken without it; coupled by more than 1e-5 hartree per
+    radian the pair splits, and the response counts as unsolved.
+  - *The state itself*, where a change moves the vector by nothing. One
+    projection leaves rounding of `V c`, which is then the whole right-hand
+    side, and water in STO-3G was at a saddle of curvature -1e14 in 9 runs of 12.
+    It is projected twice, and dropped below 1e-13 of `V c`.
 - **An open window needs the spin control as much as a complete space.** C2 in
   STO-3G, CAS(8,8) with one hole, converged on triplets for a singlet deck: at
   2.9 bohr -74.626216964 for a singlet at -74.616937870, at 3.4 bohr
@@ -465,7 +481,13 @@ the penalty for the rest of the CASSCF, continuing from the last vector.
   every other (`starting_vectors`). It costs two to five products, 13 of 62 on
   stretched N2, and is not a proof: a root can still converge before a lower
   one shows, and the guard roots that watch for it are only in the second
-  solve.
+  solve. For a restricted space it was held to a dense CI on 192 cases (N2, C2,
+  B2 and O2 in STO-3G with one hole, orbitals turned by up to 5 radians, singlets
+  and triplets): 190 ended on the lowest state of their spin to 1e-6 hartree,
+  and C2 at 6 bohr twice did not converge, which is an error. From the lowest
+  determinant alone, as before, 31 ended above the space's lowest root, by up to
+  72 millihartree, 18 of them on the lowest state of the spin asked for and 13 on
+  neither.
 - **That start broke the Davidson where the Hamiltonian is nearly its
   diagonal.** `(H - theta) x` over `(theta - D)` is then `-x` itself, the
   correction adds nothing, and the solve ended 2.6 millihartree up on a space

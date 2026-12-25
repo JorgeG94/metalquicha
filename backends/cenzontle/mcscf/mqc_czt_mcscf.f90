@@ -1546,6 +1546,8 @@ contains
       real(dp) :: spin_wanted
       logical :: loud, have_guess, accepted, saddle, averaged, penalise
       logical :: curvature_known   !! Whether `lowest` can say this is a minimum
+      logical :: other_spin_below
+         !! The CI or its response has needed the penalty on other spins
 
       integer, parameter :: MAX_BACKTRACKS = 12
 
@@ -1655,6 +1657,7 @@ contains
 
       have_guess = .false.
       penalise = .false.
+      other_spin_below = .false.
       trust = MAX_ROTATION
 
       ! Every macro-iteration's MO blocks and every CASCI read the same AO
@@ -1715,12 +1718,13 @@ contains
             hessian_operator%dm1 = dm1
             hessian_operator%dm2 = dm2
             if (coupled) then
+               other_spin_below = other_spin_below .or. penalise
                associate (first => n_inactive + 1, last => n_inactive + n_active)
                   call hessian_operator%response%prepare(space, fock%inactive(first:last, first:last), &
                                                          a_mo(first:last, first:last, &
                                                               first:last, first:last), &
                                                          ci%ci_flat, dm1, error, &
-                                                         spin_penalty=penalise)
+                                                         spin_penalty=other_spin_below)
                end associate
             end if
             newton_tolerance = max(ITERATIVE_TOLERANCE, min(LOOSEST_TOLERANCE, largest))
@@ -1741,6 +1745,7 @@ contains
                call iterative_newton_step(hessian_operator, gradient, MAX_ROTATION, kappa, &
                                           lowest, predicted, hessian_products, error)
             end if
+            if (coupled) other_spin_below = hessian_operator%response%penalised
             nullify (hessian_operator%a_block, hessian_operator%b_block)
             deallocate (a_mo, b_mo)
          else

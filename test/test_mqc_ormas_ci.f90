@@ -81,6 +81,9 @@ contains
                   new_unittest("contained_rotation_matches_the_complete_one", &
                                test_contained_rotation), &
                   new_unittest("an_unsolved_response_is_counted", test_unsolved_response), &
+                  new_unittest("a_degenerate_partner_is_left_out", test_partner), &
+                  new_unittest("a_change_that_moves_nothing_has_no_response", &
+                               test_null_response), &
                   new_unittest("rejects_mismatched_integrals", test_refusals) &
                   ]
    end subroutine collect_mqc_ormas_ci_tests
@@ -1466,6 +1469,120 @@ contains
       call transform_restricted_ci(space, rotation, ci, turned, err)
       call check(error, err%has_error(), "a rotation out of the space was accepted")
    end subroutine test_contained_rotation
+
+   subroutine test_partner(error)
+      !! The response of a state degenerate with another of its spin
+      !!
+      !! Three electrons that do not interact, the odd one in either of two
+      !! orbitals of one energy, and a change that couples the two by next to
+      !! nothing beside what it does to the rest. `H - E` is zero on the partner,
+      !! so the equations had no solution: the first singlet of O2, whose two
+      !! components rounding couples, ended one optimisation in five on
+      !! curvatures that are not there. Coupled by more, the pair splits, and
+      !! that is counted as no response.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ormas_space_t) :: space
+      type(ormas_response_t) :: response
+      type(error_t) :: err
+      real(dp) :: h1e(5, 5), eri(5, 5, 5, 5), dh(5, 5)
+      real(dp), allocatable :: energies(:), vectors(:, :), dm1(:, :), dm2(:, :, :, :)
+      real(dp), allocatable :: ddm1(:, :), ddm2(:, :, :, :), alone(:, :)
+      integer :: p, q
+      real(dp), parameter :: LEVEL(5) = [-3.0_dp, -1.0_dp, -1.0_dp, 0.5_dp, 1.0_dp]
+
+      h1e = 0.0_dp
+      eri = 0.0_dp
+      do p = 1, 5
+         h1e(p, p) = LEVEL(p)
+         do q = 1, 5
+            dh(p, q) = 0.1_dp/real(p + q, dp)
+         end do
+      end do
+      ! The second orbital a little lower, to have the one determinant.
+      h1e(2, 2) = LEVEL(2) - 0.1_dp
+      call build_ormas_space([1, 2], 5, 2, 1, [1, 1], [2, 2], space, err)
+      call ormas_solve(space, h1e, eri, 1, energies, vectors, err, tolerance=1.0e-13_dp)
+      call ormas_density_matrices(space, vectors(:, 1), dm1, dm2, err)
+      h1e(2, 2) = LEVEL(2)
+      call response%prepare(space, h1e, eri, vectors(:, 1), dm1, err)
+      call check(error,.not. err%has_error(), "the state should be there")
+      if (allocated(error)) return
+
+      dh(2, 3) = 0.0_dp
+      dh(3, 2) = 0.0_dp
+      call response%respond(dh, eri, alone, ddm2, err, tolerance=1.0e-10_dp)
+      call check(error, response%unsolved, 0, "uncoupled, the partner does not matter")
+      if (allocated(error)) return
+
+      dh(2, 3) = 1.0e-7_dp
+      dh(3, 2) = 1.0e-7_dp
+      call response%respond(dh, eri, ddm1, ddm2, err, tolerance=1.0e-10_dp)
+      call check(error,.not. err%has_error(), "the response should run")
+      if (allocated(error)) return
+      call check(error, response%n_partners, 1, "the degenerate state was not found")
+      if (allocated(error)) return
+      call check(error, response%unsolved, 0, "and without it the response is solved")
+      if (allocated(error)) return
+      call check(error, maxval(abs(ddm1 - alone)), 0.0_dp, thr=1.0e-6_dp, &
+                 more="and is what it was")
+      if (allocated(error)) return
+
+      dh(2, 3) = 1.0e-2_dp
+      dh(3, 2) = 1.0e-2_dp
+      call response%respond(dh, eri, ddm1, ddm2, err)
+      call check(error, response%unsolved, 1, "a pair that splits has no curvature to give")
+      call response%destroy()
+      call space%destroy()
+   end subroutine test_partner
+
+   subroutine test_null_response(error)
+      !! A change of the Hamiltonian the state is an eigenvector of
+      !!
+      !! The electron count, and the Hamiltonian itself. What is left of `V c`
+      !! beside the state is then rounding, much of it along the state, where
+      !! `H - E` is zero. The solve ran two hundred cycles on that and was
+      !! counted as failed, and in water it once gave a curvature of -1e14.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ormas_space_t) :: space
+      type(ormas_response_t) :: response
+      type(error_t) :: err
+      real(dp), allocatable :: h1e(:, :), eri(:, :, :, :), dh(:, :), deri(:, :, :, :)
+      real(dp), allocatable :: energies(:), vectors(:, :), dm1(:, :), dm2(:, :, :, :)
+      real(dp), allocatable :: ddm1(:, :), ddm2(:, :, :, :)
+      integer :: p
+      integer, parameter :: NORB = 7
+
+      call model_integrals(NORB, h1e, eri, dominant=.true.)
+      call build_ormas_space([1, 3], NORB, 4, 3, [3, 0], [4, 4], space, err)
+      call ormas_solve(space, h1e, eri, 1, energies, vectors, err, tolerance=1.0e-11_dp)
+      call ormas_density_matrices(space, vectors(:, 1), dm1, dm2, err)
+      call response%prepare(space, h1e, eri, vectors(:, 1), dm1, err)
+      allocate (dh(NORB, NORB), deri(NORB, NORB, NORB, NORB))
+      dh = 0.0_dp
+      deri = 0.0_dp
+      do p = 1, NORB
+         dh(p, p) = 1.0_dp
+      end do
+      call response%respond(dh, deri, ddm1, ddm2, err)
+      call check(error,.not. err%has_error(), "the response should run")
+      if (allocated(error)) return
+      call check(error, response%unsolved, 0, "no response was counted as a failed one")
+      if (allocated(error)) return
+      call check(error, response%products, 1, "and it takes the product that finds it")
+      if (allocated(error)) return
+      call check(error, maxval(abs(ddm2)), 0.0_dp, thr=1.0e-14_dp, &
+                 more="counting the electrons moves nothing")
+      if (allocated(error)) return
+
+      call response%respond(h1e, eri, ddm1, ddm2, err)
+      call check(error, response%unsolved, 0, "what the CI's own residual leaves is solved for")
+      if (allocated(error)) return
+      call check(error, maxval(abs(ddm2)) < 1.0e-8_dp, "and is as small as it")
+      call response%destroy()
+      call space%destroy()
+   end subroutine test_null_response
 
    subroutine test_unsolved_response(error)
       !! A CI response that did not converge is known not to have
