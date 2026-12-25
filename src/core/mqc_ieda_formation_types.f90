@@ -78,7 +78,7 @@ module mqc_ieda_formation_types
          !! `E(Psi0)`, its projection on the determinants that leave every
          !! atom neutral
       real(dp) :: s_squared = 0.0_dp
-         !! `<S^2>` of `Psi`. Zero to rounding: only a singlet is resolved.
+         !! `<S^2>` of `Psi`: `S(S+1)` of the spin the multiplicity names
       real(dp) :: neutral_weight = 0.0_dp
          !! The squared norm of that projection before it was renormalised
       real(dp) :: rows(IEDA_N_COLUMNS, IEDA_N_ROWS) = 0.0_dp
@@ -104,6 +104,9 @@ module mqc_ieda_formation_types
          !! of that overlap, and is well defined while this is far from zero.
       real(dp), allocatable :: free_energy(:)
          !! (n_atoms) each atom's free-atom energy
+      integer, allocatable :: atom_charges(:)
+         !! (n_atoms) the charge each atom has free and in `Psi0`: zero, or
+         !! one for a bare hydrogen nucleus
       real(dp), allocatable :: quasi_atom_energy(:)
          !! (n_atoms) each quasi-atom's energy in `Psi0`, eq 5.9's
          !! intra-atomic term. Less `free_energy`, it is the sum of that
@@ -124,6 +127,7 @@ contains
 
       if (allocated(this%free_atom)) deallocate (this%free_atom)
       if (allocated(this%free_energy)) deallocate (this%free_energy)
+      if (allocated(this%atom_charges)) deallocate (this%atom_charges)
       if (allocated(this%quasi_atom_energy)) deallocate (this%quasi_atom_energy)
       if (allocated(this%atom_steps)) deallocate (this%atom_steps)
       this%available = .false.

@@ -18,16 +18,22 @@ module mqc_json_schema
    !!   * fragment charges sum to the molecular charge
    !!   * `properties` is an object, and so is each request in it but `density`,
    !!     which is a string
+   !!   * every other block is an object too
+   !!   * every list is a list, and its entries are of the type it holds
    !!
-   !! What is not: other types, and ranges. The reader reports those where it reads
-   !! them, with the value in hand.
+   !! What is not: the types of single values, and ranges. The reader reports those
+   !! where it reads them, with the value in hand.
+   use pic_types, only: dp
    use mqc_error, only: error_t, ERROR_VALIDATION
-   use json_module, only: json_file, json_core, json_value, json_object, json_string, json_logical
+   use json_module, only: json_file, json_core, json_value, json_object, json_string, &
+                          json_logical, json_array, json_integer, json_real, json_null
    use mqc_string_utils, only: int_to_text
    implicit none
    private
 
    public :: ensure_valid_json  !! Reject a deck the schema does not describe
+   public :: json_type_name     !! A JSON type, as a message names it
+   public :: json_type_fits     !! Whether a value can stand where a type is wanted
 
    integer, parameter :: MAX_KEYS = 40
       !! Widest allow-list below, which is `optimization_keys` at 35; raising it
@@ -85,11 +91,6 @@ contains
       if (error%has_error()) return
       call check_child_object(core, root, "system", system_keys(), error)
 
-      ! TODO(mqc): no `error%has_error()` test between several of the calls from
-      ! here to `check_bonding_analysis`, and neither `check_child_object` nor
-      ! `check_grandchild_object` guards on entry, so a second problem
-      ! overwrites the first -- against the "first problem found" this routine
-      ! documents and every other checker here observes.
       call check_properties_is_object(core, root, error)
       if (error%has_error()) return
       call check_child_object(core, root, "properties", properties_keys(), error)
@@ -133,6 +134,8 @@ contains
       if (error%has_error()) return
 
       call check_child_object(core, root, "keywords", keywords_keys(), error)
+      if (error%has_error()) return
+      call check_keyword_lists(core, root, error)
       if (error%has_error()) return
       call check_grandchild_object(core, root, "keywords", "scf", scf_keys(), error)
       if (error%has_error()) return
@@ -426,9 +429,11 @@ contains
       call allow(keys, "minimal_basis")
       call allow(keys, "adaptation_split")
       call allow(keys, "free_atom")
+      call allow(keys, "atom_charges")
       call allow(keys, "restrict_localization")
       call allow(keys, "orientation_max_sweeps")
       call allow(keys, "cube")
+      call allow(keys, "molden")
       call require(keys, "type")
    end function bonding_analysis_keys
 
@@ -668,6 +673,14 @@ contains
       call require(keys, "max_electrons")
    end function ormas_keys
 
+   function ormas_lone_pair_keys() result(keys)
+      !! The partition the molecule's lone pairs make, in place of the lists
+      type(key_set_t) :: keys
+      call allow(keys, "lone_pair_holes")
+      call allow(keys, "lone_pairs")
+      call require(keys, "lone_pair_holes")
+   end function ormas_lone_pair_keys
+
    function mcscf_keys() result(keys)
       !! The active space, and how hard to work at it
       !!
@@ -692,6 +705,8 @@ contains
       call allow(keys, "n_active_orbitals")
       call allow(keys, "n_inactive_orbitals")
       call allow(keys, "optimize_orbitals")
+      call allow(keys, "freeze_core")
+      call allow(keys, "n_frozen_core")
       call allow(keys, "max_macro_iter")
       call allow(keys, "orbital_convergence")
       call allow(keys, "n_states")
@@ -872,7 +887,7 @@ contains
    ! ==========================================================================
 
    subroutine check_object(core, object, path, keys, error)
-      !! Every key of `object` must be in `keys`, and every required one present
+      !! `object` is one, every key of it is in `keys`, and every required one is there
       type(json_core), intent(inout) :: core
       type(json_value), pointer, intent(in) :: object
       character(len=*), intent(in) :: path  !! For the message; "" at the root
@@ -881,10 +896,23 @@ contains
 
       type(json_value), pointer :: child
       character(len=:), allocatable :: name
-      integer :: n_children, ichild, ikey
+      integer :: n_children, ichild, ikey, kind
       logical :: found
 
-      call core%info(object, n_children=n_children)
+      if (error%has_error()) return
+      call core%info(object, n_children=n_children, var_type=kind)
+      if (kind /= json_object) then
+         ! Without keys there is no unknown one, and every setting would be left
+         ! at its default without a word.
+         if (len(path) == 0) then
+            call error%set(ERROR_VALIDATION, "The input has to be one JSON object, and it is "// &
+                           json_type_name(kind)//".")
+         else
+            call error%set(ERROR_VALIDATION, path//" must be an object, and the deck gives it "// &
+                           json_type_name(kind)//".")
+         end if
+         return
+      end if
 
       do ichild = 1, n_children
          call core%get_child(object, ichild, child, found)
@@ -951,6 +979,233 @@ contains
       if (.not. found .or. .not. associated(child)) return
       call check_object(core, child, parent_name//"."//name, keys, error)
    end subroutine check_grandchild_object
+
+   subroutine check_keyword_lists(core, root, error)
+      !! The lists under `keywords`, and what each holds
+      !!
+      !! Those under `properties.bonding_analysis` are the reader's.
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: root
+      type(error_t), intent(inout) :: error
+
+      type(json_value), pointer :: list, first
+      integer :: i, kind
+      logical :: found
+
+      integer, parameter :: N_LISTS = 7
+      character(len=40), parameter :: INTEGER_LISTS(N_LISTS) = [character(len=40) :: &
+                                                                "keywords.mcscf.ormas.subspaces", &
+                                                                "keywords.mcscf.ormas.min_electrons", &
+                                                                "keywords.mcscf.ormas.max_electrons", &
+                                                                "keywords.mcscf.ormas.lone_pairs", &
+                                                                "keywords.fragmentation.detached_atoms", &
+                                                                "keywords.optimization.states", &
+                                                                "keywords.optimization.frozen_atoms"]
+
+      do i = 1, N_LISTS
+         call check_list(core, root, "", trim(INTEGER_LISTS(i)), json_integer, error)
+      end do
+      call check_list(core, root, "", "keywords.mcscf.weights", json_real, error)
+      call check_list(core, root, "", "keywords.mcscf.avas.orbitals", json_string, error)
+      call check_list(core, root, "", "keywords.guess.subscf.steps", json_object, error)
+      call check_list_of_lists(core, root, "", "keywords.mcscf.nac_pairs", json_integer, error)
+      if (error%has_error()) return
+
+      ! "all" may stand for the list.
+      call core%get(root, "keywords.mcscf.gradient_roots", list, found)
+      if (found .and. associated(list)) then
+         call core%info(list, var_type=kind)
+         if (kind /= json_string) then
+            call check_elements(core, list, "keywords.mcscf.gradient_roots", json_integer, error)
+         end if
+      end if
+
+      ! Indices or symbols, and the first entry says which.
+      call core%get(root, "keywords.neo.quantum_nuclei", list, found)
+      if (found .and. associated(list)) then
+         call core%info(list, var_type=kind)
+         if (kind /= json_array) then
+            call error%set(ERROR_VALIDATION, "keywords.neo.quantum_nuclei must be a list of "// &
+                           "0-based atom indices or of element symbols, and the deck gives it "// &
+                           json_type_name(kind)//".")
+            return
+         end if
+         call core%get_child(list, first)
+         kind = json_integer
+         if (associated(first)) call core%info(first, var_type=kind)
+         if (kind /= json_string) kind = json_integer
+         call check_elements(core, list, "keywords.neo.quantum_nuclei", kind, error)
+      end if
+
+      call check_list(core, root, "", "keywords.optimization.constraints", json_object, error)
+      if (error%has_error()) return
+      call core%get(root, "keywords.optimization.constraints", list, found)
+      if (.not. found .or. .not. associated(list)) return
+      call core%get_child(list, first)
+      i = 0
+      do while (associated(first))
+         call check_list(core, first, "keywords.optimization.constraints["//int_to_text(i)//"]", &
+                         "atoms", json_integer, error)
+         i = i + 1
+         call step_on(core, first)
+      end do
+   end subroutine check_keyword_lists
+
+   subroutine check_list(core, parent, path, name, wanted, error)
+      !! `parent.name`, if it is there, is a list of values of one type
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: parent
+      character(len=*), intent(in) :: path  !! Of `parent`, for the message; "" at the root
+      character(len=*), intent(in) :: name  !! May go down more than one level, `a.b`
+      integer, intent(in) :: wanted         !! `json_integer`, `json_real`, ...
+      type(error_t), intent(inout) :: error
+
+      type(json_value), pointer :: list
+      logical :: found
+
+      if (error%has_error()) return
+      call core%get(parent, name, list, found)
+      if (.not. found .or. .not. associated(list)) return
+      call check_elements(core, list, joined(path, name), wanted, error)
+   end subroutine check_list
+
+   subroutine check_list_of_lists(core, parent, path, name, wanted, error)
+      !! `parent.name`, if it is there, is a list of lists of values of one type
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: parent
+      character(len=*), intent(in) :: path  !! Of `parent`, for the message; "" at the root
+      character(len=*), intent(in) :: name
+      integer, intent(in) :: wanted         !! What the inner lists hold
+      type(error_t), intent(inout) :: error
+
+      type(json_value), pointer :: outer, inner
+      integer :: i
+      logical :: found
+
+      call check_list(core, parent, path, name, json_array, error)
+      if (error%has_error()) return
+      call core%get(parent, name, outer, found)
+      if (.not. found .or. .not. associated(outer)) return
+      call core%get_child(outer, inner)
+      i = 0
+      do while (associated(inner))
+         call check_elements(core, inner, joined(path, name)//"["//int_to_text(i)//"]", wanted, error)
+         if (error%has_error()) return
+         i = i + 1
+         call step_on(core, inner)
+      end do
+   end subroutine check_list_of_lists
+
+   subroutine check_elements(core, list, path, wanted, error)
+      !! `list` is a list, and every entry can stand where `wanted` is wanted
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: list
+      character(len=*), intent(in) :: path
+      integer, intent(in) :: wanted
+      type(error_t), intent(inout) :: error
+
+      type(json_value), pointer :: entry
+      real(dp) :: number
+      integer :: kind, i
+
+      if (error%has_error()) return
+      call core%info(list, var_type=kind)
+      if (kind /= json_array) then
+         call error%set(ERROR_VALIDATION, path//" must be a list of "//plural_name(wanted)// &
+                        ", and the deck gives it "//json_type_name(kind)//".")
+         return
+      end if
+      ! From one entry to the next: by index each would be found from the first,
+      ! and a geometry has three for every atom.
+      call core%get_child(list, entry)
+      i = 0
+      do while (associated(entry))
+         call core%info(entry, var_type=kind)
+         number = 0.0_dp
+         if (kind == json_real) call core%get(entry, number)
+         if (.not. json_type_fits(kind, wanted, number)) then
+            call error%set(ERROR_VALIDATION, path//"["//int_to_text(i)//"] must be "// &
+                           json_type_name(wanted)//", and the deck gives it "// &
+                           json_type_name(kind)//".")
+            return
+         end if
+         i = i + 1
+         call step_on(core, entry)
+      end do
+   end subroutine check_elements
+
+   subroutine step_on(core, entry)
+      !! From one entry of a list to the next, or to none
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(inout) :: entry
+
+      type(json_value), pointer :: next
+
+      call core%get_next(entry, next)
+      entry => next
+   end subroutine step_on
+
+   pure function json_type_fits(kind, wanted, number) result(fits)
+      !! Whether a value can stand where a type is wanted
+      !!
+      !! An integer does for a real, and 2.0 for 2, which some writers put that way.
+      integer, intent(in) :: kind      !! What the value is: `json_integer`, `json_real`, ...
+      integer, intent(in) :: wanted
+      real(dp), intent(in) :: number   !! The value, where it is a real
+      logical :: fits
+
+      fits = kind == wanted
+      if (kind == json_integer .and. wanted == json_real) fits = .true.
+      if (kind == json_real .and. wanted == json_integer) then
+         fits = abs(number) < real(huge(1), dp) .and. abs(number - anint(number)) <= 0.0_dp
+      end if
+   end function json_type_fits
+
+   pure function json_type_name(kind) result(name)
+      !! A JSON type, as a message names it
+      integer, intent(in) :: kind
+      character(len=:), allocatable :: name
+
+      select case (kind)
+      case (json_integer)
+         name = "an integer"
+      case (json_real)
+         name = "a number"
+      case (json_logical)
+         name = "true or false"
+      case (json_string)
+         name = "a string"
+      case (json_object)
+         name = "an object"
+      case (json_array)
+         name = "a list"
+      case (json_null)
+         name = "null"
+      case default
+         name = "something else"
+      end select
+   end function json_type_name
+
+   pure function plural_name(kind) result(name)
+      !! What a list holds, as a message names it
+      integer, intent(in) :: kind
+      character(len=:), allocatable :: name
+
+      select case (kind)
+      case (json_integer)
+         name = "integers"
+      case (json_real)
+         name = "numbers"
+      case (json_string)
+         name = "strings"
+      case (json_object)
+         name = "objects"
+      case (json_array)
+         name = "lists"
+      case default
+         name = "values"
+      end select
+   end function plural_name
 
    subroutine check_avas_group(core, root, error)
       !! `keywords.mcscf.avas`, and that it does not fight the explicit space
@@ -1067,7 +1322,7 @@ contains
       type(json_value), pointer, intent(in) :: root
       type(error_t), intent(inout) :: error
 
-      type(json_value), pointer :: keywords, mcscf, ormas
+      type(json_value), pointer :: keywords, mcscf, ormas, entry
       logical :: found
       integer :: n_spaces, n_min, n_max
 
@@ -1078,6 +1333,28 @@ contains
       if (.not. found .or. .not. associated(mcscf)) return
       call core%get(mcscf, "ormas", ormas, found)
       if (.not. found .or. .not. associated(ormas)) return
+
+      call core%get(ormas, "lone_pair_holes", entry, found)
+      if (found .and. associated(entry)) then
+         call core%get(ormas, "subspaces", entry, found)
+         if (found .and. associated(entry)) then
+            call error%set(ERROR_VALIDATION, "keywords.mcscf.ormas gives both "// &
+                           "lone_pair_holes and subspaces. The first finds the "// &
+                           "lone pairs and makes the partition from them, so the "// &
+                           "lists would be discarded. Give one or the other.")
+            return
+         end if
+         call check_object(core, ormas, "keywords.mcscf.ormas", ormas_lone_pair_keys(), &
+                           error)
+         if (error%has_error()) return
+         call core%get(mcscf, "full_valence", entry, found)
+         if (.not. (found .and. associated(entry))) then
+            call error%set(ERROR_VALIDATION, "keywords.mcscf.ormas.lone_pair_holes "// &
+                           "cuts the full valence space in two, and needs "// &
+                           "keywords.mcscf.full_valence to be true.")
+         end if
+         return
+      end if
 
       call check_object(core, ormas, "keywords.mcscf.ormas", ormas_keys(), error)
       if (error%has_error()) return
@@ -1447,7 +1724,7 @@ contains
          return
       end if
       select case (lowered(trim(adjustl(method))))
-      case ("casscf", "casci", "ormas", "ormas-scf", "ormasscf")
+      case ("mcscf", "casscf", "casci", "ormas", "ormas-scf", "ormasscf")
          call error%set(ERROR_VALIDATION, "model.ecp is set, but the MCSCF path does "// &
                         "not carry an effective core potential yet: it would be "// &
                         "ignored and the calculation would run all-electron without "// &
@@ -1713,7 +1990,7 @@ contains
       type(json_value), pointer, intent(in) :: root
       type(error_t), intent(inout) :: error
 
-      type(json_value), pointer :: properties, analysis, entry
+      type(json_value), pointer :: properties, analysis, entry, flag
       character(len=:), allocatable :: name
       integer :: kind
       logical :: found, split
@@ -1804,6 +2081,38 @@ contains
          end if
       end if
 
+      call core%get(analysis, "atom_charges", entry, found)
+      if (found .and. associated(entry)) then
+         split = .false.
+         call core%get(analysis, "adaptation_split", flag, found)
+         if (found .and. associated(flag)) then
+            call core%info(flag, var_type=kind)
+            if (kind == json_logical) call core%get(analysis, "adaptation_split", split)
+         end if
+         if (.not. split) then
+            call core%get(analysis, "no_sharing", flag, found)
+            if (found .and. associated(flag)) then
+               call core%info(flag, var_type=kind)
+               if (kind == json_logical) call core%get(analysis, "no_sharing", split)
+            end if
+         end if
+         if (.not. split) then
+            call core%get(analysis, "energy_decomposition", flag, found)
+            if (found .and. associated(flag)) then
+               call core%info(flag, var_type=kind)
+               if (kind == json_logical) call core%get(analysis, "energy_decomposition", split)
+            end if
+         end if
+         if (.not. split) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis.atom_charges "// &
+                           "says which free atoms a molecule is measured from and how "// &
+                           "many electrons each keeps in the no-sharing wave function, "// &
+                           "and none of energy_decomposition, no_sharing and "// &
+                           "adaptation_split is on, so nothing would read it.")
+            return
+         end if
+      end if
+
       call core%get(analysis, "no_sharing_ci", entry, found)
       if (.not. found .or. .not. associated(entry)) return
       call core%get(analysis, "no_sharing_ci", name)
@@ -1880,7 +2189,8 @@ contains
             do i = 1, n_steps
                call core%get_child(steps, i, step, found)
                if (.not. found .or. .not. associated(step)) cycle
-               call check_object(core, step, "keywords.guess.subscf.steps", &
+               call check_object(core, step, &
+                                 "keywords.guess.subscf.steps["//int_to_text(i - 1)//"]", &
                                  guess_step_keys(), error)
                if (error%has_error()) return
             end do
@@ -1908,7 +2218,7 @@ contains
 
       type(json_value), pointer :: keywords, fragmentation, cutoffs, child
       character(len=:), allocatable :: name
-      integer :: n_children, ichild
+      integer :: n_children, ichild, kind
       logical :: found
 
       call core%get(root, "keywords", keywords, found)
@@ -1918,7 +2228,12 @@ contains
       call core%get(fragmentation, "cutoffs", cutoffs, found)
       if (.not. found .or. .not. associated(cutoffs)) return
 
-      call core%info(cutoffs, n_children=n_children)
+      call core%info(cutoffs, n_children=n_children, var_type=kind)
+      if (kind /= json_object) then
+         call error%set(ERROR_VALIDATION, "keywords.fragmentation.cutoffs must be an object, and "// &
+                        "the deck gives it "//json_type_name(kind)//".")
+         return
+      end if
       do ichild = 1, n_children
          call core%get_child(cutoffs, ichild, child, found)
          if (.not. found) cycle
@@ -1948,6 +2263,8 @@ contains
       call core%get(root, "molecules", molecules, found)
       if (.not. found .or. .not. associated(molecules)) return
 
+      call check_elements(core, molecules, "molecules", json_object, error)
+      if (error%has_error()) return
       call core%info(molecules, n_children=n_molecules)
       if (n_molecules <= 0) then
          call error%set(ERROR_VALIDATION, "'molecules' must contain at least one entry")
@@ -1960,6 +2277,8 @@ contains
          call check_object(core, molecule, molecule_path(imol), molecule_keys(), error)
          if (error%has_error()) return
          call check_molecule_geometry(core, molecule, imol, error)
+         if (error%has_error()) return
+         call check_molecule_lists(core, molecule, molecule_path(imol), error)
          if (error%has_error()) return
          call check_molecule_fragments(core, molecule, imol, error)
          if (error%has_error()) return
@@ -1992,6 +2311,34 @@ contains
          end if
       end if
    end subroutine check_molecule_geometry
+
+   subroutine check_molecule_lists(core, molecule, path, error)
+      !! The lists of one molecule, and what each holds
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: molecule
+      character(len=*), intent(in) :: path
+      type(error_t), intent(inout) :: error
+
+      type(json_value), pointer :: potentials
+      integer :: kind
+      logical :: found
+
+      call check_list(core, molecule, path, "symbols", json_string, error)
+      call check_list(core, molecule, path, "geometry", json_real, error)
+      call check_list(core, molecule, path, "cell", json_real, error)
+      call check_list_of_lists(core, molecule, path, "fragments", json_integer, error)
+      call check_list(core, molecule, path, "fragment_charges", json_integer, error)
+      call check_list(core, molecule, path, "fragment_multiplicities", json_integer, error)
+      call check_list_of_lists(core, molecule, path, "connectivity", json_integer, error)
+      if (error%has_error()) return
+
+      ! One string may stand for the list.
+      call core%get(molecule, "fragment_potentials", potentials, found)
+      if (.not. found .or. .not. associated(potentials)) return
+      call core%info(potentials, var_type=kind)
+      if (kind == json_string) return
+      call check_elements(core, potentials, path//".fragment_potentials", json_string, error)
+   end subroutine check_molecule_lists
 
    subroutine check_molecule_fragments(core, molecule, imol, error)
       !! Parallel list lengths, and charges that add up
@@ -2111,6 +2458,18 @@ contains
          text = text//trim(keys%allowed(i))
       end do
    end function allowed_list
+
+   pure function joined(path, name) result(text)
+      !! `path.name`, or `name` at the root
+      character(len=*), intent(in) :: path, name
+      character(len=:), allocatable :: text
+
+      if (len(path) == 0) then
+         text = name
+      else
+         text = path//"."//name
+      end if
+   end function joined
 
    pure function quoted(path, name) result(text)
       !! A key named as the user would write it, with its parent path

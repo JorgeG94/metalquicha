@@ -1,0 +1,51 @@
+{
+  "schema": {
+    "name": "mqc-frag",
+    "version": "1.0"
+  },
+  "molecules": [
+    {
+      "symbols": [
+        "H",
+        "H"
+      ],
+      "geometry": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        1.06
+      ],
+      "molecular_charge": 1,
+      "molecular_multiplicity": 2
+    }
+  ],
+  "model": {
+    "method": "hf",
+    "basis": "cc-pvtz",
+    "restricted_open": true
+  },
+  "keywords": {
+    "scf": {
+      "maxiter": 300,
+      "tolerance": 1e-12
+    }
+  },
+  "system": {
+    "logger": {
+      "level": "verbose"
+    }
+  },
+  "driver": "Energy",
+  "properties": {
+    "bonding_analysis": {
+      "type": "gms_quao",
+      "adaptation_split": true,
+      "atom_charges": [
+        0,
+        1
+      ]
+    }
+  }
+}

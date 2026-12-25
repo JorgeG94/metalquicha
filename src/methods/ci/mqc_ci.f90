@@ -38,7 +38,6 @@ module mqc_ci
    public :: absorb_one_electron
    public :: sigma_vector
    public :: sigma_general
-   public :: exchange_parity
    public :: takes_paired_route
    public :: ci_hamiltonian
    public :: ci_diagonal
@@ -46,6 +45,8 @@ module mqc_ci
    public :: apply_excitations
    public :: excitations_block
    public :: beta_strings_per_block
+   public :: split_by_pair_symmetry
+   public :: ANTI_NONE, ANTI_DIAGONAL, ANTI_FULL
 
    integer(int64), parameter :: BLOCK_BYTES = 256_int64*1024_int64*1024_int64
       !! Working-set target for one block of the CI intermediate, per buffer
@@ -56,10 +57,6 @@ module mqc_ci
       !! Alpha strings one piece of the paired sigma build covers. Any size
       !! from 16 to 256 costs the same with a sequential BLAS; at this one a
       !! piece is small enough that a threaded OpenBLAS does not split it.
-
-   real(dp), parameter :: PARITY_TOLERANCE = 1.0e-12_dp
-      !! Largest part of a vector, relative to its largest element, that may
-      !! break `c(ia,ib) = +-c(ib,ia)` and be dropped as rounding.
 
    real(dp), parameter :: PAIR_TOLERANCE = 1.0e-12_dp
       !! Largest part of the folded tensor, relative to its largest element,
@@ -454,22 +451,22 @@ contains
       parity = exchange_parity(ci)
    end function transposition_parity
 
-   function exchange_parity(ci, tolerance) result(parity)
+   function exchange_parity(ci) result(parity)
       !! Whether a square array is its own transpose, or minus it
       !!
       !! +1 for `c(ia,ib) = c(ib,ia)`, -1 for `c(ia,ib) = -c(ib,ia)`, both to
-      !! `tolerance` of the largest element, and 0 for neither, for an array
-      !! that is not square and for one that is all zeros.
+      !! the bit, and 0 for neither, for an array that is not square and for one
+      !! that is all zeros.
+      ! No tolerance: half of a vector that is even to rounding is another
+      ! vector, and a Davidson keeps the one it handed in. `run_czt_casci`
+      ! projects first, and `ormas_exchange_parity` says what it cost here.
       real(dp), intent(in) :: ci(:, :)
-      real(dp), intent(in), optional :: tolerance   !! `PARITY_TOLERANCE` by default
       integer :: parity
 
       integer, parameter :: TILE = 64
-      real(dp) :: largest, even_miss, odd_miss, allowed
+      real(dp) :: largest, even_miss, odd_miss
       integer :: n, i, j, i0, j0
 
-      allowed = PARITY_TOLERANCE
-      if (present(tolerance)) allowed = tolerance
       parity = 0
       n = size(ci, 1)
       if (size(ci, 2) /= n) return
@@ -493,9 +490,9 @@ contains
       !$omp end parallel do
 
       if (largest <= 0.0_dp) return
-      if (even_miss <= allowed*largest) then
+      if (even_miss <= 0.0_dp) then
          parity = 1
-      else if (odd_miss <= allowed*largest) then
+      else if (odd_miss <= 0.0_dp) then
          parity = -1
       end if
    end function exchange_parity
@@ -663,7 +660,9 @@ contains
             if (halved .and. ib >= first) then
                gathered(ib - first + 1, :) = 0.5_dp*gathered(ib - first + 1, :)
             end if
-            call pic_gemm(gathered, symmetric, contracted)
+            ! Rows of `gathered` are determinants, so it is the transpose of the
+            ! tensor that multiplies them. A Hamiltonian is its own.
+            call pic_gemm(gathered, symmetric, contracted, transb="T")
 
             if (with_anti) then
                gathered_anti = 0.0_dp
@@ -686,7 +685,7 @@ contains
                   gathered_anti(ib - first + 1, :) = 0.5_dp*gathered_anti(ib - first + 1, :)
                end if
                if (anti_kind == ANTI_FULL) then
-                  call pic_gemm(gathered_anti, antisymmetric, contracted_anti)
+                  call pic_gemm(gathered_anti, antisymmetric, contracted_anti, transb="T")
                else
                   do pair = 1, n_anti
                      contracted_anti(:, pair) = antisymmetric(pair, 1)*gathered_anti(:, pair)

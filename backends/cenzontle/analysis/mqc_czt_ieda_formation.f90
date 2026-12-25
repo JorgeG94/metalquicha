@@ -85,7 +85,8 @@ module mqc_czt_ieda_formation
    real(dp), parameter :: TOL_ORTHONORMAL = 1.0e-8_dp
    real(dp), parameter :: MIN_CORRESPONDENCE = 0.5_dp
       !! Smallest singular value the overlap of a free atom's minimal
-      !! orbitals with the atom's molecule-adapted ones may have. Orbitals
+      !! orbitals with the atom's molecule-adapted ones may have, and that of
+      !! the atom's quasi-atomic orbitals with the space it claims. Orbitals
       !! that correspond overlap by 0.9 or more, and 0.84 is the lowest met
       !! in a molecule whose table made sense (CaO in def2-SVP). KF and GaF
       !! with a valence orbital counted as core came through at 0.10 and
@@ -255,6 +256,17 @@ contains
          call pic_gemm(basis, factor, work)
          adapted(:, mine) = work
          deallocate (work, metric, basis, inside, root, factor)
+         if (this_smallest < MIN_CORRESPONDENCE) then
+            call error%set(ERROR_VALIDATION, "the quasi-atomic orbitals of atom "// &
+                           to_char(a)//" overlap the orbitals it claims of the valence "// &
+                           "space by only "//to_char(this_smallest)//" in their worst "// &
+                           "direction. They are not that atom's orbitals, so there is no "// &
+                           "molecule-adapted atom to resolve the energy of formation "// &
+                           "from. Occupation-restricted subspaces that cut across the "// &
+                           "atoms do this: localize over the complete valence space with "// &
+                           "properties.bonding_analysis.restrict_localization: false.")
+            return
+         end if
       end do
    end subroutine adapted_atomic_orbitals
 
@@ -624,7 +636,8 @@ contains
    end function state_energy
 
    subroutine resolve_formation(mol, atomic_numbers, coordinates, quao, n_core, &
-                                densities, provider, formation, error, minimal_basis)
+                                densities, provider, formation, error, minimal_basis, &
+                                atom_charges)
       !! The energy of formation resolved into the paper's seven contributions
       !!
       !! `E(Psi) - sum_A E_A^f`, as eqs 5.7, 5.11 and 5.22 divide it:
@@ -652,6 +665,10 @@ contains
       character(len=*), intent(in), optional :: minimal_basis
          !! The atomic minimal basis `quao` was built on: each atom is held
          !! to that set's core and valence counts. Absent is the default set.
+      integer, intent(in), optional :: atom_charges(:)
+         !! (n_atoms) the charge each atom has free and in `Psi0`. Absent is
+         !! every atom neutral. An atom with one is a bare hydrogen nucleus,
+         !! whose energy is zero; no other ion has a free atom here.
 
       type(state_resolution_t) :: shared, apart
       type(quao_operators_t) :: ops
@@ -672,6 +689,7 @@ contains
       real(dp) :: charge, this_smallest, residual, coulomb_apart
       integer :: n, n_ao, n_atoms, n_valence, a, i, m, n_core_a, n_solved, k
       integer :: core_orbitals, valence_orbitals
+      logical :: bare_nucleus
 
       if (error%has_error()) return
       n = quao%n_quao
@@ -796,6 +814,9 @@ contains
       formation%quasi_atom_energy = [(sum(apart%intra(:, :, a)), a=1, n_atoms)]
       formation%free_overlap = 1.0_dp
       n_solved = 0
+      allocate (formation%atom_charges(n_atoms))
+      formation%atom_charges = 0
+      if (present(atom_charges)) formation%atom_charges = atom_charges
 
       do a = 1, n_atoms
          mine = pack([(i, i=1, n)], quao%atom_of(1:n) == a)
@@ -832,6 +853,23 @@ contains
          call transform_block(packed, mine_c, mine_c, mine_c, mine_c, eri_a)
          in_adapted = intra_atomic_parts(kin_a, att_a, eri_a, n_core_a, charge, dm1_a, dm2_a)
          deallocate (kin_a, att_a, eri_a)
+
+         bare_nucleus = formation%atom_charges(a) /= 0
+         if (bare_nucleus) then
+            ! No electron in Psi0 and none in the free atom, so there is
+            ! nothing to promote, modify or exclude.
+            if (formation%atom_charges(a) /= atomic_numbers(a) .or. m == 0 .or. &
+                maxval(abs(dm1_a)) > TOL_ENERGY) then
+               call error%set(ERROR_VALIDATION, "atom "//to_char(a)//" was to be measured "// &
+                              "against a bare nucleus, and it has electrons free or in "// &
+                              "the no-sharing wave function.")
+               return
+            end if
+            formation%free_energy(a) = 0.0_dp
+            formation%atom_steps(:, :, :, a) = 0.0_dp
+            deallocate (work)
+            cycle
+         end if
 
          ! The free atom, solved once for each element in each basis.
          call mol%atom_subset(a, atom_mol, error)
@@ -1163,6 +1201,13 @@ contains
       call logger%info("     Del Angel Cruz, Gordon, Ruedenberg, J. Am. Chem. Soc. 147, "// &
                        "42262 (2025), Table 1")
       call logger%info("     free atoms: "//formation%free_atom)
+      if (allocated(formation%atom_charges)) then
+         do a = 1, n_atoms
+            if (formation%atom_charges(a) == 0) cycle
+            call logger%info("     atom "//to_char(a)//" ("// &
+                             trim(adjustl(element_symbols(a)))//") as a bare nucleus")
+         end do
+      end if
       call logger%info("")
       call logger%info("       interaction                                      E"// &
                        "            T            V")

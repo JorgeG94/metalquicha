@@ -189,6 +189,11 @@ module mqc_config_types
          !! From `properties.bonding_analysis.free_atom`. The free atom the
          !! adaptation split measures each atom against: "uhf", "mcscf" or
          !! "mcscf_cartesian". Unallocated means "uhf".
+      integer, allocatable :: bonding_atom_charges(:)
+         !! From `properties.bonding_analysis.atom_charges`. The charge each
+         !! atom carries free and in the no-sharing wave function, one an
+         !! atom. Unallocated means every atom neutral, which a charged
+         !! molecule cannot have.
       logical :: bonding_restrict_localization = .false.
          !! From `properties.bonding_analysis.restrict_localization`. Confine
          !! the quasi-atomic localization to the wave function's
@@ -219,6 +224,9 @@ module mqc_config_types
          !! From `properties.bonding_analysis.cube`. Which quasi-atomic orbitals
          !! to write as Gaussian cube files, and on what grid. Nothing selected
          !! means no files, which is the default.
+      logical :: bonding_molden = .false.
+         !! From `properties.bonding_analysis.molden`: write the core and
+         !! quasi-atomic orbitals to one Molden file.
 
       ! Model information
       integer(int32) :: method = METHOD_TYPE_GFN2
@@ -347,6 +355,15 @@ module mqc_config_types
       integer, allocatable :: mcscf_ormas_min_electrons(:)
       integer, allocatable :: mcscf_ormas_max_electrons(:)
          !! Electrons allowed in each subspace, both spins together
+      integer :: mcscf_ormas_lone_pair_holes = -1
+         !! `keywords.mcscf.ormas.lone_pair_holes`: cut the full valence space
+         !! into the one-centre lone pairs, which may lose this many electrons
+         !! between them, and everything else. Instead of the three lists; -1
+         !! where it was not given.
+      integer, allocatable :: mcscf_ormas_lone_pairs(:)
+         !! `keywords.mcscf.ormas.lone_pairs`: how many lone pairs each atom
+         !! has, in the order of the atoms. Absent leaves it to each orbital's
+         !! share on one atom.
       integer :: mcscf_n_active_electrons = 0
       integer :: mcscf_n_active_orbitals = 0
       integer :: mcscf_n_inactive_orbitals = -1
@@ -357,8 +374,16 @@ module mqc_config_types
          !! the same method type, so the spelling is the only place the
          !! distinction survives; the reader defaults this from it and lets
          !! `keywords.mcscf.optimize_orbitals` override.
+      logical :: mcscf_freeze_core = .false.
+         !! `keywords.mcscf.freeze_core`: leave the core orbitals as the
+         !! reference SCF made them while the others are optimised
+      integer :: mcscf_n_frozen_core = -1
+         !! `keywords.mcscf.n_frozen_core`, -1 counts the core from the elements
       integer :: mcscf_max_macro_iter = 100
       real(dp) :: mcscf_orbital_convergence = 1.0e-6_dp
+      logical :: mcscf_orbital_convergence_set = .false.
+         !! Whether the deck named `keywords.mcscf.orbital_convergence`. Where
+         !! it did not, the energy-of-formation table tightens the default.
       logical :: mcscf_nevpt2 = .false.
          !! `keywords.mcscf.pt2` is "nevpt2": strongly contracted NEVPT2 on the
          !! CASSCF or CASCI wave function

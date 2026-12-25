@@ -28,14 +28,15 @@ contains
       available = .true.
    end function terco_backend_available
 
-   subroutine run_terco_scf(settings, fragment, result, want_gradient)
+   subroutine run_terco_scf(settings, fragment, result, want_gradient, want_hessian)
       !! Hand the calculation to the terco driver
       type(cuest_scf_settings_t), intent(in) :: settings
       type(physical_fragment_t), intent(in) :: fragment
       type(calculation_result_t), intent(inout) :: result
       logical, intent(in), optional :: want_gradient
+      logical, intent(in), optional :: want_hessian
 
-      call driver_run_terco_scf(settings, fragment, result, want_gradient)
+      call driver_run_terco_scf(settings, fragment, result, want_gradient, want_hessian)
    end subroutine run_terco_scf
 
 end module mqc_terco_bridge

@@ -18,7 +18,7 @@ module mqc_davidson
    use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_determinants, only: link_table_t
-   use mqc_ci, only: sigma_vector, add_spin_penalty, exchange_parity
+   use mqc_ci, only: sigma_vector, add_spin_penalty
    use, intrinsic :: iso_fortran_env, only: output_unit, int64
    use pic_logger, only: logger => global_logger
    use mqc_convergence_report, only: convergence_header, convergence_footer
@@ -27,9 +27,15 @@ module mqc_davidson
 
    public :: davidson_lowest
    public :: davidson_lowest_singlet
+   public :: davidson_lowest_of_spin
+   public :: starting_vectors
+   public :: SPIN_PENALTY
    public :: davidson_flat
    public :: davidson_result_t
    public :: sigma_operator_t
+   ! The arithmetic of vectors one element per determinant long, threaded and
+   ! the same to the bit on any number of threads.
+   public :: tall_combine, tall_dot, tall_overlap, tall_remove, tall_rotate
 
    real(dp), parameter :: DEFAULT_TOLERANCE = 1.0e-10_dp
       !! On the residual norm, not the energy: near an eigenvector the energy
@@ -57,13 +63,6 @@ module mqc_davidson
       !! Determinants one thread takes at a time in the subspace arithmetic:
       !! a few columns of that length stay in its cache.
 
-   real(dp), parameter :: SECTOR_TOLERANCE = 1.0e-8_dp
-      !! How far, relative to its largest coefficient, a starting vector may be
-      !! from even or odd under exchanging the two spins' strings and still be
-      !! taken for it and projected. What an earlier solve leaves of the other
-      !! parity is rounding, 1e-12 and under; a state that is meant to mix the
-      !! two does so in its leading digits.
-
    integer, parameter :: KEEP_DIVISOR = 2
       !! The share of the subspace kept when it is collapsed, as the lowest
       !! Ritz vectors: one in this many.
@@ -77,16 +76,16 @@ module mqc_davidson
       !! Hartree. What `davidson_lowest_singlet` puts on `<S^2>`: a quintet
       !! goes up by 3 hartree and a nonet by 10, which should pass any
       !! singlet it lies below. The caller can tell from `<S^2>`.
-   integer, parameter :: GUARD_ROOTS = 7
-      !! Roots followed above the wanted singlet, so that a state the starting
+   integer, parameter :: GUARD_ROOTS = 3
+      !! Roots followed above the wanted one, so that a state the starting
       !! vectors hold little of comes down past it before the solve ends
-   integer, parameter :: GUARD_ROOTS_LARGE = 3
+   integer, parameter :: STARTS_PER_ROOT = 4
+      !! Starting vectors for each root followed; one in a large space
    integer, parameter :: GUARD_SUBSPACE = 40
    integer, parameter :: GUARD_SUBSPACE_LARGE = 16
    integer, parameter :: LARGE_SPACE = 1000000
-      !! Determinants past which the `_LARGE` numbers are used, and half
-      !! as many starting vectors for each root: a subspace vector is held
-      !! twice, and each root costs a product an iteration
+      !! Determinants past which the `_LARGE` numbers are used, and one
+      !! starting vector for each root: a subspace vector is held twice
    real(dp), parameter :: GUARD_TOLERANCE = 1.0e-3_dp
       !! Residual norm at which a guard root counts as settled
    real(dp), parameter :: GUARD_TOLERANCE_LARGE = 1.0e-2_dp
@@ -247,7 +246,7 @@ contains
 
       type(cas_operator_t) :: operator
       real(dp), allocatable :: vectors(:, :), flat_guess(:, :)
-      integer, allocatable :: singlet_na, exchange_na
+      integer, allocatable :: singlet_na
       integer :: na, nb, ndet, iroot
 
       if (error%has_error()) return
@@ -273,10 +272,6 @@ contains
       operator%na = na
       operator%nb = nb
 
-      ! As many electrons of each spin: the two string tables are one table
-      ! and the Hamiltonian commutes with exchanging them.
-      if (na == nb .and. alpha%n_electrons == beta%n_electrons) exchange_na = na
-
       if (present(guess)) then
          allocate (flat_guess(ndet, size(guess, 3)))
          do iroot = 1, size(guess, 3)
@@ -288,8 +283,7 @@ contains
                             result%converged, error, tolerance, max_iterations, &
                             max_subspace, flat_guess, verbose, energy_offset, &
                             singlet_na=singlet_na, collapse_to=collapse_to, &
-                            n_converge=n_converge, guard_tolerance=guard_tolerance, &
-                            exchange_na=exchange_na)
+                            n_converge=n_converge, guard_tolerance=guard_tolerance)
       else
          call davidson_flat(operator, reshape(diagonal, [ndet]), n_roots, &
                             result%values, vectors, result%residuals, &
@@ -298,7 +292,7 @@ contains
                             max_subspace, verbose=verbose, &
                             energy_offset=energy_offset, singlet_na=singlet_na, &
                             collapse_to=collapse_to, n_converge=n_converge, &
-                            guard_tolerance=guard_tolerance, exchange_na=exchange_na)
+                            guard_tolerance=guard_tolerance)
       end if
       if (error%has_error()) return
 
@@ -358,15 +352,14 @@ contains
       ! What the symmetrisation leaves to start from: a determinant and its
       ! alpha/beta swap are one vector.
       n_symmetric = (ndet - alpha%n_strings)/2 + alpha%n_strings
+      n_roots = 1 + GUARD_ROOTS
       if (ndet > LARGE_SPACE) then
-         n_roots = 1 + GUARD_ROOTS_LARGE
          n_subspace = GUARD_SUBSPACE_LARGE
          n_start = n_roots
          settled = GUARD_TOLERANCE_LARGE
       else
-         n_roots = 1 + GUARD_ROOTS
          n_subspace = GUARD_SUBSPACE
-         n_start = 2*n_roots
+         n_start = STARTS_PER_ROOT*n_roots
          settled = GUARD_TOLERANCE
       end if
       n_roots = min(n_roots, n_symmetric)
@@ -374,7 +367,7 @@ contains
       iterations = 2*DEFAULT_MAX_ITERATIONS
       if (present(max_iterations)) iterations = max_iterations
 
-      call singlet_starting_vectors(shifted, n_start, guess)
+      call starting_vectors(shifted, n_start, .true., guess)
       call davidson_lowest(penalised, shifted, alpha, beta, n_roots, all_roots, error, &
                            tolerance=tolerance, max_iterations=iterations, &
                            max_subspace=n_subspace, guess=guess, verbose=verbose, &
@@ -391,35 +384,138 @@ contains
       result%converged = all_roots%converged
    end subroutine davidson_lowest_singlet
 
-   subroutine singlet_starting_vectors(diagonal, n_start, guess)
+   subroutine davidson_lowest_of_spin(folded, diagonal, alpha, beta, result, error, &
+                                      tolerance, max_iterations, verbose, energy_offset, &
+                                      guess)
+      !! The lowest state of spin `S = (n_alpha - n_beta)/2`, whatever its symmetry
+      !!
+      !! `davidson_lowest_singlet` for equal counts, and the same solve for
+      !! `n_alpha > n_beta`: starting vectors with a part of every determinant,
+      !! guard roots, and a penalty on spin. The component `M_S = S` holds no
+      !! lower spin, so a penalty on `S^2` lifts everything but the states
+      !! wanted, and there is no exchange of the two spins' strings to use.
+      real(dp), intent(in) :: folded(:, :)      !! From `absorb_one_electron`
+      real(dp), intent(in) :: diagonal(:, :)    !! From `ci_diagonal`
+      type(link_table_t), intent(in) :: alpha, beta
+      type(davidson_result_t), intent(out) :: result
+         !! One root, its value the energy with the penalty taken off
+      type(error_t), intent(inout) :: error
+      real(dp), intent(in), optional :: tolerance
+      integer, intent(in), optional :: max_iterations
+      logical, intent(in), optional :: verbose
+      real(dp), intent(in), optional :: energy_offset
+      real(dp), intent(in), optional :: guess(:, :, :)
+         !! (n_alpha_strings, n_beta_strings, 1), a vector to continue from,
+         !! already near the state wanted. The solve then keeps the penalty
+         !! and drops the rest: no part of every determinant, no guard roots,
+         !! at the cost of a solve for one root.
+
+      type(davidson_result_t) :: all_roots
+      real(dp), allocatable :: penalised(:, :), shifted(:, :), starts(:, :, :)
+      real(dp) :: settled, spin, lift, offset
+      integer :: n_roots, n_start, n_subspace, ndet, iterations
+
+      if (error%has_error()) return
+      if (alpha%n_electrons == beta%n_electrons .and. .not. present(guess)) then
+         call davidson_lowest_singlet(folded, diagonal, alpha, beta, result, error, &
+                                      tolerance=tolerance, max_iterations=max_iterations, &
+                                      verbose=verbose, energy_offset=energy_offset)
+         return
+      end if
+      if (alpha%n_electrons < beta%n_electrons) then
+         call error%set(ERROR_VALIDATION, "the lowest state of a spin is looked for "// &
+                        "in its component with the most alpha electrons, and this "// &
+                        "active space has "//to_char(alpha%n_electrons)//" alpha and "// &
+                        to_char(beta%n_electrons)//" beta.")
+         return
+      end if
+
+      penalised = folded
+      shifted = diagonal
+      call add_spin_penalty(alpha, beta, SPIN_PENALTY, penalised, shifted, error)
+      if (error%has_error()) return
+      spin = 0.5_dp*real(alpha%n_electrons - beta%n_electrons, dp)
+      lift = SPIN_PENALTY*spin*(spin + 1.0_dp)
+
+      offset = -lift
+      if (present(energy_offset)) offset = energy_offset - lift
+
+      iterations = 2*DEFAULT_MAX_ITERATIONS
+      if (present(max_iterations)) iterations = max_iterations
+
+      if (present(guess)) then
+         call davidson_lowest(penalised, shifted, alpha, beta, 1, result, error, &
+                              tolerance=tolerance, max_iterations=iterations, &
+                              guess=guess, verbose=verbose, energy_offset=offset, &
+                              symmetrize_singlet=(alpha%n_electrons == beta%n_electrons))
+         if (error%has_error()) return
+         result%values = result%values - lift
+         return
+      end if
+
+      ndet = size(diagonal)
+      n_roots = 1 + GUARD_ROOTS
+      if (ndet > LARGE_SPACE) then
+         n_subspace = GUARD_SUBSPACE_LARGE
+         n_start = n_roots
+         settled = GUARD_TOLERANCE_LARGE
+      else
+         n_subspace = GUARD_SUBSPACE
+         n_start = STARTS_PER_ROOT*n_roots
+         settled = GUARD_TOLERANCE
+      end if
+      n_roots = min(n_roots, ndet)
+      n_start = min(n_start, ndet, n_subspace)
+
+      call starting_vectors(shifted, n_start, .false., starts)
+      call davidson_lowest(penalised, shifted, alpha, beta, n_roots, all_roots, error, &
+                           tolerance=tolerance, max_iterations=iterations, &
+                           max_subspace=n_subspace, guess=starts, verbose=verbose, &
+                           energy_offset=offset, symmetrize_singlet=.false., &
+                           collapse_to=n_start, n_converge=1, &
+                           guard_tolerance=settled)
+      if (error%has_error()) return
+
+      result%values = all_roots%values(1:1) - lift
+      result%residuals = all_roots%residuals(1:1)
+      result%vectors = all_roots%vectors(:, :, 1:1)
+      result%iterations = all_roots%iterations
+      result%sigma_products = all_roots%sigma_products
+      result%converged = all_roots%converged
+   end subroutine davidson_lowest_of_spin
+
+   subroutine starting_vectors(diagonal, n_start, swapped, guess)
       !! The lowest determinants, each with a little of every other one added
       !!
-      !! A determinant and its alpha/beta swap are one vector once symmetrised,
-      !! so only one of the two is taken. The added part is pseudo-random,
-      !! weighted towards determinants of low energy, and the same on every
-      !! run.
-      real(dp), intent(in) :: diagonal(:, :)   !! (n_strings, n_strings)
+      !! The added part is pseudo-random, weighted towards determinants of low
+      !! energy, and the same on every run.
+      real(dp), intent(in) :: diagonal(:, :)   !! (n_alpha_strings, n_beta_strings)
       integer, intent(in) :: n_start
-         !! No more than the determinants with `ia <= ib`
+         !! No more than the determinants, or than those with `ia <= ib` when
+         !! `swapped`
+      logical, intent(in) :: swapped
+         !! A determinant and its alpha/beta swap are one vector, as they are
+         !! once symmetrised, so only one of the two is taken
       real(dp), allocatable, intent(out) :: guess(:, :, :)
-         !! (n_strings, n_strings, n_start)
+         !! (n_alpha_strings, n_beta_strings, n_start)
 
       integer(int64), parameter :: MULTIPLIER = 48271_int64, MODULUS = 2147483647_int64
       logical, allocatable :: taken(:)
       real(dp), allocatable :: flat(:)
       real(dp) :: lowest
       integer(int64) :: state
-      integer :: n, pick, k, ia, ib
+      integer :: na, nb, pick, k, ia, ib
 
-      n = size(diagonal, 1)
-      flat = reshape(diagonal, [n*n])
+      na = size(diagonal, 1)
+      nb = size(diagonal, 2)
+      flat = reshape(diagonal, [na*nb])
       lowest = minval(flat)
-      allocate (taken(n*n), guess(n, n, n_start))
+      allocate (taken(na*nb), guess(na, nb, n_start))
       taken = .false.
       state = 1_int64
       do k = 1, n_start
-         do ib = 1, n
-            do ia = 1, n
+         do ib = 1, nb
+            do ia = 1, na
                state = mod(MULTIPLIER*state, MODULUS)
                guess(ia, ib, k) = (2.0_dp*real(state, dp)/real(MODULUS, dp) - 1.0_dp) &
                                   /(1.0_dp + diagonal(ia, ib) - lowest)
@@ -427,19 +523,19 @@ contains
          end do
          guess(:, :, k) = guess(:, :, k)*GENERIC_SHARE/norm2(guess(:, :, k))
          pick = lowest_free(flat, taken)
-         ia = mod(pick - 1, n) + 1
-         ib = (pick - 1)/n + 1
+         ia = mod(pick - 1, na) + 1
+         ib = (pick - 1)/na + 1
          taken(pick) = .true.
-         taken(ib + (ia - 1)*n) = .true.
+         if (swapped) taken(ib + (ia - 1)*na) = .true.
          guess(ia, ib, k) = guess(ia, ib, k) + 1.0_dp
       end do
-   end subroutine singlet_starting_vectors
+   end subroutine starting_vectors
 
    subroutine davidson_flat(operator, diagonal, n_roots, values, vectors, residuals, &
                             iterations_taken, sigma_products, converged, error, &
                             tolerance, max_iterations, max_subspace, guess, verbose, &
                             energy_offset, label, value_label, singlet_na, collapse_to, &
-                            n_converge, guard_tolerance, exchange_na)
+                            n_converge, guard_tolerance)
       !! The `n_roots` lowest eigenpairs of anything that can multiply a vector
       !!
       !! The method itself, over a flat vector. Everything that knows what a
@@ -510,13 +606,6 @@ contains
          !! root than that residual, which is how far the nearest eigenvalue
          !! can be. Stops a solve from ending on a root that a slower one is
          !! still on its way down past.
-      integer, intent(in), optional :: exchange_na
-         !! Says the vector is an `exchange_na` square rectangle and the
-         !! operator commutes with transposing it. A solve whose starting
-         !! vectors are all even under that, or all odd, to
-         !! `SECTOR_TOLERANCE`, is then kept so, the starting vectors
-         !! included: rounding otherwise puts the other kind back into every
-         !! correction, in a proportion that grows as the residual shrinks.
 
       real(dp), allocatable :: basis(:, :), sigma(:, :), small(:, :), small_values(:)
       character(len=128) :: line, header, name_of_value
@@ -524,10 +613,9 @@ contains
       real(dp) :: shift
       logical :: loud
       real(dp), allocatable :: ritz(:, :), hritz(:, :), correction(:, :)
-      real(dp), allocatable :: overlaps(:, :)
       real(dp) :: tol, norm, denominator
       integer :: ndet, nsub, nmax, nstart, iterations, iroot, i, info, added
-      integer :: iteration, pass, keep, nc, n_wait, sector
+      integer :: iteration, keep, nc, n_wait
       logical, allocatable :: root_converged(:)
 
       if (error%has_error()) return
@@ -593,35 +681,6 @@ contains
       call initial_basis(diagonal, nstart, ndet, basis, error, guess, singlet_na)
       if (error%has_error()) return
       nsub = nstart
-
-      ! The parity every starting vector has, if they have one and it is the
-      ! same one. They are then made exactly so, because what is left of the
-      ! other kind is never corrected -- every correction is projected -- and
-      ! stays in the residual; and made orthonormal again, because the
-      ! projection moves their overlaps by the square of what it removed.
-      sector = 0
-      if (present(exchange_na) .and. .not. present(singlet_na)) then
-         if (exchange_na*exchange_na == ndet) then
-            sector = flat_parity(basis(:, 1), exchange_na)
-            do i = 2, nsub
-               if (flat_parity(basis(:, i), exchange_na) /= sector) sector = 0
-            end do
-         end if
-      end if
-      if (sector /= 0) then
-         do i = 1, nsub
-            call keep_exchange_parity(basis(:, i), exchange_na, sector)
-            norm = project_out_earlier(basis, i)
-            if (norm <= LINEAR_DEPENDENCE) then
-               call error%set(ERROR_VALIDATION, "starting vector "//to_char(i)// &
-                              " differs from the ones before it only by a part of "// &
-                              "the other parity under exchanging the two spins' "// &
-                              "strings, which a solve started in one parity drops.")
-               return
-            end if
-            call tall_scale(1.0_dp/norm, basis(:, i:i))
-         end do
-      end if
 
       ! Sigma for the starting vectors, as one block.
       call operator%apply_many(basis(:, 1:nsub), sigma(:, 1:nsub), error)
@@ -720,30 +779,30 @@ contains
             ! floating-point sums, and a correction built from a residual with
             ! a little of that noise would otherwise let it back into the
             ! basis. See `symmetrize_singlet_vector`.
-            if (present(singlet_na)) then
-               call symmetrize_singlet_vector(correction(:, 1), singlet_na)
-            else if (sector /= 0) then
-               call keep_exchange_parity(correction(:, 1), exchange_na, sector)
-            end if
+            if (present(singlet_na)) call symmetrize_singlet_vector(correction(:, 1), singlet_na)
 
             ! Normalise before projecting, so the linear-dependence test below
             ! measures direction rather than magnitude.
             norm = tall_norm(correction)
             if (norm < tiny(1.0_dp)) cycle
             call tall_scale(1.0_dp/norm, correction)
+            call project_out(basis(:, 1:nsub + added), correction, norm)
 
-            ! Twice, because one pass of Gram-Schmidt loses orthogonality when
-            ! the new direction is nearly in the subspace already -- which near
-            ! convergence it always is. Each pass takes every overlap from the
-            ! same vector and removes them together.
-            allocate (overlaps(nsub + added, 1))
-            do pass = 1, 2
-               call tall_overlap(basis(:, 1:nsub + added), correction, overlaps)
-               call tall_remove(basis(:, 1:nsub + added), overlaps(:, 1), correction(:, 1))
-            end do
-            deallocate (overlaps)
-            norm = tall_norm(correction)
-            if (norm < LINEAR_DEPENDENCE) cycle
+            ! The correction can lie in the subspace while the residual does
+            ! not. A Hamiltonian that is nearly its diagonal gives back the
+            ! Ritz vector itself, whatever that vector still lacks, and the
+            ! solve would stop there. The residual is orthogonal to the
+            ! subspace by construction, so it always opens a direction.
+            if (norm < LINEAR_DEPENDENCE) then
+               call tall_residual(hritz(:, iroot), ritz(:, iroot), small_values(iroot), &
+                                  correction(:, 1))
+               if (present(singlet_na)) call symmetrize_singlet_vector(correction(:, 1), singlet_na)
+               norm = tall_norm(correction)
+               if (norm < tiny(1.0_dp)) cycle
+               call tall_scale(1.0_dp/norm, correction)
+               call project_out(basis(:, 1:nsub + added), correction, norm)
+               if (norm < LINEAR_DEPENDENCE) cycle
+            end if
 
             added = added + 1
             call tall_scale(1.0_dp/norm, correction)
@@ -778,6 +837,27 @@ contains
       deallocate (basis, sigma, ritz, hritz, correction)
       deallocate (root_converged)
    end subroutine davidson_flat
+
+   subroutine project_out(basis, vector, norm)
+      !! Remove from a vector its part in the span of an orthonormal set
+      !!
+      !! Twice, because one pass of Gram-Schmidt loses orthogonality when the
+      !! new direction is nearly in the subspace already -- which near
+      !! convergence it always is. Each pass takes every overlap from the same
+      !! vector and removes them together.
+      real(dp), intent(in) :: basis(:, :)       !! (n_determinants, n_vectors)
+      real(dp), intent(inout) :: vector(:, :)   !! (n_determinants, 1)
+      real(dp), intent(out) :: norm             !! Of what is left
+
+      real(dp) :: overlaps(size(basis, 2), 1)
+      integer :: pass
+
+      do pass = 1, 2
+         call tall_overlap(basis, vector, overlaps)
+         call tall_remove(basis, overlaps(:, 1), vector(:, 1))
+      end do
+      norm = tall_norm(vector)
+   end subroutine project_out
 
    subroutine tall_overlap(a, b, c)
       !! `c = a^T b` for two arrays with one row per determinant
@@ -1063,26 +1143,6 @@ contains
       end do
       !$omp end parallel do
    end subroutine keep_exchange_parity
-
-   function flat_parity(v, na) result(parity)
-      !! `exchange_parity` of a flat vector seen as its `na` square rectangle,
-      !! to `SECTOR_TOLERANCE`
-      real(dp), intent(in) :: v(:)
-      integer, intent(in) :: na
-      integer :: parity
-
-      real(dp), allocatable :: square(:, :)
-      integer :: ib
-
-      allocate (square(na, na))
-      !$omp parallel do default(shared) schedule(static) private(ib)
-      do ib = 1, na
-         square(:, ib) = v((ib - 1)*na + 1:ib*na)
-      end do
-      !$omp end parallel do
-      parity = exchange_parity(square, SECTOR_TOLERANCE)
-      deallocate (square)
-   end function flat_parity
 
    subroutine initial_basis(diagonal, n_start, ndet, basis, error, guess, singlet_na)
       !! Starting vectors: the supplied ones, or the lowest determinants

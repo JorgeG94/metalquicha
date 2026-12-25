@@ -520,6 +520,7 @@ contains
       driver_config%method_config%properties%bonding_max_sweeps = &
          mqc_config%bonding_max_sweeps
       driver_config%method_config%properties%bonding_cube = mqc_config%bonding_cube
+      driver_config%method_config%properties%bonding_molden = mqc_config%bonding_molden
       if (allocated(mqc_config%bonding_no_sharing_ci)) then
          driver_config%method_config%properties%bonding_no_sharing_ci = &
             mqc_config%bonding_no_sharing_ci
@@ -527,6 +528,10 @@ contains
       if (allocated(mqc_config%bonding_free_atom)) then
          driver_config%method_config%properties%bonding_free_atom = &
             mqc_config%bonding_free_atom
+      end if
+      if (allocated(mqc_config%bonding_atom_charges)) then
+         driver_config%method_config%properties%bonding_atom_charges = &
+            mqc_config%bonding_atom_charges
       end if
       if (allocated(mqc_config%bonding_minimal_basis)) then
          driver_config%method_config%properties%bonding_minimal_basis = &
@@ -577,6 +582,12 @@ contains
          driver_config%method_config%mcscf%ormas_max_electrons = &
             mqc_config%mcscf_ormas_max_electrons
       end if
+      driver_config%method_config%mcscf%ormas_lone_pair_holes = &
+         mqc_config%mcscf_ormas_lone_pair_holes
+      if (allocated(mqc_config%mcscf_ormas_lone_pairs)) then
+         driver_config%method_config%mcscf%ormas_lone_pairs = &
+            mqc_config%mcscf_ormas_lone_pairs
+      end if
       driver_config%method_config%mcscf%n_active_electrons = &
          mqc_config%mcscf_n_active_electrons
       driver_config%method_config%mcscf%n_active_orbitals = &
@@ -588,9 +599,13 @@ contains
       ! method types survive the parse and so are resolved here.
       driver_config%method_config%mcscf%optimize_orbitals = &
          mqc_config%mcscf_optimize_orbitals
+      driver_config%method_config%mcscf%freeze_core = mqc_config%mcscf_freeze_core
+      driver_config%method_config%mcscf%n_frozen_core = mqc_config%mcscf_n_frozen_core
       driver_config%method_config%mcscf%max_macro_iter = mqc_config%mcscf_max_macro_iter
       driver_config%method_config%mcscf%orbital_convergence = &
          mqc_config%mcscf_orbital_convergence
+      driver_config%method_config%mcscf%orbital_convergence_set = &
+         mqc_config%mcscf_orbital_convergence_set
       driver_config%method_config%mcscf%n_states = mqc_config%mcscf_n_states
       driver_config%method_config%mcscf%use_pt2 = mqc_config%mcscf_nevpt2
       if (mqc_config%mcscf_nevpt2) driver_config%method_config%mcscf%pt2_type = "nevpt2"
@@ -1717,6 +1732,14 @@ contains
                               "missing without a word. Set type to 'gms_quao', or "// &
                               "drop "//asked//".")
             end if
+            return
+         end if
+
+         if (allocated(properties%bonding_atom_charges) .and. driver_config%nlevel > 0) then
+            call error%set(ERROR_VALIDATION, "properties.bonding_analysis.atom_charges "// &
+                           "in a fragmented run: it lists the charges of one "// &
+                           "molecule's atoms, and the terms of an expansion have "// &
+                           "atoms of their own. Run it without keywords.fragmentation.")
             return
          end if
 

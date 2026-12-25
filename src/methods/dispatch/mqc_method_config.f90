@@ -298,7 +298,7 @@ module mqc_method_config
          !! Negative means the backend's own default.
       real(dp) :: screening_tolerance = 1.0e-12_dp
          !! AO value below which a shell is dropped from a grid block.
-      real(dp) :: small_rho_cutoff = 1.0e-7_dp
+      real(dp) :: small_rho_cutoff = 0.0_dp
          !! Grid points with `abs(rho*w)` not above this over the grid size, on the
          !! guess density, are dropped once per SCF; zero or negative keeps the whole grid.
       integer :: block_size = -1
@@ -417,6 +417,9 @@ module mqc_method_config
       character(len=16) :: bonding_free_atom = "uhf"
          !! The free atom `adaptation_split` measures each atom against: "uhf",
          !! "mcscf" or "mcscf_cartesian".
+      integer, allocatable :: bonding_atom_charges(:)
+         !! The charge each atom carries free and in the no-sharing wave
+         !! function; unallocated is every atom neutral.
       character(len=64) :: bonding_minimal_basis = "aambs"
          !! The free-atom minimal basis the bonding analysis projects on, a
          !! file stem under `basis_sets/aambs/`.
@@ -424,6 +427,8 @@ module mqc_method_config
       integer :: bonding_max_sweeps = 2000
       type(cube_config_t) :: bonding_cube
          !! Quasi-atomic orbitals to write as cube files; nothing by default.
+      logical :: bonding_molden = .false.
+         !! Write the core and quasi-atomic orbitals to one Molden file.
    end type properties_config_t
 
    !============================================================================
@@ -590,6 +595,11 @@ module mqc_method_config
          !! produced. Both spellings parse to `METHOD_TYPE_MCSCF`, so the
          !! distinction is carried here instead: defaulted from the method name
          !! by the reader and overridable by `keywords.mcscf.optimize_orbitals`.
+      logical :: freeze_core = .false.
+         !! Leave the core orbitals as the reference SCF made them while the
+         !! others are optimised
+      integer :: n_frozen_core = -1
+         !! How many of them; -1 counts them from the elements
 
       ! State averaging
       integer :: n_states = 1
@@ -626,6 +636,8 @@ module mqc_method_config
          !! Maximum CI iterations per macro
       real(dp) :: orbital_convergence = 1.0e-6_dp
          !! Orbital gradient threshold
+      logical :: orbital_convergence_set = .false.
+         !! The deck named `orbital_convergence`, so it is used as it stands
       real(dp) :: ci_convergence = 1.0e-8_dp
          !! CI energy threshold
 
@@ -646,6 +658,13 @@ module mqc_method_config
       integer, allocatable :: ormas_min_electrons(:)
       integer, allocatable :: ormas_max_electrons(:)
          !! Electrons allowed in each subspace, both spins together
+      integer :: ormas_lone_pair_holes = -1
+         !! `keywords.mcscf.ormas.lone_pair_holes`: the partition is the
+         !! one-centre lone pairs, short of at most this many electrons, and
+         !! the rest of the full valence space. Negative is not asked for.
+      integer, allocatable :: ormas_lone_pairs(:)
+         !! `keywords.mcscf.ormas.lone_pairs`: how many lone pairs each atom
+         !! has. Unallocated decides it by each orbital's share on one atom.
    end type mcscf_config_t
 
    !============================================================================
@@ -951,11 +970,15 @@ contains
       if (allocated(this%mcscf%ormas_max_electrons)) then
          deallocate (this%mcscf%ormas_max_electrons)
       end if
+      this%mcscf%ormas_lone_pair_holes = -1
+      if (allocated(this%mcscf%ormas_lone_pairs)) deallocate (this%mcscf%ormas_lone_pairs)
       this%mcscf%full_valence = .false.
       this%mcscf%n_active_electrons = 0
       this%mcscf%n_active_orbitals = 0
       this%mcscf%n_inactive_orbitals = -1
       this%mcscf%optimize_orbitals = .true.
+      this%mcscf%freeze_core = .false.
+      this%mcscf%n_frozen_core = -1
       this%mcscf%n_states = 1
       if (allocated(this%mcscf%state_weights)) deallocate (this%mcscf%state_weights)
       if (allocated(this%mcscf%gradient_roots)) deallocate (this%mcscf%gradient_roots)
@@ -967,6 +990,7 @@ contains
       this%mcscf%max_macro_iter = 100
       this%mcscf%max_micro_iter = 50
       this%mcscf%orbital_convergence = 1.0e-6_dp
+      this%mcscf%orbital_convergence_set = .false.
       this%mcscf%ci_convergence = 1.0e-8_dp
       this%mcscf%use_pt2 = .false.
       this%mcscf%pt2_type = "nevpt2"

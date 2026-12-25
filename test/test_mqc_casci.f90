@@ -45,6 +45,7 @@ module test_mqc_casci
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
    use mqc_czt_casci, only: run_czt_casci, casci_result_t, active_space_integrals
+   use mqc_rdm, only: spin_squared
    implicit none
    private
 
@@ -63,6 +64,18 @@ module test_mqc_casci
    integer, parameter :: NITROGEN_Z(2) = [7, 7]
    character(len=2), parameter :: NITROGEN_SYM(2) = ["N ", "N "]
 
+   real(dp), parameter :: DIBORON(3, 2) = reshape( &
+                          [0.0_dp, 0.0_dp, -1.5118_dp, &
+                           0.0_dp, 0.0_dp, 1.5118_dp], [3, 2])
+   integer, parameter :: DIBORON_Z(2) = [5, 5]
+   character(len=2), parameter :: DIBORON_SYM(2) = ["B ", "B "]
+
+   real(dp), parameter :: DICARBON(3, 2) = reshape( &
+                          [0.0_dp, 0.0_dp, -1.17_dp, &
+                           0.0_dp, 0.0_dp, 1.17_dp], [3, 2])
+   integer, parameter :: DICARBON_Z(2) = [6, 6]
+   character(len=2), parameter :: DICARBON_SYM(2) = ["C ", "C "]
+
 contains
 
    subroutine collect_mqc_casci_tests(testsuite)
@@ -72,6 +85,8 @@ contains
                   new_unittest("water_cas44", test_water), &
                   new_unittest("nitrogen_cas66", test_nitrogen), &
                   new_unittest("water_full_valence", test_full_valence), &
+                  new_unittest("equal_spins_give_the_singlet", test_singlet), &
+                  new_unittest("lowest_state_of_any_symmetry", test_other_symmetry), &
                   new_unittest("empty_active_space_is_the_scf", test_no_active), &
                   new_unittest("refusals", test_refusals) &
                   ]
@@ -148,6 +163,79 @@ contains
                  "a CASCI containing the Hartree-Fock determinant cannot be "// &
                  "above the Hartree-Fock energy")
    end subroutine test_water
+
+   subroutine test_singlet(error)
+      !! With as many alpha as beta electrons the state is the lowest singlet
+      !!
+      !! B2 in 6-31G, six electrons in the eight valence orbitals. On these
+      !! orbitals the space has its lowest triplet at -49.147788 hartree, a
+      !! quintet at -49.147709, a second triplet at -49.126336 and its first
+      !! singlet at -49.121371, and the determinant of lowest energy is an
+      !! open-shell one. A solve begun on that determinant
+      !! alone settles on a triplet, the quintet or a higher singlet by how the
+      !! degenerate pi orbitals happen to be rotated.
+      !!
+      !! B2 has several restricted Hartree-Fock solutions, so the one the
+      !! reference was computed on is checked first.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      type(casci_result_t) :: result
+      real(dp) :: scf_energy, s2
+      logical :: ok
+
+      real(dp), parameter :: RHF = -49.018270485038_dp
+      real(dp), parameter :: SINGLET = -49.121370995669_dp
+
+      call one_case(DIBORON_Z, DIBORON_SYM, DIBORON, "6-31g", 10, 2, 8, 3, 3, &
+                    scf_energy, result, err, ok)
+      call check(error, ok, "the calculation should succeed")
+      if (allocated(error)) return
+      call check(error, result%converged, "the CI should converge")
+      if (allocated(error)) return
+      call check(error, scf_energy, RHF, "the RHF energy", thr=1.0e-9_dp)
+      if (allocated(error)) return
+
+      call check(error, maxval(abs(result%ci_vector - transpose(result%ci_vector))) < 1.0e-10_dp, &
+                 "the vector is not even under exchanging the two spins' strings")
+      if (allocated(error)) return
+      s2 = spin_squared(8, 3, 3, result%ci_vector, err)
+      call check(error,.not. err%has_error(), "the spin expectation value should evaluate")
+      if (allocated(error)) return
+      call check(error, s2, 0.0_dp, "the state is not a singlet", thr=1.0e-6_dp)
+      if (allocated(error)) return
+      call check(error, result%spin_square, s2, "<S^2> from the density is not the vector's", &
+                 thr=1.0e-10_dp)
+      if (allocated(error)) return
+      call check(error, result%energy, SINGLET, "the lowest singlet", thr=1.0e-8_dp)
+   end subroutine test_singlet
+
+   subroutine test_other_symmetry(error)
+      !! The lowest singlet of C2 does not have its lowest determinant's symmetry
+      !!
+      !! CAS(8,8) in cc-pVDZ. A solve that starts from that determinant and
+      !! nothing else stays in its symmetry and stops at -75.488773757
+      !! hartree, a singlet too, 64 millihartree above.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      type(casci_result_t) :: result
+      real(dp) :: scf_energy
+      logical :: ok
+
+      real(dp), parameter :: RHF = -75.386746592352_dp
+      real(dp), parameter :: SINGLET = -75.552462519696_dp
+
+      call one_case(DICARBON_Z, DICARBON_SYM, DICARBON, "cc-pvdz", 12, 2, 8, 4, 4, &
+                    scf_energy, result, err, ok)
+      call check(error, ok, "the calculation should succeed")
+      if (allocated(error)) return
+      call check(error, scf_energy, RHF, "the RHF energy", thr=1.0e-9_dp)
+      if (allocated(error)) return
+      call check(error, result%energy, SINGLET, "the lowest singlet", thr=1.0e-8_dp)
+      if (allocated(error)) return
+      call check(error, result%spin_square, 0.0_dp, "<S^2>", thr=1.0e-8_dp)
+      if (allocated(error)) return
+      call check(error,.not. result%spin_penalised, "no quintet lies below it")
+   end subroutine test_other_symmetry
 
    subroutine test_nitrogen(error)
       !! N2, cc-pVDZ, CAS(6,6) -- the textbook active space

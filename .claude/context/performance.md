@@ -39,10 +39,101 @@ Things worth knowing before optimising anything here, all of them measured.
   be sequential; the piece is kept to sixteen rows because a pthreads
   OpenBLAS left threaded does not split a multiply that small (at 128 rows it
   did, and the product took 7 s instead of 2). The spin penalty of
-  `davidson_lowest_singlet` breaks `g(pq,rs) = g(qp,rs)` and keeps
+  `davidson_lowest_of_spin` breaks `g(pq,rs) = g(qp,rs)` and keeps
   `g(pq,rs) = g(qp,sr)`: it is a diagonal on the antisymmetric pairs, costs a
   scaling and not a second multiply, and a tensor without even that symmetry
   goes down the old route (`sigma_general`), slowly and correctly.
+* **A restricted (ORMAS) CI is not dense, and what it saves is orbital pairs,
+  not determinants.** The old product (`ormas_sigma_tiled`, still the reference
+  and the route for an unsymmetric tensor) multiplied all 576 ordered pairs of
+  24 orbitals over the whole closure, on one thread. `ormas_product` takes one
+  alpha string by a run of beta strings that agree on every subspace but the
+  last, and most `<K|E_pq|c>` are zero for all of such a piece: a determinant
+  outside the space is reached only by what repairs it. Finding the pairs a
+  piece has, and multiplying the tensor cut down to them, is the whole gain.
+  C2F4 with one lone-pair hole (18.4 million determinants, closure 169 million)
+  is 305 Gflop for an even vector where it was 112 Tflop. Seconds a product,
+  12 and 12 orbitals: no hole, 336 before and 0.3 now on four cores; one hole,
+  3712 before (gather 629, multiply 2424 with the BLAS on four threads, scatter
+  594, on a machine with other work) and now, on four cores, 13 for a general
+  vector and 4.7 for an even one; two holes (169 million, closure 880 million)
+  68 for an even one. One thread takes two and a half to three times as long.
+  Half of it is the multiply, 23 per cent the gather, 19 the
+  scatter. The density matrices went the same way, over ordered pairs: 3.2 s to
+  0.04 on 8 and 8 orbitals with one hole.
+* **A penalty on spin costs the restricted product 1.4 times the plain one.** Its
+  tensor is diagonal over the antisymmetric orbital pairs, so it takes a second
+  gather and scatter and no second multiply. On ten electrons in ten orbitals
+  beside four lone pairs with one hole (486,864 determinants), one thread:
+  0.23 s plain and 0.32 with it for a general vector, 0.13 and 0.18 for an even
+  one. `ormas_sigma_tiled`, where such a tensor used to go, takes 8.2.
+* **Reordering the products so that no intermediate leaves the space was not
+  worth writing.** It was the plan before the pairs of a piece were counted. The
+  outer shell is 151 of those 169 million determinants and 46 of the 305 Gflop,
+  about a third of the time with its gather and scatter, and the reordering
+  would pay for it with ordered pairs beside the symmetric ones and a fallback
+  for windows closed on both sides.
+* **The length of a run does not matter** between 128 and 1024 strings (14 to 17
+  s on one thread, which is the noise), so it is held at 256 for the size of the
+  threads' buffers. Which spin holds the run does: the even half is taken with
+  the string that carries the holes as the single one, which follows from
+  putting the lone pairs in the first subspace, as `lone_pair_holes` does. With
+  the bonds first a run spans the holes and has more pairs; it is right, and
+  slower, and has not been timed.
+* **A small space pays for the threads' meetings, not for arithmetic.** There
+  are two barriers in every run, and on a machine with other work the unit test
+  that applies the product to each determinant of a small space sat in them for
+  minutes. `ormas_team_size` starts a thread per 500 determinants.
+* **An ORMAS solve is kept even to the bit, by averaging the diagonal.** The
+  diagonal was even to rounding only. Close to convergence a correction is the
+  small difference of long vectors, that rounding is then a large part of it,
+  and the product finds no parity and works on the whole vector. With the
+  diagonal averaged, everything the solver does is the same operation on both
+  elements, and all 24 products of C2H4 with one lone-pair hole took the half.
+  **The parity has to be exact**, since nothing imposes one: a solve that starts
+  from an open-shell determinant converges on a state even to 1e-13 or so, takes
+  the general route throughout, and hands that vector to the next solve.
+  `ormas_product` used to call it even and drop the odd part, so the image was
+  another vector's and the residual stopped at the energy times what was
+  dropped: 87 of 120 reseeded solves on a small space, and stretched N2 in an
+  ORMAS-SCF, never reached 1e-11. It is the mistake recorded below for the
+  complete space, made a third time.
+* **An ORMAS-SCF is counted in products of its CI Hamiltonian, and a CI response
+  solved inside every orbital product is what makes them many.** Products of one
+  optimisation from the Hartree-Fock orbitals, first with the response solved
+  per product and the lowest curvature worked out every step, then with the
+  orbitals and the CI vector stepped together (`mqc_ormas_coupled`,
+  `methods.md`), all on one thread:
+
+  | One hole in the lone pairs or first orbital | rotations | before | now |
+  |---|---|---|---|
+  | N2 STO-3G, 1.6 A | 23 | 3734 | 381 |
+  | B2 STO-3G, 1.6 A, triplet | 23 | 5032 | 676 |
+  | H2CO STO-3G | 36 | 5049 | 771 |
+  | Water 6-31G | 56 | 14997 | 885 |
+  | Water 6-31G, two holes | 56 | 11164 | 658 |
+  | N2 6-31G, 2.0 A | 103 | 20044 | 670 |
+  | O2 6-31G, triplet | 109 | 1208 | 172 |
+  | H2CO 6-31G | 156 | 15794 | 495 |
+  | H2O2 6-31G | 164 | 16504 | 644 |
+
+  The first column is for its size: on two threads the same run of H2O2 took
+  25523, a different way to the same minimum. The second is the same on one, two
+  and three (`settle_vectors`, `methods.md`), except in 6-31G where the lone pairs
+  are localized first: over fifteen runs H2CO took 463 to 606, F2 508 to 599 and
+  H2O2 589 or 644.
+
+  The transition densities went from 278 to 3325 builds to 43 to 262. The first
+  CI from nothing, 40 products and up to 300 with the penalty, and the check of
+  the curvature at the end, 70 to 180, are now half of a short run. The gain
+  grows with the rotations, since a step no longer costs by how many there are.
+  C2F4 in STO-3G with one hole and its core frozen (18.4 million determinants,
+  144 rotations) took 557 products and 258 densities in 8 iterations, 271 and
+  174 of them in the last check. The first step alone used to take 2 h 20 min.
+  Of that check's time, some 60 per cent is products, 20 the densities and 8 the
+  one-electron overlaps.
+* **What limits an ORMAS solve now is the Davidson's memory**, 16 vectors and
+  their images and a few more: 5 GB for C2F4 with one hole, 50 GB with two.
 * **Once the product was fast, the Davidson around it was a third of the
   time**: its subspace arithmetic was serial `dot_product`s and whole-vector
   BLAS calls on a sequential BLAS. It is threaded by hand over rows now, with
@@ -66,14 +157,21 @@ Things worth knowing before optimising anything here, all of them measured.
   floor of the sigma product, which for ethane is two orders lower. Checked
   with gfortran only: a compiler that reassociates floating point may take
   the compensation out.
-* **A starting vector taken for even has to be made even.** A solve held to
-  a parity under exchanging the spins' strings projects every correction, so
-  what the starting vector carries of the other parity is never corrected and
-  sits in the residual. Accepting a guess within 1e-12 of even without
-  projecting it left 13 of 48 reseeded solves on small model spaces
-  unconverged at 200 iterations, where the unprojected solver left none; an
-  independent review found it. Guesses within 1e-8 are taken for their
-  parity, projected, and orthonormalised again.
+* **The half-vector product needs the vector's parity to be exact, and the
+  Davidson was twice made to guess it, wrongly both times.** A solve from an
+  open-shell determinant has no parity under exchanging the spins' strings
+  and settles on a triplet or an even state by rounding. First the solver
+  took a starting vector within 1e-12 of a parity for that parity without
+  projecting it: what it carried of the other parity was never corrected, and
+  13 of 48 reseeded solves on small spaces stopped unconverged. Then it
+  projected and locked: a CASSCF whose first CI had landed on a triplet was
+  held there, and B2 (CAS(6,8), 6-31G) ended on the triplet at -49.196410
+  where main ends on the quintet at -49.198804. Two reviews found the two.
+  Nothing is detected now. `run_czt_casci` starts even whenever the two
+  spins have as many electrons, which is what a multiplicity of one asks
+  for, through the `symmetrize_singlet` the state-averaged solves already
+  used. What it leaves in, a quintet below the singlet, is found afterwards
+  from `<S^2>` and solved out with a penalty (`.claude/context/methods.md`).
 * **Collapsing the Davidson subspace to one vector throws away what it
   learnt**, and the residual sits on a plateau for ten iterations after every
   collapse. Half the subspace is kept now, as the lowest Ritz vectors: 501

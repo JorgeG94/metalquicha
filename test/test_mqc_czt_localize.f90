@@ -25,7 +25,7 @@ module test_mqc_czt_localize
    use pic_types, only: dp
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_rhf, only: run_czt_rhf, rhf_result_t
-   use mqc_czt_localize, only: boys_localize, er_localize, occupied_eri
+   use mqc_czt_localize, only: boys_localize, boys_maximum, er_localize, occupied_eri
    use mqc_czt_mp2, only: transform_block
    use mqc_error, only: error_t
    implicit none
@@ -45,6 +45,7 @@ contains
                   new_unittest("boys_orbitals_stay_orthonormal", test_orthonormal), &
                   new_unittest("boys_increases_its_own_functional", test_functional), &
                   new_unittest("boys_centroids_lie_in_the_molecule", test_centroids), &
+                  new_unittest("boys_maximum_is_one", test_boys_maximum), &
                   new_unittest("occupied_eri_matches_the_ao_tensor", test_occupied_eri), &
                   new_unittest("er_preserves_the_occupied_space", test_er_projector), &
                   new_unittest("er_rises_with_every_sweep", test_er_monotone), &
@@ -272,6 +273,78 @@ contains
       call run_czt_rhf(mol, sum(z), 200, 1.0e-11_dp, 1.0e-10_dp, .false., scf, err, &
                        grad_tol=1.0e-9_dp)
    end subroutine small_molecule
+
+   subroutine test_boys_maximum(error)
+      !! NH2F, whose fluorine lone pairs turn about their bond almost freely
+      !!
+      !! Two thousand pairwise sweeps stop short of the maximum and used to say
+      !! nothing. `boys_maximum` has to reach one: every pairwise rotation away
+      !! from it, both ways, lowers the functional, and a second search returns
+      !! the same orbitals. Stopped early it has to be an error.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: swept(:, :), localized(:, :), again(:, :), valence(:, :)
+      real(dp), allocatable :: centroids(:, :), turned(:, :), other(:, :)
+      real(dp), allocatable :: ao_overlap(:, :), kept(:, :)
+      real(dp), parameter :: ANGLE = 1.0e-2_dp
+      real(dp) :: swept_value, best, c(3, 4)
+      integer, parameter :: N_VALENCE = 7
+      integer :: i, j, way, steps
+
+      c = ANG*reshape([0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.43_dp, &
+                       0.80_dp, -0.45_dp, -0.35_dp, -0.80_dp, -0.45_dp, -0.35_dp], [3, 4])
+      call build_czt_molecule([7, 9, 1, 1], ["N ", "F ", "H ", "H "], c, "6-31g", mol, err)
+      call run_czt_rhf(mol, 18, 200, 1.0e-12_dp, 1.0e-9_dp, .false., scf, err)
+      call check(error,.not. err%has_error() .and. scf%converged, "the reference SCF")
+      if (allocated(error)) return
+      valence = scf%orbitals(:, 3:9)
+
+      call boys_localize(mol, valence, N_VALENCE, swept, centroids, err, max_sweeps=2000, &
+                         functional=swept_value)
+      call boys_maximum(mol, valence, N_VALENCE, localized, centroids, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      best = boys_functional(centroids)
+      call check(error, best >= swept_value - 1.0e-10_dp, "the sweeps found a higher point")
+      if (allocated(error)) return
+      call check(error, maxval(abs(occupied_density(localized, N_VALENCE) &
+                                   - occupied_density(valence, N_VALENCE))) < 1.0e-10_dp, &
+                 "the localization left the space it was given")
+      if (allocated(error)) return
+
+      do i = 1, N_VALENCE - 1
+         do j = i + 1, N_VALENCE
+            do way = -1, 1, 2
+               turned = localized
+               turned(:, i) = cos(ANGLE)*localized(:, i) + way*sin(ANGLE)*localized(:, j)
+               turned(:, j) = cos(ANGLE)*localized(:, j) - way*sin(ANGLE)*localized(:, i)
+               ! No sweep: only the functional of what is handed in.
+               call boys_localize(mol, turned, N_VALENCE, other, centroids, err, &
+                                  max_sweeps=0)
+               call check(error, boys_functional(centroids) < best, &
+                          "a rotation raises the functional of a maximum")
+               if (allocated(error)) return
+            end do
+         end do
+      end do
+
+      call boys_maximum(mol, localized, N_VALENCE, again, centroids, err, steps_taken=steps)
+      call mol%overlap(ao_overlap)
+      kept = matmul(transpose(localized), matmul(ao_overlap, again))
+      ! The sweeps it starts from may stir the last digits, along the soft turn
+      ! by the gradient's tolerance over its curvature.
+      print "(a,i0,a,es9.2)", "    a second search: ", steps, " Newton steps, moved by ", &
+         maxval([(1.0_dp - abs(kept(i, i)), i=1, N_VALENCE)])
+      call check(error, all([(abs(kept(i, i)) > 1.0_dp - 1.0e-12_dp, i=1, N_VALENCE)]), &
+                 "a second search went somewhere else")
+      if (allocated(error)) return
+
+      call boys_maximum(mol, valence, N_VALENCE, again, centroids, err, max_steps=0)
+      call check(error, err%has_error(), "a localization stopped early was accepted")
+   end subroutine test_boys_maximum
 
    subroutine test_occupied_eri(error)
       !! The direct occupied transform against the packed AO tensor

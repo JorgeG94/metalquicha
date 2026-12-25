@@ -1209,9 +1209,11 @@ contains
       config%bonding_no_sharing_ci = "resolve"
       config%bonding_adaptation_split = .true.
       config%bonding_free_atom = "mcscf"
+      config%bonding_atom_charges = [0, 1]
       config%bonding_restrict_localization = .true.
       config%bonding_max_sweeps = 4321
       config%bonding_minimal_basis = "aambs-nr"
+      config%bonding_molden = .true.
       config%bonding_cube%selection = CUBE_LISTED
       config%bonding_cube%indices = [2, 5]
       config%bonding_cube%single_file = .true.
@@ -1236,6 +1238,12 @@ contains
          call check(error, trim(p%bonding_free_atom), "mcscf", &
                     "free_atom must survive the adapter")
          if (allocated(error)) return
+         call check(error, allocated(p%bonding_atom_charges), &
+                    "atom_charges must survive the adapter")
+         if (allocated(error)) return
+         call check(error, all(p%bonding_atom_charges == [0, 1]), &
+                    "atom_charges must arrive as they were given")
+         if (allocated(error)) return
          call check(error, p%bonding_restrict_localization, &
                     "restrict_localization must survive the adapter")
          if (allocated(error)) return
@@ -1244,6 +1252,8 @@ contains
          if (allocated(error)) return
          call check(error, trim(p%bonding_minimal_basis), "aambs-nr", &
                     "minimal_basis must survive the adapter")
+         if (allocated(error)) return
+         call check(error, p%bonding_molden, "molden must survive the adapter")
          if (allocated(error)) return
          call check(error, p%bonding_cube%selection, CUBE_LISTED, "cube must survive the adapter")
          if (allocated(error)) return
@@ -1389,6 +1399,34 @@ contains
       call check(error,.not. allocated(driver%method_config%mcscf%ormas_subspaces), &
                  "no ormas block should leave the partition unset")
       if (allocated(error)) return
+      call check(error, driver%method_config%mcscf%ormas_lone_pair_holes, -1, &
+                 "nor ask for the lone pairs")
+      if (allocated(error)) return
+      call check(error,.not. allocated(driver%method_config%mcscf%ormas_lone_pairs), &
+                 "nor count them")
+      if (allocated(error)) return
+
+      ! The partition made from the lone pairs, over the same hops.
+      call write_mcscf_input("casci", '"full_valence": true, '// &
+                             '"ormas": {"lone_pair_holes": 2, "lone_pairs": [2, 0, 1]}')
+      call read_json_config_file(SCRATCH_FILE, config, parse_error)
+      call remove_input()
+      call config_to_driver(config, driver)
+      allocate (method, source=create_method(driver%method_config))
+      select type (m => method)
+      type is (mcscf_method_t)
+         call check(error, m%options%ormas_lone_pair_holes, 2, &
+                    "lone_pair_holes must reach the MCSCF method")
+         if (allocated(error)) return
+         call check(error, allocated(m%options%ormas_lone_pairs), &
+                    "lone_pairs must reach the MCSCF method")
+         if (allocated(error)) return
+         call check(error, all(m%options%ormas_lone_pairs == [2, 0, 1]), &
+                    "the lone pairs of each atom")
+      class default
+         call check(error, .false., "an ORMAS deck should build an mcscf_method_t")
+      end select
+      deallocate (method)
    end subroutine test_ormas_roundtrip
 
    subroutine test_mcscf_roundtrip(error)
@@ -1447,6 +1485,9 @@ contains
          if (allocated(error)) return
          call check(error, close_enough(m%options%orbital_tol, 1.0e-7_dp), &
                     "orbital_convergence must reach the MCSCF method")
+         if (allocated(error)) return
+         call check(error, m%options%orbital_tol_set, &
+                    "that the deck named orbital_convergence must reach the MCSCF method")
          if (allocated(error)) return
          call check(error, trim(m%options%basis_set), "cc-pvdz", &
                     "basis must reach the MCSCF method")

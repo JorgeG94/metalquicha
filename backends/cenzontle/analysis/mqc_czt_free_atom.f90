@@ -15,8 +15,8 @@ module mqc_czt_free_atom
    !!
    !! The provider here, `uhf_free_atom_t`, is unrestricted Hartree-Fock at
    !! the Hund multiplicity in the functions the atom brings to the molecule.
-   !! It is not the paper's free atom, which is a full valence MCSCF of the
-   !! ground term (`mcscf_free_atom_t` in `mqc_czt_mcscf_free_atom`), and it
+   !! It is not the paper's free atom, which its Table 2 shows to be an MCSCF
+   !! one (`mcscf_free_atom_t` in `mqc_czt_mcscf_free_atom`), and it
    !! differs from it in two ways that show in the numbers: it has no
    !! near-degeneracy correlation, and its wave function is neither spherical
    !! nor expressible over one set of spatial orbitals.

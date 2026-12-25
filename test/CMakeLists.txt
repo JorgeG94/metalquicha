@@ -95,6 +95,7 @@ addtest(mqc_ecp_reader)
 addtest(mqc_fraglist)
 addtest(mqc_bond_perception)
 addtest(mqc_fingerprint)
+addtest(mqc_settled_vectors)
 
 # The output document itself: every consumer of this program reads that file,
 # and nothing checked its shape. Reached only by whole calculations before,
@@ -142,6 +143,10 @@ if(MQC_ENABLE_CZT)
   # The quasi-atomic orbitals themselves, and the density in their basis.
   addtest(mqc_quao)
   target_link_libraries(test_mqc_quao PRIVATE ${MQC_INTEGRALS_LIBS})
+  # What confining those orbitals to occupation-restricted subspaces costs the
+  # atoms: the counts a partition is refused on.
+  addtest(mqc_confinement)
+  target_link_libraries(test_mqc_confinement PRIVATE ${MQC_INTEGRALS_LIBS})
   # The quasi-atomic correlating orbitals: the part of a correlated density
   # outside the minimal-basis span, assigned to atoms.
   addtest(mqc_correlating)
@@ -153,6 +158,9 @@ if(MQC_ENABLE_CZT)
   # The grid, the cube writer, and the quasi-atomic orbitals written through it.
   addtest(mqc_czt_cube)
   target_link_libraries(test_mqc_czt_cube PRIVATE ${MQC_INTEGRALS_LIBS})
+  # The Molden writer, read back and evaluated from the format's definitions.
+  addtest(mqc_czt_molden)
+  target_link_libraries(test_mqc_czt_molden PRIVATE ${MQC_INTEGRALS_LIBS})
   # Second derivatives, the response solve and the assembled Hessian.
   addtest(mqc_hess_ints)
   target_link_libraries(test_mqc_hess_ints PRIVATE ${MQC_INTEGRALS_LIBS})
@@ -250,6 +258,14 @@ if(MQC_ENABLE_CZT)
   # and the seven-row table against an independent PySCF reference.
   addtest(mqc_ieda_formation)
   target_link_libraries(test_mqc_ieda_formation PRIVATE ${MQC_INTEGRALS_LIBS})
+  # A restricted wave function that lies in more than one partition: following
+  # and refusing them, against the complete space. No integrals.
+  addtest(mqc_ormas_partition)
+  # The same for doublets and triplets, on restricted open-shell orbitals and on
+  # a full valence CASSCF, with H2+.
+  addtest(mqc_open_shell_bonding)
+  target_link_libraries(test_mqc_open_shell_bonding
+                        PRIVATE ${MQC_INTEGRALS_LIBS})
   # Every free atom the adaptation split accepts, hydrogen to krypton in two
   # basis sets, against an independent search for its lowest solution. LONG:
   # seventy-one atoms, each some tens of SCFs.
@@ -258,6 +274,10 @@ if(MQC_ENABLE_CZT)
   # CASCI on real molecules: the seam between the CI machinery and a basis set.
   addtest(mqc_casci)
   target_link_libraries(test_mqc_casci PRIVATE ${MQC_INTEGRALS_LIBS})
+  # The state a multiplicity asks for where one of higher spin lies below, and
+  # AVAS on restricted open-shell orbitals.
+  addtest(mqc_cas_spin)
+  target_link_libraries(test_mqc_cas_spin PRIVATE ${MQC_INTEGRALS_LIBS})
 
   addtest(mqc_mcscf)
   addtest(mqc_mcscf_iterative)

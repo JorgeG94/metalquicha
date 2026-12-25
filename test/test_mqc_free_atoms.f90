@@ -30,6 +30,7 @@ module test_mqc_free_atoms
    use mqc_czt_mcscf_free_atom, only: mcscf_free_atom_t
    use mqc_czt_free_atom, only: free_atom_t, ground_term_multiplicity, lowest_unrestricted_atom, &
                                 atom_search_t, FREE_ATOM_LAST_VERIFIED
+   use mqc_ieda_formation_types, only: IEDA_KINETIC, IEDA_VALENCE, IEDA_CORE
    implicit none
    private
 
@@ -42,6 +43,10 @@ module test_mqc_free_atoms
       !! solution. Two different solutions of one atom are a tenth of a
       !! millihartree apart at the closest met (scandium), and tens of
       !! millihartree in an open d shell.
+
+   real(dp), parameter :: TOL_KINETIC = 1.0e-6_dp
+      !! Hartree, on a kinetic energy by shell. A core mixed with the valence
+      !! pair is hartrees away.
 
    real(dp), parameter :: NOT_IN_BASIS = 0.0_dp
       !! Where a basis set has no such element: cc-pVDZ has no potassium.
@@ -79,6 +84,10 @@ module test_mqc_free_atoms
    real(dp), parameter :: NOT_AVAILABLE = 0.0_dp
       !! Where the multiconfigurational atom is refused, scandium to zinc
 
+   ! The six tables below are what
+   !    python3 tools/cpu_validation/ieda_formation_reference.py --atom-tables
+   ! prints, in about a minute: PySCF on this repository's basis JSON.
+
    !! `mcscf_free_atom` of `ieda_formation_reference.py`, def2-SVP in its
    !! spherical and in its Cartesian form
    real(dp), parameter :: MCSCF_SPHERICAL(N_ELEMENTS) = [ &
@@ -108,6 +117,60 @@ module test_mqc_free_atoms
                           -1922.9931628481_dp, -2075.0680452644_dp, -2233.9196135036_dp, &
                           -2399.5282339892_dp, -2572.0811557236_dp, -2751.6732160123_dp]
 
+   !! The same atoms' kinetic energy in the valence and in the core
+   real(dp), parameter :: T_VALENCE_SPHERICAL(N_ELEMENTS) = [ &
+                          0.4992784066_dp, 2.8551604818_dp, 0.2470114329_dp, &
+                          1.1373635532_dp, 2.7907065414_dp, 5.7208392633_dp, &
+                          10.5571899094_dp, 16.9617223827_dp, 25.6268524258_dp, &
+                          36.8983091155_dp, 0.3138617116_dp, 1.1773810338_dp, &
+                          2.5726124580_dp, 4.7313477690_dp, 7.9844905122_dp, &
+                          12.2298682730_dp, 17.8082758880_dp, 24.7249561756_dp, &
+                          0.3059596391_dp, 1.0577915267_dp, NOT_AVAILABLE, &
+                          NOT_AVAILABLE, NOT_AVAILABLE, NOT_AVAILABLE, &
+                          NOT_AVAILABLE, NOT_AVAILABLE, NOT_AVAILABLE, &
+                          NOT_AVAILABLE, NOT_AVAILABLE, NOT_AVAILABLE, &
+                          4.0561998752_dp, 6.6595097561_dp, 10.3023599740_dp, &
+                          14.8157728079_dp, 20.5070127661_dp, 27.3027944143_dp]
+   real(dp), parameter :: T_CORE_SPHERICAL(N_ELEMENTS) = [ &
+                          0.0000000000_dp, 0.0000000000_dp, 7.1780526083_dp, &
+                          13.4163633173_dp, 21.7394431300_dp, 31.9380804490_dp, &
+                          43.7757351341_dp, 57.7520236402_dp, 73.6528371464_dp, &
+                          91.4780976874_dp, 161.3413476185_dp, 198.1410999617_dp, &
+                          239.2433430205_dp, 284.0351949410_dp, 332.6128776239_dp, &
+                          385.1323663235_dp, 441.5069185203_dp, 501.8984284303_dp, &
+                          598.6779027187_dp, 675.4583312260_dp, NOT_AVAILABLE, &
+                          NOT_AVAILABLE, NOT_AVAILABLE, NOT_AVAILABLE, &
+                          NOT_AVAILABLE, NOT_AVAILABLE, NOT_AVAILABLE, &
+                          NOT_AVAILABLE, NOT_AVAILABLE, NOT_AVAILABLE, &
+                          1918.8731099419_dp, 2068.3554272688_dp, 2223.5769481257_dp, &
+                          2384.6832507118_dp, 2551.5577663518_dp, 2724.3666453131_dp]
+   real(dp), parameter :: T_VALENCE_CARTESIAN(N_ELEMENTS) = [ &
+                          0.4992784066_dp, 2.8551604818_dp, 0.2470114329_dp, &
+                          1.1373635532_dp, 2.6675594368_dp, 5.5402718679_dp, &
+                          10.3926490530_dp, 16.8370681669_dp, 25.5400886574_dp, &
+                          36.7534603720_dp, 0.2668483801_dp, 1.1681504140_dp, &
+                          2.4276918663_dp, 4.6129416845_dp, 7.8616826786_dp, &
+                          12.1093266437_dp, 17.6949818783_dp, 24.6500264866_dp, &
+                          0.2653304550_dp, 1.0433698945_dp, NOT_AVAILABLE, &
+                          NOT_AVAILABLE, NOT_AVAILABLE, NOT_AVAILABLE, &
+                          NOT_AVAILABLE, NOT_AVAILABLE, NOT_AVAILABLE, &
+                          NOT_AVAILABLE, NOT_AVAILABLE, NOT_AVAILABLE, &
+                          3.8681659264_dp, 6.5252847646_dp, 10.2046277460_dp, &
+                          14.7567723807_dp, 20.4508460096_dp, 27.2309376341_dp]
+   real(dp), parameter :: T_CORE_CARTESIAN(N_ELEMENTS) = [ &
+                          0.0000000000_dp, 0.0000000000_dp, 7.1780526083_dp, &
+                          13.4163633173_dp, 21.7488026397_dp, 31.9782980763_dp, &
+                          43.7035401432_dp, 57.5644651203_dp, 73.3677124367_dp, &
+                          91.1514357174_dp, 161.2468454325_dp, 198.0434249218_dp, &
+                          239.0618890038_dp, 283.7793071678_dp, 332.3119691216_dp, &
+                          384.7851233793_dp, 441.1159784095_dp, 501.4983649893_dp, &
+                          598.5569846309_dp, 675.4095375800_dp, NOT_AVAILABLE, &
+                          NOT_AVAILABLE, NOT_AVAILABLE, NOT_AVAILABLE, &
+                          NOT_AVAILABLE, NOT_AVAILABLE, NOT_AVAILABLE, &
+                          NOT_AVAILABLE, NOT_AVAILABLE, NOT_AVAILABLE, &
+                          1918.9197033353_dp, 2068.6667474266_dp, 2223.8200330431_dp, &
+                          2384.5430966263_dp, 2550.8941426925_dp, 2723.2596592683_dp]
+
 contains
 
    subroutine collect_mqc_free_atoms_tests(testsuite)
@@ -134,6 +197,11 @@ contains
 
    subroutine test_mcscf_atoms(error)
       !! Every element the multiconfigurational atom accepts, in both forms
+      !!
+      !! The energy, and the kinetic energy of the valence and of the core.
+      !! The energy alone passes an atom whose core s is mixed with its ns
+      !! pair, since nothing in the MCSCF tells two full shells apart; the
+      !! rows of the formation table are then hartrees out.
       type(error_type), allocatable, intent(out) :: error
 
       type(czt_molecule_t) :: mol
@@ -141,7 +209,7 @@ contains
       type(free_atom_t) :: atom
       type(error_t) :: err
       character(len=2) :: symbol(1)
-      real(dp) :: origin(3, 1), reference
+      real(dp) :: origin(3, 1), reference, valence, core
       integer :: z, form
 
       origin = 0.0_dp
@@ -151,15 +219,26 @@ contains
          call build_czt_molecule([z], symbol, origin, "def2-svp", mol, err)
          do form = 1, 2
             reference = merge(MCSCF_SPHERICAL(z), MCSCF_CARTESIAN(z), form == 1)
+            valence = merge(T_VALENCE_SPHERICAL(z), T_VALENCE_CARTESIAN(z), form == 1)
+            core = merge(T_CORE_SPHERICAL(z), T_CORE_CARTESIAN(z), form == 1)
             provider%cartesian = form == 2
             call provider%solve(mol, z, atom, err)
             call check(error,.not. err%has_error(), trim(symbol(1))//": "//err%get_message())
             if (allocated(error)) return
-            print "(4x,a2,1x,a,f18.10,a,f18.10)", symbol(1), &
+            print "(4x,a2,1x,a,f18.10,a,f18.10,a,2es10.2)", symbol(1), &
                merge("MCSCF Cartesian", "MCSCF spherical", form == 2), atom%energy, " ref ", &
-               reference
+               reference, "  T(valence), T(core) off by ", &
+               atom%parts(IEDA_KINETIC, IEDA_VALENCE) - valence, &
+               atom%parts(IEDA_KINETIC, IEDA_CORE) - core
             call check(error, atom%energy, reference, thr=TOL_REFERENCE, &
                        more=trim(symbol(1))//" is not the reference's MCSCF atom")
+            if (allocated(error)) return
+            call check(error, atom%parts(IEDA_KINETIC, IEDA_VALENCE), valence, &
+                       thr=TOL_KINETIC, &
+                       more=trim(symbol(1))//"'s valence has another kinetic energy")
+            if (allocated(error)) return
+            call check(error, atom%parts(IEDA_KINETIC, IEDA_CORE), core, thr=TOL_KINETIC, &
+                       more=trim(symbol(1))//"'s core has another kinetic energy")
             if (allocated(error)) return
          end do
          call mol%destroy()

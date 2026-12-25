@@ -28,6 +28,7 @@ module test_mqc_ieda_formation
    !! added up by hand from numbers small enough to follow.
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
+   use pic_logger, only: logger => global_logger, warning_level
    use mqc_error, only: error_t
    use mqc_aambs, only: aambs_dimensions, aambs_dimensions_t
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, mixed_basis_overlap
@@ -36,7 +37,11 @@ module test_mqc_ieda_formation
                            valence_virtual_orbitals, vvo_result_t, aambs_atom_ranges, &
                            quasi_atomic_orbitals, quao_result_t, &
                            orient_quasi_atomic_orbitals
-   use mqc_czt_bonding, only: run_quao_analysis
+   use mqc_czt_bonding, only: run_quao_analysis, valence_wavefunction_t
+   use mqc_czt_avas, only: avas_result_t, valence_select, lone_pair_partition
+   use mqc_czt_casci, only: casci_result_t, run_czt_ormas_ci
+   use mqc_czt_mcscf, only: natural_orbitals
+   use mqc_ci_transform, only: scatter_restricted_ci
    use mqc_czt_bridge, only: run_czt_hf, run_czt_mcscf
    use mqc_cuest_iface, only: cuest_scf_settings_t
    use mqc_physical_fragment, only: physical_fragment_t, to_bohr
@@ -45,12 +50,15 @@ module test_mqc_ieda_formation
                                 minimal_shells, ground_term_multiplicity, &
                                 lowest_unrestricted_atom, atom_search_t, &
                                 FREE_ATOM_LAST_VERIFIED
-   use mqc_czt_mcscf_free_atom, only: mcscf_free_atom_t
+   use mqc_czt_mcscf_free_atom, only: mcscf_free_atom_t, check_mcscf_free_atoms
    use mqc_czt_angular_form, only: cartesian_form
    use mqc_elements, only: element_number_to_symbol
    use mqc_czt_ieda_formation, only: adapted_atomic_orbitals, free_atom_hybrids, &
                                      intra_atomic_parts, resolve_state, state_energy, &
                                      state_resolution_t, quao_operators_t
+   use mqc_czt_core_space, only: core_shells_t, projected_orbitals_t, core_trial_t, &
+                                 core_departure_t, check_core_space, CORE_FROM_DENSITY, &
+                                 CORE_FROM_VALENCE_SHELL, CORE_FROM_ACTIVE_SPACE
    use mqc_ieda_formation_types, only: ieda_formation_t, IEDA_N_ROWS, IEDA_N_STEPS, &
                                        IEDA_N_PARTS, IEDA_N_SHELLS, IEDA_N_COLUMNS, &
                                        IEDA_ROW_PROMOTION, IEDA_ROW_ORBITAL, &
@@ -88,6 +96,50 @@ module test_mqc_ieda_formation
                                                 0.0_dp, 0.0_dp, 0.0_dp, &
                                                 0.0_dp, 1.43_dp, 1.11_dp, &
                                                 0.0_dp, -1.43_dp, 1.11_dp], [3, 3])
+
+   !! `ieda_formation_reference.py --lone-pair-holes=0 water_631g`
+   real(dp), parameter :: WATER_CLOSED_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                               0.296381177694_dp, -0.221039629731_dp, 0.517420807425_dp, &
+                                                               0.316320800633_dp, -0.397072568579_dp, 0.713393369213_dp, &
+                                                               0.711531797626_dp, 2.341357410876_dp, -1.629825613250_dp, &
+                                                                0.016130323794_dp, 0.000000000000_dp, 0.016130323794_dp, &
+                                                               0.535427843583_dp, 1.658277397932_dp, -1.122849554348_dp, &
+                                                              -0.507348070836_dp, 0.000000000000_dp, -0.507348070836_dp, &
+                                                             -1.614413725770_dp, -3.116576819287_dp, 1.502163093517_dp], &
+                                                                                   [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   real(dp), parameter :: WATER_CLOSED_E_PSI = -76.022745574970_dp
+   real(dp), parameter :: WATER_CLOSED_E_ZERO = -74.436411621948_dp
+   !! `ieda_formation_reference.py --lone-pair-holes=1 water_631g`
+   real(dp), parameter :: WATER_HOLE_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                               0.280592003587_dp, -0.208269215684_dp, 0.488861219271_dp, &
+                                                               0.316633322616_dp, -0.391268780815_dp, 0.707902103431_dp, &
+                                                               0.714729668737_dp, 2.358010534632_dp, -1.643280865895_dp, &
+                                                                0.015805266383_dp, 0.000000000000_dp, 0.015805266383_dp, &
+                                                               0.540566010870_dp, 1.627601807856_dp, -1.087035796986_dp, &
+                                                              -0.503906125999_dp, 0.000000000000_dp, -0.503906125999_dp, &
+                                                             -1.611857616938_dp, -3.108644081213_dp, 1.496786464276_dp], &
+                                                                                 [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   real(dp), parameter :: WATER_HOLE_E_ZERO = -74.449015452595_dp
+
+   !! NH2F, whose lone pairs localize along a soft direction
+   integer, parameter :: NH2F_Z(4) = [7, 9, 1, 1]
+   real(dp), parameter :: NH2F_ANGSTROM(3, 4) = reshape([ &
+                                                        0.0_dp, 0.0_dp, 0.0_dp, &
+                                                        0.0_dp, 0.0_dp, 1.43_dp, &
+                                                        0.80_dp, -0.45_dp, -0.35_dp, &
+                                                        -0.80_dp, -0.45_dp, -0.35_dp], [3, 4])
+   !! `ieda_formation_reference.py --lone-pair-holes=0 nh2f_631g`
+   real(dp), parameter :: NH2F_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                               0.477692288410_dp, -0.317585007171_dp, 0.795277295581_dp, &
+                                                                0.466363338578_dp, 0.064902529169_dp, 0.401460809409_dp, &
+                                                               1.213922131993_dp, 3.666687129036_dp, -2.452764997043_dp, &
+                                                              -0.188317910216_dp, 0.000000000000_dp, -0.188317910216_dp, &
+                                                               0.838628393976_dp, 1.390707128401_dp, -0.552078734425_dp, &
+                                                              -0.588502361956_dp, 0.000000000000_dp, -0.588502361956_dp, &
+                                                             -2.449154569699_dp, -4.558429306231_dp, 2.109274736532_dp], &
+                                                                           [IEDA_N_COLUMNS, IEDA_N_ROWS])
+   real(dp), parameter :: NH2F_E_PSI = -154.971701736779_dp
+   real(dp), parameter :: NH2F_E_ZERO = -152.772673199100_dp
 
    !! Methane, the hydrogens tetrahedral at 2.05 bohr
    integer, parameter :: METHANE_Z(5) = [6, 1, 1, 1, 1]
@@ -259,6 +311,22 @@ module test_mqc_ieda_formation
                                                               0.374957711979_dp, -0.114931309594_dp, 0.000000000000_dp], &
                                                                                 [IEDA_N_SHELLS, IEDA_N_STEPS])
 
+   !! `validation/inputs/sample_inputs/w1.xyz`, Angstrom, and its rows in 6-31G
+   !! on the full valence CASSCF: `ieda_formation_reference.formation` with
+   !! `casscf=True`, the numbers the validation suite pins for that deck
+   real(dp), parameter :: W1_ANGSTROM(3, 3) = reshape([ &
+                                                      0.0_dp, 0.00000000009155_dp, 0.10077199490609_dp, &
+                                                      0.0_dp, 0.77250895271063_dp, -0.46780199741728_dp, &
+                                                      0.0_dp, -0.77250895280218_dp, -0.46780199748881_dp], [3, 3])
+   real(dp), parameter :: W1_CASSCF_ROWS(IEDA_N_COLUMNS, IEDA_N_ROWS) = reshape([ &
+                                                                     0.3525778717_dp, -0.2658404159_dp, 0.6184182876_dp, &
+                                                                     0.4946705814_dp, 0.9917270764_dp, -0.4970564949_dp, &
+                                                                     1.4970090223_dp, 3.4302300613_dp, -1.9332210390_dp, &
+                                                                    -0.5574715722_dp, 0.0000000000_dp, -0.5574715722_dp, &
+                                                                     0.4778859490_dp, 1.5476918783_dp, -1.0698059294_dp, &
+                                                                    -0.3309947857_dp, 0.0000000000_dp, -0.3309947857_dp, &
+                                      -2.1965797879_dp, -5.3042831701_dp, 3.1077033822_dp], [IEDA_N_COLUMNS, IEDA_N_ROWS])
+
    type, extends(free_atom_provider_t) :: shifted_free_atom_t
       !! The unrestricted free atom with its valence kinetic energy moved
       !!
@@ -308,6 +376,10 @@ contains
                   new_unittest("water_matches_the_reference_on_mcscf_atoms", &
                                water_matches_the_reference_on_mcscf_atoms), &
                   new_unittest("mcscf_free_atom_refusals", mcscf_free_atom_refusals), &
+                  new_unittest("mcscf_free_atom_refuses_an_empty_p_shell", &
+                               mcscf_free_atom_refuses_an_empty_p_shell), &
+                  new_unittest("casscf_orbitals_are_tightened_for_the_split", &
+                               casscf_orbitals_are_tightened_for_the_split), &
                   new_unittest("split_runs_on_a_named_set", split_runs_on_a_named_set), &
                   new_unittest("methane_matches_the_reference", methane_matches_the_reference), &
                   new_unittest("hydrogen_matches_the_reference", hydrogen_matches_the_reference), &
@@ -339,6 +411,52 @@ contains
                   new_unittest("oxygen_singlet_is_resolved", oxygen_singlet_is_resolved), &
                   new_unittest("mcscf_bridge_refuses_before_its_reference", &
                                mcscf_bridge_refuses_before_its_reference), &
+                  new_unittest("restricted_wave_function_stays_in_its_space", &
+                               restricted_wave_function_stays_in_its_space), &
+                  new_unittest("restricted_water_matches_the_reference", &
+                               restricted_water_matches_the_reference), &
+                  new_unittest("optimised_restricted_space_is_inherited", &
+                               optimised_restricted_space_is_inherited), &
+                  new_unittest("core_turned_into_a_closed_lone_pair_is_refused", &
+                               core_turned_into_a_closed_lone_pair_is_refused), &
+                  new_unittest("core_is_judged_direction_by_direction", &
+                               core_is_judged_direction_by_direction), &
+                  new_unittest("core_refusal_names_what_works", &
+                               core_refusal_names_what_works), &
+                  new_unittest("lone_pairs_the_wave_function_leaves_open_are_chosen", &
+                               lone_pairs_the_wave_function_leaves_open_are_chosen), &
+                  new_unittest("windows_that_took_nothing_confine_nothing", &
+                               windows_that_took_nothing_confine_nothing), &
+                  new_unittest("lone_pair_between_equal_atoms_is_refused", &
+                               lone_pair_between_equal_atoms_is_refused), &
+                  new_unittest("semicore_does_not_cover_for_a_core_orbital", &
+                               semicore_does_not_cover_for_a_core_orbital), &
+                  new_unittest("core_function_lost_a_little_everywhere_is_refused", &
+                               core_function_lost_a_little_everywhere_is_refused), &
+                  new_unittest("subspaces_across_the_atoms_are_refused", &
+                               subspaces_across_the_atoms_are_refused), &
+                  new_unittest("windows_are_judged_alike_at_every_convergence", &
+                               windows_are_judged_alike_at_every_convergence), &
+                  new_unittest("windows_that_exclude_nothing_confine_nothing", &
+                               windows_that_exclude_nothing_confine_nothing), &
+                  new_unittest("core_lost_to_the_lone_pairs_is_refused", &
+                               core_lost_to_the_lone_pairs_is_refused), &
+                  new_unittest("core_mixed_with_an_inactive_orbital_is_refused", &
+                               core_mixed_with_an_inactive_orbital_is_refused), &
+                  new_unittest("restricted_space_too_large_is_refused", &
+                               restricted_space_too_large_is_refused), &
+                  new_unittest("soft_lone_pairs_match_the_reference", &
+                               soft_lone_pairs_match_the_reference), &
+                  new_unittest("partition_without_neutral_atoms_is_refused", &
+                               partition_without_neutral_atoms_is_refused), &
+                  new_unittest("resolving_a_restricted_space_is_refused", &
+                               resolving_a_restricted_space_is_refused), &
+                  new_unittest("lone_pairs_need_bonds_beside_them", &
+                               lone_pairs_need_bonds_beside_them), &
+                  new_unittest("counted_lone_pairs_hold_the_partition", &
+                               counted_lone_pairs_hold_the_partition), &
+                  new_unittest("unconverged_restricted_orbitals_are_an_error", &
+                               unconverged_restricted_orbitals_are_an_error), &
                   new_unittest("destroy_releases_every_component", &
                                destroy_releases_every_component) &
                   ]
@@ -1362,7 +1480,119 @@ contains
       call small_fragment(WATER_Z, WATER, 0, 1, fragment)
       call expect_bridge_refusal(settings, fragment, &
                                  [character(len=48) :: "mcscf_cartesian", "momentum 5"], error)
+      if (allocated(error)) return
+
+      ! An element refused under the Cartesian form is refused by the value
+      ! the deck holds, and not by the other form's.
+      settings%basis_set = "def2-svp"
+      call small_fragment(SCH_Z, PAIR, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "'mcscf_cartesian' with element Z=21", &
+                                  "d shell"], error)
+      if (allocated(error)) return
+      settings%basis_set = "sto-3g"
+      call small_fragment(HI_Z, PAIR, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "'mcscf_cartesian' with element Z=53", &
+                                  "krypton"], error)
    end subroutine mcscf_free_atom_refusals
+
+   subroutine mcscf_free_atom_refuses_an_empty_p_shell(error)
+      !! Lithium in a minimal basis that gives it a 2p its ground state leaves empty
+      !!
+      !! Of the shipped sets only `aambs-x2c` has such a shell, and a deck
+      !! cannot get here with it: the resolution is non-relativistic, and the
+      !! set is refused for its Hamiltonian first. A non-relativistic full
+      !! valence set put beside the shipped ones does get here. The check is
+      !! asked directly, and through the atom's own `solve`, which looks at
+      !! the shells and not at how the set was made.
+      type(error_type), allocatable, intent(out) :: error
+
+      character(len=2), parameter :: LI_SYM(1) = ["Li"]
+      character(len=15), parameter :: FORM(2) = ["mcscf          ", "mcscf_cartesian"]
+      real(dp), parameter :: ORIGIN(3, 1) = 0.0_dp
+      type(czt_molecule_t) :: mol
+      type(mcscf_free_atom_t) :: provider
+      type(free_atom_t) :: atom
+      type(error_t) :: err, solve_err
+      integer :: k
+
+      call build_czt_molecule([3], LI_SYM, ORIGIN, "sto-3g", mol, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check_mcscf_free_atoms(mol, [3], err, "aambs", "mcscf")
+      call check(error,.not. err%has_error(), "lithium has no valence p in the default "// &
+                 "set, and is accepted: "//err%get_message())
+      if (allocated(error)) return
+      do k = 1, 2
+         call err%clear()
+         call check_mcscf_free_atoms(mol, [3], err, "aambs-x2c", trim(FORM(k)))
+         call check(error, index(err%get_message(), "'"//trim(FORM(k))// &
+                                 "' with element Z=3") > 0 .and. &
+                    index(err%get_message(), "leaves empty") > 0, &
+                    "an empty valence p shell should be refused by name: "// &
+                    err%get_message())
+         if (allocated(error)) return
+         call solve_err%clear()
+         provider%minimal_basis = "aambs-x2c"
+         provider%cartesian = k == 2
+         call provider%solve(mol, 3, atom, solve_err)
+         call check(error, solve_err%get_message(), err%get_message(), &
+                    "the atom and the check should refuse alike")
+         if (allocated(error)) return
+      end do
+      call mol%destroy()
+   end subroutine mcscf_free_atom_refuses_an_empty_p_shell
+
+   subroutine casscf_orbitals_are_tightened_for_the_split(error)
+      !! A CASSCF whose deck names no orbital threshold is converged for the table
+      !!
+      !! Water in 6-31G, the deck of the validation suite less its
+      !! `orbital_convergence`. At the default 1e-6 the rows are 5e-6 hartree
+      !! from the reference with the energy exact, past what `check_rows`
+      !! allows, so the first check fails without the tightening. A threshold
+      !! the deck does name is used as it stands.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: unset, named, tight
+
+      settings%basis_set = "6-31g"
+      settings%energy_tol = 1.0e-12_dp
+      settings%mcscf%full_valence = .true.
+      settings%bonding_analysis = "gms_quao"
+      settings%bonding_adaptation_split = .true.
+      call small_fragment(WATER_Z, to_bohr(W1_ANGSTROM), 0, 1, fragment)
+
+      call run_czt_mcscf(settings, fragment, unset)
+      call check(error,.not. unset%has_error, unset%error%get_message())
+      if (allocated(error)) return
+      call check(error, unset%formation_resolution%available, "the resolution did not run")
+      if (allocated(error)) return
+      call check_rows(error, unset%formation_resolution, W1_CASSCF_ROWS, &
+                      "water, no threshold named")
+      if (allocated(error)) return
+
+      settings%mcscf%orbital_convergence_set = .true.
+      settings%mcscf%orbital_convergence = 1.0e-9_dp
+      call run_czt_mcscf(settings, fragment, tight)
+      call check(error,.not. tight%has_error, tight%error%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(unset%formation_resolution%rows &
+                                   - tight%formation_resolution%rows)), 0.0_dp, &
+                 thr=1.0e-7_dp, more="the rows have not settled at the tightened threshold")
+      if (allocated(error)) return
+
+      ! What the deck names is kept: the rows of this one are the loose ones.
+      settings%mcscf%orbital_convergence = 1.0e-3_dp
+      call run_czt_mcscf(settings, fragment, named)
+      call check(error,.not. named%has_error, named%error%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(named%formation_resolution%rows &
+                                   - tight%formation_resolution%rows)) > 1.0e-6_dp, &
+                 "a threshold the deck names was tightened")
+   end subroutine casscf_orbitals_are_tightened_for_the_split
 
    subroutine free_atom_is_the_ground_state(error)
       !! Carbon in STO-3G: the lowest solution, not the first one found
@@ -2372,7 +2602,8 @@ contains
       !! The analysis refuses an odd electron count and nothing else, so
       !! triplet water reached it with ten electrons and had its five alpha
       !! orbitals read as five doubly occupied ones. The bridge knows the
-      !! reference is unrestricted and refuses on that.
+      !! reference is unrestricted and refuses on that. A restricted open
+      !! shell is analysed: `test_mqc_open_shell_bonding`.
       type(error_type), allocatable, intent(out) :: error
 
       type(cuest_scf_settings_t) :: settings
@@ -2398,15 +2629,6 @@ contains
       call expect_bridge_refusal(settings, fragment, &
                                  [character(len=48) :: "properties.bonding_analysis", &
                                   "unrestricted"], error)
-      if (allocated(error)) return
-
-      ! The no-sharing wave function is a singlet's, so a multiconfigurational
-      ! triplet is refused it and keeps the rest of the analysis.
-      call small_fragment(WATER_Z, WATER, 0, 3, fragment)
-      settings%bonding_no_sharing = .true.
-      call expect_bridge_refusal(settings, fragment, &
-                                 [character(len=48) :: "no_sharing", &
-                                  "molecular_multiplicity 3"], error, mcscf=.true.)
    end subroutine bridge_refuses_an_open_shell_reference
 
    subroutine open_shell_term_keeps_its_energy(error)
@@ -2568,6 +2790,1192 @@ contains
                                  [character(len=48) :: "properties.density 'relaxed'", &
                                   "multiconfigurational", "ri-mp2"], error, mcscf=.true.)
    end subroutine mcscf_bridge_refuses_before_its_reference
+
+   subroutine analyse_restricted(holes, formation, err, expanded)
+      !! Water's lone-pair partition, its CI, and the confined analysis
+      integer, intent(in) :: holes
+      type(ieda_formation_t), intent(out) :: formation
+      type(error_t), intent(inout) :: err
+      type(ieda_formation_t), intent(out), optional :: expanded
+         !! The same wave function, not another convergence of it, handed over
+         !! as the complete space's rectangle with the partition beside it: the
+         !! localization is then confined exactly as it is for the flat vector,
+         !! and everything after runs on the 225 determinants of the complete
+         !! space.
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(avas_result_t) :: valence
+      type(casci_result_t) :: ci
+      type(valence_wavefunction_t) :: offered
+      real(dp), allocatable :: natural(:, :), occupations(:)
+      integer, allocatable :: first(:), low(:), high(:)
+      integer :: pairs
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "6-31g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
+      call valence_select(mol, WATER_Z, WATER_SYM, WATER, scf%orbitals, 10, valence, err)
+      call lone_pair_partition(mol, WATER_Z, WATER_SYM, WATER, holes, valence, first, low, &
+                               high, err)
+      if (err%has_error()) return
+      pairs = valence%n_active_electrons/2
+      call run_czt_ormas_ci(mol, valence%orbitals, valence%n_inactive, valence%n_active, &
+                            pairs, pairs, first, low, high, ci, err, tolerance=1.0e-10_dp)
+      call natural_orbitals(valence%orbitals, valence%n_inactive, valence%n_active, ci%dm1, &
+                            natural, occupations, err)
+      if (err%has_error()) return
+
+      offered%n_inactive = valence%n_inactive
+      offered%n_active = valence%n_active
+      offered%n_alpha = pairs
+      offered%n_beta = pairs
+      offered%energy = ci%energy
+      offered%orbitals = valence%orbitals(:, valence%n_inactive + 1: &
+                                          valence%n_inactive + valence%n_active)
+      offered%ormas = ci%ormas
+      offered%ci_flat = ci%ci_flat
+      call run_quao_analysis(mol, WATER_Z, WATER_SYM, WATER, natural, 10, err, &
+                             verbose=.false., occupations=occupations, &
+                             valence_wavefunction=offered, restrict_localization=.true., &
+                             adaptation_split=.true., formation_table=formation)
+      if (present(expanded)) then
+         deallocate (offered%ci_flat)
+         call scatter_restricted_ci(ci%ormas, ci%ci_flat, offered%ci, err)
+         call run_quao_analysis(mol, WATER_Z, WATER_SYM, WATER, natural, 10, err, &
+                                verbose=.false., occupations=occupations, &
+                                valence_wavefunction=offered, &
+                                restrict_localization=.true., &
+                                adaptation_split=.true., formation_table=expanded)
+      end if
+      call mol%destroy()
+   end subroutine analyse_restricted
+
+   subroutine restricted_wave_function_stays_in_its_space(error)
+      !! The analysis of a flat restricted vector, against the complete space's
+      !!
+      !! One wave function and one set of quasi-atomic orbitals by two routes.
+      !! In place, the vector is rotated by minors of each subspace, projected
+      !! and contracted on its own determinants; expanded, it goes through the
+      !! string rotation, the projection and the density matrices of the whole
+      !! rectangle. The second is the code every complete active space takes
+      !! and is what the first is held to: both energies, the norm kept and
+      !! every number of the resolution.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ieda_formation_t) :: in_place, expanded
+      type(error_t) :: err
+      integer :: holes
+
+      do holes = 0, 2
+         call analyse_restricted(holes, in_place, err, expanded)
+         call check(error,.not. err%has_error(), err%get_message())
+         if (allocated(error)) return
+         call check(error, in_place%available .and. expanded%available, &
+                    "the resolution did not run")
+         if (allocated(error)) return
+
+         call check(error, in_place%energy, expanded%energy, thr=TOL_IDENTITY, &
+                    more="E(Psi)")
+         if (allocated(error)) return
+         call check(error, in_place%energy_no_sharing, expanded%energy_no_sharing, &
+                    thr=TOL_IDENTITY, more="E(Psi0)")
+         if (allocated(error)) return
+         call check(error, in_place%neutral_weight, expanded%neutral_weight, &
+                    thr=TOL_IDENTITY, more="the squared norm kept")
+         if (allocated(error)) return
+         call check(error, maxval(abs(in_place%rows - expanded%rows)), 0.0_dp, &
+                    thr=TOL_IDENTITY, more="a row of the resolution")
+         if (allocated(error)) return
+         call check(error, maxval(abs(in_place%atom_steps - expanded%atom_steps)), 0.0_dp, &
+                    thr=TOL_IDENTITY, more="a step on an atom")
+         if (allocated(error)) return
+      end do
+   end subroutine restricted_wave_function_stays_in_its_space
+
+   subroutine restricted_water_matches_the_reference(error)
+      !! Water with its two lone pairs held closed, and with one hole allowed,
+      !! against `ieda_formation_reference.py --lone-pair-holes`
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ieda_formation_t) :: formation
+      type(error_t) :: err
+
+      call analyse_restricted(0, formation, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, formation%energy, WATER_CLOSED_E_PSI, thr=TOL_REFERENCE, &
+                 more="E(Psi), no hole")
+      if (allocated(error)) return
+      call check(error, formation%energy_no_sharing, WATER_CLOSED_E_ZERO, &
+                 thr=TOL_REFERENCE, more="E(Psi0), no hole")
+      if (allocated(error)) return
+      call check_rows(error, formation, WATER_CLOSED_ROWS, "water, no hole")
+      if (allocated(error)) return
+
+      call analyse_restricted(1, formation, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, formation%energy_no_sharing, WATER_HOLE_E_ZERO, &
+                 thr=TOL_REFERENCE, more="E(Psi0), one hole")
+      if (allocated(error)) return
+      call check_rows(error, formation, WATER_HOLE_ROWS, "water, one hole")
+   end subroutine restricted_water_matches_the_reference
+
+   subroutine optimised_restricted_space_is_inherited(error)
+      !! An ORMAS-SCF through the bridge: its energy, and its own wave function
+      !!
+      !! The bridge handed over neither the coefficients nor the partition of
+      !! an optimised restricted space, so the analysis solved a full valence
+      !! CI of its own and resolved that; and the energy it reported was zero.
+      !! `E(Psi)` is the calculation's own only if the wave function is.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: fixed, optimised
+
+      settings%basis_set = "6-31g"
+      settings%bonding_analysis = "gms_quao"
+      settings%bonding_adaptation_split = .true.
+      settings%bonding_restrict_localization = .true.
+      settings%mcscf%full_valence = .true.
+      settings%mcscf%ormas_lone_pair_holes = 0
+      settings%mcscf%optimize_orbitals = .false.
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      call run_czt_mcscf(settings, fragment, fixed)
+      settings%mcscf%optimize_orbitals = .true.
+      call run_czt_mcscf(settings, fragment, optimised)
+      call check(error,.not. (fixed%has_error .or. optimised%has_error), &
+                 fixed%error%get_message()//optimised%error%get_message())
+      if (allocated(error)) return
+
+      call check(error, optimised%energy%scf < fixed%energy%scf - 1.0e-3_dp, &
+                 "optimising the orbitals of the restricted space did not lower its energy")
+      if (allocated(error)) return
+      call check(error, optimised%formation_resolution%available, &
+                 "the optimised wave function was not resolved")
+      if (allocated(error)) return
+      call check(error, optimised%formation_resolution%energy, optimised%energy%scf, &
+                 thr=TOL_IDENTITY, more="the wave function resolved is not the one optimised")
+      if (allocated(error)) return
+      ! A lone pair held closed is as inactive as the core. Rotations between
+      ! the two were once parameters, and mixed them: the core shell of the
+      ! orbital modification read seven hartree, and its valence shell minus
+      ! that.
+      call check(error, abs(sum(optimised%formation_resolution%atom_steps( &
+                                :, IEDA_CORE, IEDA_ROW_ORBITAL, 1))) < 0.01_dp, &
+                 "the core was mixed with the closed lone pairs")
+   end subroutine optimised_restricted_space_is_inherited
+
+   subroutine analyse_turned_core(angle, energy, formation, err)
+      !! Hydrogen fluoride with one lone-pair hole, its core turned by `angle`
+      !!
+      !! Into a lone pair that is full in every determinant: the pair normal to
+      !! the axis has no single excitation of the state's symmetry. The space
+      !! those two orbitals span is occupied by four electrons whatever the
+      !! angle, so the wave function and its energy are the same.
+      real(dp), intent(in) :: angle          !! Radians
+      real(dp), intent(out) :: energy        !! The CI's, hartree
+      type(ieda_formation_t), intent(out) :: formation
+      type(error_t), intent(inout) :: err
+
+      integer, parameter :: HF_Z(2) = [9, 1]
+      character(len=2), parameter :: HF_SYM(2) = ["F ", "H "]
+      real(dp), parameter :: HF(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 1.733_dp], [3, 2])
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(avas_result_t) :: valence
+      type(casci_result_t) :: ci
+      type(valence_wavefunction_t) :: offered
+      real(dp), allocatable :: natural(:, :), occupations(:), orbitals(:, :), s_ao(:, :)
+      real(dp), allocatable :: core(:), full(:), share(:)
+      integer, allocatable :: first(:), low(:), high(:)
+      integer :: turn, i, n_in, n_act
+
+      energy = 0.0_dp
+      call build_czt_molecule(HF_Z, HF_SYM, HF, "6-31g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
+      call valence_select(mol, HF_Z, HF_SYM, HF, scf%orbitals, 10, valence, err)
+      call lone_pair_partition(mol, HF_Z, HF_SYM, HF, 1, valence, first, low, high, err)
+      if (err%has_error()) return
+      n_in = valence%n_inactive
+      n_act = valence%n_active
+      orbitals = valence%orbitals
+      ! The first pass finds the full lone pair, the second has the core in it.
+      do turn = 1, 2
+         call run_czt_ormas_ci(mol, orbitals, n_in, n_act, 4, 4, first, low, high, ci, err, &
+                               tolerance=1.0e-11_dp)
+         call natural_orbitals(orbitals, n_in, n_act, ci%dm1, natural, occupations, err)
+         if (err%has_error()) return
+         if (turn == 2) exit
+         call mol%overlap(s_ao)
+         core = orbitals(:, 1)
+         full = natural(:, n_in + 1)
+         share = matmul(matmul(full, s_ao), orbitals(:, n_in + 1:n_in + n_act))
+         orbitals(:, 1) = cos(angle)*core + sin(angle)*full
+         do i = 1, n_act
+            orbitals(:, n_in + i) = orbitals(:, n_in + i) &
+                                    + share(i)*((cos(angle) - 1.0_dp)*full - sin(angle)*core)
+         end do
+      end do
+      energy = ci%energy
+
+      offered%n_inactive = n_in
+      offered%n_active = n_act
+      offered%n_alpha = 4
+      offered%n_beta = 4
+      offered%energy = ci%energy
+      offered%orbitals = orbitals(:, n_in + 1:n_in + n_act)
+      offered%ormas = ci%ormas
+      offered%ci_flat = ci%ci_flat
+      call run_quao_analysis(mol, HF_Z, HF_SYM, HF, natural, 10, err, verbose=.false., &
+                             occupations=occupations, valence_wavefunction=offered, &
+                             restrict_localization=.true., adaptation_split=.true., &
+                             formation_table=formation, reference_orbitals=scf%orbitals)
+      call mol%destroy()
+   end subroutine analyse_turned_core
+
+   subroutine core_turned_into_a_closed_lone_pair_is_refused(error)
+      !! Nothing in the energy says which of two full orbitals is the core
+      !!
+      !! What an ORMAS-SCF with a lone-pair hole does to F2 and HF, made here
+      !! by hand. Its inactive orbitals carried up to 0.25 of a lone pair, a
+      !! different share on every run at one energy, each under the line that
+      !! `select_core_orbitals` draws, and F2's orbital modification came out
+      !! between 1.9 and 37.2 hartree.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: ANGLES(2) = [0.02_dp, 0.3_dp]
+         !! 4e-4 and 0.09 of the core orbital
+      type(ieda_formation_t) :: formation
+      type(error_t) :: err
+      real(dp) :: energy, turned
+      integer :: k
+
+      call analyse_turned_core(0.0_dp, energy, formation, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, formation%available, "the reference's own core was not analysed")
+      if (allocated(error)) return
+
+      do k = 1, size(ANGLES)
+         call analyse_turned_core(ANGLES(k), turned, formation, err)
+         call check(error, turned, energy, thr=TOL_REFERENCE, &
+                    more="the turn was meant to leave the wave function alone")
+         if (allocated(error)) return
+         call check(error, err%has_error(), "a core with a lone pair in it was analysed")
+         if (allocated(error)) return
+         call check(error,.not. formation%available, "a refused core left a table")
+         if (allocated(error)) return
+         call check(error, index(err%get_message(), "is not determined") > 0 &
+                    .and. index(err%get_message(), "lone_pair_holes: 0") > 0 &
+                    .and. index(err%get_message(), "freeze_core: true") > 0, &
+                    "the refusal does not say why, or what to do: "//err%get_message())
+         if (allocated(error)) return
+         call err%clear()
+      end do
+   end subroutine core_turned_into_a_closed_lone_pair_is_refused
+
+   subroutine core_is_judged_direction_by_direction(error)
+      !! Lithium fluoride's two cores, each turned into a lone pair of its own
+      !!
+      !! `REFERENCE` is what the Hartree-Fock orbitals are taken to have lost
+      !! and `ANALYSED` what the wave function's have, the fluorine 1s first.
+      !! The third case is a semicore shell the canonical orbitals mixed by
+      !! where the levels lie; in the fourth and fifth it covers for a 1s that
+      !! was lost, which a comparison of the worst direction of either lets by.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: LIF_Z(2) = [3, 9], N_CASES = 5
+      character(len=2), parameter :: LIF_SYM(2) = ["Li", "F "]
+      real(dp), parameter :: LIF(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                  0.0_dp, 0.0_dp, 2.955_dp], [3, 2])
+      real(dp), parameter :: REFERENCE(2, N_CASES) = reshape( &
+                             [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.1_dp, &
+                              0.0_dp, 0.12_dp, 0.0_dp, 0.1_dp], [2, N_CASES])
+      real(dp), parameter :: ANALYSED(2, N_CASES) = reshape( &
+                             [0.02_dp, 0.0_dp, 0.1_dp, 0.0_dp, 0.0_dp, 0.0_dp, &
+                              0.08_dp, 0.0_dp, 0.1_dp, 0.0_dp], [2, N_CASES])
+      logical, parameter :: REFUSED(N_CASES) = [.false., .true., .false., .true., .true.]
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: occupations(:)
+      character(len=1) :: which
+      integer :: k
+
+      call build_czt_molecule(LIF_Z, LIF_SYM, LIF, "6-31g", mol, err)
+      call run_czt_rhf(mol, 12, 300, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      ! Only the core is full, so nothing rivals it.
+      allocate (occupations(size(scf%orbitals, 2)), source=0.0_dp)
+      occupations(1:2) = 2.0_dp
+      occupations(3:6) = 1.98_dp
+      occupations(7) = 0.08_dp
+      do k = 1, N_CASES
+         write (which, "(i1)") k
+         call run_quao_analysis(mol, LIF_Z, LIF_SYM, LIF, turned(ANALYSED(:, k)), 12, err, &
+                                verbose=.false., occupations=occupations, &
+                                reference_orbitals=turned(REFERENCE(:, k)))
+         call check(error, err%has_error() .eqv. REFUSED(k), "case "//which// &
+                    " was judged wrongly: "//err%get_message())
+         if (allocated(error)) return
+         if (REFUSED(k)) then
+            call check(error, index(err%get_message(), "are not the molecule's") > 0, &
+                       "refused for another reason: "//err%get_message())
+            if (allocated(error)) return
+         end if
+         call err%clear()
+      end do
+      call mol%destroy()
+
+   contains
+
+      function turned(share) result(orbitals)
+         !! The two cores with a share of themselves in the two pi lone pairs
+         real(dp), intent(in) :: share(2)
+         real(dp), allocatable :: orbitals(:, :)
+
+         integer :: i
+
+         orbitals = scf%orbitals
+         do i = 1, 2
+            orbitals(:, i) = sqrt(1.0_dp - share(i))*scf%orbitals(:, i) &
+                             + sqrt(share(i))*scf%orbitals(:, 4 + i)
+            orbitals(:, 4 + i) = sqrt(1.0_dp - share(i))*scf%orbitals(:, 4 + i) &
+                                 - sqrt(share(i))*scf%orbitals(:, i)
+         end do
+      end function turned
+
+   end subroutine core_is_judged_direction_by_direction
+
+   subroutine core_refusal_names_what_works(error)
+      !! One core by every route that has one, lost or left open, and what each
+      !! is told to do. Freezing it is for the core left open alone.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: N_ROUTES = 8, N_NAMES = 7
+      integer, parameter :: SOURCES(N_ROUTES) = [CORE_FROM_VALENCE_SHELL, &
+                                                 CORE_FROM_VALENCE_SHELL, &
+                                                 CORE_FROM_VALENCE_SHELL, &
+                                                 CORE_FROM_VALENCE_SHELL, &
+                                                 CORE_FROM_ACTIVE_SPACE, &
+                                                 CORE_FROM_ACTIVE_SPACE, &
+                                                 CORE_FROM_DENSITY, CORE_FROM_VALENCE_SHELL]
+      logical, parameter :: LEFT_OPEN(N_ROUTES) = [.true., .true., .false., .false., &
+                                                   .true., .false., .false., .true.]
+      logical, parameter :: WINDOWS_OPEN(N_ROUTES) = [.true., .false., .true., .false., &
+                                                      .false., .false., .false., .false.]
+      integer, parameter :: DEFAULT_COUNT(N_ROUTES) = [1, 0, 1, 1, 1, 1, 1, 1]
+      integer, parameter :: AT(N_ROUTES) = [1, 1, 1, 1, 1, 1, 1, 2]
+         !! Which Hartree-Fock orbital is the core
+      character(len=24), parameter :: NAMES(N_NAMES) = ["freeze_core             ", &
+                                                        "n_frozen_core: 1        ", &
+                                                        "lone_pair_holes: 0      ", &
+                                                        "optimize_orbitals: false", &
+                                                        "full_valence: true      ", &
+                                                        "properties.density      ", &
+                                                        "model.method: 'hf'      "]
+      logical, parameter :: Y = .true., N = .false.
+      logical, parameter :: NAMED(N_NAMES, N_ROUTES) = reshape( &
+                            [Y, N, Y, N, N, N, N, &
+                             Y, Y, N, N, N, N, N, &
+                             N, N, Y, Y, N, N, N, &
+                             N, N, N, Y, N, N, N, &
+                             N, N, N, N, Y, N, N, &
+                             N, N, N, N, Y, N, N, &
+                             N, N, N, N, N, Y, N, &
+                             N, N, N, N, N, N, Y], [N_NAMES, N_ROUTES])
+      type(core_shells_t) :: shells
+      type(projected_orbitals_t) :: reference, analysed
+      type(core_trial_t) :: trial
+      type(core_departure_t) :: departure
+      type(aambs_dimensions_t) :: dims
+      type(error_t) :: err
+      real(dp) :: unit(3, 3)
+      integer :: i, k
+
+      ! Three orthonormal functions, the first an atom's core, and a core
+      ! orbital changed for the other occupied one altogether.
+      unit = 0.0_dp
+      do i = 1, 3
+         unit(i, i) = 1.0_dp
+      end do
+      shells%offset = [0]
+      shells%count = [1]
+      dims%n_core = 1
+      dims%n_occupied = 2
+      do k = 1, N_ROUTES
+         reference%coefficients = unit
+         if (AT(k) == 2) reference%coefficients = unit(:, [2, 1, 3])
+         reference%projection = transpose(reference%coefficients)
+         analysed%coefficients = unit
+         analysed%projection = unit
+         trial%core = [2]
+         ! What was the core is full in every determinant, or is not.
+         trial%also_full = pack([1], LEFT_OPEN(k))
+         trial%source = SOURCES(k)
+         trial%lone_pairs_open = WINDOWS_OPEN(k)
+         trial%n_frozen_default = DEFAULT_COUNT(k)
+         call check_core_space(unit, reference, analysed, shells, dims, trial, departure, err)
+         call check(error, err%has_error(), "a core lost altogether was taken")
+         if (allocated(error)) return
+         call check(error, (index(err%get_message(), "is not determined") > 0) &
+                    .eqv. LEFT_OPEN(k), "refused for the other reason: "//err%get_message())
+         if (allocated(error)) return
+         do i = 1, N_NAMES
+            call check(error, (index(err%get_message(), trim(NAMES(i))) > 0) .eqv. NAMED(i, k), &
+                       trim(NAMES(i))//" is named where it does not work, or not where it "// &
+                       "does: "//err%get_message())
+            if (allocated(error)) return
+         end do
+         call err%clear()
+      end do
+   end subroutine core_refusal_names_what_works
+
+   subroutine confined_and_free(settings, fragment, confined, free, error)
+      !! One wave function, localized inside the subspaces and over all of them
+      type(cuest_scf_settings_t), intent(inout) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(ieda_formation_t), intent(out) :: confined, free
+      type(error_type), allocatable, intent(out) :: error
+
+      type(calculation_result_t) :: result
+
+      settings%bonding_restrict_localization = .true.
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error,.not. result%has_error, result%error%get_message())
+      if (allocated(error)) return
+      confined = result%formation_resolution
+      settings%bonding_restrict_localization = .false.
+      call result%destroy()
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error,.not. result%has_error, result%error%get_message())
+      if (allocated(error)) return
+      free = result%formation_resolution
+      call check(error, confined%available .and. free%available, "no resolution was made")
+   end subroutine confined_and_free
+
+   subroutine lone_pairs_the_wave_function_leaves_open_are_chosen(error)
+      !! HF and F2 with one lone-pair hole and the core held
+      !!
+      !! The optimiser stops anywhere on a curve of partitions that hold the
+      !! one wave function. HF's freely localized orbitals fit one of them, so
+      !! its table has to be the free localization's, the first rows by way of
+      !! what each atom claims of the whole valence space.
+      !! F2's do not, but its atoms have to be alike: they came out with 8.96
+      !! and 9.04 electrons, and an orbital modification of 1.5 to 5 hartree.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: HF(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 1.733_dp], [3, 2])
+      real(dp), parameter :: F2(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 2.668_dp], [3, 2])
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(ieda_formation_t) :: confined, free
+
+      call lone_pair_settings(settings)
+      settings%basis_set = "sto-3g"
+      settings%mcscf%optimize_orbitals = .true.
+      settings%mcscf%ormas_lone_pair_holes = 1
+      settings%mcscf%freeze_core = .true.
+      call small_fragment([9, 1], HF, 0, 1, fragment)
+      call confined_and_free(settings, fragment, confined, free, error)
+      if (allocated(error)) return
+      call check(error, confined%energy_no_sharing, free%energy_no_sharing, &
+                 thr=TOL_REFERENCE, more="E(Psi0) of HF")
+      if (allocated(error)) return
+      call check(error, confined%neutral_weight, free%neutral_weight, thr=TOL_REFERENCE, &
+                 more="the norm HF keeps")
+      if (allocated(error)) return
+      call check(error, maxval(abs(confined%rows - free%rows)), 0.0_dp, thr=TOL_REFERENCE, &
+                 more="a row of HF")
+      if (allocated(error)) return
+
+      call small_fragment([9, 9], F2, 0, 1, fragment)
+      call confined_and_free(settings, fragment, confined, free, error)
+      if (allocated(error)) return
+      associate (steps => confined%atom_steps)
+         call check(error, maxval(abs(steps(:, :, :, 1) - steps(:, :, :, 2))), 0.0_dp, &
+                    thr=TOL_REFERENCE, more="the two atoms of F2 differ")
+      end associate
+      if (allocated(error)) return
+      call check(error, confined%rows(1, IEDA_ROW_ORBITAL) < 0.2_dp, &
+                 "F2's orbital modification is that of another partition")
+   end subroutine lone_pairs_the_wave_function_leaves_open_are_chosen
+
+   subroutine triplet_oxygen(n_lone, settings, fragment)
+      !! O2 with its first orbitals allowed one hole
+      integer, intent(in) :: n_lone
+      type(cuest_scf_settings_t), intent(out) :: settings
+      type(physical_fragment_t), intent(out) :: fragment
+
+      real(dp), parameter :: O2(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 2.2828_dp], [3, 2])
+
+      call lone_pair_settings(settings)
+      settings%basis_set = "sto-3g"
+      settings%max_iter = 300
+      settings%mcscf%optimize_orbitals = .true.
+      settings%mcscf%freeze_core = .true.
+      settings%mcscf%ormas_lone_pair_holes = -1
+      settings%mcscf%ormas_subspaces = [1, n_lone + 1]
+      settings%mcscf%ormas_min_electrons = [2*n_lone - 1, 12 - 2*n_lone]
+      settings%mcscf%ormas_max_electrons = [2*n_lone, 13 - 2*n_lone]
+      call small_fragment([8, 8], O2, 0, 3, fragment)
+   end subroutine triplet_oxygen
+
+   subroutine windows_that_took_nothing_confine_nothing(error)
+      !! One orbital of O2 with at most one hole: symmetry forbids the second,
+      !! so the state is the complete space's, in a partition that leans to one
+      !! atom. Confined to it the atoms had 7.986 and 8.014 electrons and the
+      !! orbital modification was 1353 millihartree for 261.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(ieda_formation_t) :: confined, free
+
+      call triplet_oxygen(1, settings, fragment)
+      call confined_and_free(settings, fragment, confined, free, error)
+      if (allocated(error)) return
+      call check(error, maxval(abs(confined%rows - free%rows)), 0.0_dp, thr=TOL_IDENTITY, &
+                 more="a row of O2")
+   end subroutine windows_that_took_nothing_confine_nothing
+
+   subroutine lone_pair_between_equal_atoms_is_refused(error)
+      !! Three orbitals of O2 with at most one hole. State and partition are
+      !! symmetric, and one atom got two of the three by rounding: 7.54 and
+      !! 8.46 electrons.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      call triplet_oxygen(3, settings, fragment)
+      call expect_no_table(settings, fragment, "O2", error)
+   end subroutine lone_pair_between_equal_atoms_is_refused
+
+   subroutine semicore_does_not_cover_for_a_core_orbital(error)
+      !! One direction with an oxygen 1s and a calcium 3p in it, turned into a
+      !! valence orbital: the 1s loses 0.11 and the 3p gains more
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: CAO(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                  0.0_dp, 0.0_dp, 3.443081_dp], [3, 2])
+      real(dp), parameter :: TURNS(5) = [0.0_dp, 0.4_dp, -0.4_dp, 0.4_dp, -0.4_dp]
+      real(dp), parameter :: SEMICORE(5) = [0.6_dp, 0.6_dp, 0.6_dp, -0.6_dp, -0.6_dp]
+         !! The sine of the turn into the valence orbital, and the angle between
+         !! the two in what is turned. Whether the 3p gains depends on the signs
+         !! of three orbitals, which are the eigensolver's, so all are tried.
+      integer, parameter :: OXYGEN_1S = 2, CALCIUM_3P = 8, OXYGEN_2S = 11
+         !! By orbital energy
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: orbitals(:, :), occupations(:), both(:)
+      integer :: k
+
+      call build_czt_molecule([20, 8], ["Ca", "O "], CAO, "def2-svp", mol, err)
+      call run_czt_rhf(mol, 28, 300, 1.0e-12_dp, 1.0e-9_dp, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      allocate (occupations(size(scf%orbitals, 2)), source=0.0_dp)
+      occupations(:10) = 2.0_dp
+      occupations(11:14) = 1.98_dp
+      occupations(15) = 0.08_dp
+      do k = 1, size(TURNS)
+         orbitals = scf%orbitals
+         associate (s => scf%orbitals(:, OXYGEN_1S), p => scf%orbitals(:, CALCIUM_3P), &
+                    valence => scf%orbitals(:, OXYGEN_2S))
+            both = cos(SEMICORE(k))*s + sin(SEMICORE(k))*p
+            orbitals(:, CALCIUM_3P) = cos(SEMICORE(k))*p - sin(SEMICORE(k))*s
+            orbitals(:, OXYGEN_1S) = sqrt(1.0_dp - TURNS(k)**2)*both + TURNS(k)*valence
+            orbitals(:, OXYGEN_2S) = sqrt(1.0_dp - TURNS(k)**2)*valence - TURNS(k)*both
+         end associate
+         call run_quao_analysis(mol, [20, 8], ["Ca", "O "], CAO, orbitals, 28, err, &
+                                verbose=.false., occupations=occupations, &
+                                reference_orbitals=scf%orbitals)
+         call check(error, err%has_error() .eqv. k > 1, "the canonical core was refused, "// &
+                    "or one without its oxygen 1s was not: "//err%get_message())
+         if (allocated(error)) return
+         if (k == 1) cycle
+         call check(error, index(err%get_message(), "are not the molecule's") > 0, &
+                    "refused for another reason: "//err%get_message())
+         if (allocated(error)) return
+         call err%clear()
+      end do
+      call mol%destroy()
+   end subroutine semicore_does_not_cover_for_a_core_orbital
+
+   subroutine core_function_lost_a_little_everywhere_is_refused(error)
+      !! Calcium oxide's 3p with 0.010 of itself in the oxygen 2s
+      !!
+      !! No direction of the core moved by more than that, but the canonical 3p
+      !! is a mixture already. With one sign a calcium core function loses 0.07;
+      !! with the other it gains. Which is which is the eigensolver's.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: CAO(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                  0.0_dp, 0.0_dp, 3.443081_dp], [3, 2])
+      real(dp), parameter :: SHARE = 0.010_dp
+      integer, parameter :: CALCIUM_3P = 8, OXYGEN_2S = 11
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: orbitals(:, :), occupations(:)
+      integer :: k, n_refused
+
+      call build_czt_molecule([20, 8], ["Ca", "O "], CAO, "def2-svp", mol, err)
+      call run_czt_rhf(mol, 28, 300, 1.0e-12_dp, 1.0e-9_dp, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      allocate (occupations(size(scf%orbitals, 2)), source=0.0_dp)
+      occupations(:10) = 2.0_dp
+      occupations(11:14) = 1.98_dp
+      occupations(15) = 0.08_dp
+      n_refused = 0
+      do k = -1, 1, 2
+         orbitals = scf%orbitals
+         orbitals(:, CALCIUM_3P) = sqrt(1.0_dp - SHARE)*scf%orbitals(:, CALCIUM_3P) &
+                                   + k*sqrt(SHARE)*scf%orbitals(:, OXYGEN_2S)
+         orbitals(:, OXYGEN_2S) = sqrt(1.0_dp - SHARE)*scf%orbitals(:, OXYGEN_2S) &
+                                  - k*sqrt(SHARE)*scf%orbitals(:, CALCIUM_3P)
+         call run_quao_analysis(mol, [20, 8], ["Ca", "O "], CAO, orbitals, 28, err, &
+                                verbose=.false., occupations=occupations, &
+                                reference_orbitals=scf%orbitals)
+         if (.not. err%has_error()) cycle
+         n_refused = n_refused + 1
+         call check(error, index(err%get_message(), "are not the molecule's") > 0, &
+                    "refused for another reason: "//err%get_message())
+         if (allocated(error)) return
+         call err%clear()
+      end do
+      call check(error, n_refused, 1, "the sign that loses is refused and the other not")
+      call mol%destroy()
+   end subroutine core_function_lost_a_little_everywhere_is_refused
+
+   subroutine subspaces_across_the_atoms_are_refused(error)
+      !! Boron fluoride with one lone-pair hole. Confined to the subspaces the
+      !! quasi-atomic orbitals overlap what their atom claims by 0.46, and the
+      !! table read -1998 millihartree of Coulombic energy for -146.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: BF(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 2.38672_dp], [3, 2])
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+
+      call lone_pair_settings(settings)
+      settings%basis_set = "sto-3g"
+      settings%max_iter = 300
+      settings%mcscf%optimize_orbitals = .true.
+      settings%mcscf%ormas_lone_pair_holes = 1
+      settings%mcscf%freeze_core = .true.
+      call small_fragment([5, 9], BF, 0, 1, fragment)
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error, result%has_quao_rows, "BF's bonds were refused with its resolution")
+      if (allocated(error)) return
+      call check(error,.not. result%formation_resolution%available, &
+                 "BF was resolved over orbitals that are not its atoms'")
+      if (allocated(error)) return
+      ! The way out the refusal names
+      call result%destroy()
+      settings%bonding_restrict_localization = .false.
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error, result%formation_resolution%available, &
+                 "localized freely BF has no table either")
+   end subroutine subspaces_across_the_atoms_are_refused
+
+   subroutine windows_are_judged_alike_at_every_convergence(error)
+      !! Water with three holes, whose windows take nothing: at the default
+      !! orbital convergence without the resolution, at the one the resolution
+      !! asks for, and at a looser one the deck names
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: by_default, tight, loose
+
+      call lone_pair_settings(settings)
+      settings%basis_set = "sto-3g"
+      settings%bonding_adaptation_split = .false.
+      settings%bonding_energy = .true.
+      settings%mcscf%optimize_orbitals = .true.
+      settings%mcscf%ormas_lone_pair_holes = 3
+      settings%mcscf%freeze_core = .true.
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      call run_czt_mcscf(settings, fragment, by_default)
+      call check(error, by_default%has_ieda, "nothing at the default convergence")
+      if (allocated(error)) return
+      settings%mcscf%orbital_convergence_set = .true.
+      settings%mcscf%orbital_convergence = 1.0e-8_dp
+      call run_czt_mcscf(settings, fragment, tight)
+      call check(error, tight%has_ieda, "nothing at 1e-8")
+      if (allocated(error)) return
+      call check(error, maxval(abs(by_default%ieda_atom - tight%ieda_atom)), 0.0_dp, &
+                 thr=TOL_IDENTITY, more="the default is not converged as tightly")
+      if (allocated(error)) return
+      settings%mcscf%orbital_convergence = 1.0e-6_dp
+      call run_czt_mcscf(settings, fragment, loose)
+      call check(error, loose%has_ieda, "nothing at 1e-6")
+   end subroutine windows_are_judged_alike_at_every_convergence
+
+   subroutine windows_that_exclude_nothing_confine_nothing(error)
+      !! HF with two holes: its two bond orbitals hold no more, so the space is
+      !! complete, no partition of it is a property of the wave function, and
+      !! the table is the free localization's to the last row
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: HF(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 1.733_dp], [3, 2])
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(ieda_formation_t) :: confined, free
+
+      call lone_pair_settings(settings)
+      settings%basis_set = "sto-3g"
+      settings%mcscf%ormas_lone_pair_holes = 2
+      call small_fragment([9, 1], HF, 0, 1, fragment)
+      call confined_and_free(settings, fragment, confined, free, error)
+      if (allocated(error)) return
+      call check(error, maxval(abs(confined%rows - free%rows)), 0.0_dp, thr=TOL_IDENTITY, &
+                 more="a row of HF with every determinant allowed")
+   end subroutine windows_that_exclude_nothing_confine_nothing
+
+   subroutine core_lost_to_the_lone_pairs_is_refused(error)
+      !! The same through the bridge, where the optimiser does it
+      !!
+      !! F2 mixes its cores with lone pairs that are full anyway; water swaps
+      !! its core with one that is not. The energy stands in both, and no
+      !! table and no bond index does. With the lone pairs closed F2's core is
+      !! kept, and the two halves of the molecule agree.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: F2(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 2.668_dp], [3, 2])
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+
+      call lone_pair_settings(settings)
+      settings%mcscf%optimize_orbitals = .true.
+      settings%mcscf%ormas_lone_pair_holes = 1
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      call expect_no_table(settings, fragment, "water", error)
+      if (allocated(error)) return
+
+      settings%basis_set = "sto-3g"
+      call small_fragment([9, 9], F2, 0, 1, fragment)
+      call expect_no_table(settings, fragment, "F2", error)
+      if (allocated(error)) return
+
+      settings%mcscf%ormas_lone_pair_holes = 0
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error,.not. result%has_error, result%error%get_message())
+      if (allocated(error)) return
+      call check(error, result%formation_resolution%available, &
+                 "F2 with its lone pairs closed was refused")
+      if (allocated(error)) return
+      associate (steps => result%formation_resolution%atom_steps)
+         call check(error, maxval(abs(steps(:, :, :, 1) - steps(:, :, :, 2))), 0.0_dp, &
+                    thr=TOL_REFERENCE, more="the two atoms of F2 differ")
+      end associate
+   end subroutine core_lost_to_the_lone_pairs_is_refused
+
+   subroutine expect_no_table(settings, fragment, name, error)
+      !! The calculation ends with an energy and its bonding analysis with nothing
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      character(len=*), intent(in) :: name
+      type(error_type), allocatable, intent(out) :: error
+
+      type(calculation_result_t) :: result
+
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error,.not. result%has_error, name//": "//result%error%get_message())
+      if (allocated(error)) return
+      call check(error, result%has_energy, name//" lost its energy with its analysis")
+      if (allocated(error)) return
+      call check(error,.not. (result%formation_resolution%available .or. result%has_quao_rows), &
+                 name//" was analysed over a core that is not one")
+   end subroutine expect_no_table
+
+   subroutine core_mixed_with_an_inactive_orbital_is_refused(error)
+      !! An active space smaller than the valence shell, its core among the inactive
+      !!
+      !! What AVAS hands over: every occupied orbital its projector has nothing
+      !! to say about is inactive, in whatever mixture the eigensolver returns.
+      !! In HF 0.18 of the fluorine 1s lay in the other one. The mixture is
+      !! rounding's to choose, so it is made by hand here.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: ANGLES(2) = [0.0_dp, 0.1_dp]   !! None, and 0.01 of the core
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: orbitals(:, :), occupations(:)
+      integer :: k
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "6-31g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      allocate (occupations(size(scf%orbitals, 2)))
+      occupations = 0.0_dp
+      occupations(1:5) = 2.0_dp
+      do k = 1, size(ANGLES)
+         orbitals = scf%orbitals
+         orbitals(:, 1) = cos(ANGLES(k))*scf%orbitals(:, 1) + sin(ANGLES(k))*scf%orbitals(:, 2)
+         orbitals(:, 2) = cos(ANGLES(k))*scf%orbitals(:, 2) - sin(ANGLES(k))*scf%orbitals(:, 1)
+         call run_quao_analysis(mol, WATER_Z, WATER_SYM, WATER, orbitals, 10, err, &
+                                verbose=.false., occupations=occupations, &
+                                reference_orbitals=scf%orbitals)
+         call check(error, err%has_error() .eqv. k == 2, &
+                    "the reference's core was refused, or a mixed one was not: "// &
+                    err%get_message())
+         if (allocated(error)) return
+      end do
+      call check(error, index(err%get_message(), "is not determined") > 0, &
+                 "refused for another reason: "//err%get_message())
+      call mol%destroy()
+   end subroutine core_mixed_with_an_inactive_orbital_is_refused
+
+   subroutine restricted_space_too_large_is_refused(error)
+      !! C2F4's CAS(36,24) is refused by name, and before the reference is run
+      !!
+      !! With the localization left free the restricted wave function would have
+      !! to be written out over 1.8e10 determinants. The basis named here does
+      !! hold every element, so nothing but the size can be what stops it, and
+      !! an SCF limited to one iteration would fail with another message.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      real(dp), parameter :: C2F4(3, 6) = reshape([0.0_dp, 0.0_dp, 1.238_dp, &
+                                                   0.0_dp, 0.0_dp, -1.238_dp, &
+                                                   0.0_dp, 2.080_dp, 2.615_dp, &
+                                                   0.0_dp, -2.080_dp, 2.615_dp, &
+                                                   0.0_dp, 2.080_dp, -2.615_dp, &
+                                                   0.0_dp, -2.080_dp, -2.615_dp], [3, 6])
+
+      settings%basis_set = "sto-3g"
+      settings%bonding_analysis = "gms_quao"
+      settings%bonding_no_sharing = .true.
+      settings%mcscf%full_valence = .true.
+      settings%mcscf%ormas_lone_pair_holes = 0
+      settings%max_iter = 1
+      call small_fragment([6, 6, 9, 9, 9, 9], C2F4, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "CAS(36,24)", "restrict_localization", &
+                                  "keywords.mcscf.ormas"], error, mcscf=.true.)
+   end subroutine restricted_space_too_large_is_refused
+
+   subroutine lone_pair_settings(settings)
+      !! The confined analysis of a CI on Hartree-Fock orbitals, no lone-pair hole
+      type(cuest_scf_settings_t), intent(out) :: settings
+
+      settings%basis_set = "6-31g"
+      settings%bonding_analysis = "gms_quao"
+      settings%bonding_adaptation_split = .true.
+      settings%bonding_restrict_localization = .true.
+      settings%mcscf%full_valence = .true.
+      settings%mcscf%ormas_lone_pair_holes = 0
+      settings%mcscf%optimize_orbitals = .false.
+   end subroutine lone_pair_settings
+
+   subroutine soft_lone_pairs_match_the_reference(error)
+      !! NH2F, from a localization that sweeps alone do not converge
+      !!
+      !! Stopped at 2000 of them without a word, `E(Psi)` was 5.5e-7 hartree
+      !! from the reference and the rows up to 3.7e-4.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+
+      call lone_pair_settings(settings)
+      settings%max_iter = 200
+      settings%energy_tol = 1.0e-12_dp
+      call small_fragment(NH2F_Z, to_bohr(NH2F_ANGSTROM), 0, 1, fragment)
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error,.not. result%has_error, result%error%get_message())
+      if (allocated(error)) return
+      call check(error, result%formation_resolution%available, "no resolution was made")
+      if (allocated(error)) return
+      call check(error, result%energy%scf, NH2F_E_PSI, thr=1.0e-8_dp, more="E(Psi)")
+      if (allocated(error)) return
+      call check(error, result%formation_resolution%energy_no_sharing, NH2F_E_ZERO, &
+                 thr=TOL_REFERENCE, more="E(Psi0)")
+      if (allocated(error)) return
+      call check_rows(error, result%formation_resolution, NH2F_ROWS, "NH2F, no hole")
+   end subroutine soft_lone_pairs_match_the_reference
+
+   subroutine partition_without_neutral_atoms_is_refused(error)
+      !! Subspaces that take an atom's orbitals are refused by its name, not resolved
+      !!
+      !! Water cut into occupied and virtual orbitals kept 0.30% of the norm and
+      !! printed an orbital modification of 4707 millihartree, where the same
+      !! vector localized freely keeps 26% and gives 316. Beryllium and sodium
+      !! lose the bond to a fluorine or an oxygen that counts it as a lone pair:
+      !! the first has no neutral determinant, the second kept 0.04%.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+      real(dp), parameter :: BEHF(3, 3) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                   0.0_dp, 0.0_dp, 2.589_dp, &
+                                                   0.0_dp, 0.0_dp, -2.513_dp], [3, 3])
+      real(dp), parameter :: NAOH(3, 3) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                   0.0_dp, 0.0_dp, 3.685_dp, &
+                                                   0.0_dp, 0.0_dp, 5.480_dp], [3, 3])
+      real(dp), parameter :: FORMALDEHYDE(3, 4) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                           0.0_dp, 0.0_dp, 2.2866_dp, &
+                                                           0.0_dp, 1.7763_dp, -1.1149_dp, &
+                                                           0.0_dp, -1.7763_dp, -1.1149_dp], &
+                                                          [3, 4])
+
+      call lone_pair_settings(settings)
+      call small_fragment([4, 9, 1], BEHF, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "F2", "to be neutral", &
+                                  "keywords.mcscf.ormas.lone_pairs"], error, mcscf=.true.)
+      if (allocated(error)) return
+
+      ! Counted as one lone pair and three bent bonds to beryllium, fluorine has
+      ! its orbitals back, and the table is made: a small norm is not what is
+      ! refused.
+      settings%mcscf%ormas_lone_pairs = [0, 1, 0]
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error, result%formation_resolution%available, &
+                 "BeHF with one lone pair counted was not resolved")
+      if (allocated(error)) return
+      call check(error, result%formation_resolution%neutral_weight < 0.05_dp, &
+                 "BeHF is ionic, and keeps little of its norm")
+      if (allocated(error)) return
+      deallocate (settings%mcscf%ormas_lone_pairs)
+      call small_fragment([11, 8, 1], NAOH, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "Na1", "to be neutral", &
+                                  "keywords.mcscf.ormas.lone_pairs"], error, mcscf=.true.)
+      if (allocated(error)) return
+
+      settings%mcscf%ormas_lone_pair_holes = -1
+      settings%mcscf%ormas_subspaces = [1, 5]
+      settings%mcscf%ormas_min_electrons = [6, 0]
+      settings%mcscf%ormas_max_electrons = [8, 2]
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "O1", "4, 0 orbitals", &
+                                  "to be neutral"], error, mcscf=.true.)
+      if (allocated(error)) return
+
+      ! Two atoms claiming one combination was reported as two atoms on top of
+      ! each other.
+      settings%mcscf%ormas_subspaces = [1, 6]
+      settings%mcscf%ormas_min_electrons = [8, 0]
+      settings%mcscf%ormas_max_electrons = [10, 4]
+      call small_fragment([6, 8, 1, 1], FORMALDEHYDE, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "occupation-restricted subspaces", &
+                                  "claim the same combination"], error, mcscf=.true.)
+   end subroutine partition_without_neutral_atoms_is_refused
+
+   subroutine resolving_a_restricted_space_is_refused(error)
+      !! `no_sharing_ci: "resolve"` solves the complete space, and is refused at once
+      !!
+      !! An SCF limited to one iteration would fail with another message.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      integer :: k
+
+      call lone_pair_settings(settings)
+      settings%bonding_no_sharing_ci = "resolve"
+      settings%max_iter = 1
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      do k = 1, 2
+         settings%bonding_restrict_localization = k == 1
+         call expect_bridge_refusal(settings, fragment, &
+                                    [character(len=48) :: "no_sharing_ci", "'resolve'", &
+                                     "keywords.mcscf.ormas"], error, mcscf=.true.)
+         if (allocated(error)) return
+      end do
+   end subroutine resolving_a_restricted_space_is_refused
+
+   subroutine lone_pairs_need_bonds_beside_them(error)
+      !! A molecule without a lone pair, and one whose only bond counts as one
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      real(dp), parameter :: LIF(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                  0.0_dp, 0.0_dp, 2.948_dp], [3, 2])
+
+      call lone_pair_settings(settings)
+      call small_fragment(METHANE_Z, METHANE, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "none of this molecule's 4", &
+                                  "no lone pairs"], error, mcscf=.true.)
+      if (allocated(error)) return
+      call small_fragment([3, 9], LIF, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "all 4 of this molecule's", &
+                                  "no bonds", "keywords.mcscf.ormas.lone_pairs"], error, &
+                                 mcscf=.true.)
+   end subroutine lone_pairs_need_bonds_beside_them
+
+   subroutine bh2f_partition(distance, n_pairs, warned, err, lone_pairs)
+      !! How many lone pairs BH2F has at one B-F distance, and what was said of it
+      real(dp), intent(in) :: distance              !! Angstrom
+      integer, intent(out) :: n_pairs
+      logical, intent(out) :: warned
+         !! A share close to the line was warned about, by the key that settles it
+      type(error_t), intent(inout) :: err
+      integer, intent(in), optional :: lone_pairs(:)
+
+      character(len=*), parameter :: LOG_FILE = "test_mqc_ieda_formation_warning.log"
+      character(len=2), parameter :: SYMBOLS(4) = ["B ", "F ", "H ", "H "]
+      integer, parameter :: Z(4) = [5, 9, 1, 1]
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(avas_result_t) :: valence
+      integer, allocatable :: first(:), low(:), high(:)
+      character(len=1024) :: line
+      real(dp) :: at(3, 4)
+      integer :: unit, stat
+
+      n_pairs = -1
+      warned = .false.
+      at = to_bohr(reshape([0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, distance, &
+                            0.0_dp, 1.03_dp, -0.6_dp, 0.0_dp, -1.03_dp, -0.6_dp], [3, 4]))
+      call build_czt_molecule(Z, SYMBOLS, at, "6-31g", mol, err)
+      call run_czt_rhf(mol, 16, 300, 1.0e-12_dp, 1.0e-9_dp, .false., scf, err)
+      call valence_select(mol, Z, SYMBOLS, at, scf%orbitals, 16, valence, err)
+      call logger%configure_file_output(LOG_FILE, level=warning_level)
+      call lone_pair_partition(mol, Z, SYMBOLS, at, 0, valence, first, low, high, err, &
+                               lone_pairs=lone_pairs)
+      call logger%close_log_file()
+      open (newunit=unit, file=LOG_FILE, status="old", action="read", iostat=stat)
+      do while (stat == 0)
+         read (unit, "(a)", iostat=stat) line
+         if (stat == 0) warned = warned .or. index(line, "ormas.lone_pairs") > 0
+      end do
+      close (unit, status="delete")
+      call mol%destroy()
+      if (.not. err%has_error()) n_pairs = first(2) - 1
+   end subroutine bh2f_partition
+
+   subroutine counted_lone_pairs_hold_the_partition(error)
+      !! BH2F's B-F bond crosses the line between a bond and a lone pair at 1.31
+      !!
+      !! Decided by the share, two lone pairs become three over 0.02 Angstrom
+      !! and the energy jumps by nine millihartree; both sides say so. Counted
+      !! by the deck they stay two, and the energy is a curve. Counts that name
+      !! no partition are refused.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+      type(error_t) :: err
+      real(dp), parameter :: AT(3) = [1.30_dp, 1.31_dp, 1.32_dp]
+      real(dp) :: energy(3)
+      real(dp), parameter :: HF(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 1.739_dp], [3, 2])
+      integer :: near, far, k
+      logical :: near_warned, far_warned
+
+      call bh2f_partition(AT(1), near, near_warned, err)
+      call bh2f_partition(AT(3), far, far_warned, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, near == 2 .and. far == 3, "the share crosses the line in between")
+      if (allocated(error)) return
+      call check(error, near_warned .and. far_warned, &
+                 "a share within the margin of the line was not warned about")
+      if (allocated(error)) return
+
+      call bh2f_partition(AT(3), far, far_warned, err, lone_pairs=[0, 2, 0, 0])
+      call check(error, far, 2, "the lone pairs counted are not the ones taken")
+      if (allocated(error)) return
+      call check(error,.not. far_warned, "a counted partition has no line to be near")
+      if (allocated(error)) return
+
+      call lone_pair_settings(settings)
+      settings%bonding_analysis = "none"
+      settings%bonding_adaptation_split = .false.
+      settings%bonding_restrict_localization = .false.
+      settings%mcscf%ormas_lone_pairs = [0, 2, 0, 0]
+      do k = 1, 3
+         call small_fragment([5, 9, 1, 1], &
+                             to_bohr(reshape([0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, AT(k), &
+                                              0.0_dp, 1.03_dp, -0.6_dp, &
+                                              0.0_dp, -1.03_dp, -0.6_dp], [3, 4])), &
+                             0, 1, fragment)
+         call run_czt_mcscf(settings, fragment, result)
+         call check(error,.not. result%has_error, result%error%get_message())
+         if (allocated(error)) return
+         energy(k) = result%energy%scf
+      end do
+      ! The curvature of a bond, 1e-4 over these points, and no step of 9e-3.
+      call check(error, abs(energy(1) - 2.0_dp*energy(2) + energy(3)) < 2.0e-4_dp, &
+                 "the energy is not smooth over one partition")
+      if (allocated(error)) return
+
+      settings%mcscf%ormas_lone_pairs = [0, 2]
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "2 entries for 4 atoms"], error, &
+                                 mcscf=.true.)
+      if (allocated(error)) return
+      settings%mcscf%ormas_lone_pairs = [0, 5, 0, 0]
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "F2 5 lone pairs"], error, &
+                                 mcscf=.true.)
+      if (allocated(error)) return
+      ! Fluorine's three in hydrogen fluoride are one another's images.
+      settings%mcscf%ormas_lone_pairs = [1, 0]
+      call small_fragment([9, 1], HF, 0, 1, fragment)
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "equivalent by symmetry"], error, &
+                                 mcscf=.true.)
+      if (allocated(error)) return
+      settings%mcscf%ormas_lone_pairs = [0, 0]
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "counts 0 of this molecule's 4"], &
+                                 error, mcscf=.true.)
+   end subroutine counted_lone_pairs_hold_the_partition
+
+   subroutine unconverged_restricted_orbitals_are_an_error(error)
+      !! An ORMAS-SCF that stops short gives no energy, and the right advice
+      !!
+      !! The advice is more iterations, with a hole allowed as without one.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      call lone_pair_settings(settings)
+      settings%mcscf%optimize_orbitals = .true.
+      settings%mcscf%max_macro_iter = 2
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      settings%mcscf%ormas_lone_pair_holes = 1
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "keywords.mcscf.max_macro_iter"], &
+                                 error, mcscf=.true.)
+      if (allocated(error)) return
+      settings%mcscf%ormas_lone_pair_holes = 0
+      call expect_bridge_refusal(settings, fragment, &
+                                 [character(len=48) :: "keywords.mcscf.max_macro_iter"], &
+                                 error, mcscf=.true.)
+   end subroutine unconverged_restricted_orbitals_are_an_error
 
    subroutine destroy_releases_every_component(error)
       !! `ieda_formation_t%destroy` leaves nothing allocated, the free atom's name included

@@ -17,6 +17,35 @@ separately. meta-GGA, VV10, density fitting, PCM, capped fragments, a
 correlated reference and cuEST are refused by name rather than approximated.
 See `mqc_docs/source/excited_states.rst`.
 
+**terco has them too** (`set_excited_states` and `run_excited_states` in
+`mqc_terco_driver`): TDA and RPA singlets, triplets or `both` of a closed
+shell, the roots of an unrestricted reference, and spin-flip TDA, over HF,
+LDA, GGA and global hybrids; the closed-shell ones over a density-fitted
+reference as well (`trc_check_tddft` is asked for the functional and the f
+shells before the SCF, so its rules are not copied). `terco_spin_manifold` is
+the one place a deck's `method` and `spin` meet terco's `singlet` argument: 1
+singlets, 0 triplets, 2 both, -2 spin flip, and 1 again for an open shell,
+which has one spectrum and no manifolds. The rules about `spin_set` are the
+CPU backend's, word for word in effect: a `spin` named over an open shell or
+beside `sf-tda` is refused. `trc_tddft_spins` labels each root (1, 3, -1
+unrestricted, -2 spin flip) and the driver refuses a code it does not know.
+A spin-flip root gets `<S^2>` from `trc_tddft_spin_squares` and **no
+transition moment is stored**, as on the CPU. `both` is `n_states` of each
+manifold on either backend. terco normalises to `X.X - Y.Y = 1` with
+`sqrt(2)` in the transition dipole where we have 1/2 and 2: the dipoles and
+strengths are the same numbers and **must not be rescaled**. No velocity
+gauge and no NTO weights come back; those arrays stay unallocated and the
+writer leaves the keys out. terco's own default stops iterating a root its
+guesses may have missed, and returned formaldehyde 6-31+G's fourth root as
+its third: the driver asks for 24 cycles. **After `trc_run_tddft`,
+`trc_run_gradient` is the excited state's**, so a gradient beside the block
+is refused. On a host build of terco, water against the CPU backend: 1e-12
+hartree on TDA triplets, 3e-10 on UHF TDA, 8e-11 on spin-flip roots.
+**The CPU backend's paired RPA solver stagnates on the bent water cation**
+(UHF/cc-pVDZ, worst residual 1.5e-2) though the reference is stable and
+PySCF converges it, so terco's open-shell RPA is held to PySCF in
+`test_mqc_terco_backend`, not to the CPU path.
+
 **A Davidson can converge cleanly onto the wrong roots.** Every root it returns
 is a true, converged eigenpair; a missing lower one leaves no trace in the
 output. Two ways in, both met on real molecules: a guess too narrow to reach a
@@ -184,6 +213,15 @@ times over. The validation manifest can pin shieldings
 were assembled. See
 `mqc_docs/source/nmr_shielding.rst`.
 
+**terco's shieldings** (`run_shieldings` in `mqc_terco_driver`) come back
+from `trc_nmr_shieldings` as `(field, moment, atom)` in Fortran order, which
+is `result%nmr_shielding`'s own, so nothing is transposed; in C the same
+array reads `[atom][moment][field]`. `trc_check_nmr` answers before the SCF
+and its message is passed on, but **it cannot know of a correlated method**,
+which terco only refuses once that method's result is held: the driver names
+that one itself, as it does for the couplings and the Raman activities.
+2e-6 ppm from the CPU backend on water, every tensor element.
+
 ## Spin-spin couplings
 
 Spin-spin couplings are `properties.spin_spin_coupling`, a separate request
@@ -202,6 +240,16 @@ not 12C) and turns it into hertz in the writer. **No basis set made for
 couplings is in `basis_sets/`**, and the contact term is the property most
 sensitive to that. See `mqc_docs/source/spin_spin_coupling.rst`.
 
+**terco's couplings** (`run_spin_coupling`) are the Fermi-contact term too,
+and nothing else: never label them the full `J`. `trc_spin_coupling_matrices`
+returns hertz and the reduced coupling in 10^19 T^2/J; the driver stores the
+reduced one in atomic units, through `reduced_to_si`, because the writer
+makes the hertz from this program's own isotope table. Where terco has an
+isotope for both atoms its hertz are compared with ours and a difference
+warns: that is two isotope tables, not two couplings. Caps and ghosts are
+refused as on the CPU; terco gives a ghost centre no isotope. 3e-9 relative
+from the CPU backend on water.
+
 ## Static polarizability
 
 `properties.polarizability` on an energy deck: `static_polarizability` in
@@ -217,6 +265,14 @@ extrapolated, which shares no formula with the solve: 1e-6 Bohr^3 or better
 on water in cc-pVDZ for HF, PBE, B3LYP, wB97X, TPSS and wB97X-V. Only HF and
 B3LYP are kept as decks. A Raman run fills the same `result%polarizability`,
 so its output carries the section too.
+
+terco's (`run_polarizability` in `mqc_terco_driver`) is HF, restricted or
+unrestricted, and closed-shell LDA, GGA and global hybrids, **in Cartesian
+shells only**: `trc_run_polarizability` refuses a spherical basis, and only
+after the SCF. There is no check function in its ABI for this one, so
+`refuse_polarizability` repeats terco's rules and has to follow them. A basis
+with nothing above p counts as spherical here, so the driver hands it over as
+Cartesian for a polarizability; the two are the same functions.
 
 ## Raman activities
 
@@ -323,6 +379,25 @@ that is not a stationary point, which every sample geometry is not. The
 reference is PySCF's Hessian with PySCF's own coupled-perturbed
 polarizability differenced, through `cphf.solve`.
 
+**On terco the activities come with terco's analytic Hessian or not at
+all** (`set_hessian`, `run_hessian`, `run_field_derivatives`).
+`trc_run_field_derivatives(raman)` gives `(3, 3N)` dipole and `(6, 3N)`
+polarizability derivatives in the result's own layouts, xx, yy, zz, xy, xz,
+yz. `trc_check_field_derivatives` answers before the SCF: a refusal is an
+error when `properties.raman` asked, and otherwise only costs the infrared
+intensities, with a line in the log. A Raman request that reaches the driver
+without `want_hessian` -- another `keywords.hessian.method`, or a dispersion
+correction, whose Hessian the dispatch differences without asking -- is
+refused by name, where the CPU backend skips with a warning. 3e-10 bohr^2
+from the CPU backend's analytic derivatives on water. **terco's dipole
+derivatives move a functional's grid with the nuclei and the CPU backend's
+hold it fixed**, so B3LYP infrared intensities differ by the grid's error and
+not by a bug: 1.4e-3 km/mol on water at grid level 3, 8e-5 at 5, 1.5e-5 at 7,
+with the Hessians within 1e-8 throughout. Hartree-Fock has no such gap. **Compare the last
+`3N - 6` modes only**: the six in front are translations and rotations in a
+mixture the diagonaliser chose, and their "intensities" differ by 100 km/mol
+between two backends whose vibrations agree to 1e-4.
+
 ## Analyses on a converged wave function
 
 Under `properties`, beside `keywords`: `bonding_analysis` (the quasi-atomic
@@ -334,8 +409,9 @@ decides* is a warning, not an error.
 SCF.** `check_quao_request` in `mqc_czt_bonding` holds every refusal that
 needs the molecule and the request and no orbital: an effective core
 potential, a set that does not exist or lacks an element, a set of another
-Hamiltonian than the molecule's, an energy table under X2C, and for
-`adaptation_split` a charge, a ghost centre and Cartesian d. `run_czt_hf` and
+Hamiltonian than the molecule's, an energy table under X2C, a charge without
+`atom_charges` for the two no-sharing tables, and for `adaptation_split` a
+ghost centre and Cartesian d. `run_czt_hf` and
 `run_czt_mcscf` call it through `check_bonding_request` right after the
 molecule is built, which is the first point where the potential and the
 Cartesian shells are facts, and `run_quao_analysis` calls it again for a
@@ -348,7 +424,7 @@ and the chain-of-spheres refusals**, which tested `energy_decomposition` and
 `adaptation_split` while the analysis switches the tables on for all three;
 **a triplet with an even electron count was analysed as a closed shell**,
 since the counting refuses an odd count and nothing else, and the bridge now
-refuses on the charge and multiplicity; and **an effective core
+refuses an open shell it has two sets of orbitals for; and **an effective core
 potential was not refused at all unless the count happened to go negative**
 -- a molecule with enough light atoms beside one heavy one has more occupied
 orbitals than all-electron cores, and would have had orbitals that are not
@@ -364,6 +440,60 @@ analysis that is optional beside the energy. `is_expansion_term` tells a term
 from a molecule by `local_to_global`, which only a fragment cut from a system
 has. `model.unrestricted` on a closed shell is not the deck's to decide
 either: the analysis runs when the two spins' densities came out the same.
+
+**An open shell is analysed on one set of orbitals: restricted open-shell
+Hartree-Fock, or a full valence CASSCF started from it.** `run_quao_analysis`
+takes `multiplicity`, and without `occupations` reads `orbitals` as the doubly
+occupied ones, then `multiplicity - 1` singly occupied. The definitions and the
+choices behind them are in `bonding_analysis.rst` ("Open shells and ions").
+What cost time or would have:
+
+- *the orbitals `run_czt_uhf` returns for a restricted open shell are not that
+  list.* Each spin's set diagonalises its own Fock matrix, which mixes the
+  doubly and singly occupied ones among alpha's. `restricted_open_orbitals`
+  separates the three blocks and makes each canonical in the spin-averaged Fock
+  matrix, read off the two sets of energies without a Fock build. That average
+  is PySCF's, so the core/valence division and a CASCI over counts agree with it.
+- *`mcscf.full_valence` split its electrons in halves whatever the
+  multiplicity*, so a triplet deck was solved as a singlet and said nothing.
+  `n_alpha - n_beta` comes from the multiplicity now, and `valence_select`
+  counts singly occupied orbitals as occupied.
+- *`no_sharing` on a charged molecule solved for the neutral one's electron
+  count.* The count was the sum of the atoms' neutral valences and nothing
+  compared it with the molecule's; a cation of charge two got a table of
+  another molecule. `atom_charges` settles it, and without it a charge is
+  refused.
+- *an ROHF determinant's two-particle density is the closed-shell expression
+  plus a cumulant*, `-d_ps d_qr/2` over the singly occupied orbitals
+  (`high_spin_cumulant`), so the atom and atom-pair tables go through the
+  correlated route and sum to the SCF energy.
+- *a non-full-valence `casscf` or `casci` of an open shell now counts its
+  singly occupied natural orbitals as occupied when it builds the valence
+  space.* It took the lower half, `N/2`, which for a triplet left one of two
+  equivalent orbitals to be recovered by projection.
+- *`M_S` does not matter* and was checked rather than assumed: every density is
+  spin-summed, and the projection on electron counts commutes with spin.
+- *H2+ has a residue at long range that is not an error*: 0.50 millihartree of
+  kinetic energy in 6-31G in orbital modification and minus that in
+  interference, 0.14 in cc-pVTZ. The empty odd orbital comes from the minimal
+  basis's 1s, not the basis set's. A CASSCF does not touch it, having nothing
+  in it.
+- *a stretched H2+ is the one case where the SCF guess decides*: PySCF from
+  `minao` localised the electron at 40 bohr, and on the proton. The reference
+  diagonalises the core Hamiltonian for one electron.
+
+`davidson_lowest_of_spin` is `davidson_lowest_singlet` for unequal counts: no
+exchange of the two spins' strings to symmetrise under, and none needed, since
+`M_S = S` holds no lower spin; the penalty is taken off the eigenvalue again.
+An odd-electron CASSCF has an energy alone. Its gradient, NEVPT2 and ORMAS
+are refused by name because nobody has compared them, not for a known defect.
+
+**`energy_decomposition` alone on an ion has no energy of formation** unless
+`atom_charges` says which atom is the ion: `ieda_free_atom` comes back
+unallocated, which is what the writer reads for "no such number". It used to
+subtract neutral atoms and print H2+ as unbound by 0.41 hartree. Not refused,
+as `no_sharing` is: the atoms and pairs are right without it, and an anion has
+no `atom_charges` that would be accepted.
 
 **The chemical core is chosen by projection, not by counting from the
 bottom** (`select_core_orbitals`): of the first `n_occupied` orbitals, the
@@ -391,6 +521,181 @@ its two orbitals come out at 0.65 and 0.37, because the cross term adds to
 one and takes from the other. `free_atom_hybrids` also refuses below 0.5 now
 (`MIN_CORRESPONDENCE`); 0.1 let KF through at 0.103, and the lowest sensible
 value seen is CaO's 0.84.
+
+**An inactive orbital is not a core orbital, and the weight test above cannot
+say so** (`mqc_czt_core_space`, `check_core_space`). F2 in 6-31G with one
+lone-pair hole was analysed as if it were: orbital modification 37204 mEh,
+Coulombic -36576, the total right and nothing flagged. What it cost to find out:
+
+- *It is a mixture there and not a swap.* The hole goes to one combination of
+  the pairs along the axis; the five others are full in every determinant
+  (occupation 2 to 1e-15). The core and those are one closed space, any
+  division of it is the same wave function, and the optimiser leaves it where
+  rounding took it. **Six runs of one deck at one energy (to 1e-12) gave 1937,
+  2554, 5964, 11133, 16348 and 37204 mEh.** HF, which looked sound at 175,
+  gave 175 to 184. A second run of a deck is a test worth making.
+- *Each inactive orbital held 0.02 to 0.25 of a lone pair, so each passed the
+  0.75 line.* Water was caught because its core is exchanged outright: the
+  orbital with the weight was not the inactive one.
+- *The measure is the Hartree-Fock core, not the atoms'.* Canonical core
+  orbitals already have 0.04 of themselves outside the atoms' core shells in
+  KF and GaF and 0.16 in CaO; over them F2's 0.02 does not show. What is
+  asked is the most any combination of the Hartree-Fock core orbitals has
+  outside the core (one less the smallest squared singular value), so neither
+  basis nor choice of orbitals enters.
+- *Two lines, because there are two faults.* In orbitals that are also full
+  (the wave function does not say): over 0.001, or anything at all where an
+  optimisation over the valence shell left one full. Anywhere: over 0.035.
+  The second is not a wide gap. Full valence CASSCFs go up to 0.015, but
+  0.021 in BF and 0.025 in AlF in cc-pVTZ; one-hole NH2F is 0.052 to 0.106;
+  water, H2S and HOF 1.0. A CASSCF's core does mix with its fullest valence
+  orbital, and a few thousandths put 100 mEh in the core shell of the orbital
+  modification, which PySCF agrees with.
+- **"Orbital modification, core" in the table by shell shows it at once**:
+  under 3 mEh for a core that stayed, 38 at 0.0014, hartrees at 0.1.
+- *AVAS had the same fault.* Its projector has the rank of the reference
+  functions, so the other occupied orbitals are degenerate at zero and come
+  back mixed: 0.18 of the 1s in HF, 0.42 in NaCl. Only the second was refused.
+- F2's uneven atoms (8.99 and 9.01 electrons, up to 8.97 and 9.03) had two
+  causes, the division of the core and that of the lone pairs from the bond, and
+  holding the core removed only the first: 8.96 and 9.04 were still there with
+  `freeze_core` (next paragraph). The wave function breaks no symmetry: Mulliken
+  populations of its whole density are 9 to 1e-9.
+- *Judge every direction that left, not the worst of either space.* A core that
+  lies better in the atoms' shells than Hartree-Fock's was improved, and is
+  taken; but compared by the least character of each space, a calcium 3p the
+  optimisation freed of the oxygen 2s covered for 0.15 of an oxygen 1s put into
+  a lone pair. `core_was_lost` pairs the two spaces by singular vectors and asks
+  for a gain that is positive over all the directions past the line. **One
+  direction can hide it as well**: with the 1s and the 3p both in it the 3p's
+  gain covered for 0.109 of the 1s, so each atom's core functions are asked too,
+  and before anything else: CaO's canonical 3p with 0.010 of itself in the oxygen
+  2s crosses no line and has cost a calcium function 0.07.
+  CaO's RI-MP2 density passes at 0.40 and should: no atom's core function loses
+  more than 0.029, the 3p along the bond goes from 0.851 to 0.892 of its
+  function, and no core orbital has less than 0.89 of itself in the core shells. GaF's
+  CASSCF still passes at 0.067: one direction left, the 3d/2s mixture of its
+  canonical orbitals, and it gained. **Two directions that lost equal shares have
+  arbitrary singular vectors**, so it is the smallest eigenvalue of the gain
+  over them that is asked and not each vector's own.
+- *Advice in a refusal has to work for the route that hit it.* A relaxed density
+  is not told a frozen count (every one from 5 to 10 is refused for KF), and an
+  AVAS space is sent to `full_valence`, having neither lone pairs to close nor
+  `freeze_core`. That is named for a core left open and no other; it counts nine
+  orbitals for gallium where the minimal basis has fourteen, so the count is
+  given where the two differ.
+- **A frozen core is the remedy for a core left open and not an improvement.** It
+  is not variational in the core. Ethane in the paper's basis: 0.012 mEh in the
+  energy, 22 in T and in V of formation, T + E of formation 26.5 against 4.3
+  relaxed (both on `mcscf_cartesian` atoms), and the exclusion row 3746.9 where
+  the paper has 3801.5 and the relaxed core 3802.7. So the owner freezes only
+  runs with lone-pair holes; full valence CASSCFs and zero-hole ORMAS relax it,
+  and rows with the core in them do not compare across the two.
+
+**The subspaces need not be a property of the wave function, and then the
+confined table is not either** (`mqc_ormas_partition`,
+`mqc_czt_lone_pair_space`). F2 with one hole and its core held read 1466 to 4978
+mEh of orbital modification at one energy, HF 330 to 510, with each atom's claims
+taken of one subspace at a time. What it cost to find out:
+
+- *It is the representation and not the state.* Runs half a hartree apart in a
+  row had one AO density (1e-9), one kinetic energy (5e-11) and one set of natural
+  occupations. Turning the orbitals at random inside each subspace moves no row
+  in the ninth decimal, so orientation, localization and string rotations are
+  sound. What differs is the span of the lone pairs: the free rotation is
+  between the one that carries the hole and the bond.
+- *Five of F2's six lone pairs are full in every determinant*, which was
+  computed: the natural occupations are 2 to 1e-16 for five orbitals, and the
+  holes are a 3 by 3 matrix with eigenvalues of both signs, a closed curve of
+  lone pairs. The atoms are alike at two points of it.
+- *Thousands of mEh are how far that is from atoms.* The mean atomic character
+  goes from 0.83 to 0.97 over the curve in STO-3G and a run stopped at 0.90, and
+  with that much of one atom's orbitals on the other the intra-atomic rows and
+  the Coulombic one move by hartrees, opposite ways.
+- *The rule is the character itself.* `settle_partition` takes the highest. In
+  HF and HCl the maximum is the free localization's own value to 1e-16, so the
+  orbitals are the free ones and the table is the free table to the last row. It
+  is reached twice, with different orbitals called the bond, and the fuller lone
+  pairs (1.97 against 1.89 electrons) decide the names. Until the claims were
+  taken from the whole space there, those two gave 337.8 and 525.4 for the free
+  478.4, so the tie-break decided a row.
+- *Write the partitions down, do not follow them.* Two holes and two bond orbitals
+  are a matrix `M` with two eigenvalues of either sign or fewer, its lone pairs
+  the null vectors and a plane over which it vanishes, and such planes come in
+  **two families that do not meet** (a quadric's rulings). They run into one
+  where an eigenvalue vanishes, which is near equilibrium. Following one curve
+  by Newton steps from the partition given misses the other: stretched Cl2 (3.6 A
+  in STO-3G) then reads one of two tables by its starting orbitals, and orbitals
+  converged to 1e-6 are refused, since five null vectors of the leak that are no
+  curve stop being null.
+- *Take the angle from the side with the smallest eigenvalue* (`plane_at`), or two
+  vectors of length 1e12 cancel. And with two small eigenvalues nearly all of a
+  family is one partition and the rest passes in a small angle about the
+  quarters, so the points looked at crowd there.
+- *A secant search that ends returns its best point, not its last.* One returned
+  the last, 2e-3 radian off, and only the test of two starts saw it.
+- *Isolated partitions.* O2's triplet with one hole allowed in one orbital is the
+  complete space's state in STO-3G, in a partition leaning to one atom (7.986 and
+  8.014); in 6-31G it is not, by 4.3e-6 hartree. `leaves_the_space` asks that of
+  the Hamiltonian, and frees the localization.
+- *What it leaves outside is first order in the orbitals, so the line is above
+  their convergence and not at rounding.* States of the complete space: up to
+  5.7e-5 at a gradient of 1e-6, 4.7e-7 at 1e-8 (water, three holes). States the
+  windows took something from: 7.8e-4 or more. The line is 2e-4, and a confined
+  analysis converges to 1e-8 whether or not the energy of formation is asked for
+  (`needs_tight_orbitals`); at 1e-6 with a line of 1e-6 the same water was refused
+  without `adaptation_split` and free with it.
+- *For other isolated partitions* `find_images` finds the sign changes of natural
+  orbitals that leave the two-particle density alone, a linear system over two
+  elements, and the partitions they lead to. That is reflections and inversions,
+  not a rotation that mixes degenerate orbitals (a threefold axis). A descent from
+  every exchange of a lone pair with a bond orbital finds nothing in 13 molecules,
+  O2's included.
+- *Uneven atoms in a symmetric state may be a tie and not a partition.* O2 with
+  three lone pairs, 7.54 and 8.46, has a symmetric partition; both atoms claim
+  the third pair equally and rounding chose. `select_atomic_claims` refuses.
+- *Windows that exclude nothing* (two holes in any single-bonded diatomic) hold
+  the wave function whatever the partition, and the localization is freed.
+- **A polyatomic molecule has one partition, and the energy chooses it.** Its
+  softest rotation takes 1e-5 to 1e-3 of the norm out. Against the partition made
+  of atomic orbitals the optimised one gains 2.1 mEh in water, 6.2 in H2O2, 3.7 in
+  N2H2 (one hole) and 2.55 in CF2 (two), so it is not a matter of microhartrees
+  and no convergence brings the atoms back. The lone pairs tilt into the bonds:
+  water's hydrogens have 0.619 and 0.660 electrons. Zero-hole runs tilt too. All of
+  it repeats, and none of it is a fault of the analysis.
+- **The tilt goes into exclusion and the Coulombic row, not into orbital
+  modification**, whose orbitals are claimed of the whole valence space: H2O2 one
+  hole 376 mEh against 364 free, but exclusion 2183 against 1230 and Coulombic
+  -1242 against -129; CF2 two holes 534 against 425, 7241 against 1308, -6814
+  against -349. So those two rows do not compare across partitions, and a sound
+  orbital modification says nothing about the partition. The warning on atomic
+  character (0.05) misses H2O2 (0.041).
+- **On a partition of atomic orbitals the confined table is the free one**, every
+  row to rounding, in H2O2, N2H2, water, CF2, F2, HF and HCl with zero to two
+  holes. For rows one to three that takes precursors claimed of the whole valence
+  space (`claim_the_whole_space`), the paper's definition (section 3.2, step i:
+  "the set of all molecular orbitals"; the union over atoms "spans the full
+  molecular valence space"). Claimed of a subspace at a time, water in 6-31G has
+  215 of orbital modification for the free 315.
+- **With whole-space precursors the free atom always corresponds** (0.99), so
+  `free_atom_hybrids` cannot see quasi-atomic orbitals that are not the atom's.
+  `adapted_atomic_orbitals` asks it of their overlap with the claims, at the same
+  0.5: BF 0.46, CO 0.37 and N2 0.32 with one hole in STO-3G, refused, and 0.88 to
+  0.92 localized freely. CO with two holes passes at 0.504, a table nobody should
+  read (Coulombic -1507 for -185).
+- *The rest is the optimiser's threshold*, and more so where the fourth eigenvalue
+  of `M` is small. At 1e-8 a row of F2 or Cl2 spreads by 1e-4 mEh near equilibrium
+  and by up to 0.14 (Cl2, 3.475 A) and 0.37 (F2, 2.455 A) in STO-3G where the second
+  family appears; exclusion, Coulombic and interference, never orbital
+  modification. The eigenvalue goes as the square of the error in the orbitals
+  until it is one: over 1e-10 the spread is 0.01 mEh or more, and past 5e-4 it is
+  under that again, which are the two ends of the warning. Exclusion steps there
+  by 8 to 9 mEh in 0.005 to 0.01 A.
+- **A stretched bond's wave function is itself one of several**, by the starting
+  orbitals: F2 at 2.60 A, Cl2 at 3.65 and ClF at 2.60 end 1.5e-4 to 1.6e-4 hartree
+  apart, with different rows. That is the optimiser's, and a scan can jump by it.
+- The wave function is carried by the string rotations of the complete space, exact
+  to rounding for the vector given, which is itself converged to that threshold.
 
 **A relaxed density's core does not hold two electrons per orbital.** The
 atoms table added `2*core` to each atom whatever the occupations said: NaF at
@@ -510,6 +815,81 @@ everything else refused by name. The result is `result%formation_resolution`
 and the `bonding_formation` section of the output, which the two validation
 decks pin against PySCF.
 
+**A restricted (ORMAS) wave function is analysed in its own space when the
+localization is confined to its subspaces** (`restrict_localization`), and
+only then. `transform_restricted_ci` rotates it by one minor matrix per
+subspace, `project_no_sharing_restricted` projects the flat vector, and
+`ormas_density_matrices` gives the densities and the spin; nothing has the size
+of the rectangle. The reference for that route is the other one: hand
+`run_quao_analysis` the same vector as a rectangle in `ci` with the partition
+beside it and the localization is confined just the same. The two agree to
+2e-13 hartree in every row on ethane in STO-3G with the C-C pair cut apart from
+the C-H bonds (4,669,632 determinants of 11,778,624).
+What it cost to find out:
+
+- **The partition decides whether the table means anything.** Occupied against
+  virtual -- what a deck's `subspaces` by energy usually is -- leaves ethane's
+  carbons with closed shells and its hydrogens empty; the expanded route then
+  reported E(Psi0) -73.73 hartree out of a neutral part of 0.00%, which was
+  renormalised rounding. `ormas.lone_pair_holes`
+  makes the partition that works.
+- **The norm `Psi0` keeps cannot say whether it does**, and `NEUTRAL_FLOOR`
+  catches only a norm of nothing. Water cut that way with windows of two keeps
+  0.30% and printed an orbital modification of 4707 mEh; ethane's right answer
+  keeps 2%. `mqc_czt_confinement` asks one atom at a time instead: the chance
+  that independent electrons with its density block leave it neutral, confined
+  over free, refused under a tenth. Over 73 molecule and basis pairs the sound
+  partitions gave 0.41 or more and the others 0.017 or less. The bridge asks it
+  of the reference determinant before the CI and `run_quao_analysis` of the
+  converged density.
+- **That does not catch a partition that only makes the orbitals less atomic.**
+  N2 with its two lowest orbitals apart keeps 43% of the norm and neutral atoms,
+  and its Coulombic row reads -3280 mEh in 6-31G against -369 with the lone pairs
+  apart. The mean atomic character shows it (0.78 against 0.92 free; sound
+  partitions lose 0.04 at most), but the damage comes by degrees, so it warns
+  above 0.05 and refuses nothing.
+- **A share threshold makes the energy surface discontinuous.** BH2F's B-F bond
+  crosses 0.9 between 1.30 and 1.32 A and the energy jumps 9 mEh. Al-F, Be-F,
+  Mg-F and Na-O are above it at equilibrium. `ormas.lone_pairs` counts the pairs
+  per atom, and a scan needs it. In a linear molecule fluorine localizes into
+  one lone pair and three bent bonds, so BeHF's count is one, not three; it then
+  keeps 2.77% of the norm against the complete space's 2.82%.
+- **Jacobi sweeps do not converge lone pairs about a bond.** NH2F was short of
+  its Boys maximum after 3000, and `boys_localize` says nothing at its limit:
+  E(Psi) was 5.5e-7 off and a row 3.7e-4. `boys_maximum` finishes with Newton
+  steps on the full Hessian, and errors where it does not reach a maximum. The
+  other callers of `boys_localize` still take what the sweeps leave.
+- `no_sharing_ci: "resolve"` solves the complete space, so beside a restriction
+  it resolved another wave function than the one reported. Refused.
+- **Pick lone pairs by their share over quasi-atomic orbitals, not by overlap
+  with the free atoms' orbitals.** Those of different atoms overlap, so 0.91 of
+  water's O-H bond is "on" the oxygen; over the orthonormal set it is 0.68
+  against 0.998 for a lone pair.
+- **A subspace held full is inactive, everywhere.** Taken out of the CI
+  (`split_closed_subspaces`), C2F4 with closed lone pairs is a CAS(12,12) and a
+  two-minute run, where the closure excited out of every pair and one sigma was
+  12 Tflop. Taken as a parameter in the orbital optimisation, the core/lone
+  pair rotation had no curvature and mixed the two: 7 hartree in the core shell
+  of the orbital modification, minus 7 in the valence, and a total that showed
+  nothing. In the natural orbitals it was degenerate with the core and the
+  analysis refused the result. What the optimisation leaves in the two is still
+  the path's, so the closed orbitals are canonicalised at the end
+  (`canonicalize_closed`): without it the Coulombic and interference sharing
+  rows sat 1.4e-6 from the reference, opposite ways.
+- **Holes in the lone pairs move the rows by up to 40 mEh, on fixed orbitals.**
+  C2F4 on Hartree-Fock orbitals, one hole (18.4 million determinants) against
+  none, STO-3G: promotion, modification and exclusion together 7126.7 from
+  7165.2, Coulombic -2665.7 from -2653.6, interference -6274.5 from -6239.2. In
+  6-31G: 7484.5 from 7505.8, -2829.3 from -2826.7, -5979.9 from -5946.9.
+- An ORMAS-SCF through the bridge reported an energy of **zero**, swallowed the
+  optimiser's errors and accepted it unconverged, since the branch that took the
+  result was the complete space's alone.
+- With no hole the ORMAS-SCF is the CASSCF of the bonds with the lone pairs
+  inactive, so PySCF checks it: water in 6-31G, CASSCF(4,4), to 3e-12.
+- One or more holes on optimised orbitals converges, but the core is then
+  seldom the inactive orbitals, and the analysis refuses it unless
+  `mcscf.freeze_core` holds it.
+
 **The MAAOs need each atom's precursors**, the per-atom singular vectors
 `quasi_atomic_orbitals` used to discard after orthogonalising them; they are
 `quao_result_t%precursors` now, and only each atom's *span* of them means
@@ -539,12 +919,14 @@ blocks separately; where the QUAOs were built against the same free-atom
 orbitals that is exactly the rotation taking an atom's precursors to its
 MAAOs.
 
-**The paper's free atom is a CAS(4,4) averaged over the three components of
-3P, in Cartesian d and f functions, beside a molecule in spherical ones**
-(`mcscf_free_atom_t`, `free_atom: "mcscf_cartesian"`). The paper's text does not
-say; it defers to an SI nobody here has read. What says it is Table 2: E, V and
-T of carbon *and hydrogen* to 0.1 and 0.001 millihartree. **The energy alone
-does not decide it**: -37703.0 is within half a millihartree of the spherical
+**The paper's free atom is, inferred from its Table 2, a CAS(4,4) averaged over
+the three components of 3P in Cartesian d and f functions, beside a molecule in
+spherical ones** (`mcscf_free_atom_t`, `free_atom: "mcscf_cartesian"`). The
+paper's text does not say; it defers to an SI nobody here has read, so word it
+as an inference. The evidence is Table 2, whose E, V and T of carbon *and
+hydrogen* that atom has to 0.1 and 0.001 millihartree, and for the molecule
+that E(Psi) in spherical functions is the paper's to its last digit. **The
+energy alone does not decide it**: -37703.0 is within half a millihartree of the spherical
 atom (-37702.5) and to the digit also the one with 1s active (-37703.004);
 T = 37694.9 against 37709.0 is what rules out the spherical one, and V the other.
 Hydrogen's V and T, off in the third decimal in spherical functions, are the
@@ -556,9 +938,9 @@ comparison. Its orbitals are in another basis than the molecule's
 (`free_atom_t%cartesian`), and `cartesian_form` in `mqc_czt_angular_form`
 carries the molecule's into it.
 
-**The paper's promotion row is not the one its text defines.** With that atom
-the total is -1005.0 and the first two rows sum to the paper's 1459 within 0.4
-in E, T and V, but divide 534.6 / 925.0 against 621.8 / 837.4. Section 5.2.3
+**The paper's promotion row is, inferred from its Table 5, not the one its text
+defines.** With that atom the total is -1005.0 and the first two rows sum to
+the paper's 1459 within 0.4 in E, T and V, but divide 534.6 / 925.0 against 621.8 / 837.4. Section 5.2.3
 says the free orbitals are "symmetry adapted to the hybridization of the
 QUAOs"; Tables 4 to 6 are what the density matrices over the oriented QUAOs
 give on the free atom's *unhybridised* 2s and 2p, the 2s in the place of a C-H
@@ -566,9 +948,12 @@ hybrid: 310.9, -179.2, 490.1, 546.7, -56.5 per carbon against the printed
 310.9, -179.2, 490.1, 546.7, -56.6. What gave it away is that the differences
 in V(n-e) and in T stood in the ratio of the 2s-2p differences of those
 integrals, -3.05, so both computations had the same orbitals and another 2s
-population: 0.93 here, 1.00 there. It is not implemented as an option: it
-depends on the orientation and on which hybrid the 2s replaces.
-`ethane_casscf_table.py` prints both.
+population: 0.93 here, 1.00 there. That is a numerical match and no more:
+section 6.2.1 says promotion is "without changes in the free-atom orbitals",
+and further on that the hybridisations "are accounted for in the
+configurational promotion", so the text can be quoted for either. It is not
+implemented as an option: it depends on the orientation and on which hybrid
+the 2s replaces. `ethane_casscf_table.py` prints both.
 
 **An ns pair that stays full cannot be told from the core by the energy.**
 From three p electrons on, no component of the ground term excites it, so the
@@ -579,6 +964,8 @@ did the same. The pair is optimised as inactive -- which also
 removes the null direction the optimiser stalled along in phosphorus -- and
 `separate_closed_shells` tells it from the core with a Fock operator. **A test
 of a free atom has to look at its core's kinetic energy, not only its energy.**
+The element sweep pins T(valence) and T(core) of every MCSCF atom in both forms;
+`ieda_formation_reference.py --atom-tables` prints the tables it holds.
 Two more from the element sweep (`test_mqc_free_atoms`): `run_czt_rhf` ignores
 `guess_density` unless `guess` names a kind that takes one, and magnesium went
 to an excited closed shell 0.27 hartree up without it; and `run_czt_casscf`'s
@@ -600,24 +987,27 @@ With the full valence CASSCF, E(Psi) -79.409909, they are 3802.7 / -888.0 /
 913.8 / -6293.1, within 1.2 of the paper in E and 1.9 in any T or V, and the
 energy of formation counted from the paper's MCSCF carbon is its -1005.0. So
 do not read a Hartree-Fock deck's table as the paper's. The millihartree left
-is not convergence (gradient 6e-7 to below 1e-9 moves no entry by 3e-6
-hartree). It may be the geometry, which Table 3 gives to 0.001 A: not checked.
+is not convergence (metalquicha and PySCF, both at a gradient below 1e-9, agree
+to 0.001). It may be the geometry, which Table 3 gives to 0.001 A: not checked.
 The count of neutral determinants, 75,720,
 is the paper's.
 
-**That table is the PySCF reference's, `tools/cpu_validation/ethane_casscf_table.py`,
-not metalquicha's**, and the reference does not finish at this size as it
-stands. Its three-root CI held to a residual of 1e-8 ran past ninety minutes
+**metalquicha and the PySCF reference,
+`tools/cpu_validation/ethane_casscf_table.py`, give that table alike, and only
+at a tight orbital threshold.** At 1e-6 metalquicha's `casscf` deck stops at a
+gradient of 5e-7 after about 15 minutes on four cores, with the energy right and
+rows up to 0.11 millihartree off; at 1e-9 it takes about 25, stops at 6e-10 on
+-79.409908942828 (PySCF -79.409908942827) and has every entry to 0.001. One
+direction does it, the 1s/2s rotation. The reference does not finish at this
+size as it stands. Its three-root CI held to a residual of 1e-8 ran past ninety minutes
 on four cores inside the first step of the orbital polish; one root, checked
 for `<S^2>`, takes a minute, and the polish then converges in two or three steps.
 PySCF's own CASSCF has the energy by macro iteration four and stalls at a
 gradient of 6e-7 for as many iterations as it is given, so the driver stops
 it at six. **The CI is the same size in every basis** -- a trial in STO-3G
 costs what the paper's basis does in the CI and saves only the integrals.
-metalquicha's
-own `casscf` deck of ethane gives the same table: E(Psi) -79.4099089428, and
-with `free_atom: "mcscf_cartesian"` a total of -1005.019 / 1009.343 / -2014.362,
-in 42 minutes on four shared cores. Output to a file is buffered, so the
+With `free_atom: "mcscf_cartesian"` metalquicha's deck has a total of
+-1005.019 / 1009.343 / -2014.362. Output to a file is buffered, so the
 iteration table does not show until the buffer fills; `"level": "Verbose"` is
 not enough to watch a run this long.
 
@@ -682,6 +1072,64 @@ between 1e-8 and 1e-6 with the energy settled, so its threshold is 1e-5; and
 several PySCF processes at once each take every core unless
 `OMP_NUM_THREADS=1`, which made a ten-minute scan take an hour.
 
+**Along a bond the interference and the total are smooth and the first four
+rows need not be, because the core of a full valence CASSCF is only as
+defined as its softest rotation** (`tools/bond_scan`, whose `examples/` hold
+the curves). Once a 2s is doubly occupied in all but name, exchanging it with
+the inactive 1s costs nothing, and the program prints that curvature as the
+last column of its macro-iterations:
+
+- *near 1e-3 hartree and below, rows one to four move by hundreds of
+  millihartree while the energy, the interference and the sum stay put.* F2
+  in cc-pVDZ at 2.40 A has orbital modification at +69.0 and Coulombic at
+  -85.3 where both should be near zero. The free atom's core against the
+  adapted one is +1.34 hartree of kinetic energy per fluorine at 1.5 A,
+  against -0.02 on the fluorine of the Hartree-Fock deck of HF.
+- *at zero it does not converge*: F2 at 1.65 A and from 2.45 A out, HF from
+  3.2 A, 200 macro-iterations at a lowest curvature of zero to 1e-5 either
+  side, the gradient stalled anywhere from 1e-3 to 2e-8.
+- *or it converges on the wrong core, or on a triplet.* The analysis refuses
+  the first by name. With an `orbital_convergence` of 1e-6 F2 at 4, 5 and
+  6 A converges on a triplet; the analysis warns, solves for the singlet over
+  those orbitals, and gives orbital modification +5648 and Coulombic -5608 at
+  6 A, with every sum closed and an energy of formation that is right. So the
+  sums say nothing here; look at the curvature, or at the two rows
+  cancelling.
+- *N2 has the same warning at 4.0 A (a triplet) and from 4.4 A (the septet)*,
+  with a singlet between: the CI's single starting determinant again (the
+  `TODO(mqc)` in `solve_ci`). The energy is smooth to 1e-6 hartree and
+  orbital modification steps by 2.5 millihartree at each change of state. The
+  septet's core is the good one: -0.1 there, against +4.9 for the singlet at
+  3.6 A where the curvature is 5e-4.
+
+The CASSCF's reference SCF always starts from its own guess: `scf.guess`,
+`scf.second_order` and `scf.stability` are accepted beside `casscf` and do
+nothing. HF at 4.2 A, whose DIIS does not converge, does with
+`scf.level_shift` 0.3, and then meets the core mixing above.
+
+**H2+ along its bond** (`h2_cation_hf`, cc-pVTZ, H and H+): the interference's
+kinetic part is negative at every distance from 0.5 to 8 A, its potential part
+negative inside 1.36 A and positive outside, and larger in size than the
+kinetic one only inside 0.69 A. The formation's kinetic part changes sign at
+1.44 A and its potential part at 1.95 A. No kinks.
+
+**The limit of a CASSCF scan is not zero: it is minus the free atoms'
+spin polarisation.** N2 goes to E +5.40, T -27.0, V +32.4 millihartree and F2
+to +6.8, -16.8, +23.6, which is restricted open-shell less unrestricted for
+two atoms in PySCF, to the digits given. H2 goes to zero.
+
+**A Hartree-Fock deck does not dissociate in T and V, whatever its E does.**
+The CI repairs the energy (E +20 to +30 for N2, F2 and HF) over orbitals
+that restricted Hartree-Fock has spoilt, and orbital modification keeps the
+damage: formation T and V stay at -907 and +927 for HF at 6 A, and -467 and
++496 for N2 at 5 A. Two kinds of jump also appear there, neither a defect of
+the table. **The lowest singlet changes state**: F2 is a doubly degenerate one
+with a hole in the pi shell from 3.00 to 3.35 A, which moves the formation T
+by 172 and back by 179 with a continuous energy; PySCF's roots cross the same
+way. **The SCF changes solution**: HF at 3.6 A by DIIS stops 18.9
+millihartree above the one `scf.second_order` finds, and does not converge at
+five of the points beyond.
+
 **Which exchange is Coulombic is a convention, and the older tables use the
 other one.** The paper files a term by the atoms of its *density-matrix
 element*, so the exchange between one atom's valence and another's core is
@@ -699,8 +1147,14 @@ CASSCF deck that shows.** The inactive-active rotation that trades the core's
 1s for 2s character has a curvature of 0.02 hartree on water and moves the
 kinetic energy by shell at order one, so a CASSCF converged to the default
 orbital gradient reports an energy good to 1e-12 and rows 5e-6 from where
-they settle (per-shell entries 9e-6). The validation deck sets
-`mcscf.orbital_convergence` to 1e-9, and anyone comparing the table between
+they settle (per-shell entries 9e-6). **So a deck that asks for
+`adaptation_split` and names no `mcscf.orbital_convergence` gets 1e-8**
+(`orbital_threshold` in the bridge, `FORMATION_ORBITAL_TOL`), with a line in the
+log; one it names is kept, with a warning if looser. Whether it was named is
+`mcscf%orbital_convergence_set`, carried from the reader. Not reaching it is
+the usual error, on purpose: F2 at 6 A at 1e-6 had rows of +5648 and -5608
+millihartree with every sum closed. The validation deck sets
+1e-9, and anyone comparing the table between
 two programs has to do the same on both. **The same trap caught the
 reference, twice**: PySCF's CASSCF stalls at an orbital gradient near 1e-7,
 and the gradient it then reports is built from a CI vector its Davidson
@@ -716,10 +1170,7 @@ determinant does not find it.** Proved by diagonalising C2's whole CI matrix
 to an open-shell determinant, `H` connects it to 1216 others, and the lowest
 eigenvalue of that block is the -75.496700438 hartree the default route
 returned, a triplet, against -75.541410625 for the space. The Davidson never
-leaves the starting determinant's symmetry except through rounding (and, for
-a start that is even or odd under exchanging the two spins' strings, no
-longer through rounding to the other parity: `davidson_flat` holds such a
-solve to its own), which is
+leaves the starting determinant's symmetry except through rounding, which is
 also why NiO changed with the thread count (-1581.283641, a higher
 singlet, or -1581.318114, a triplet; the lowest singlet of that space is
 -1581.293905). `davidson_lowest_singlet` differs from `davidson_lowest` in
@@ -731,14 +1182,15 @@ three ways and each was needed:
   `E_pq E_qp`, so it goes into the folded tensor and costs nothing;
 - *symmetry*: every starting vector carries a pseudo-random part of all
   determinants, from a fixed generator;
-- *stopping*: seven roots above the wanted one are followed (three past a
-  million determinants) until each has settled above it. A root can
+- *stopping*: three roots above the wanted one are followed (seven at first;
+  "CASCI and CASSCF: which state" in `methods.md` has the comparison) until
+  each has settled above it. A root can
   converge to 1e-10 while a lower one is still coming down. The settings
   past a million determinants, forced on the small cases, gave the same
   energies for C2, BN, O2 and Si2 and no converged answer for NiO, which is
   then refused: sixteen vectors are few for a dense spectrum.
 
-It costs several times the sigma products: ethane's CAS(14,14) takes 95
+It costs several times the sigma products: ethane's CAS(14,14) took 95
 against 26 for one root (141 against 24 before a collapse kept half the
 subspace, with 5.4 GB against 4.0), and the Hartree-Fock deck in the paper's
 basis 5.5 minutes on four cores, E(Psi) -79.392640021094 as before.
@@ -749,10 +1201,10 @@ itself**, and a 200-iteration solve that had not converged was being used withou
 has to be the same determinant first: NiO from `minao` alone settles on an
 unstable RHF solution 15 millihartree up, whose valence space has another
 spectrum, and C2 from Wolfsberg-Helmholz does the like here.
-A `casscf` or `casci` deck still starts its CI from one determinant and can
-stop on a higher root the same way (a `TODO(mqc)` in `solve_ci`); its wave
-function is inherited when it is a singlet, without asking whether it is the
-lowest one.
+A `casscf` or `casci` deck has its own, cheaper way to the state its
+multiplicity names (`.claude/context/methods.md`, "CASCI and CASSCF: which
+state"); its wave function is inherited when it has the molecule's spin,
+without asking whether it is the lowest one.
 
 **The pair arrays hold the whole pair energy in both `(A,B)` and `(B,A)`, so
 every term is deposited in full and the total is half the sum.** It is

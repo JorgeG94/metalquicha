@@ -113,8 +113,8 @@ contains
       type(calculation_result_t), intent(inout) :: result
       logical, intent(in) :: want_gradient
       logical, intent(in), optional :: want_hessian
-         !! Only the CPU backend has an analytic Hessian, and only for some of
-         !! what reaches it; the backend decides, not this routine.
+         !! The CPU and terco backends have an analytic Hessian, each for some
+         !! of what reaches it; the backend decides, not this routine.
 
       type(cuest_scf_settings_t) :: settings
       type(error_t) :: backend_error
@@ -132,7 +132,10 @@ contains
       ! TODO(mqc): the MP2/CC refusal below guards BACKEND_CUEST only. On a
       ! cuEST build `backend: auto` falls into the default branch and runs
       ! `run_cuest_scf` for an MP2 or CC deck too -- which is exactly what the
-      ! refusal's own message advises the user to do.
+      ! refusal's own message advises the user to do. The deck then returns an
+      ! SCF-only energy, without its correlation and without a word. A
+      ! checkpoint of one hashes as a fitted deck, so a CPU run of the same
+      ! deck refuses it, unless that deck asked for density_fitting itself.
       if (settings%local%enabled .and. &
           (settings%backend == BACKEND_CUEST .or. settings%backend == BACKEND_TERCO)) then
          call result%error%set(ERROR_VALIDATION, "DLPNO-MP2 (keywords.correlation.local) "// &
@@ -177,7 +180,7 @@ contains
          ! momentum ceiling, an ECP -- is made inside the driver, against the
          ! basis it actually built. Repeating them here would be a second
          ! copy to keep in step.
-         call run_terco_scf(settings, fragment, result, want_gradient)
+         call run_terco_scf(settings, fragment, result, want_gradient, want_hessian)
       case (BACKEND_CZT)
          call run_czt_hf(settings, fragment, result, want_gradient, want_hessian)
       case default

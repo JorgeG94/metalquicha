@@ -52,6 +52,9 @@ module mqc_method_mcscf
          !! active space.
       integer, allocatable :: ormas_min_electrons(:)
       integer, allocatable :: ormas_max_electrons(:)
+      integer :: ormas_lone_pair_holes = -1
+         !! See `mcscf_config_t`
+      integer, allocatable :: ormas_lone_pairs(:)   !! See `mcscf_config_t`
 
       ! State-averaging
       integer :: n_states = 1
@@ -71,6 +74,9 @@ module mqc_method_mcscf
       integer :: initial_space(4) = 0
 
       ! Convergence settings
+      ! Not the parent's `freeze_core`, which is `keywords.correlation`'s.
+      logical :: hold_core = .false.   !! `freeze_core` of `mcscf_config_t`
+      integer :: n_held_core = -1      !! `n_frozen_core` of `mcscf_config_t`
       integer :: max_macro_iter = 100
          !! Maximum macro (orbital optimization) iterations
       integer :: max_micro_iter = 50
@@ -78,6 +84,8 @@ module mqc_method_mcscf
          !! the Davidson takes a residual threshold, not an iteration cap.
       real(dp) :: orbital_tol = 1.0e-6_dp
          !! Orbital gradient convergence threshold
+      logical :: orbital_tol_set = .false.
+         !! The deck named it. Unset, the energy-of-formation table may tighten it
       real(dp) :: ci_tol = 1.0e-8_dp
          !! CI energy convergence threshold. Not reachable from a deck; the
          !! macro loop pins its inner CASCI tight on purpose.
@@ -160,8 +168,15 @@ contains
          settings%mcscf%ormas_min_electrons = this%options%ormas_min_electrons
          settings%mcscf%ormas_max_electrons = this%options%ormas_max_electrons
       end if
+      settings%mcscf%ormas_lone_pair_holes = this%options%ormas_lone_pair_holes
+      if (allocated(this%options%ormas_lone_pairs)) then
+         settings%mcscf%ormas_lone_pairs = this%options%ormas_lone_pairs
+      end if
+      settings%mcscf%freeze_core = this%options%hold_core
+      settings%mcscf%n_frozen_core = this%options%n_held_core
       settings%mcscf%max_macro_iter = this%options%max_macro_iter
       settings%mcscf%orbital_convergence = this%options%orbital_tol
+      settings%mcscf%orbital_convergence_set = this%options%orbital_tol_set
       settings%mcscf%n_states = this%options%n_states
       settings%mcscf%use_pt2 = this%options%use_pt2
       settings%mcscf%pt2_type = this%options%pt2_type

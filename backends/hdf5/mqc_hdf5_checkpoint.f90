@@ -169,10 +169,11 @@ contains
       call read_string_attr(this%file, "fingerprint", stored)
       if (trim(stored) /= trim(fingerprint)) then
          call error%set(ERROR_VALIDATION, "checkpoint "//trim(path)//" was written by a "// &
-                        "different calculation (fingerprint "//trim(stored)//", this run is "// &
-                        trim(fingerprint)//"). Its energies belong to another geometry, "// &
-                        "basis or method; reusing them would give a converged total for "// &
-                        "neither. Point system.checkpoint at another file, or delete this one.")
+                        "different calculation, or by an older version of this program "// &
+                        "(fingerprint "//trim(stored)//", this run is "//trim(fingerprint)//"). "// &
+                        "Its energies may belong to another geometry, basis or setting; "// &
+                        "reusing them could give a converged total for neither. Point "// &
+                        "system.checkpoint at another file, or delete this one.")
          return
       end if
 
@@ -353,6 +354,12 @@ contains
          mid = (lo + hi)/2
          order = compare(this%terms(mid, :), term, this%term_width)
          if (order == 0) then
+            ! A term computed again was appended again, and the sort is stable:
+            ! the last of equal terms is the newest.
+            do while (mid < this%n_loaded)
+               if (compare(this%terms(mid + 1, :), term, this%term_width) /= 0) exit
+               mid = mid + 1
+            end do
             found = .true.
             energy = this%energies(mid)
             scf_status = this%scf_status(mid)

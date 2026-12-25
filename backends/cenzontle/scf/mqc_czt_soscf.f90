@@ -79,7 +79,8 @@ module mqc_czt_soscf
    use mqc_czt_integrals, only: czt_molecule_t
    use mqc_czt_xc, only: xc_context_t
    use mqc_czt_response_product, only: response_product_uhf
-   use mqc_orbital_rotation, only: rotation_hessian_t, subspace_newton_step
+   use mqc_orbital_rotation, only: rotation_hessian_t, subspace_newton_step, &
+                                   step_control_t
    implicit none
    private
 
@@ -257,8 +258,9 @@ contains
       if (present(max_subspace)) nmax = max_subspace
       deallocate (step)
       call subspace_newton_step(hessian, hessian%diagonal(), gradient, escape, step, &
-                                lowest, predicted, products, error, max_subspace=nmax, &
-                                tolerance=SUBSPACE_TOLERANCE)
+                                lowest, predicted, products, error, &
+                                step_control_t(max_subspace=nmax, &
+                                               tolerance=SUBSPACE_TOLERANCE))
    end subroutine soscf_newton_step_uhf
 
    subroutine soscf_gradient(fock_mo, n_occ, gradient)
@@ -422,7 +424,8 @@ contains
       scaled%ov => hessian
       call subspace_newton_step(scaled, HESSIAN_SCALE*hessian%diagonal(), gradient, escape, &
                                 step, lowest, predicted, products, error, &
-                                max_subspace=nmax, tolerance=SUBSPACE_TOLERANCE)
+                                step_control_t(max_subspace=nmax, &
+                                               tolerance=SUBSPACE_TOLERANCE))
       nullify (scaled%ov)
       if (error%has_error()) return
 

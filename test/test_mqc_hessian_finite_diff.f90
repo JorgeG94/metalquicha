@@ -2,8 +2,10 @@ program test_mqc_hessian_finite_diff
    !! Test XTB Hessian calculation via finite differences
    use pic_types, only: dp
    use mqc_physical_fragment, only: physical_fragment_t
-   use mqc_result_types, only: calculation_result_t
+   use mqc_result_types, only: calculation_result_t, SCF_CONVERGED, SCF_NOT_CONVERGED
+   use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, HESSIAN_METHOD_NUMERICAL
    use mqc_method_xtb, only: xtb_method_t
+   use mqc_semi_numerical_hessian, only: finite_difference_hessian
    use omp_lib, only: omp_set_num_threads
    implicit none
 
@@ -108,6 +110,39 @@ program test_mqc_hessian_finite_diff
    else
       print *, "PASS: Gradient computed"
    end if
+
+   ! A Hessian is assembled from many SCFs, and a checkpoint reuses it on the
+   ! word of this one status.
+   block
+      integer :: route
+      integer, parameter :: ROUTES(2) = [HESSIAN_METHOD_ANALYTIC, HESSIAN_METHOD_NUMERICAL]
+      type(xtb_method_t) :: short
+      type(calculation_result_t) :: outcome
+
+      if (result%scf_status /= SCF_CONVERGED) then
+         print *, "FAIL: a Hessian from converged SCFs does not say so"
+         test_passed = .false.
+      end if
+      do route = 1, 3
+         short = xtb_calc
+         short%verbose = .false.
+         short%max_iter = 3
+         short%allow_crap_scf = .true.
+         if (route <= size(ROUTES)) then
+            short%hessian_method = ROUTES(route)
+            call short%calc_hessian(water_geom, outcome)
+         else
+            call finite_difference_hessian(short, water_geom, outcome)
+         end if
+         if (outcome%has_error .or. outcome%scf_status /= SCF_NOT_CONVERGED) then
+            print *, "FAIL: a Hessian from unconverged SCFs does not say so, route", route
+            test_passed = .false.
+         else
+            print *, "PASS: unconverged displacements are reported, route", route
+         end if
+         call outcome%destroy()
+      end do
+   end block
 
    ! Print a sample of Hessian elements
    if (allocated(result%hessian)) then

@@ -11,7 +11,8 @@ module mqc_czt_bonding
    !!
    !! **This is a Hartree-Fock analysis unless a correlated density is passed.**
    !! `quasi_atomic_orbitals` accepts one, through `occupations`; without it
-   !! what is analysed is the reference determinant.
+   !! what is analysed is the reference determinant, closed shell or, with a
+   !! `multiplicity` above one, restricted open shell.
    use pic_types, only: dp, int64
    use pic_blas_interfaces, only: pic_gemm
    use pic_io, only: to_char
@@ -31,16 +32,30 @@ module mqc_czt_bonding
                            aambs_atom_ranges, quasi_atomic_orbitals, &
                            quao_result_t, orient_quasi_atomic_orbitals, &
                            kinetic_bond_orders
+   use mqc_czt_core_space, only: core_shells_t, projected_orbitals_t, core_trial_t, &
+                                 core_departure_t, pick_core_orbitals, &
+                                 select_core_orbitals, check_core_space, &
+                                 CORE_FROM_DENSITY, CORE_FROM_VALENCE_SHELL, &
+                                 CORE_FROM_ACTIVE_SPACE, CORE_UNMOVED
+   use mqc_elements, only: core_orbital_count
+   use mqc_czt_confinement, only: confinement_t, measure_confinement, &
+                                  check_confinement, report_confinement
+   use mqc_czt_lone_pair_space, only: atomic_claims_t, settled_partition_t, &
+                                      settle_partition
    use mqc_physical_constants, only: HARTREE_TO_KCALMOL
    use mqc_timing, only: timing_report_t
    use mqc_czt_atomic_guess, only: free_atom_energies
    use mqc_czt_casci, only: active_space_integrals, run_czt_casci, casci_result_t
-   use mqc_rdm, only: active_space_rdms, rdm_energy, spin_squared
-   use mqc_determinants, only: link_table_t, build_link_table
+   use mqc_rdm, only: active_space_rdms, rdm_energy, spin_squared, spin_square_of_density
+   use mqc_determinants, only: link_table_t, build_link_table, n_strings
    use mqc_ci_transform, only: string_rotation_matrix, transform_ci_vector, &
                                rotation_is_orthogonal, orthogonality_defect, &
-                               scatter_restricted_ci
-   use mqc_ormas_space, only: ormas_space_t
+                               scatter_restricted_ci, gather_restricted_ci, &
+                               rotation_stays_within, transform_restricted_ci, &
+                               MAX_RECTANGLE
+   use mqc_ormas_space, only: ormas_space_t, describes_a_cas
+   use mqc_ormas_partition, only: leaves_the_space
+   use mqc_ormas_ci, only: ormas_density_matrices
    use mqc_czt_ieda, only: kinetic_decomposition, print_kinetic_decomposition, &
                            nuclear_attraction_per_atom, quao_nuclear_attraction, &
                            nuclear_decomposition, print_nuclear_decomposition, &
@@ -49,7 +64,7 @@ module mqc_czt_bonding
                            print_two_electron_decomposition, &
                            nuclear_repulsion_pairs, print_total_decomposition, &
                            print_interatomic_split, screened_nucleus_split, &
-                           project_no_sharing, &
+                           project_no_sharing, project_no_sharing_restricted, &
                            active_cumulant, quao_projection, transform_cumulant
    use mqc_czt_ieda_formation, only: valence_densities_t, resolve_formation, &
                                      print_formation_resolution
@@ -63,13 +78,17 @@ module mqc_czt_bonding
                               CUBE_LISTED
    use mqc_czt_cube, only: cube_grid_t, build_cube_grid, orbitals_on_grid, &
                            write_cube, write_cube_orbitals, cube_square_norm, &
-                           orbitals_per_pass, MAX_ORBITALS_PER_FILE_BYTES
+                           orbitals_per_pass, fix_orbital_phase, &
+                           MAX_ORBITALS_PER_FILE_BYTES
+   use mqc_czt_molden, only: write_molden
    use mqc_quao_rows, only: quao_rows_t
    implicit none
    private
 
    public :: run_quao_analysis
    public :: check_quao_request
+   public :: check_complete_valence_space
+   public :: refuse_resolved_restriction
    public :: BONDING_NONE, BONDING_GMS_QUAO
    public :: NO_SHARING_CI_TRANSFORM, NO_SHARING_CI_RESOLVE
    public :: bonding_analysis_kind
@@ -103,21 +122,35 @@ module mqc_czt_bonding
       !! orbital. The same line the report draws between a partly occupied
       !! orbital and an empty one.
 
-   real(dp), parameter :: CORE_WEIGHT_SLACK = 0.25_dp
-      !! How far an occupied orbital's weight in the atoms' core shells may
-      !! sit from one, for a core orbital, or from zero, for a valence one. A
-      !! core orbital carries nearly all of itself there and a valence one a
-      !! few per cent -- 0.96 and 0.03 are the worst met, in GaF -- so an
-      !! orbital between the two lines is a mixture, and the molecule's
-      !! orbitals as given have no core to set apart.
-
-   real(dp), parameter :: SINGLET_TOL = 0.05_dp
-      !! How far `<S^2>` of a wave function may sit from zero before the
-      !! no-sharing analysis takes it not to be a singlet. A triplet's is two.
+   real(dp), parameter :: SPIN_TOL = 0.05_dp
+      !! How far `<S^2>` of a wave function may sit from `S(S+1)` before the
+      !! no-sharing analysis takes it to have another spin. The next value up
+      !! is at least two away.
 
    real(dp), parameter :: OCCUPATION_FLOOR = 1.0e-14_dp
       !! Occupations below this contribute nothing and are skipped, which also
       !! keeps them out of divisions.
+
+   real(dp), parameter :: FULL_TOL = 1.0e-8_dp
+      !! How far a natural occupation may sit from two for its orbital to be
+      !! one that every determinant holds full. Rounding leaves 1e-15 and the
+      !! fullest orbital with a hole in it, water's lone pair, 1.3e-6.
+
+   real(dp), parameter :: UNRESTRICTED = 2.0e-4_dp
+      !! Hartree. What the complete space's Hamiltonian may put outside a
+      !! restricted space for its state to be one of the complete space. Half
+      !! converged orbitals put some there: 5.7e-5 at the most at a gradient of
+      !! 1e-6 (water with three holes), 4.7e-7 at 1e-8. The least met of a state
+      !! the windows did take something from is 7.8e-4 (HF at 3.4 Angstrom). The
+      !! energy missed is of the order of its square.
+   real(dp), parameter :: FAINT_LOW = 1.0e-10_dp, FAINT_HIGH = 5.0e-4_dp
+      !! Between these the fourth eigenvalue of a normalised pair of holes makes
+      !! the rows depend on how the orbitals were converged. F2 and Cl2 in STO-3G
+      !! from five starts at 1e-8: 0.01 to 0.4 millihartree between them, and
+      !! under 0.01 on either side of it.
+   integer(int64), parameter :: MAX_COMPLETE_PRODUCT = 20000000_int64
+      !! Determinants of a complete space past which that is not asked: one
+      !! product with its Hamiltonian. A CAS(14,14) has 11.8 million.
 
    integer, parameter :: NO_SHARING_CI_TRANSFORM = 0
       !! Carry a CI vector into the quasi-atomic basis rather than solving
@@ -142,10 +175,10 @@ module mqc_czt_bonding
          !! space, which carries `ci_flat` and `ormas` instead.
       real(dp), allocatable :: ci_flat(:)
          !! The coefficients of an occupation-restricted space, whose
-         !! determinants are not a rectangle. Written out over the complete
-         !! space before use -- see `scatter_restricted_ci`: the rotation
-         !! carries such a wave function *out* of its own space, so the complete
-         !! one is the only place the answer fits.
+         !! determinants are not a rectangle. Analysed as it stands when the
+         !! localization was confined to the subspaces. Otherwise the rotation
+         !! carries the wave function *out* of its own space, and it is written
+         !! out over the complete one first -- see `scatter_restricted_ci`.
       type(ormas_space_t) :: ormas
          !! The partition `ci_flat` is addressed by
       real(dp), allocatable :: orbitals(:, :)   !! (n_ao, n_active)
@@ -218,7 +251,8 @@ contains
                                 formation_energy, max_sweeps, rows, cube, cube_stem, &
                                 minimal_basis, correlating, adaptation_split, &
                                 formation_table, free_atom_provider, &
-                                correlating_summary, atom_populations, free_atom)
+                                correlating_summary, atom_populations, molden, free_atom, &
+                                multiplicity, atom_charges, reference_orbitals)
       !! The quasi-atomic bonding analysis, start to finish
       ! TODO(mqc): the dummy arguments are interrupted by local declarations --
       ! `aambs` through `labels` sit between `occupations` and `active_orbitals`
@@ -248,7 +282,7 @@ contains
 
       type(czt_molecule_t) :: aambs
       type(aambs_dimensions_t) :: dims
-      type(error_t) :: cube_error
+      type(error_t) :: cube_error, molden_error
       type(vvo_result_t) :: vvo
       type(quao_result_t) :: quao
       type(quao_labels_t) :: labels
@@ -289,7 +323,7 @@ contains
          !! which matters when writing it out over the complete one will not fit.
       integer, intent(in), optional :: max_sweeps
          !! Sweep limit for the orientation; its own default when absent
-      type(valence_wavefunction_t), intent(in), optional :: valence_wavefunction
+      type(valence_wavefunction_t), intent(in), optional, target :: valence_wavefunction
          !! A converged multiconfigurational wave function to use instead of
          !! solving one, if it happens to be over the full valence space. Its
          !! suitability is checked here rather than asserted by the caller, and
@@ -302,7 +336,10 @@ contains
          !! The decomposition, for a caller that wants the numbers rather than
          !! the tables. Left unallocated when the energy decomposition did not
          !! run, which is what distinguishes "not asked for" from "came out
-         !! zero".
+         !! zero". `free_atom_energy` is unallocated on its own, and
+         !! `formation_energy` zero, for a charged molecule with no
+         !! `atom_charges`: there are atoms and pairs, and no free atoms to
+         !! measure them against.
          !!
          !! `pair_energy` and `pair_classical` carry the full pair energy in
          !! both (A,B) and (B,A), as everything in the decomposition does, so
@@ -316,9 +353,9 @@ contains
          !! what grid. Absent, or with nothing selected, writes none. A failure
          !! writing them is reported and does not stop the analysis.
       character(len=*), intent(in), optional :: cube_stem
-         !! What every cube file name starts with, directory included. Required
-         !! with `cube`; `cube%prefix` is not used here, so the caller decides
-         !! where the files go.
+         !! What every cube and Molden file name starts with, directory
+         !! included. Required with `cube` or `molden`; `cube%prefix` is not
+         !! used here, so the caller decides where the files go.
       character(len=*), intent(in), optional :: minimal_basis
          !! Which free-atom minimal basis to project on, a file stem under
          !! `basis_sets/aambs/`. Absent is the table transcribed from GAMESS.
@@ -350,10 +387,30 @@ contains
          !! For a correlated density they sum to the electrons in the
          !! quasi-atomic orbitals, which is the trace less what lies outside
          !! the valence space.
+      logical, intent(in), optional :: molden
+         !! Write the core and quasi-atomic orbitals to `<cube_stem>.molden`.
+         !! As with the cubes, a failure is reported and does not stop the
+         !! analysis.
       character(len=*), intent(in), optional :: free_atom
          !! The free atom by name, as `free_atom_kind` reads it: "uhf",
          !! "mcscf" or "mcscf_cartesian". Absent or blank is "uhf". Not used
          !! with `free_atom_provider`.
+      integer, intent(in), optional :: multiplicity
+         !! `2S+1`, one when absent. The full valence wave function is the
+         !! lowest state of that spin, in the component `M_S = S`. Without
+         !! `occupations` it also says what `orbitals` are: the doubly
+         !! occupied ones first, then `multiplicity - 1` singly occupied ones,
+         !! as `restricted_open_orbitals` returns them.
+      integer, intent(in), optional :: atom_charges(:)
+         !! (n_atoms) the charge each atom has free and in the no-sharing wave
+         !! function. Absent is every atom neutral, or, for a charged molecule,
+         !! no free atoms and no energy of formation. See `check_atom_charges`.
+      real(dp), intent(in), optional :: reference_orbitals(:, :)
+         !! (n_ao, n_mo) the canonical Hartree-Fock orbitals a correlated wave
+         !! function started from, occupied ones first. With them the wave
+         !! function's core is held to theirs and refused where it is another
+         !! space; see `check_core_space`. Absent, it is not asked, which is
+         !! right only where `orbitals` are those already.
 
       real(dp), allocatable :: s_mbs(:, :), mixed(:, :), projection(:, :)
       real(dp), allocatable :: valence_internal(:, :), kinetic(:, :)
@@ -363,14 +420,20 @@ contains
       real(dp), allocatable :: v_atom_ao(:, :, :), v_atom_quao(:, :, :)
       real(dp), allocatable :: nuc_intra(:), nuc_inter(:, :)
       real(dp), allocatable :: full_interference(:, :), h_core(:, :), density_ao(:, :)
-      type(quao_result_t) :: core_quao, full_quao
+      type(quao_result_t) :: core_quao, full_quao, free_quao
+      type(confinement_t) :: confinement
       real(dp) :: one_electron, reference, two_electron, total_energy
       real(dp), allocatable :: eri_ao(:, :, :, :), eri_quao(:, :, :, :)
       real(dp), allocatable :: two_intra(:), two_inter(:, :)
       real(dp), allocatable :: rep_inter(:, :), tot_intra(:), tot_inter(:, :)
       real(dp), allocatable :: s_ao(:, :), u_active(:, :)
       real(dp), allocatable :: cumulant(:, :, :, :), cumulant_quao(:, :, :, :)
-      logical :: correlated, want_energy, adopted, starved, restrict
+      real(dp), allocatable :: filling(:), spin_density(:, :), cumulant_orbitals(:, :)
+      logical :: correlated, want_energy, adopted, starved, restrict, open_determinant
+      logical :: moved
+      type(valence_wavefunction_t), target :: adapted
+      type(valence_wavefunction_t), pointer :: converged
+         !! `valence_wavefunction`, or what `choose_partition` made of it
       type(timing_report_t) :: clk
       integer :: ci_route
       integer, allocatable :: restriction(:)
@@ -382,17 +445,24 @@ contains
       type(ieda_formation_t) :: resolution
       class(free_atom_provider_t), allocatable :: named_free_atoms
       character(len=:), allocatable :: atom_name, set_name
-      logical :: want_split, want_no_sharing
-      integer, allocatable :: core_off(:), core_n(:), val_off(:), val_n(:)
+      logical :: want_split, want_no_sharing, has_free_atoms
+      type(core_shells_t) :: core_shells
+      type(projected_orbitals_t) :: analysed, started_from
+      type(core_trial_t) :: trial
+      type(core_departure_t) :: departure
+      integer, allocatable :: val_off(:), val_n(:)
       integer, allocatable :: order(:), core_index(:), valence_index(:)
       real(dp), allocatable :: core_orbitals(:, :), core_density(:, :)
+      real(dp), allocatable :: core_occupations(:)
       character(len=160) :: line
       character(len=16) :: gain_text, angle_text
       character(len=8) :: label
-      integer :: natm, iatom, i, core, valence
+      integer :: natm, iatom, i, core, valence, unpaired, n_closed
       logical :: loud
 
       if (error%has_error()) return
+      unpaired = 0
+      if (present(multiplicity)) unpaired = multiplicity - 1
       ! An `intent(out)` scalar is undefined until it is written, and this one is
       ! written only where the decomposition runs. Defined here so a caller that
       ! reads it unconditionally reads a zero rather than a stack value.
@@ -405,14 +475,27 @@ contains
       ! SCF; this one is for the caller that did not.
       call check_quao_request(mol, atomic_numbers, n_electrons, error, minimal_basis, &
                               energy_decomposition, no_sharing, no_sharing_ci, &
-                              adaptation_split, free_atom)
+                              adaptation_split, free_atom, multiplicity, atom_charges)
       if (error%has_error()) return
 
       ! The dimensions first: they are pure counting, and the check above has
       ! already held them to what this can handle.
       call clk%start()
-      call aambs_dimensions(atomic_numbers, n_electrons, dims, error, minimal_basis)
+      call aambs_dimensions(atomic_numbers, n_electrons, dims, error, minimal_basis, &
+                            multiplicity)
       if (error%has_error()) return
+
+      ! What each orbital holds, where that is not two in every occupied one.
+      open_determinant = unpaired > 0 .and. .not. present(occupations)
+      n_closed = dims%n_occupied - unpaired
+      if (present(occupations)) then
+         filling = occupations
+      else if (open_determinant) then
+         allocate (filling(size(orbitals, 2)))
+         filling = 0.0_dp
+         filling(1:n_closed) = 2.0_dp
+         filling(n_closed + 1:dims%n_occupied) = 1.0_dp
+      end if
 
       call build_aambs_molecule(atomic_numbers, element_symbols, coordinates, aambs, &
                                 error, minimal_basis)
@@ -423,16 +506,47 @@ contains
 
       call mo_aambs_overlap(orbitals, mixed, s_mbs, projection, error)
       call valence_virtual_orbitals(orbitals, projection, dims, vvo, error)
-      call aambs_atom_ranges(atomic_numbers, aambs, core_off, core_n, val_off, &
-                             val_n, error, minimal_basis)
+      call aambs_atom_ranges(atomic_numbers, aambs, core_shells%offset, &
+                             core_shells%count, val_off, val_n, error, minimal_basis)
       if (error%has_error()) return
+
+      ! Whether the wave function's core is one: asked before it is looked for,
+      ! so that a core the optimisation lost is refused as that.
+      if (present(reference_orbitals) .and. dims%n_core > 0) then
+         analysed%coefficients = orbitals
+         analysed%projection = projection
+         started_from%coefficients = reference_orbitals
+         call mo_aambs_overlap(reference_orbitals, mixed, s_mbs, started_from%projection, &
+                               error)
+         call mol%overlap(s_ao)
+         call propose_core(analysed, core_shells, dims, trial, occupations, &
+                           valence_wavefunction, &
+                           offers_valence_space(valence_wavefunction, dims, vvo%n_vvo, &
+                                                n_electrons, size(orbitals, 1)))
+         trial%n_frozen_default = core_orbital_count(atomic_numbers)
+         call check_core_space(s_ao, started_from, analysed, core_shells, dims, trial, &
+                               departure, error)
+         deallocate (s_ao)
+         if (error%has_error()) return
+         if (loud) then
+            write (line, "(a,es8.1,a)") "    core                        ", &
+               departure%total, " of an orbital outside the Hartree-Fock core at most"
+            call logger%info(trim(line))
+         end if
+      end if
 
       ! Which of the occupied orbitals are the chemical core. Not the first
       ! `n_core` of them: see `select_core_orbitals`.
-      call select_core_orbitals(projection, core_off, core_n, dims, core_index, &
+      call select_core_orbitals(projection, core_shells, dims, core_index, &
                                 valence_index, loud, error)
       if (error%has_error()) return
       core_orbitals = orbitals(:, core_index)
+      if (open_determinant .and. any(core_index > n_closed)) then
+         call error%set(ERROR_VALIDATION, "a singly occupied orbital is one of the "// &
+                        "atoms' core orbitals. The analysis keeps the core doubly "// &
+                        "occupied and cannot describe a hole in it.")
+         return
+      end if
 
       ! The valence-internal space: occupied orbitals that are not core,
       ! followed by the valence-virtual ones.
@@ -463,6 +577,9 @@ contains
          return
       end if
 
+      nullify (converged)
+      if (present(valence_wavefunction)) converged => valence_wavefunction
+
       ! An occupation-restricted partition constrains the localization, and can
       ! only do so against the orbitals it was defined over, so it travels only
       ! when those orbitals were adopted above. No rotation may then cross a
@@ -472,11 +589,13 @@ contains
       if (present(restrict_localization)) restrict = restrict_localization
       if (restrict .and. adopted .and. present(valence_wavefunction)) then
          if (valence_wavefunction%ormas%n_subspaces > 1) then
-            restriction = valence_wavefunction%ormas%first_orbital
-            if (loud) then
-               write (line, "(a,i0,a)") "    localization                confined "// &
-                  "to ", size(restriction), " occupation-restricted subspaces"
-               call logger%info(trim(line))
+            call choose_partition(mol, core_orbitals, valence_wavefunction, &
+                                  atomic_claims_t(atomic_numbers, mixed, val_off, val_n), &
+                                  loud, adapted, moved, restriction, error)
+            if (error%has_error()) return
+            if (moved) then
+               converged => adapted
+               valence_internal = adapted%orbitals
             end if
          end if
       end if
@@ -494,8 +613,8 @@ contains
       ! *different* occupations, so the density restricted to this space has
       ! off-diagonal elements even when the full one does not. Reading
       ! occupations straight off the diagonal would silently drop them.
-      if (present(occupations)) then
-         call project_density(mol, orbitals, occupations, valence_internal, &
+      if (allocated(filling)) then
+         call project_density(mol, orbitals, filling, valence_internal, &
                               valence_density, error)
          if (error%has_error()) return
          if (allocated(restriction)) then
@@ -511,6 +630,17 @@ contains
                ! not have to, because the unconstrained construction plus
                ! writing the wave function out over the complete space reaches
                ! the same answer.
+               if (requests_no_sharing(no_sharing, adaptation_split)) then
+                  call check_complete_valence_space(size(valence_internal, 2), &
+                                                    valence_wavefunction%n_alpha, &
+                                                    valence_wavefunction%n_beta, &
+                                                    "its occupation-restricted "// &
+                                                    "subspaces cannot give every atom "// &
+                                                    "a quasi-atomic orbital, so the "// &
+                                                    "localization cannot be confined "// &
+                                                    "to them", error)
+                  if (error%has_error()) return
+               end if
                call logger%warning("  the occupation-restricted subspaces cannot "// &
                                    "give every atom a quasi-atomic orbital, so the "// &
                                    "localization is left unconstrained and the wave "// &
@@ -520,6 +650,20 @@ contains
                call quasi_atomic_orbitals(atomic_numbers, valence_internal, &
                                           dims%n_valocc, mixed, val_off, val_n, quao, &
                                           error, valence_density=valence_density)
+            else
+               ! The same density in orbitals localized freely, which is what
+               ! says how much the confinement took.
+               call quasi_atomic_orbitals(atomic_numbers, valence_internal, &
+                                          dims%n_valocc, mixed, val_off, val_n, free_quao, &
+                                          error, valence_density=valence_density)
+               if (sum(atomic_numbers) == n_electrons) then
+                  call measure_confinement(quao, free_quao, &
+                                           atomic_numbers - 2*core_shells%count, &
+                                           confinement, error)
+               end if
+               if (error%has_error()) return
+               call report_confinement(confinement, element_symbols, loud)
+               call claim_the_whole_space(quao, free_quao, element_symbols)
             end if
          else
             call quasi_atomic_orbitals(atomic_numbers, valence_internal, dims%n_valocc, &
@@ -573,6 +717,25 @@ contains
             end if
          end if
       end if
+      if (present(molden)) then
+         if (molden) then
+            if (.not. present(cube_stem)) then
+               call molden_error%set(ERROR_VALIDATION, "a Molden file was requested "// &
+                                     "without a file name stem to write it under")
+            else
+               allocate (core_occupations(dims%n_core))
+               core_occupations = 2.0_dp
+               if (present(occupations)) core_occupations = occupations(core_index)
+               call write_quao_molden(mol, quao, labels, element_symbols, core_orbitals, &
+                                      core_occupations, trim(cube_stem)//".molden", &
+                                      molden_error)
+            end if
+            if (molden_error%has_error()) then
+               call logger%warning("  only the Molden file is missing, it could not "// &
+                                   "be written: "//molden_error%get_message())
+            end if
+         end if
+      end if
       if (present(rows)) then
          if (present(threshold)) then
             call build_quao_rows(quao, labels, interference, kbo, dims%n_core, natm, &
@@ -592,7 +755,7 @@ contains
             populations(quao%atom_of(i)) = populations(quao%atom_of(i)) &
                                            + quao%population_bond_order(i, i)
          end do
-         if (present(occupations) .and. dims%n_core > 0) then
+         if (allocated(filling) .and. dims%n_core > 0) then
             ! A correlated density's core orbitals hold what it puts in them,
             ! which is two only for a wave function that keeps them closed: a
             ! relaxed density's occupations are not bounded by two. Given to
@@ -601,11 +764,11 @@ contains
             allocate (core_density(dims%n_core, dims%n_core))
             core_density = 0.0_dp
             do i = 1, dims%n_core
-               core_density(i, i) = occupations(core_index(i))
+               core_density(i, i) = filling(core_index(i))
             end do
             call quasi_atomic_orbitals(atomic_numbers, core_orbitals, dims%n_core, &
-                                       mixed, core_off, core_n, core_quao, error, &
-                                       valence_density=core_density)
+                                       mixed, core_shells%offset, core_shells%count, &
+                                       core_quao, error, valence_density=core_density)
             if (error%has_error()) return
             do i = 1, core_quao%n_quao
                populations(core_quao%atom_of(i)) = populations(core_quao%atom_of(i)) &
@@ -717,8 +880,8 @@ contains
          ! ranges. Left unoriented deliberately -- see `quao_interference`.
          if (dims%n_core > 0) then
             call quasi_atomic_orbitals(atomic_numbers, core_orbitals, &
-                                       dims%n_core, mixed, core_off, core_n, &
-                                       core_quao, error)
+                                       dims%n_core, mixed, core_shells%offset, &
+                                       core_shells%count, core_quao, error)
             if (error%has_error()) return
             call combine_quao_sets(core_quao, quao, full_quao, error)
          else
@@ -784,11 +947,18 @@ contains
          ! cumulant is the part no determinant can produce, it is zero unless
          ! all four of its indices are active, and it is carried here from the
          ! orbitals it was computed in rather than from the natural ones.
-         correlated = present(active_dm2) .and. present(active_dm1) .and. &
-                      present(active_orbitals)
+         ! Singly occupied orbitals bring one too: the expression pairs every
+         ! electron with one of the other spin.
+         correlated = (present(active_dm2) .and. present(active_dm1) .and. &
+                       present(active_orbitals)) .or. open_determinant
          if (correlated) then
             call mol%overlap(s_ao)
-            call quao_projection(full_quao, s_ao, active_orbitals, u_active, &
+            if (open_determinant) then
+               cumulant_orbitals = orbitals(:, n_closed + 1:dims%n_occupied)
+            else
+               cumulant_orbitals = active_orbitals
+            end if
+            call quao_projection(full_quao, s_ao, cumulant_orbitals, u_active, &
                                  span_deficit, error)
             if (error%has_error()) return
             ! The active orbitals are not quite inside the span -- they were
@@ -799,7 +969,11 @@ contains
                   "    active orbitals outside the quasi-atomic span ", span_deficit
                if (loud) call logger%info(trim(line))
             end if
-            call active_cumulant(active_dm1, active_dm2, cumulant)
+            if (open_determinant) then
+               call high_spin_cumulant(unpaired, cumulant)
+            else
+               call active_cumulant(active_dm1, active_dm2, cumulant)
+            end if
             call transform_cumulant(u_active, cumulant, cumulant_quao, error)
             if (error%has_error()) return
             call two_electron_decomposition(full_quao, full_quao%population_bond_order, &
@@ -846,41 +1020,64 @@ contains
          ! table of large numbers into the energy of formation: what it costs to
          ! prepare each atom in the shape the molecule needs, against what the
          ! pairs give back.
-         call free_atom_energies(mol, free_energy, error)
-         if (error%has_error()) return
-         allocate (adaptation(natm))
-         adaptation = tot_intra - free_energy
-         formation = sum(adaptation) + 0.5_dp*sum(tot_inter)
-         if (loud) call print_formation(adaptation, free_energy, tot_intra, tot_inter, &
-                                        element_symbols, formation)
+         !
+         ! Which free atoms a charged molecule comes apart into is the deck's
+         ! to say. Neutral ones would put the electron it has lost, an
+         ! ionisation energy, into the number.
+         has_free_atoms = sum(atomic_numbers) == n_electrons .or. present(atom_charges)
+         if (has_free_atoms) then
+            call free_atom_energies(mol, free_energy, error)
+            if (error%has_error()) return
+            if (present(atom_charges)) then
+               where (atom_charges /= 0) free_energy = 0.0_dp
+            end if
+            allocate (adaptation(natm))
+            adaptation = tot_intra - free_energy
+            formation = sum(adaptation) + 0.5_dp*sum(tot_inter)
+            if (loud) call print_formation(adaptation, free_energy, tot_intra, tot_inter, &
+                                           element_symbols, formation)
+         else
+            call logger%warning("  no energy of formation for a molecule with a charge "// &
+                                "of "//to_char(sum(atomic_numbers) - n_electrons)//": "// &
+                                missing_free_atoms(atomic_numbers, n_electrons)// &
+                                " The atom and atom-pair energies do not depend on it.")
+         end if
 
          ! Handed out here rather than at the end of the routine, so a caller
          ! that asked for the decomposition gets it even if the no-sharing CI it
          ! also asked for turns out to be unaffordable.
          if (present(atom_energy)) atom_energy = tot_intra
-         if (present(free_atom_energy)) free_atom_energy = free_energy
+         if (present(free_atom_energy) .and. has_free_atoms) free_atom_energy = free_energy
          if (present(pair_energy)) pair_energy = tot_inter
          if (present(pair_classical)) pair_classical = classical
-         if (present(formation_energy)) formation_energy = formation
+         if (present(formation_energy) .and. has_free_atoms) formation_energy = formation
 
          ! What the molecule would be if the atoms shared electrons without ever
          ! lending them. Last, because it is a separate calculation rather than
          ! a rearrangement of this one.
          if (want_no_sharing) then
             call clk%lap("energy decomposition")
+            if (confinement%available) then
+               call check_confinement(confinement, element_symbols, &
+                                      valence_wavefunction%ormas%min_electrons, &
+                                      valence_wavefunction%ormas%max_electrons, error)
+               if (error%has_error()) return
+            end if
             if (want_split) then
                call no_sharing_analysis(mol, full_quao, quao, dims%n_core, &
                                         atomic_numbers, natm, &
                                         core_orbitals, valence_internal, &
-                                        ci_route, error, valence_wavefunction, &
+                                        ci_route, unpaired, error, converged, &
                                         densities=valence_densities, &
-                                        minimal_basis=minimal_basis)
+                                        minimal_basis=minimal_basis, &
+                                        atom_charges=atom_charges)
             else
                call no_sharing_analysis(mol, full_quao, quao, dims%n_core, &
                                         atomic_numbers, natm, &
                                         core_orbitals, valence_internal, &
-                                        ci_route, error, valence_wavefunction, &
-                                        minimal_basis=minimal_basis)
+                                        ci_route, unpaired, error, converged, &
+                                        minimal_basis=minimal_basis, &
+                                        atom_charges=atom_charges)
             end if
             if (error%has_error()) return
             call clk%lap("no-sharing wave function")
@@ -890,26 +1087,33 @@ contains
          ! pieces sum to, so this must equal the total less the free atoms. It
          ! catches a free-atom energy landing on the wrong atom, which nothing
          ! else here would notice.
-         if (abs(formation - (kinetic_total(tot_intra, tot_inter) - sum(free_energy))) &
-             > BALANCE_TOL) then
-            call error%set(ERROR_VALIDATION, "the energy of formation does not match "// &
-                           "the total less the free atoms, so the atomic references "// &
-                           "were not subtracted from the atoms they belong to.")
-            return
+         if (has_free_atoms) then
+            if (abs(formation - (kinetic_total(tot_intra, tot_inter) - sum(free_energy))) &
+                > BALANCE_TOL) then
+               call error%set(ERROR_VALIDATION, "the energy of formation does not match "// &
+                              "the total less the free atoms, so the atomic references "// &
+                              "were not subtracted from the atoms they belong to.")
+               return
+            end if
          end if
 
          one_electron = kinetic_total(kin_intra, kin_inter) + &
                         kinetic_total(nuc_intra, nuc_inter)
          call mol%core_hamiltonian(h_core)
-         call one_electron_reference(orbitals, dims%n_occupied, occupations, &
+         call one_electron_reference(orbitals, dims%n_occupied, filling, &
                                      h_core, density_ao, reference)
+         if (open_determinant) then
+            allocate (spin_density(size(orbitals, 1), size(orbitals, 1)))
+            call pic_gemm(cumulant_orbitals, cumulant_orbitals, spin_density, transb="T")
+         end if
          total_energy = one_electron + two_electron + mol%nuclear_repulsion()
          ! The reference built from the orbitals is a determinant expression and
          ! describes a correlated wave function not at all, so for one of those
          ! the energy the calculation reported is what the decomposition is held
          ! against instead. Either way it is a number reached without any of
          ! this arithmetic, which is the whole point of comparing.
-         if (correlated .and. .not. present(reference_energy)) then
+         if (correlated .and. .not. open_determinant &
+             .and. .not. present(reference_energy)) then
             call error%set(ERROR_VALIDATION, "a correlated energy decomposition was "// &
                            "asked for without the energy to check it against. The "// &
                            "reference built here assumes a single determinant and "// &
@@ -919,7 +1123,7 @@ contains
          if (present(reference_energy)) then
             reference = reference_energy
          else
-            reference = reference + two_electron_reference(density_ao, eri_ao) + &
+            reference = reference + two_electron_reference(density_ao, eri_ao, spin_density) + &
                         mol%nuclear_repulsion()
          end if
 
@@ -994,12 +1198,19 @@ contains
       if (want_split) then
          if (.not. want_no_sharing) then
             ! Not already run with the tables above.
+            if (confinement%available) then
+               call check_confinement(confinement, element_symbols, &
+                                      valence_wavefunction%ormas%min_electrons, &
+                                      valence_wavefunction%ormas%max_electrons, error)
+               if (error%has_error()) return
+            end if
             call no_sharing_analysis(mol, full_quao, quao, dims%n_core, &
                                      atomic_numbers, natm, &
                                      core_orbitals, valence_internal, &
-                                     ci_route, error, valence_wavefunction, &
+                                     ci_route, unpaired, error, converged, &
                                      densities=valence_densities, &
-                                     minimal_basis=minimal_basis)
+                                     minimal_basis=minimal_basis, &
+                                     atom_charges=atom_charges)
             if (error%has_error()) return
             call clk%lap("no-sharing wave function")
          end if
@@ -1009,7 +1220,8 @@ contains
          if (present(free_atom_provider)) then
             call resolve_formation(mol, atomic_numbers, coordinates, full_quao, &
                                    dims%n_core, valence_densities, &
-                                   free_atom_provider, resolution, error, minimal_basis)
+                                   free_atom_provider, resolution, error, minimal_basis, &
+                                   atom_charges)
          else
             atom_name = ""
             if (present(free_atom)) atom_name = free_atom
@@ -1019,10 +1231,20 @@ contains
             if (error%has_error()) return
             call resolve_formation(mol, atomic_numbers, coordinates, full_quao, &
                                    dims%n_core, valence_densities, &
-                                   named_free_atoms, resolution, error, minimal_basis)
+                                   named_free_atoms, resolution, error, minimal_basis, &
+                                   atom_charges)
          end if
          if (error%has_error()) return
-         if (loud) call print_formation_resolution(resolution, element_symbols)
+         if (loud) then
+            call print_formation_resolution(resolution, element_symbols)
+            if (resolution%available .and. departure%total > CORE_UNMOVED) then
+               write (line, "(a,es8.1,a)") "    core: ", departure%total, &
+                  " of an orbital lies outside the Hartree-Fock core. Rows that involve "// &
+                  "the core"
+               call logger%info(trim(line))
+               call logger%info("    are not comparable with those of a frozen-core table.")
+            end if
+         end if
          if (present(formation_table)) formation_table = resolution
          call clk%lap("formation resolution")
       end if
@@ -1032,7 +1254,7 @@ contains
 
       call aambs%destroy()
       deallocate (s_mbs, mixed, projection, valence_internal, kinetic, kbo)
-      deallocate (interference, core_off, core_n, val_off, val_n)
+      deallocate (interference, val_off, val_n)
    end subroutine run_quao_analysis
 
    subroutine write_quao_cubes(mol, quao, labels, atomic_numbers, element_symbols, &
@@ -1070,7 +1292,7 @@ contains
       character(len=:), allocatable :: path, symbol, kind_name, index_text
       character(len=160) :: first_line, second_line, line
       real(dp) :: norm
-      integer :: i, j, k, n_picked, per_pass, last, atom, biggest
+      integer :: i, j, k, n_picked, per_pass, last, atom
 
       if (error%has_error()) return
       allocate (chosen(quao%n_quao))
@@ -1140,11 +1362,7 @@ contains
          last = min(j + per_pass - 1, n_picked)
          do k = j, last
             coefficients(:, k - j + 1) = quao%orbitals(:, picked(k))
-            ! Phase fixed by the largest component, so a rerun gives the same file.
-            biggest = maxloc(abs(coefficients(:, k - j + 1)), dim=1)
-            if (coefficients(biggest, k - j + 1) < 0.0_dp) then
-               coefficients(:, k - j + 1) = -coefficients(:, k - j + 1)
-            end if
+            call fix_orbital_phase(coefficients(:, k - j + 1))
          end do
          call orbitals_on_grid(mol, grid, coefficients(:, 1:last - j + 1), values, error)
          if (error%has_error()) return
@@ -1193,6 +1411,79 @@ contains
       end do
    end subroutine write_quao_cubes
 
+   subroutine write_quao_molden(mol, quao, labels, element_symbols, core_orbitals, &
+                                core_occupations, path, error)
+      !! Write the core and every quasi-atomic orbital to one Molden file
+      !!
+      !! The core orbitals the analysis leaves out come first, labelled `core`,
+      !! so that the n-th orbital of the file is orbital n of the report. A
+      !! quasi-atomic orbital is labelled by its atom, 1-based, its strongest
+      !! bonding partner if it has one, and its type. Energies are written as
+      !! zero: these orbitals have none.
+      type(czt_molecule_t), intent(in) :: mol
+      type(quao_result_t), intent(in) :: quao
+      type(quao_labels_t), intent(in) :: labels
+      character(len=*), intent(in) :: element_symbols(:)
+      real(dp), intent(in) :: core_orbitals(:, :)   !! (n_ao, n_core)
+      real(dp), intent(in) :: core_occupations(:)   !! (n_core)
+      character(len=*), intent(in) :: path
+      type(error_t), intent(inout) :: error
+
+      integer, parameter :: LABEL_LEN = 31
+
+      real(dp), allocatable :: coefficients(:, :), occupations(:), energies(:)
+      character(len=LABEL_LEN), allocatable :: names(:)
+      character(len=:), allocatable :: name
+      integer :: n_core, n_orb, i, k, partner
+
+      if (error%has_error()) return
+      n_core = size(core_orbitals, 2)
+      n_orb = n_core + quao%n_quao
+      allocate (coefficients(size(quao%orbitals, 1), n_orb), occupations(n_orb))
+      allocate (energies(n_orb), names(n_orb))
+      energies = 0.0_dp
+
+      coefficients(:, 1:n_core) = core_orbitals
+      occupations(1:n_core) = core_occupations
+      names(1:n_core) = "core"
+      do i = 1, quao%n_quao
+         k = n_core + i
+         coefficients(:, k) = quao%orbitals(:, i)
+         occupations(k) = quao%population_bond_order(i, i)
+         name = trim(adjustl(element_symbols(quao%atom_of(i))))//to_char(quao%atom_of(i))
+         if (labels%partner_count(i) > 0) then
+            partner = quao%atom_of(labels%partner(i, 1))
+            name = name//"-"//trim(adjustl(element_symbols(partner)))//to_char(partner)
+         end if
+         name = name//"_"//kind_in_label(trim(quao_type_name(labels%orbital_type(i), &
+                                                             labels%dominant_l(i))))
+         names(k) = name
+      end do
+      do k = 1, n_orb
+         call fix_orbital_phase(coefficients(:, k))
+      end do
+
+      call write_molden(path, mol, coefficients, names, occupations, energies, &
+                        "Core and quasi-atomic orbitals, numbered as in the report", &
+                        error)
+      if (error%has_error()) return
+      call logger%info("")
+      call logger%info("  Molden file: "//to_char(n_orb)//" orbitals in "//path)
+   end subroutine write_quao_molden
+
+   pure function kind_in_label(text) result(clean)
+      !! An orbital type name with its blanks and slashes turned into `_`
+      character(len=*), intent(in) :: text
+      character(len=len(text)) :: clean
+
+      integer :: i
+
+      clean = text
+      do i = 1, len(text)
+         if (text(i:i) == " " .or. text(i:i) == "/") clean(i:i) = "_"
+      end do
+   end function kind_in_label
+
    pure function file_safe(text) result(clean)
       !! `text` with everything a file name should not hold turned into `_`
       character(len=*), intent(in) :: text
@@ -1210,84 +1501,9 @@ contains
       end do
    end function file_safe
 
-   subroutine select_core_orbitals(projection, core_off, core_n, dims, core_index, &
-                                   valence_index, loud, error)
-      !! Which occupied orbitals are the chemical core, by where they lie
-      !!
-      !! The `n_core` occupied orbitals with the most weight in the atoms'
-      !! core minimal-basis shells, and the rest of the occupied ones. Not
-      !! the first `n_core` in the order given: that is the order of orbital
-      !! energies or of occupations, and a ligand's valence shell can lie
-      !! below a metal's outermost core shell. In KF the fluorine 2s is below
-      !! the potassium 3p, so counting from the bottom makes a fluorine 2s
-      !! core and leaves a potassium 3p in the valence space.
-      !!
-      !! A choice among the orbitals as given, not a rotation of them, so
-      !! wherever the core already comes first nothing changes, and a
-      !! correlated density stays diagonal in its natural orbitals.
-      real(dp), intent(in) :: projection(:, :)
-         !! (n_mo, n_mbs) `< MO | A#a >`, from `mo_aambs_overlap`
-      integer, intent(in) :: core_off(:), core_n(:)
-         !! (n_atoms) where each atom's core minimal-basis functions sit
-      type(aambs_dimensions_t), intent(in) :: dims
-      integer, allocatable, intent(out) :: core_index(:)
-         !! (n_core) the core orbitals, in the order they were given
-      integer, allocatable, intent(out) :: valence_index(:)
-         !! (n_valocc) the other occupied orbitals, likewise
-      logical, intent(in) :: loud
-      type(error_t), intent(inout) :: error
-
-      real(dp), allocatable :: weight(:)
-      logical, allocatable :: is_core(:)
-      character(len=160) :: line
-      integer :: n_occ, i, k, iatom, pick, weakest_core, strongest_valence
-
-      if (error%has_error()) return
-      n_occ = dims%n_occupied
-      allocate (weight(n_occ), is_core(n_occ))
-      weight = 0.0_dp
-      do iatom = 1, size(core_n)
-         do k = core_off(iatom) + 1, core_off(iatom) + core_n(iatom)
-            weight = weight + projection(1:n_occ, k)**2
-         end do
-      end do
-
-      is_core = .false.
-      do k = 1, dims%n_core
-         pick = maxloc(weight, dim=1, mask=.not. is_core)
-         is_core(pick) = .true.
-      end do
-      core_index = pack([(i, i=1, n_occ)], is_core)
-      valence_index = pack([(i, i=1, n_occ)],.not. is_core)
-      if (dims%n_core == 0 .or. dims%n_valocc == 0) return
-
-      weakest_core = minloc(weight, dim=1, mask=is_core)
-      strongest_valence = maxloc(weight, dim=1, mask=.not. is_core)
-      if (weight(weakest_core) < 1.0_dp - CORE_WEIGHT_SLACK &
-          .or. weight(strongest_valence) > CORE_WEIGHT_SLACK) then
-         write (line, "(a,i0,a,f6.3,a,i0,a,f6.3,a)") "occupied orbital ", weakest_core, &
-            " has ", weight(weakest_core), " of itself in the atoms' core shells and "// &
-            "orbital ", strongest_valence, " has ", weight(strongest_valence), "."
-         call error%set(ERROR_VALIDATION, "the occupied orbitals do not divide into a "// &
-                        "chemical core and a valence shell: "//trim(line)//" A core "// &
-                        "orbital carries nearly all of itself there and a valence "// &
-                        "one a few per cent, so these are mixtures, and the "// &
-                        "quasi-atomic analysis has no core to set apart.")
-         return
-      end if
-
-      if (loud .and. any(core_index /= [(i, i=1, dims%n_core)])) then
-         write (line, "(a,i0,a,f6.3,a,i0,a,f6.3,a)") "    core orbitals               "// &
-            "not the lowest: orbital ", strongest_valence, " (", &
-            weight(strongest_valence), " in the atoms' core shells) is valence, "// &
-            "orbital ", weakest_core, " (", weight(weakest_core), ") is core"
-         call logger%info(trim(line))
-      end if
-   end subroutine select_core_orbitals
-
    subroutine check_quao_request(mol, atomic_numbers, n_electrons, error, minimal_basis, &
                                  energy_decomposition, no_sharing, no_sharing_ci, &
-                                 adaptation_split, free_atom)
+                                 adaptation_split, free_atom, multiplicity, atom_charges)
       !! Refuse a bonding analysis that the molecule and the request already rule out
       !!
       !! Everything here is decided by what a deck holds -- the atoms, the
@@ -1310,13 +1526,15 @@ contains
       character(len=*), intent(in), optional :: no_sharing_ci
       logical, intent(in), optional :: adaptation_split
       character(len=*), intent(in), optional :: free_atom
-         !! As `run_quao_analysis` takes it
+      integer, intent(in), optional :: multiplicity
+      integer, intent(in), optional :: atom_charges(:)
+         !! All three as `run_quao_analysis` takes them
 
       type(aambs_dimensions_t) :: dims
       type(error_t) :: counting
       integer, allocatable :: ang(:), first(:), ncomp(:)
       character(len=:), allocatable :: set_name
-      logical :: want_split, want_resolution
+      logical :: want_split, want_resolution, want_projection
       integer :: n_sub
 
       if (error%has_error()) return
@@ -1326,7 +1544,9 @@ contains
       if (present(energy_decomposition)) then
          want_resolution = want_resolution .or. energy_decomposition
       end if
-      if (present(no_sharing)) want_resolution = want_resolution .or. no_sharing
+      want_projection = want_split
+      if (present(no_sharing)) want_projection = want_projection .or. no_sharing
+      want_resolution = want_resolution .or. want_projection
       set_name = aambs_set_name(minimal_basis)
 
       ! Before the charge: `n_electrons` leaves out the electrons an effective
@@ -1355,14 +1575,9 @@ contains
                         "centre has no free atom to be measured against.")
          return
       end if
-      if (want_split .and. sum(atomic_numbers) /= n_electrons) then
-         call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
-                        "adaptation_split on a molecule that carries a charge of "// &
-                        to_char(sum(atomic_numbers) - n_electrons)//": the split "// &
-                        "measures a molecule against its neutral free atoms, and an "// &
-                        "energy of formation from neutral atoms is defined for a "// &
-                        "neutral molecule.")
-         return
+      if (want_projection .or. (want_resolution .and. present(atom_charges))) then
+         call check_atom_charges(atomic_numbers, n_electrons, error, atom_charges)
+         if (error%has_error()) return
       end if
 
       ! Whether the set exists is found here, since its Hamiltonian is read
@@ -1372,7 +1587,8 @@ contains
 
       ! Pure counting: an element the set does not hold, an odd electron
       ! count, more occupied orbitals than the minimal basis has room for.
-      call aambs_dimensions(atomic_numbers, n_electrons, dims, counting, minimal_basis)
+      call aambs_dimensions(atomic_numbers, n_electrons, dims, counting, minimal_basis, &
+                            multiplicity)
       if (counting%has_error()) then
          call error%set(ERROR_VALIDATION, "properties.bonding_analysis on the atomic "// &
                         "minimal basis '"//set_name//"' (properties.bonding_analysis."// &
@@ -1432,6 +1648,139 @@ contains
          end if
       end if
    end subroutine check_quao_request
+
+   function missing_free_atoms(atomic_numbers, n_electrons) result(reason)
+      !! Why a charged molecule given no `atom_charges` has no free atoms, and
+      !! what to do about it where `check_atom_charges` would accept an answer
+      integer, intent(in) :: atomic_numbers(:)
+      integer, intent(in) :: n_electrons
+      character(len=:), allocatable :: reason
+
+      integer :: molecule
+
+      molecule = sum(atomic_numbers) - n_electrons
+      if (molecule > 0 .and. molecule <= count(atomic_numbers == 1)) then
+         reason = "which free atoms it is measured from is not decided. If they are "// &
+                  "neutral atoms and "//to_char(molecule)//" bare proton(s), say which "// &
+                  "hydrogens those are in properties.bonding_analysis.atom_charges, one "// &
+                  "integer an atom, as in [0, 1] for H + H+."
+      else
+         reason = "the only free ion implemented is the bare proton, and this "// &
+                  "charge cannot be put on the hydrogens as protons."
+      end if
+   end function missing_free_atoms
+
+   subroutine check_atom_charges(atomic_numbers, n_electrons, error, atom_charges)
+      !! Refuse a no-sharing wave function whose atoms are not decided
+      !!
+      !! The papers define it for a neutral molecule: the determinants with as
+      !! many electrons on each atom as its nucleus has charge. A charged
+      !! molecule has no such determinant, and which atoms carry the charge is
+      !! a choice nothing here can make, so the deck makes it. The one ion
+      !! there is a free atom for is the bare hydrogen nucleus.
+      integer, intent(in) :: atomic_numbers(:)
+      integer, intent(in) :: n_electrons
+      type(error_t), intent(inout) :: error
+      integer, intent(in), optional :: atom_charges(:)
+
+      character(len=*), parameter :: KEY = "properties.bonding_analysis.atom_charges"
+      integer :: molecule, a
+
+      if (error%has_error()) return
+      molecule = sum(atomic_numbers) - n_electrons
+      if (.not. present(atom_charges)) then
+         if (molecule == 0) return
+         call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
+                        "adaptation_split or no_sharing on a molecule that carries a "// &
+                        "charge of "//to_char(molecule)//": the no-sharing wave "// &
+                        "function has every atom neutral, and an energy of formation "// &
+                        "from neutral atoms is defined for a neutral molecule. Here "// &
+                        missing_free_atoms(atomic_numbers, n_electrons))
+         return
+      end if
+      if (size(atom_charges) /= size(atomic_numbers)) then
+         call error%set(ERROR_VALIDATION, KEY//" has "//to_char(size(atom_charges))// &
+                        " entries for "//to_char(size(atomic_numbers))//" atoms.")
+         return
+      end if
+      do a = 1, size(atomic_numbers)
+         if (atom_charges(a) == 0) cycle
+         if (atomic_numbers(a) == 1 .and. atom_charges(a) == 1) cycle
+         call error%set(ERROR_VALIDATION, KEY//" gives atom "//to_char(a - 1)// &
+                        " (from 0) a charge of "//to_char(atom_charges(a))//". Only a "// &
+                        "hydrogen atom may be charged, by one: a bare nucleus has no "// &
+                        "energy to compute, and no other free ion is implemented.")
+         return
+      end do
+      if (sum(atom_charges) /= molecule) then
+         call error%set(ERROR_VALIDATION, KEY//" adds up to "// &
+                        to_char(sum(atom_charges))//" and the molecule carries a "// &
+                        "charge of "//to_char(molecule)//".")
+         return
+      end if
+   end subroutine check_atom_charges
+
+   pure subroutine high_spin_cumulant(n, cumulant)
+      !! `active_cumulant` of `n` singly occupied orbitals with parallel spins
+      !!
+      !! `dm1 = 1` and `dm2(p,q,r,s) = d_pq d_rs - d_ps d_qr`, so what the
+      !! closed-shell expression `dm1 dm1 - dm1 dm1/2` misses is half of the
+      !! exchange: `-d_ps d_qr/2`.
+      integer, intent(in) :: n
+      real(dp), allocatable, intent(out) :: cumulant(:, :, :, :)
+
+      integer :: p, q
+
+      allocate (cumulant(n, n, n, n))
+      cumulant = 0.0_dp
+      do q = 1, n
+         do p = 1, n
+            cumulant(p, q, q, p) = -0.5_dp
+         end do
+      end do
+   end subroutine high_spin_cumulant
+
+   pure function requests_no_sharing(no_sharing, adaptation_split) result(wanted)
+      !! Whether the no-sharing wave function is going to be built
+      logical, intent(in), optional :: no_sharing, adaptation_split
+      logical :: wanted
+
+      wanted = .false.
+      if (present(no_sharing)) wanted = no_sharing
+      if (present(adaptation_split)) wanted = wanted .or. adaptation_split
+   end function requests_no_sharing
+
+   subroutine check_complete_valence_space(n_active, n_alpha, n_beta, reason, error)
+      !! Refuse a no-sharing analysis that needs a complete space it cannot hold
+      !!
+      !! Everything but a restricted wave function whose localization stayed in
+      !! its subspaces needs the whole determinant rectangle: to solve in, or
+      !! to write a restricted vector out over.
+      integer, intent(in) :: n_active, n_alpha, n_beta
+      character(len=*), intent(in) :: reason
+         !! Why the complete space is needed, as a clause
+      type(error_t), intent(inout) :: error
+
+      real(dp) :: determinants
+      character(len=16) :: text
+
+      if (error%has_error()) return
+      ! In floating point: the product of two string counts overflows an
+      ! integer long before either count does.
+      determinants = real(n_strings(n_active, n_alpha), dp)* &
+                     real(n_strings(n_active, n_beta), dp)
+      if (determinants <= real(MAX_RECTANGLE, dp)) return
+      write (text, "(es9.2)") determinants
+      call error%set(ERROR_VALIDATION, "properties.bonding_analysis no_sharing and "// &
+                     "adaptation_split need the complete valence space here, CAS("// &
+                     to_char(n_alpha + n_beta)//","//to_char(n_active)//") of "// &
+                     trim(adjustl(text))//" determinants, because "//reason// &
+                     ". That is past the "//to_char(MAX_RECTANGLE)//" this holds. An "// &
+                     "occupation-restricted wave function (keywords.mcscf.ormas) over "// &
+                     "the full valence space is analysed in its own space when "// &
+                     "restrict_localization is set and its subspaces leave every atom "// &
+                     "its orbitals.")
+   end subroutine check_complete_valence_space
 
    subroutine resolve_correlating_density(mol, atomic_numbers, element_symbols, &
                                           coordinates, orbitals, occupations, core, &
@@ -1616,7 +1965,7 @@ contains
       energy = sum(density_ao*h)
    end subroutine one_electron_reference
 
-   pure function two_electron_reference(density_ao, eri_ao) result(energy)
+   pure function two_electron_reference(density_ao, eri_ao, spin_density) result(energy)
       !! The two-electron energy straight from the atomic-orbital density
       !!
       !! The same `Gamma = gamma gamma - (1/2) gamma gamma` as the decomposition
@@ -1624,6 +1973,8 @@ contains
       !! independently so that comparing the two is a check.
       real(dp), intent(in) :: density_ao(:, :)
       real(dp), intent(in) :: eri_ao(:, :, :, :)
+      real(dp), intent(in), allocatable :: spin_density(:, :)
+         !! Alpha less beta, allocated for an open-shell determinant alone
       real(dp) :: energy
 
       integer :: n, mu, nu, la, si
@@ -1636,6 +1987,17 @@ contains
                do si = 1, n
                   energy = energy + 0.5_dp*(density_ao(mu, nu)*density_ao(la, si) &
                                             - 0.5_dp*density_ao(mu, si)*density_ao(la, nu)) &
+                           *eri_ao(mu, nu, la, si)
+               end do
+            end do
+         end do
+      end do
+      if (.not. allocated(spin_density)) return
+      do si = 1, n
+         do la = 1, n
+            do nu = 1, n
+               do mu = 1, n
+                  energy = energy - 0.25_dp*spin_density(mu, si)*spin_density(la, nu) &
                            *eri_ao(mu, nu, la, si)
                end do
             end do
@@ -1706,19 +2068,12 @@ contains
       character(len=160) :: line
       integer :: n_val
 
-      adopted = .false.
-      if (.not. present(offered)) return
-      if (.not. allocated(offered%orbitals)) return
+      adopted = offers_valence_space(offered, dims, n_vvo, n_electrons, &
+                                     size(valence_internal, 1))
+      if (.not. adopted) return
 
       n_val = dims%n_valocc + n_vvo
-      if (offered%n_active /= n_val) return
-      if (offered%n_inactive /= dims%n_core) return
-      if (offered%n_alpha + offered%n_beta /= n_electrons - 2*dims%n_core) return
-      if (size(offered%orbitals, 2) /= n_val) return
-      if (size(offered%orbitals, 1) /= size(valence_internal, 1)) return
-
       valence_internal = offered%orbitals
-      adopted = .true.
       if (loud) then
          write (line, "(a,i0,a,i0,a)") "    valence space               the "// &
             "calculation's own, CAS(", offered%n_alpha + offered%n_beta, ",", &
@@ -1726,6 +2081,230 @@ contains
          call logger%info(trim(line))
       end if
    end subroutine adopt_valence_space
+
+   subroutine claim_the_whole_space(quao, free_quao, element_symbols)
+      !! Each atom's precursors claimed of the whole valence space
+      !!
+      !! The paper's definition (its section 3.2, step i), whatever subspaces the
+      !! quasi-atomic orbitals themselves are confined to. The molecule-adapted
+      !! orbitals are made of them. An atom the subspaces gave more or fewer
+      !! orbitals than the free localization does keeps their claims, with a
+      !! warning; it has no counterpart in the free atom either, and a
+      !! resolution of the energy of formation is refused for that.
+      type(quao_result_t), intent(inout) :: quao   !! Confined
+      type(quao_result_t), intent(in) :: free_quao
+      character(len=*), intent(in) :: element_symbols(:)
+
+      integer :: i, j, n_confined, n_free
+
+      do i = 1, size(element_symbols)
+         n_confined = count(quao%atom_of == i)
+         n_free = count(free_quao%atom_of == i)
+         if (n_confined /= n_free) then
+            call logger%warning("  the occupation-restricted subspaces give "// &
+                                trim(adjustl(element_symbols(i)))//to_char(i)//" "// &
+                                to_char(n_confined)//" quasi-atomic orbitals where the "// &
+                                "free localization gives it "//to_char(n_free)//", so "// &
+                                "its precursors are those of the subspaces")
+            cycle
+         end if
+         quao%precursors(:, pack([(j, j=1, quao%n_quao)], quao%atom_of == i)) = &
+            free_quao%precursors(:, pack([(j, j=1, quao%n_quao)], free_quao%atom_of == i))
+      end do
+   end subroutine claim_the_whole_space
+
+   subroutine choose_partition(mol, core_orbitals, offered, atoms, loud, adapted, moved, &
+                               restriction, error)
+      !! The subspaces the localization is confined to, and the wave function in them
+      !!
+      !! None where the windows took nothing from the wave function: they exclude
+      !! no determinant, or it is a state of the complete space all the same.
+      type(czt_molecule_t), intent(in) :: mol
+      real(dp), intent(in) :: core_orbitals(:, :)           !! (n_ao, n_inactive)
+      type(valence_wavefunction_t), intent(in) :: offered   !! A restricted one
+      type(atomic_claims_t), intent(in) :: atoms
+      logical, intent(in) :: loud
+      type(valence_wavefunction_t), intent(out) :: adapted
+         !! `offered` in the orbitals of another partition, where `moved`
+      logical, intent(out) :: moved
+      integer, allocatable, intent(out) :: restriction(:)
+         !! The orbital each subspace starts at. Unallocated where the
+         !! localization is free.
+      type(error_t), intent(inout) :: error
+
+      type(settled_partition_t) :: settled
+      real(dp), allocatable :: flat(:)
+      character(len=:), allocatable :: rule
+      character(len=160) :: line
+
+      moved = .false.
+      restriction = offered%ormas%first_orbital
+      if (allocated(offered%ci_flat)) then
+         flat = offered%ci_flat
+      else if (allocated(offered%ci)) then
+         call gather_restricted_ci(offered%ormas, offered%ci, flat, error)
+      end if
+      if (error%has_error()) return
+      if (allocated(flat)) then
+         if (belongs_to_the_complete_space()) then
+            deallocate (restriction)
+            return
+         end if
+         if (error%has_error()) return
+         call settle_partition(offered%ormas, flat, offered%orbitals, atoms, settled, error)
+         if (error%has_error()) return
+      end if
+      if (loud) then
+         write (line, "(a,i0,a)") "    localization                confined to ", &
+            size(restriction), " occupation-restricted subspaces"
+         call logger%info(trim(line))
+      end if
+      if (.not. settled%moved) return
+
+      ! TODO(mqc): of a stretched bond's several states the one resolved is the
+      ! one the orbital optimisation ended in, by its starting orbitals and up to
+      ! 1.6e-4 hartree above another. The rows of a scan jump with it.
+      moved = .true.
+      adapted%ormas = offered%ormas
+      adapted%n_inactive = offered%n_inactive
+      adapted%n_active = offered%n_active
+      adapted%n_alpha = offered%n_alpha
+      adapted%n_beta = offered%n_beta
+      adapted%energy = offered%energy
+      call move_alloc(settled%ci, adapted%ci_flat)
+      allocate (adapted%orbitals, mold=offered%orbitals)
+      call pic_gemm(offered%orbitals, settled%rotation, adapted%orbitals)
+      if (loud) then
+         rule = "the most atomic is used"
+         if (settled%holds_free) rule = "one that holds the free orbitals is used"
+         call logger%info("    lone pairs                  the wave function lies in several "// &
+                          "partitions; "//rule)
+         write (line, "(a,f8.5,a,f8.5,a)") "    atomic character            ", &
+            settled%character, ", and ", settled%character_given, &
+            " where the calculation left them"
+         call logger%info(trim(line))
+      end if
+      if (settled%faint > FAINT_LOW .and. settled%faint < FAINT_HIGH) then
+         write (line, "(a,es8.1)") "  the fourth eigenvalue of this bond's pair of "// &
+            "holes is only ", settled%faint
+         call logger%warning(trim(line)//". The bond is near the length where a second "// &
+                             "family of partitions appears: the exclusion, Coulombic and "// &
+                             "interference rows depend on the convergence of the orbitals "// &
+                             "by 0.01 to 0.4 millihartree, and step as the bond is "// &
+                             "stretched. A tighter keywords.mcscf.orbital_convergence "// &
+                             "helps, except at that length itself.")
+      end if
+
+   contains
+
+      logical function belongs_to_the_complete_space() result(belongs)
+         !! Whether the restriction restricts this wave function at all
+         real(dp), allocatable :: h_eff(:, :), eri_act(:, :, :, :), all_orbitals(:, :)
+         real(dp) :: core_energy, outside
+
+         belongs = describes_a_cas(offered%ormas)
+         if (belongs) then
+            if (loud) call logger%info("    localization                free: the windows "// &
+                                       "of the occupation-restricted subspaces exclude "// &
+                                       "nothing")
+            return
+         end if
+         if (n_strings(offered%n_active, offered%n_alpha)* &
+             n_strings(offered%n_active, offered%n_beta) > MAX_COMPLETE_PRODUCT) then
+            if (loud) call logger%info("    complete space              too large to ask "// &
+                                       "whether the subspaces took anything from the state")
+            return
+         end if
+         allocate (all_orbitals(size(offered%orbitals, 1), &
+                                offered%n_inactive + offered%n_active))
+         all_orbitals(:, :offered%n_inactive) = core_orbitals
+         all_orbitals(:, offered%n_inactive + 1:) = offered%orbitals
+         call active_space_integrals(mol, all_orbitals, offered%n_inactive, &
+                                     offered%n_active, h_eff, eri_act, core_energy, error)
+         call leaves_the_space(offered%ormas, flat, h_eff, eri_act, outside, error)
+         if (error%has_error()) return
+         belongs = outside < UNRESTRICTED
+         if (loud) then
+            write (line, "(a,es8.1,a)") "    complete space              its Hamiltonian "// &
+               "puts ", outside, " hartree of the state outside the subspaces"
+            call logger%info(trim(line))
+         end if
+         if (belongs .and. loud) then
+            call logger%info("    localization                free: the wave function is one "// &
+                             "of the complete space, which the")
+            call logger%info("                                occupation-restricted subspaces "// &
+                             "took nothing from")
+         end if
+      end function belongs_to_the_complete_space
+
+   end subroutine choose_partition
+
+   pure function offers_valence_space(offered, dims, n_vvo, n_electrons, n_ao) &
+      result(offers)
+      !! Whether a calculation's active space has the size of the valence shell
+      type(valence_wavefunction_t), intent(in), optional :: offered
+      type(aambs_dimensions_t), intent(in) :: dims
+      integer, intent(in) :: n_vvo, n_electrons, n_ao
+      logical :: offers
+
+      integer :: n_val
+
+      offers = .false.
+      if (.not. present(offered)) return
+      if (.not. allocated(offered%orbitals)) return
+      n_val = dims%n_valocc + n_vvo
+      offers = offered%n_active == n_val .and. offered%n_inactive == dims%n_core &
+               .and. offered%n_alpha + offered%n_beta == n_electrons - 2*dims%n_core &
+               .and. size(offered%orbitals, 2) == n_val &
+               .and. size(offered%orbitals, 1) == n_ao
+   end function offers_valence_space
+
+   subroutine propose_core(analysed, shells, dims, trial, occupations, offered, adopted)
+      !! Which orbitals the analysis would take for the core, and their rivals
+      !!
+      !! The inactive orbitals where the calculation's own valence space is
+      !! used, and otherwise the occupied ones with the most weight in the
+      !! atoms' core shells, as `select_core_orbitals` has it.
+      type(projected_orbitals_t), intent(in) :: analysed
+      type(core_shells_t), intent(in) :: shells
+      type(aambs_dimensions_t), intent(in) :: dims
+      type(core_trial_t), intent(out) :: trial
+      real(dp), intent(in), optional :: occupations(:)
+      type(valence_wavefunction_t), intent(in), optional :: offered
+      logical, intent(in) :: adopted
+         !! `offered`'s active orbitals are the valence space
+
+      real(dp), allocatable :: weight(:)
+      logical, allocatable :: is_core(:), is_full(:)
+      integer :: n_mo, i, k
+
+      n_mo = size(analysed%coefficients, 2)
+      allocate (is_full(n_mo))
+      is_full = .false.
+      if (present(occupations)) is_full = abs(occupations - 2.0_dp) < FULL_TOL
+      if (adopted) then
+         is_core = [(i <= dims%n_core, i=1, dims%n_occupied)]
+      else
+         call pick_core_orbitals(analysed%projection, shells, dims, is_core, weight)
+      end if
+      trial%core = pack([(i, i=1, dims%n_occupied)], is_core)
+      is_full(trial%core) = .false.
+      trial%also_full = pack([(i, i=1, n_mo)], is_full)
+      trial%source = CORE_FROM_DENSITY
+      if (present(offered)) trial%source = CORE_FROM_ACTIVE_SPACE
+      if (.not. adopted) return
+      trial%source = CORE_FROM_VALENCE_SHELL
+      if (offered%ormas%n_subspaces > 1) then
+         trial%lone_pairs_open = any(offered%ormas%min_electrons < offered%ormas%max_electrons)
+      end if
+
+      trial%n_undetermined = size(trial%also_full)
+      do k = 1, offered%ormas%n_subspaces
+         if (offered%ormas%min_electrons(k) == 2*offered%ormas%n_orbitals(k)) then
+            trial%n_undetermined = trial%n_undetermined - offered%ormas%n_orbitals(k)
+         end if
+      end do
+   end subroutine propose_core
 
    subroutine inherit_valence_ci(mol, offered, valence_quao, valence_internal, &
                                  n_core, n_active, na, nb, to_quao, declined)
@@ -1740,16 +2319,14 @@ contains
       !! valence space. Four things have to hold, and the third is the one that
       !! cannot be read off a dimension:
       !!
-      !!   1. The vector is a rectangle. A restricted space carries `ci_flat`
-      !!      instead, and its determinants are not closed under a rotation of
-      !!      the active orbitals in any case.
+      !!   1. There is a vector, a rectangle or a restricted space's `ci_flat`.
       !!   2. The counts agree -- same inactive, active and electrons.
       !!   3. The active orbitals **span the same space** as the valence-internal
       !!      set. A CASSCF has moved its orbitals, so equal dimensions prove
       !!      nothing; what proves it is that `<active|S|valence>` comes out
       !!      orthogonal, which two orthonormal bases of the same space give and
       !!      two bases of different spaces do not.
-      !!   4. Closed shell, since the projection downstream is.
+      !!   4. As many electrons of each spin as the state asked for has.
       !!
       !! Even then the energy is checked afterwards, in the caller: this routine
       !! establishes only that the offer is plausible.
@@ -1812,26 +2389,6 @@ contains
       deallocate (to_valence)
    end subroutine inherit_valence_ci
 
-   pure function spin_square(dm2, n_electrons) result(s_squared)
-      !! `<S^2>` of a wave function from its spin-traced two-particle density
-      !!
-      !! `-N(N-4)/4 - (1/2) sum_pq dm2(p,q,q,p)` with `dm2(p,q,r,s) =
-      !! <E_pq E_rs - delta_qr E_ps>`, as `mqc_rdm` writes it. Over the active
-      !! orbitals and electrons alone: closed inactive shells add nothing.
-      real(dp), intent(in) :: dm2(:, :, :, :)
-      integer, intent(in) :: n_electrons
-      real(dp) :: s_squared
-
-      integer :: p, q
-
-      s_squared = -0.25_dp*real(n_electrons, dp)*real(n_electrons - 4, dp)
-      do q = 1, size(dm2, 1)
-         do p = 1, size(dm2, 1)
-            s_squared = s_squared - 0.5_dp*dm2(p, q, q, p)
-         end do
-      end do
-   end function spin_square
-
    pure subroutine sort_ascending(values, order)
       !! Index permutation putting `values` in ascending order
       !!
@@ -1860,8 +2417,8 @@ contains
 
    subroutine no_sharing_analysis(mol, full_quao, valence_quao, n_core, &
                                   atomic_numbers, natm, core_orbitals, &
-                                  valence_internal, ci_route, error, offered, densities, &
-                                  minimal_basis)
+                                  valence_internal, ci_route, unpaired, error, offered, &
+                                  densities, minimal_basis, atom_charges)
       !! The no-sharing wave function, and what charge transfer is worth
       !!
       !! Three steps, of which only the first is expensive. A full valence CI is
@@ -1885,12 +2442,15 @@ contains
       !! the same number, which is the only thing that would catch the
       !! transformation being wrong.
       !!
-      !! Either way `Psi` is the **lowest singlet** of the space, which is what
-      !! a closed-shell deck asks for: not the lowest root, which for O2 is the
-      !! triplet's component, and not the lowest root of the symmetry one
-      !! determinant has, which is where a Davidson started from one stops.
-      !! A wave function the calculation offers is taken as it converged it, if
-      !! it is a singlet.
+      !! Either way `Psi` is the **lowest state of the spin asked for**, a
+      !! singlet for a closed-shell deck: not the lowest root, which for O2
+      !! asked for as a singlet is the triplet's component, and not the lowest
+      !! root of the symmetry one determinant has, which is where a Davidson
+      !! started from one stops. A wave function the calculation offers is
+      !! taken as it converged it, if it has that spin. Of the `2S+1` components
+      !! it is the one with `M_S = S`; every number here is a spin-free
+      !! expectation value and is the same in all of them. Counting electrons
+      !! on atoms is spin-free too, so `Psi-0` has the spin of `Psi`.
       !!
       !! The difference between the two energies is the charge-transfer
       !! stabilisation. `E(Psi-0)` must come out **above** `E(Psi)`, since a
@@ -1911,6 +2471,8 @@ contains
          !! the transformation from these to the quasi-atomic ones.
       integer, intent(in) :: ci_route
          !! `NO_SHARING_CI_TRANSFORM` or `NO_SHARING_CI_RESOLVE`
+      integer, intent(in) :: unpaired
+         !! `2S`, the alpha electrons in excess of the beta ones
       type(error_t), intent(inout) :: error
       type(valence_wavefunction_t), intent(in), optional :: offered
          !! A wave function the calculation already converged. Taken up only if
@@ -1923,21 +2485,29 @@ contains
       character(len=*), intent(in), optional :: minimal_basis
          !! The atomic minimal basis the orbitals were built on, which is
          !! where each atom's core count is read; absent is the default set
+      integer, intent(in), optional :: atom_charges(:)
+         !! (natm) electrons each atom lacks in `Psi-0`; absent is none
 
       real(dp), allocatable :: h_eff(:, :), eri_act(:, :, :, :)
       real(dp), allocatable :: dm1(:, :), dm2(:, :, :, :), ci(:, :)
-      real(dp), allocatable :: mo_basis(:, :), string_rotation(:, :)
+      real(dp), allocatable :: mo_basis(:, :), string_rotation(:, :), beta_rotation(:, :)
       type(timing_report_t) :: ns
-      real(dp), allocatable :: to_quao(:, :), spread_ci(:, :)
+      real(dp), allocatable :: to_quao(:, :), spread_ci(:, :), flat(:)
       type(casci_result_t) :: cas
       type(link_table_t) :: alpha, beta
       integer, allocatable :: neutral(:)
       character(len=160) :: line
       character(len=:), allocatable :: declined
-      real(dp) :: core_energy, e_psi, e_zero, recovered, e_check, s_squared
+      character(len=:), allocatable :: spin_name
+      real(dp) :: core_energy, e_psi, e_zero, recovered, e_check, s_squared, s_wanted
       integer :: n_active, n_valence_electrons, na, nb, iatom, core_orbitals_count
-      integer :: valence_orbitals, n_kept, n_total, n_ao
+      integer :: valence_orbitals, n_kept, n_ao
+      integer(int64) :: n_total, n_neutral
       logical :: inherited
+      logical :: contained
+         !! The wave function is a restricted one and the rotation to the
+         !! quasi-atomic orbitals keeps it in its own space, so `flat` holds it
+         !! and nothing is built over the complete one
 
       n_active = valence_quao%n_quao
 
@@ -1949,21 +2519,44 @@ contains
                                    valence_orbitals, error, minimal_basis)
          if (error%has_error()) return
          neutral(iatom) = atomic_numbers(iatom) - 2*core_orbitals_count
+         if (present(atom_charges)) neutral(iatom) = neutral(iatom) - atom_charges(iatom)
          n_valence_electrons = n_valence_electrons + neutral(iatom)
       end do
-      if (mod(n_valence_electrons, 2) /= 0) then
-         call error%set(ERROR_VALIDATION, "the valence shell holds an odd number of "// &
-                        "electrons, which this closed-shell analysis cannot describe.")
+      if (mod(n_valence_electrons - unpaired, 2) /= 0 .or. &
+          unpaired > n_valence_electrons) then
+         call error%set(ERROR_VALIDATION, "the valence shell holds "// &
+                        to_char(n_valence_electrons)//" electrons, which cannot have "// &
+                        to_char(unpaired)//" unpaired.")
          return
       end if
-      na = n_valence_electrons/2
-      nb = na
+      na = (n_valence_electrons + unpaired)/2
+      nb = (n_valence_electrons - unpaired)/2
+      s_wanted = 0.25_dp*real(unpaired*(unpaired + 2), dp)
+      spin_name = state_name(unpaired)
 
       call logger%info("")
       call logger%info("  no-sharing analysis")
       write (line, "(a,i0,a,i0,a)") "     full valence CAS(", n_valence_electrons, &
          ",", n_active, ") over the quasi-atomic orbitals"
       call logger%info(trim(line))
+
+      ! Before anything is built: a route that solves in the complete space
+      ! can only do so where the space fits.
+      if (present(offered) .and. ci_route == NO_SHARING_CI_RESOLVE) then
+         if (offered%ormas%n_subspaces > 1) then
+            call refuse_resolved_restriction(error)
+            return
+         end if
+      end if
+      if (ci_route == NO_SHARING_CI_RESOLVE) then
+         call check_complete_valence_space(n_active, na, nb, "no_sharing_ci is "// &
+                                           "'resolve', which solves a CI in it", error)
+      else if (.not. present(offered)) then
+         call check_complete_valence_space(n_active, na, nb, "the calculation has no "// &
+                                           "multiconfigurational wave function, so "// &
+                                           "one is solved for in it", error)
+      end if
+      if (error%has_error()) return
 
       ! The active-space Hamiltonian in the quasi-atomic basis. Needed on both
       ! routes -- the projected wave function's energy is built against it --
@@ -1975,17 +2568,18 @@ contains
       call ns%lap("active space integrals")
 
       inherited = .false.
+      contained = .false.
       if (ci_route == NO_SHARING_CI_RESOLVE) then
          call logger%info("     CI solved in the quasi-atomic basis")
          call run_czt_casci(mol, full_quao%orbitals, n_core, n_active, na, nb, &
-                            cas, error, verbose=.false., lowest_singlet=.true.)
+                            cas, error, verbose=.false., lowest_of_spin=.true.)
          call check_valence_ci(cas, error)
          if (error%has_error()) return
          e_psi = cas%energy
-         n_total = size(cas%ci_vector)
+         n_total = size(cas%ci_vector, kind=int64)
          ci = cas%ci_vector
          call ns%lap("valence CI")
-         s_squared = spin_square(cas%dm2, na + nb)
+         s_squared = spin_square_of_density(cas%dm2, na + nb)
          if (present(densities)) then
             densities%dm1 = cas%dm1
             densities%dm2 = cas%dm2
@@ -2001,12 +2595,31 @@ contains
                                     n_core, n_active, na, nb, to_quao, declined)
             if (allocated(to_quao)) then
                if (allocated(offered%ci_flat)) then
+                  contained = rotation_stays_within(offered%ormas%first_orbital, to_quao)
+               end if
+               if (contained) then
+                  ! No orbital moved between two subspaces, so the rotated wave
+                  ! function is over the same determinants. Its density matrices
+                  ! are wanted below in any case, and give the spin.
+                  call transform_restricted_ci(offered%ormas, to_quao, offered%ci_flat, &
+                                               flat, error)
+                  if (error%has_error()) return
+                  call ns%lap("transform")
+                  call ormas_density_matrices(offered%ormas, flat, dm1, dm2, error)
+                  if (error%has_error()) return
+                  s_squared = spin_square_of_density(dm2, na + nb)
+               else if (allocated(offered%ci_flat)) then
                   ! An occupation-restricted wave function, written out over the
                   ! complete space first. It has to be: a restricted space is
-                  ! not closed under rotation of its active orbitals, so the
+                  ! not closed under a rotation that mixes its subspaces, so the
                   ! rotated wave function has amplitude on determinants the
                   ! restriction excluded and there is nowhere in the restricted
                   ! space to put them.
+                  call check_complete_valence_space(n_active, na, nb, "the "// &
+                                                    "localization mixes the "// &
+                                                    "occupation-restricted "// &
+                                                    "subspaces and carries the wave "// &
+                                                    "function out of its own space", error)
                   call scatter_restricted_ci(offered%ormas, offered%ci_flat, spread_ci, &
                                              error)
                   if (error%has_error()) return
@@ -2015,14 +2628,20 @@ contains
                   s_squared = spin_squared(n_active, na, nb, offered%ci, error)
                end if
                if (error%has_error()) return
-               if (abs(s_squared) > SINGLET_TOL) then
-                  declined = "it is not a singlet, <S^2> = "//to_char(s_squared)
+               if (abs(s_squared - s_wanted) > SPIN_TOL) then
+                  declined = "it is not a "//spin_name//", <S^2> = "//to_char(s_squared)
                   deallocate (to_quao)
                   if (allocated(spread_ci)) deallocate (spread_ci)
+                  if (allocated(dm1)) deallocate (dm1, dm2)
+                  contained = .false.
                end if
             end if
             inherited = allocated(to_quao)
             if (.not. inherited) then
+               call check_complete_valence_space(n_active, na, nb, "the converged "// &
+                                                 "wave function cannot be taken over ("// &
+                                                 declined//")", error)
+               if (error%has_error()) return
                ! A warning and not a note: what follows is a decomposition of a
                ! *different* wave function from the one the calculation
                ! reported -- the full valence one this analysis is defined on,
@@ -2031,21 +2650,26 @@ contains
                ! function, so the result is still meaningful.
                call logger%warning("  the no-sharing analysis cannot take over the "// &
                                    "converged wave function ("//declined//"), so it "// &
-                                   "solves for the lowest singlet of the full valence "// &
-                                   "space and decomposes that instead")
+                                   "solves for the lowest "//spin_name//" of the full "// &
+                                   "valence space and decomposes that instead")
             end if
          end if
 
          if (inherited) then
             e_psi = offered%energy
-            if (allocated(offered%ci_flat)) then
-               n_total = size(spread_ci)
+            if (contained) then
+               n_total = offered%ormas%n_determinants
+               write (line, "(a,i0,a)") "     restricted wave function kept in its "// &
+                  "own space of ", n_total, " determinants"
+               call logger%info(trim(line))
+            else if (allocated(offered%ci_flat)) then
+               n_total = size(spread_ci, kind=int64)
                write (line, "(a,i0,a,i0,a)") "     restricted wave function written "// &
                   "out over the complete space (", size(offered%ci_flat), " of ", &
                   n_total, " determinants carried amplitude)"
                call logger%info(trim(line))
             else
-               n_total = size(offered%ci)
+               n_total = size(offered%ci, kind=int64)
             end if
          else
             ! Solve where the reference determinant dominates, then re-expand.
@@ -2054,38 +2678,51 @@ contains
             if (n_core > 0) mo_basis(:, 1:n_core) = core_orbitals
             mo_basis(:, n_core + 1:) = valence_internal
             call run_czt_casci(mol, mo_basis, n_core, n_active, na, nb, &
-                               cas, error, verbose=.false., lowest_singlet=.true.)
+                               cas, error, verbose=.false., lowest_of_spin=.true.)
             call check_valence_ci(cas, error)
             if (error%has_error()) return
             e_psi = cas%energy
-            n_total = size(cas%ci_vector)
+            n_total = size(cas%ci_vector, kind=int64)
             to_quao = valence_quao%to_valence_internal
             call ns%lap("valence CI")
          end if
 
-         call string_rotation_matrix(to_quao, na, string_rotation, error)
-         if (error%has_error()) return
-         call ns%lap("string rotation")
-         if (inherited .and. allocated(spread_ci)) then
-            call transform_ci_vector(string_rotation, string_rotation, spread_ci, &
+         if (.not. contained) then
+            call string_rotation_matrix(to_quao, na, string_rotation, error)
+            if (nb == na) then
+               beta_rotation = string_rotation
+            else
+               call string_rotation_matrix(to_quao, nb, beta_rotation, error)
+            end if
+            if (error%has_error()) return
+            call ns%lap("string rotation")
+         end if
+         if (contained) then
+            continue
+         else if (inherited .and. allocated(spread_ci)) then
+            call transform_ci_vector(string_rotation, beta_rotation, spread_ci, &
                                      ci, error)
          else if (inherited) then
-            call transform_ci_vector(string_rotation, string_rotation, offered%ci, &
+            call transform_ci_vector(string_rotation, beta_rotation, offered%ci, &
                                      ci, error)
          else
-            call transform_ci_vector(string_rotation, string_rotation, cas%ci_vector, &
+            call transform_ci_vector(string_rotation, beta_rotation, cas%ci_vector, &
                                      ci, error)
          end if
          if (error%has_error()) return
-         call ns%lap("transform")
-         if (inherited) then
+         if (.not. contained) call ns%lap("transform")
+         if (contained) then
+            write (line, "(a,i0,a)") "     the converged wave function transformed, "// &
+               "no CI solved here (", offered%ormas%n_subspaces, &
+               " subspaces rotated apart)"
+         else if (inherited) then
             write (line, "(a,i0,a,i0,a)") "     the converged wave function "// &
                "transformed, no CI solved here (", size(string_rotation, 1), " x ", &
-               size(string_rotation, 1), " string rotation)"
+               size(beta_rotation, 1), " string rotation)"
          else
             write (line, "(a,i0,a,i0,a)") "     CI solved in the molecular orbital "// &
                "basis and transformed (", size(string_rotation, 1), " x ", &
-               size(string_rotation, 1), " string rotation)"
+               size(beta_rotation, 1), " string rotation)"
          end if
          call logger%info(trim(line))
 
@@ -2094,16 +2731,18 @@ contains
          ! check the whole route rests on: it tests the string minors, their
          ! signs and the orbital transformation together, and nothing else here
          ! would notice any of them being wrong.
-         call build_link_table(n_active, na, alpha, error)
-         call build_link_table(n_active, nb, beta, error)
-         if (error%has_error()) return
-         call active_space_rdms(ci, alpha, beta, dm1, dm2, error)
-         if (error%has_error()) return
+         if (.not. contained) then
+            call build_link_table(n_active, na, alpha, error)
+            call build_link_table(n_active, nb, beta, error)
+            if (error%has_error()) return
+            call active_space_rdms(ci, alpha, beta, dm1, dm2, error)
+            if (error%has_error()) return
+            call alpha%destroy()
+            call beta%destroy()
+         end if
          e_check = rdm_energy(h_eff, eri_act, dm1, dm2) + core_energy
-         s_squared = spin_square(dm2, na + nb)
+         s_squared = spin_square_of_density(dm2, na + nb)
          call ns%lap("invariance check (density matrices)")
-         call alpha%destroy()
-         call beta%destroy()
          if (present(densities)) then
             ! The wave function's own density matrices over the quasi-atomic
             ! orbitals, already paid for by the check above.
@@ -2118,12 +2757,13 @@ contains
             ! being readable matters most.
             call error%set(ERROR_VALIDATION, "the transformed CI vector has a "// &
                            "different energy from the one it was solved at, by "// &
-                           to_char(e_check - e_psi)//" hartree. A complete active "// &
-                           "space is invariant under rotation of its active "// &
-                           "orbitals, so the transformation is wrong.")
+                           to_char(e_check - e_psi)//" hartree. The state does not "// &
+                           "change under a rotation that stays in the space it is "// &
+                           "expanded in, so the transformation is wrong.")
             return
          end if
-         deallocate (string_rotation, to_quao)
+         if (allocated(string_rotation)) deallocate (string_rotation, beta_rotation)
+         deallocate (to_quao)
       end if
 
       if (present(offered) .and. .not. inherited) then
@@ -2134,13 +2774,13 @@ contains
          end if
       end if
 
-      if (abs(s_squared) > SINGLET_TOL) then
-         ! The penalty on spin was not enough, or the space has no singlet
+      if (abs(s_squared - s_wanted) > SPIN_TOL) then
+         ! The penalty on spin was not enough, or the space has no such state
          ! to find.
          call error%set(ERROR_VALIDATION, "the full valence wave function the "// &
-                        "no-sharing analysis found is not a singlet (<S^2> = "// &
+                        "no-sharing analysis found is not a "//spin_name//" (<S^2> = "// &
                         to_char(s_squared)//"), and this analysis resolves the "// &
-                        "lowest singlet of a closed-shell deck and nothing else.")
+                        "lowest state of the multiplicity asked for and nothing else.")
          return
       end if
 
@@ -2154,17 +2794,29 @@ contains
          call logger%info(trim(line))
       end if
 
-      call project_no_sharing(valence_quao%atom_of, natm, neutral, na, nb, ci, &
-                              recovered, n_kept, error)
+      if (contained) then
+         call project_no_sharing_restricted(offered%ormas, valence_quao%atom_of, natm, &
+                                            neutral, flat, recovered, n_neutral, error)
+      else
+         call project_no_sharing(valence_quao%atom_of, natm, neutral, na, nb, ci, &
+                                 recovered, n_kept, error)
+         n_neutral = n_kept
+      end if
       if (error%has_error()) return
       call ns%lap("neutral projection")
 
       ! The energy of the projection, from its own density matrices against the
       ! same active-space Hamiltonian the CI used.
-      call build_link_table(n_active, na, alpha, error)
-      call build_link_table(n_active, nb, beta, error)
-      if (error%has_error()) return
-      call active_space_rdms(ci, alpha, beta, dm1, dm2, error)
+      if (contained) then
+         call ormas_density_matrices(offered%ormas, flat, dm1, dm2, error)
+      else
+         call build_link_table(n_active, na, alpha, error)
+         call build_link_table(n_active, nb, beta, error)
+         if (error%has_error()) return
+         call active_space_rdms(ci, alpha, beta, dm1, dm2, error)
+         call alpha%destroy()
+         call beta%destroy()
+      end if
       if (error%has_error()) return
       e_zero = rdm_energy(h_eff, eri_act, dm1, dm2) + core_energy
       call ns%lap("projected density matrices")
@@ -2179,7 +2831,7 @@ contains
       call ns%finish()
       call ns%report("no-sharing", .true.)
 
-      write (line, "(a,i0,a,i0,a,f8.2,a)") "     neutral determinants ", n_kept, &
+      write (line, "(a,i0,a,i0,a,f8.2,a)") "     neutral determinants ", n_neutral, &
          " of ", n_total, ", holding ", 100.0_dp*recovered, "% of the squared norm"
       call logger%info(trim(line))
       ! Printed to twelve figures because it is checkable: a full valence CI is
@@ -2193,15 +2845,12 @@ contains
       write (line, "(4x,a24,f10.4)") "<S^2> of Psi", max(s_squared, 0.0_dp)
       call logger%info(trim(line))
       if (.not. inherited) then
-         call logger%info("     Psi is the lowest singlet of this space. States of "// &
-                          "higher spin are not looked for, and one may lie below it.")
+         call logger%info("     Psi is the lowest "//spin_name//" of this space. States of "// &
+                          "another spin are not looked for, and one may lie below it.")
       end if
       write (line, "(4x,a24,f16.6,a,f12.3,a)") "charge transfer", e_psi - e_zero, &
          " hartree", (e_psi - e_zero)*HARTREE_TO_KCALMOL, " kcal/mol"
       call logger%info(trim(line))
-
-      call alpha%destroy()
-      call beta%destroy()
 
       ! A projection cannot lower a variational energy. If it appears to, the
       ! coefficients being struck out were not this wave function's.
@@ -2212,6 +2861,41 @@ contains
          return
       end if
    end subroutine no_sharing_analysis
+
+   function state_name(unpaired) result(name)
+      !! "singlet", "doublet", ... for `2S` unpaired electrons
+      integer, intent(in) :: unpaired
+      character(len=:), allocatable :: name
+
+      select case (unpaired)
+      case (0)
+         name = "singlet"
+      case (1)
+         name = "doublet"
+      case (2)
+         name = "triplet"
+      case (3)
+         name = "quartet"
+      case default
+         name = "state of multiplicity "//to_char(unpaired + 1)
+      end select
+   end function state_name
+
+   subroutine refuse_resolved_restriction(error)
+      !! `no_sharing_ci: "resolve"` beside an occupation-restricted wave function
+      !!
+      !! The CI it solves again is the complete space's, whose wave function is
+      !! another one with a lower energy than the calculation's.
+      type(error_t), intent(inout) :: error
+
+      if (error%has_error()) return
+      call error%set(ERROR_VALIDATION, "properties.bonding_analysis.no_sharing_ci "// &
+                     "'resolve' with an occupation-restricted wave function "// &
+                     "(keywords.mcscf.ormas) is not implemented: the CI is solved again "// &
+                     "over the complete space, which drops the restriction and resolves "// &
+                     "another wave function than the calculation's. Use 'transform', "// &
+                     "the default.")
+   end subroutine refuse_resolved_restriction
 
    subroutine check_valence_ci(cas, error)
       !! Refuse a full valence CI that stopped before it converged

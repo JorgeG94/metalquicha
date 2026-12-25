@@ -212,7 +212,7 @@ is GAMESS. The work is threaded with OpenMP throughout.
 - **Static polarizability**: the dipole polarizability tensor, its isotropic
   value and its anisotropy, from the coupled-perturbed response.
   Closed-shell Hartree-Fock and Kohn-Sham with any functional, exact
-  integrals, gas phase. ``properties.polarizability``; see
+  integrals, gas phase; a narrower set on terco. ``properties.polarizability``; see
   :doc:`polarizability`.
 - **Empirical dispersion**: ``keywords.dft.dispersion`` adds D3(BJ)
   (``"d3bj"``) or D4 with its three-body term (``"d4"``) to a Kohn-Sham energy
@@ -228,11 +228,12 @@ is GAMESS. The work is threaded with OpenMP throughout.
   active space can also be cut into subspaces with occupation windows (ORMAS),
   which expresses a truncated CI, a RAS, several non-communicating active spaces
   or a fragment model with limited charge transfer -- and keeps the determinant
-  count down where a complete space would be hopeless. Orbital optimisation is
-  complete-space only; a restricted space runs its CI on the reference orbitals.
-  The SCF it starts from is closed-shell, so an odd electron count is refused.
-  An open-shell *state* of an even-electron molecule is allowed: set the
-  multiplicity and the CI finds it. See :doc:`input_files`.
+  count down where a complete space would be hopeless. Orbitals are optimised
+  for either kind of space, or left as the reference has them.
+  The multiplicity names the spin of the state, for doublets and up too, and the
+  lowest state of that spin is what comes back even where another lies below.
+  An odd electron count has an energy only, over a complete space. See
+  :doc:`input_files`.
 - **State-averaged CASSCF**: ``keywords.mcscf.n_states`` optimises one set of
   orbitals against several singlet roots. With equal weights, analytic
   gradients are available for any or all roots, and so are nonadiabatic
@@ -284,7 +285,10 @@ Two GPU backends, both optional and both narrower than the CPU path:
   device, exact or density-fitted, with RI-MP2, double hybrids, closed-shell
   RI-CCSD and RI-CCSD(T) over Hartree-Fock, and C-PCM or IEF-PCM. Analytic
   gradients run on one rank, RI-CCSD and RI-CCSD(T) included, except through
-  RI-MP2, a double hybrid or the continuum. ``keywords.scf.gdm`` is forwarded
+  RI-MP2, a double hybrid or the continuum. Hartree-Fock and Kohn-Sham
+  Hessians are terco's analytic ones, with infrared intensities and Raman
+  activities for a closed shell; shieldings and Fermi-contact couplings run
+  there too. ``keywords.scf.gdm`` is forwarded
   to terco's own geometric direct minimisation. It takes Cartesian or spherical
   shells up to the linked build's angular momentum ceiling, and has no ECPs.
   See :doc:`installation`.
@@ -710,8 +714,11 @@ is not a derivative order, so the driver does not change.
   and the leading natural transition orbital weight
 - **Refused rather than approximated**: meta-GGA, VV10, a density-fitted
   reference, continuum solvation, a hydrogen-capped fragment, a correlated
-  reference, and the GPU backend. A response operator missing a term still
+  reference, and the cuEST backend. A response operator missing a term still
   converges and its spectrum still looks like a spectrum
+- **On terco**: singlets, triplets, unrestricted roots and spin-flip TDA over
+  Hartree-Fock, LDA, GGA and global hybrids, in the length gauge; closed-shell
+  roots over a density-fitted reference too
 - **Spin-flip TDA** (``"method": "sf-tda"``): the states one flip below a
   high-spin unrestricted reference, for diradicals, bond breaking and
   singlet-triplet gaps. Collinear, so exact exchange is the only coupling;
@@ -1105,9 +1112,13 @@ does not apply.
 10. **GPU backends**: cuEST covers Hartree-Fock and Kohn-Sham energies and
     gradients. terco covers Hartree-Fock and Kohn-Sham energies and gradients,
     density fitting, RI-MP2 and double-hybrid energies, closed-shell RI-CCSD
-    and RI-CCSD(T) energies and gradients, continuum solvation and Fukui
-    indices. Exact MP2, conventional coupled cluster, the MP2 and double-hybrid
-    gradients, excited states and ECPs are CPU only. See `Ab Initio (GPU)`_ above
+    and RI-CCSD(T) energies and gradients, analytic Hartree-Fock and Kohn-Sham
+    Hessians with infrared intensities and Raman activities, excited states
+    (singlets, triplets, unrestricted roots, spin-flip TDA), shieldings,
+    Fermi-contact couplings, the static polarizability in Cartesian shells,
+    continuum solvation and Fukui indices. Exact MP2, conventional coupled
+    cluster, the MP2 and double-hybrid gradients, spin-orbit coupling of
+    excited states and ECPs are CPU only. See `Ab Initio (GPU)`_ above
 
 ..
    Hidden until the feature is announced:

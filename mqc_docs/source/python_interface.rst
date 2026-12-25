@@ -771,7 +771,11 @@ Checkpoints and restart
 ``checkpoint=`` appends each fragment as it finishes and resumes from what is
 already there. A missing file is created, an existing one is resumed, and one
 written by a *different* calculation is refused rather than reused -- that is
-what the fingerprint is for.
+what the fingerprint is for. So can be one written by an older version of the
+program for the same deck, where the older fingerprint left out a setting that
+changes the energy. A fragment whose SCF did not converge is reused only with
+``allow_crap_scf=True``; without it the fragment is computed again, and the run
+stops if it fails again.
 
 .. code-block:: python
 
