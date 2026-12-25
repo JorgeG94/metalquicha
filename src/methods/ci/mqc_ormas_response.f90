@@ -10,6 +10,11 @@ module mqc_ormas_response
    !! and the density matrices by `<c|..|x> + <x|..|c>`. With `V` the active
    !! Hamiltonian differentiated along an orbital rotation, that is the coupling
    !! an orbital Hessian at fixed CI coefficients leaves out.
+   !!
+   !! The state need not be the lowest of the space, only the lowest of its
+   !! spin. `x` has the spin of `c`, since no `V` made of integrals changes it,
+   !! so a penalty on the other spins leaves `x` what it was and makes
+   !! `H - E` positive over the vectors the solver meets.
    use pic_types, only: dp, int64
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_determinants, only: link_table_t
@@ -17,7 +22,8 @@ module mqc_ormas_response
    use mqc_ormas_space, only: ormas_space_t, ormas_closure_t, build_ormas_closure, &
                               ormas_strings
    use mqc_ormas_ci, only: closed_split_t, split_closed_subspaces, fold_closed_shell, &
-                           build_ormas_links, ormas_diagonal, ormas_density_matrices
+                           build_ormas_links, ormas_diagonal, ormas_density_matrices, &
+                           penalise_spin
    use mqc_ormas_product, only: ormas_plan_t, plan_ormas_product, ormas_product, &
                                 average_exchange
    implicit none
@@ -48,7 +54,8 @@ module mqc_ormas_response
       real(dp), allocatable :: vector(:)        !! (space%n_determinants), normalised
       real(dp), allocatable :: diagonal(:)      !! (space%n_determinants), `<D|H|D> - E`
       real(dp), allocatable :: dm1(:, :)        !! (n_orbitals, n_orbitals), of the state
-      real(dp) :: energy = 0.0_dp               !! Of `vector` over `space`
+      real(dp) :: energy = 0.0_dp
+         !! Of `vector` over `space`, with what `penalise_spin` adds to it
       integer :: products = 0                   !! Hamiltonian products spent so far
    contains
       procedure :: prepare => response_prepare
@@ -58,7 +65,7 @@ module mqc_ormas_response
 
 contains
 
-   subroutine response_prepare(this, space, h1e, eri, ci, dm1, error)
+   subroutine response_prepare(this, space, h1e, eri, ci, dm1, error, spin_penalty)
       !! Tables, diagonal and energy, once per Hamiltonian
       class(ormas_response_t), intent(inout) :: this
       type(ormas_space_t), intent(in) :: space
@@ -67,7 +74,11 @@ contains
          !! (space%n_determinants) the converged vector, as `ormas_solve` gives it
       real(dp), intent(in) :: dm1(:, :)    !! Its one-particle density
       type(error_t), intent(inout) :: error
+      logical, intent(in), optional :: spin_penalty
+         !! Solve the response with a penalty on other spins than that of `ci`,
+         !! for a state that is not the lowest root of the space. Absent is no.
 
+      real(dp), allocatable :: active(:, :, :, :)
       real(dp), allocatable :: h_open(:, :), eri_open(:, :, :, :), folded(:, :), image(:)
       integer(int64), allocatable :: alpha(:), beta(:)
       real(dp) :: closed_energy
@@ -79,14 +90,18 @@ contains
       call split_closed_subspaces(space, this%split, error)
       if (error%has_error()) return
       this%vector = ci
+      active = eri
+      if (present(spin_penalty)) then
+         if (spin_penalty) call penalise_spin(active)
+      end if
       if (this%split%reduced) then
          this%space = this%split%open
          if (allocated(this%split%sign)) this%vector = this%split%sign*ci
-         call fold_closed_shell(this%split, h1e, eri, h_open, eri_open, closed_energy)
+         call fold_closed_shell(this%split, h1e, active, h_open, eri_open, closed_energy)
       else
          this%space = space
          h_open = h1e
-         eri_open = eri
+         call move_alloc(active, eri_open)
       end if
 
       call ormas_strings(this%space, alpha, beta, error)

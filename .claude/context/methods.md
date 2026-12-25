@@ -393,6 +393,19 @@ The methods:
 - **Nearly complete windows have many minima.** Water with two holes is within
   1.5e-6 hartree of the CASSCF and different starts end between -76.0392270 and
   -76.0392284, each converged. With one hole seven starts agree to 1e-10.
+- **The response is solved with the CI's spin penalty where the CI needed one.**
+  The state is then not the lowest root, `H - E` is not positive, and the
+  conjugate gradients let the lower spins in through rounding. Triplet B2 in
+  STO-3G at 1.6 A with one hole has a quintet below it: solved without, the
+  optimiser stopped at a gradient of 2e-6 on a curvature of -0.04 that is not
+  there. No perturbation made of integrals changes the spin, so the penalty
+  leaves the response what it was.
+- **An open window needs the spin control as much as a complete space.** C2 in
+  STO-3G, CAS(8,8) with one hole, converged on triplets for a singlet deck: at
+  2.9 bohr -74.626216964 for a singlet at -74.616937870, at 3.4 bohr
+  -74.550014571 for one at -74.526241438. The last has a lower singlet solution,
+  -74.527385674, that two of six random starts reach and the Hartree-Fock
+  orbitals do not.
 - The reference for all of it is `tools/ormas_reference/ormas_scf_reference.py`,
   BFGS on the energy with PySCF's full CI, which knows no Hessian.
 - **One coupled step is dear for a large CI**: up to one Hessian product per
@@ -445,7 +458,11 @@ the penalty for the rest of the CASSCF, continuing from the last vector.
   `S^2` is a constant less the two-electron operator with one at `(pq|qp)`, so
   the penalty goes into the integrals (`ormas_solve_of_spin`), and the start is
   the same determinant and mixture. The tensor is then not symmetric under
-  `p <-> q`; a product that comes to rely on that has to know. Before, the
+  `p <-> q` alone. Over antisymmetric orbital pairs the penalty is diagonal,
+  which `ormas_product` carries beside its symmetric pairs; only a tensor that
+  couples those pairs to one another falls back on `ormas_sigma_tiled`. Every
+  vector of an equal-count solve is even to the bit, so triplets are out before
+  any penalty. Before, the
   start was the lowest determinant alone, and a root of another spin was
   refused. Against a dense CI over the same determinants, 6-31G: C2 CAS(8,8)
   found a triplet at -75.456374 for a singlet at -75.520319 that is the lowest

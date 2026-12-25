@@ -12,6 +12,11 @@ response of the CI vector, no determinant addressing. Several starting points
 are taken, and the spread between them is printed, since nothing promises one
 minimum.
 
+A state with one of another spin below it is asked for by its spin: a multiple
+of `S^2 - S(S+1)`, by PySCF's own operator, is added to the Hamiltonian for the
+eigensolver alone. It is zero on the state wanted, so the energy and its
+derivative are the Hamiltonian's.
+
 Windows that exclude nothing have to give PySCF's CASSCF; that is checked first.
 
 Run from anywhere: ``python3 tools/ormas_reference/ormas_scf_reference.py``
@@ -24,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 from pyscf import gto, mcscf, scf
-from pyscf.fci import cistring, direct_spin1
+from pyscf.fci import cistring, direct_spin1, spin_op
 from scipy.linalg import expm
 from scipy.optimize import minimize
 from scipy.sparse.linalg import LinearOperator, eigsh
@@ -33,11 +38,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cpu_validation"))
 from gen_cpu_validation import bse_to_pyscf  # noqa: E402
 
 
+#: Hartree on `S^2 - S(S+1)` where a spin is asked for
+SPIN_SHIFT = 1.0
+
+
 class RestrictedEnergy:
     """E(C), the restricted CI energy as a function of the orbitals, and dE/dC."""
 
-    def __init__(self, mol, n_inactive, n_active, electrons, first, low, high):
+    def __init__(self, mol, n_inactive, n_active, electrons, first, low, high, hold_spin):
         self.n_inactive, self.n_active, self.electrons = n_inactive, n_active, electrons
+        # S(S+1) of `M_S = S`, the lowest spin the two counts allow.
+        half = 0.5 * abs(electrons[0] - electrons[1])
+        self.wanted = half * (half + 1.0) if hold_spin else None
         self.h = mol.intor("int1e_kin") + mol.intor("int1e_nuc")
         self.eri, self.nuclear = mol.intor("int2e"), mol.energy_nuc()
         edges = [*first, n_active + 1]
@@ -65,6 +77,10 @@ class RestrictedEnergy:
             full = np.zeros(self.shape)
             full[self.where] = np.ravel(x)
             image = direct_spin1.contract_2e(folded, full, self.n_active, self.electrons)
+            if self.wanted is not None:
+                image = image + SPIN_SHIFT * (
+                    spin_op.contract_ss(full, self.n_active, self.electrons).reshape(self.shape)
+                    - self.wanted * full)
             return image.reshape(self.shape)[self.where]
 
         size = len(self.where[0])
@@ -77,6 +93,10 @@ class RestrictedEnergy:
         self.guess = v[:, 0]
         full = np.zeros(self.shape)
         full[self.where] = v[:, 0]
+        if self.wanted is not None:
+            found = spin_op.spin_square(full, self.n_active, self.electrons)[0]
+            if abs(found - self.wanted) > 1e-6:
+                raise SystemExit(f"the state has <S^2> = {found:.6f} and not {self.wanted}")
         return w[0], full
 
     def __call__(self, orbitals):
@@ -135,15 +155,16 @@ class RestrictedEnergy:
 
 
 def reference(atoms, basis, n_inactive, n_active, electrons, first, low, high, starts=4,
-              kick=0.2):
-    mol = gto.M(atom=atoms, unit="Angstrom", verbose=0,
+              kick=0.2, unit="Angstrom", hold_spin=False):
+    mol = gto.M(atom=atoms, unit=unit, verbose=0,
                 basis={s: bse_to_pyscf(basis, s) for s in {a[0] for a in atoms}})
     mf = scf.RHF(mol)
     mf.conv_tol = 1e-13
     mf.kernel()
     energies = []
     for start in range(starts):
-        problem = RestrictedEnergy(mol, n_inactive, n_active, electrons, first, low, high)
+        problem = RestrictedEnergy(mol, n_inactive, n_active, electrons, first, low, high,
+                                   hold_spin)
         x = kick * (2.0 * np.random.default_rng(start).random(len(problem.pairs)) - 1.0)
         turn = expm(problem.antisymmetric(x if start else 0.0 * x, mol.nao))
         energy, slope = problem.minimise(mf.mo_coeff @ turn)
@@ -153,6 +174,11 @@ def reference(atoms, basis, n_inactive, n_active, electrons, first, low, high, s
 
 
 N2_STRETCHED = [("N", (0.0, 0.0, 0.0)), ("N", (0.0, 0.0, 1.6))]
+
+
+def c2(distance):
+    return [("C", (0.0, 0.0, 0.0)), ("C", (0.0, 0.0, distance))]
+
 
 if __name__ == "__main__":
     print("N2 STO-3G at 1.6 A, (10,8), windows that exclude nothing")
@@ -166,3 +192,10 @@ if __name__ == "__main__":
     print("N2 STO-3G at 1.6 A, (10,8), the first active orbital allowed one hole")
     _, one_hole = reference(N2_STRETCHED, "sto-3g", 2, 8, (5, 5), [1, 2], [1, 8], [2, 9])
     print(f"   reference {one_hole:.12f}")
+    # Without the penalty both end on a triplet.
+    for distance in (2.9, 3.4):
+        print(f"C2 STO-3G at {distance} bohr, (8,8), one hole in the first active orbital, "
+              "the singlet")
+        _, singlet = reference(c2(distance), "sto-3g", 2, 8, (4, 4), [1, 2], [1, 6], [2, 7],
+                               unit="Bohr", hold_spin=True)
+        print(f"   reference {singlet:.12f}")

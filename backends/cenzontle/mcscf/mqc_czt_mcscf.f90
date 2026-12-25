@@ -1659,7 +1659,8 @@ contains
                   call hessian_operator%response%prepare(space, fock%inactive(first:last, first:last), &
                                                          a_mo(first:last, first:last, &
                                                               first:last, first:last), &
-                                                         ci%ci_flat, dm1, error)
+                                                         ci%ci_flat, dm1, error, &
+                                                         spin_penalty=penalise)
                end associate
             end if
             newton_tolerance = max(ITERATIVE_TOLERANCE, min(LOOSEST_TOLERANCE, largest))

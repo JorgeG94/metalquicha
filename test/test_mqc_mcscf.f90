@@ -66,6 +66,10 @@ module test_mqc_mcscf
    integer, parameter :: NITROGEN_Z(2) = [7, 7]
    character(len=2), parameter :: NITROGEN_SYM(2) = ["N ", "N "]
 
+   real(dp), parameter :: NITROGEN_BY_H2(3, 3) = reshape( &
+                          [0.0_dp, 0.0_dp, 0.0_dp, &
+                           0.0_dp, -0.75_dp, 3.0_dp, &
+                           0.0_dp, 0.75_dp, 3.0_dp], [3, 3])
    real(dp), parameter :: OXYGEN(3, 2) = reshape( &
                           [0.0_dp, 0.0_dp, -1.141_dp, &
                            0.0_dp, 0.0_dp, 1.141_dp], [3, 2])
@@ -106,6 +110,10 @@ contains
                   new_unittest("a_deck_asking_for_casscf_gets_one", test_deck_casscf), &
                   new_unittest("a_deck_asking_for_casci_gets_one", test_deck_casci), &
                   new_unittest("a_deck_asking_for_ormas_scf_gets_one", test_deck_ormas_scf), &
+                  new_unittest("open_windows_return_the_singlet_asked_for", &
+                               test_deck_ormas_scf_singlet), &
+                  new_unittest("open_windows_follow_a_state_above_another_spin", &
+                               test_deck_ormas_scf_triplet), &
                   new_unittest("a_failed_ormas_scf_deck_has_no_energy", &
                                test_deck_ormas_scf_refused), &
                   new_unittest("zero_macro_iterations_is_refused", test_zero_macro_iterations) &
@@ -1036,7 +1044,8 @@ contains
    end subroutine test_restricted_hessian
 
    subroutine relaxed_gradient(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
-                               first, low, high, rows, cols, flat, err, ci, dm1, dm2)
+                               first, low, high, rows, cols, flat, err, ci, dm1, dm2, &
+                               spin_penalty)
       !! The orbital gradient of the restricted energy, its CI solved here
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: orbitals(:, :)
@@ -1046,6 +1055,7 @@ contains
       type(error_t), intent(inout) :: err
       type(casci_result_t), intent(out) :: ci
       real(dp), allocatable, intent(out) :: dm1(:, :), dm2(:, :, :, :)
+      logical, intent(in) :: spin_penalty   !! As `run_czt_ormas_ci`
 
       type(mcscf_fock_t) :: fock
       real(dp), allocatable :: gradient(:, :)
@@ -1053,7 +1063,8 @@ contains
 
       flat = 0.0_dp
       call run_czt_ormas_ci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, first, &
-                            low, high, ci, err, tolerance=1.0e-11_dp)
+                            low, high, ci, err, tolerance=1.0e-11_dp, &
+                            spin_penalty=spin_penalty)
       if (err%has_error()) return
       call ormas_density_matrices(ci%ormas, ci%ci_flat, dm1, dm2, err)
       call generalized_fock(mol, orbitals, n_inactive, n_active, dm1, dm2, fock, err)
@@ -1064,18 +1075,31 @@ contains
       end do
    end subroutine relaxed_gradient
 
-   subroutine coupled_hessian_of(n_inactive, n_active, n_alpha, n_beta, first, low, high, &
-                                 softened, error)
-      !! One partition of water in STO-3G: every column of the coupled Hessian
+   subroutine coupled_hessian_of(coordinates, atomic_numbers, symbols, n_electrons, &
+                                 n_inactive, n_active, n_alpha, n_beta, first, low, high, &
+                                 softened, error, above_another_spin, step)
+      !! One partition of a molecule in STO-3G: every column of the coupled Hessian
+      !!
+      !! On the closed shell's Hartree-Fock orbitals turned off every symmetry,
+      !! of `n_electrons`, which need not be the molecule's.
+      real(dp), intent(in) :: coordinates(:, :)
+      integer, intent(in) :: atomic_numbers(:)
+      character(len=*), intent(in) :: symbols(:)
+      integer, intent(in) :: n_electrons
       integer, intent(in) :: n_inactive, n_active, n_alpha, n_beta
       integer, intent(in) :: first(:), low(:), high(:)
       real(dp), intent(out) :: softened
          !! The largest change the CI vector's response makes to an element
       type(error_type), allocatable, intent(inout) :: error
+      logical, intent(in), optional :: above_another_spin
+         !! Whether the state is one with the next higher spin below it, which
+         !! is checked, and the CI and its response are solved with the penalty
+      real(dp), intent(in), optional :: step
+         !! Of the differences, in radians, 5e-4 if absent
 
       type(czt_molecule_t) :: mol
       type(rhf_result_t) :: scf
-      type(casci_result_t) :: ci, scratch
+      type(casci_result_t) :: ci, scratch, higher
       type(orbital_hessian_operator_t) :: operator
       type(error_t) :: err
       real(dp), allocatable, target :: a_block(:, :, :, :), b_block(:, :, :, :)
@@ -1085,13 +1109,18 @@ contains
       real(dp), allocatable :: here(:)
       integer, allocatable :: rows(:), cols(:)
       integer :: n_ao, n_mo, i, j, k, n_param
-      real(dp), parameter :: STEP = 5.0e-4_dp
+      real(dp) :: spacing
+      logical :: penalised
       real(dp), parameter :: POINT(4) = [-2.0_dp, -1.0_dp, 1.0_dp, 2.0_dp]
       real(dp), parameter :: WEIGHT(4) = [1.0_dp, -8.0_dp, 8.0_dp, -1.0_dp]/12.0_dp
 
       softened = 0.0_dp
-      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "sto-3g", mol, err)
-      call run_czt_rhf(mol, 10, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      spacing = 5.0e-4_dp
+      if (present(step)) spacing = step
+      penalised = .false.
+      if (present(above_another_spin)) penalised = above_another_spin
+      call build_czt_molecule(atomic_numbers, symbols, coordinates, "sto-3g", mol, err)
+      call run_czt_rhf(mol, n_electrons, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
       call check(error, scf%converged, "the SCF should converge")
       if (allocated(error)) return
       n_ao = size(scf%orbitals, 1)
@@ -1113,7 +1142,14 @@ contains
       allocate (numerical(n_param, n_param), unit(n_param))
       allocate (here(n_param))
       call relaxed_gradient(mol, start, n_inactive, n_active, n_alpha, n_beta, first, low, &
-                            high, rows, cols, here, err, ci, dm1, dm2)
+                            high, rows, cols, here, err, ci, dm1, dm2, penalised)
+      if (penalised) then
+         call run_czt_ormas_ci(mol, start, n_inactive, n_active, n_alpha + 1, n_beta - 1, &
+                               first, low, high, higher, err)
+         call check(error, higher%energy < ci%energy - 1.0e-3_dp .and. ci%spin_penalised, &
+                    "no higher spin lies below, which is what this case is for")
+         if (allocated(error)) return
+      end if
       call mo_integral_blocks(mol, start, n_inactive + n_active, a_block, b_block)
       call fock_from_blocks(mol, start, n_inactive, n_active, dm1, dm2, a_block, b_block, &
                             operator%fock)
@@ -1134,7 +1170,8 @@ contains
       operator%response_tolerance = 1.0e-10_dp
       associate (a => n_inactive + 1, b => n_inactive + n_active)
          call operator%response%prepare(ci%ormas, operator%fock%inactive(a:b, a:b), &
-                                        a_block(a:b, a:b, a:b, a:b), ci%ci_flat, dm1, err)
+                                        a_block(a:b, a:b, a:b, a:b), ci%ci_flat, dm1, err, &
+                                        spin_penalty=penalised)
       end associate
       do k = 1, n_param
          unit = 0.0_dp
@@ -1150,13 +1187,14 @@ contains
       do k = 1, n_param
          do i = 1, 4
             kappa = 0.0_dp
-            kappa(rows(k), cols(k)) = POINT(i)*STEP
-            kappa(cols(k), rows(k)) = -POINT(i)*STEP
+            kappa(rows(k), cols(k)) = POINT(i)*spacing
+            kappa(cols(k), rows(k)) = -POINT(i)*spacing
             call rotation_matrix(kappa, rotation)
             call pic_gemm(start, rotation, moved)
             call relaxed_gradient(mol, moved, n_inactive, n_active, n_alpha, n_beta, first, &
-                                  low, high, rows, cols, here, err, scratch, other1, other2)
-            numerical(:, k) = numerical(:, k) + WEIGHT(i)*here/STEP
+                                  low, high, rows, cols, here, err, scratch, other1, &
+                                  other2, penalised)
+            numerical(:, k) = numerical(:, k) + WEIGHT(i)*here/spacing
          end do
       end do
       call check(error,.not. err%has_error(), "the differenced gradients should build")
@@ -1187,13 +1225,24 @@ contains
       ! One hole in the lower two orbitals; the same with three of the other
       ! spin, where nothing is halved; and beside a subspace held full, which
       ! the CI leaves out.
-      call coupled_hessian_of(3, 4, 2, 2, [1, 3], [3, 0], [4, 1], softened, error)
+      call coupled_hessian_of(WATER, WATER_Z, WATER_SYM, 10, 3, 4, 2, 2, [1, 3], [3, 0], &
+                              [4, 1], softened, error)
       if (allocated(error)) return
       call check(error, softened > 0.1_dp, "the response should not be a correction")
       if (allocated(error)) return
-      call coupled_hessian_of(1, 6, 5, 3, [1, 3], [3, 3], [4, 5], softened, error)
+      call coupled_hessian_of(WATER, WATER_Z, WATER_SYM, 10, 1, 6, 5, 3, [1, 3], [3, 3], &
+                              [4, 5], softened, error)
       if (allocated(error)) return
-      call coupled_hessian_of(1, 6, 4, 4, [1, 2, 4], [2, 3, 2], [2, 4, 3], softened, error)
+      call coupled_hessian_of(WATER, WATER_Z, WATER_SYM, 10, 1, 6, 4, 4, [1, 2, 4], &
+                              [2, 3, 2], [2, 4, 3], softened, error)
+      if (allocated(error)) return
+
+      ! A doublet with a quartet below it: nitrogen beside a hydrogen molecule,
+      ! in the orbitals of the cation. Other doublets are near, and at the
+      ! usual step the difference's own error is 5e-6.
+      call coupled_hessian_of(NITROGEN_BY_H2, [7, 1, 1], ["N ", "H ", "H "], 8, 1, 6, 4, 3, &
+                              [1, 3], [3, 3], [4, 4], softened, error, &
+                              above_another_spin=.true., step=2.0e-4_dp)
    end subroutine test_coupled_hessian
 
    subroutine test_saddle(error)
@@ -1334,13 +1383,14 @@ contains
       close (unit, status="delete")
    end subroutine remove_deck
 
-   subroutine run_deck(atomic_numbers, coordinates, energy, ok, message)
+   subroutine run_deck(atomic_numbers, coordinates, energy, ok, message, multiplicity)
       !! Read the scratch deck, build the method it names, and run it
       integer, intent(in) :: atomic_numbers(:)
       real(dp), intent(in) :: coordinates(:, :)
       real(dp), intent(out) :: energy
       logical, intent(out) :: ok
       character(len=:), allocatable, intent(out) :: message
+      integer, intent(in), optional :: multiplicity   !! The deck's, default 1
 
       type(mqc_config_t) :: config
       type(driver_config_t) :: driver
@@ -1372,6 +1422,7 @@ contains
       fragment%coordinates = coordinates
       fragment%charge = 0
       fragment%multiplicity = 1
+      if (present(multiplicity)) fragment%multiplicity = multiplicity
       call fragment%compute_nelec()
 
       allocate (method, source=create_method(driver%method_config))
@@ -1455,6 +1506,81 @@ contains
       call check(error, energy, SINGLET, &
                  "the restricted O2 singlet from a deck, against PySCF", thr=1.0e-8_dp)
    end subroutine test_deck_ormas_scf
+
+   subroutine test_deck_ormas_scf_singlet(error)
+      !! An open window on a stretched molecule whose lowest root is a triplet
+      !!
+      !! C2 in STO-3G, eight electrons in eight orbitals with one hole allowed
+      !! in the first. At both distances the orbitals of a triplet are a
+      !! minimum too, and a deck asking for a singlet used to be given its
+      !! energy, -74.626216964 and -74.550014571 hartree. The references are
+      !! `tools/ormas_reference/ormas_scf_reference.py`'s, which minimises over
+      !! PySCF's full CI with the spin held by PySCF's own operator.
+      !!
+      !! At 3.4 bohr that script finds a second singlet from two starts in six,
+      !! -74.527385674. From the Hartree-Fock orbitals it finds this one.
+      type(error_type), allocatable, intent(out) :: error
+      real(dp) :: energy, geometry(3, 2)
+      logical :: ok
+      integer :: k
+      character(len=:), allocatable :: message
+      character(len=3) :: apart
+
+      real(dp), parameter :: DISTANCE(2) = [2.9_dp, 3.4_dp]
+      real(dp), parameter :: SINGLET(2) = [-74.616937870051_dp, -74.526241438160_dp]
+
+      do k = 1, 2
+         write (apart, "(f3.1)") DISTANCE(k)
+         geometry = 0.0_dp
+         geometry(3, 2) = DISTANCE(k)
+         call write_deck("casscf", 8, 8, '"symbols": ["C", "C"], '// &
+                         '"geometry": [0.0, 0.0, 0.0, 0.0, 0.0, '//apart//'], '// &
+                         '"molecular_charge": 0, "molecular_multiplicity": 1', &
+                         basis="sto-3g", ormas='"subspaces": [1, 2], '// &
+                         '"min_electrons": [1, 6], "max_electrons": [2, 7]')
+         call run_deck([6, 6], geometry, energy, ok, message)
+         call remove_deck()
+         call check(error, ok, "C2 at "//apart//" bohr should have an energy: "//message)
+         if (allocated(error)) return
+         call check(error, energy, SINGLET(k), thr=1.0e-9_dp, &
+                    message="C2 at "//apart//" bohr, the restricted singlet against PySCF")
+         if (allocated(error)) return
+      end do
+   end subroutine test_deck_ormas_scf_singlet
+
+   subroutine test_deck_ormas_scf_triplet(error)
+      !! An open window on a triplet that has a quintet below it
+      !!
+      !! B2 in STO-3G at 1.6 Angstrom, six electrons in eight orbitals with one
+      !! hole allowed in the first. The state is not the lowest root of the
+      !! determinants it is solved in, so `H - E` is not positive and the CI
+      !! vector's response, solved without the penalty the CI was, gives the
+      !! orbitals a curvature they do not have: this stopped at a gradient of
+      !! 2e-6 on a saddle that is not there. The reference is
+      !! `tools/ormas_reference/ormas_scf_reference.py`'s, the same from four
+      !! starts.
+      type(error_type), allocatable, intent(out) :: error
+      real(dp) :: energy
+      logical :: ok
+      character(len=:), allocatable :: message
+
+      real(dp), parameter :: BORON(3, 2) = reshape( &
+                             [0.0_dp, 0.0_dp, 0.0_dp, &
+                              0.0_dp, 0.0_dp, 3.0235617993_dp], [3, 2])
+      real(dp), parameter :: TRIPLET = -48.509215713915_dp
+
+      call write_deck("casscf", 6, 8, '"symbols": ["B", "B"], '// &
+                      '"geometry": [0.0, 0.0, 0.0, 0.0, 0.0, 1.6], '// &
+                      '"molecular_charge": 0, "molecular_multiplicity": 3', &
+                      basis="sto-3g", ormas='"subspaces": [1, 2], '// &
+                      '"min_electrons": [1, 4], "max_electrons": [2, 5]')
+      call run_deck([5, 5], BORON, energy, ok, message, multiplicity=3)
+      call remove_deck()
+      call check(error, ok, "the B2 triplet should have an energy: "//message)
+      if (allocated(error)) return
+      call check(error, energy, TRIPLET, thr=1.0e-9_dp, &
+                 message="the restricted B2 triplet against PySCF")
+   end subroutine test_deck_ormas_scf_triplet
 
    subroutine test_deck_ormas_scf_refused(error)
       !! What stops an occupation-restricted CASSCF reaches the deck's result
