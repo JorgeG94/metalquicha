@@ -216,7 +216,7 @@ contains
       ! the potassium 3p, so `mcscf.full_valence` leaves a fluorine 2s
       ! inactive and puts a potassium 3p in the active space: a full valence
       ! CASSCF of the wrong valence space. `select_core_orbitals` in
-      ! `mqc_czt_bonding` chooses the core by its weight in the atoms' core
+      ! `mqc_czt_core_space` chooses the core by its weight in the atoms' core
       ! shells, and the bonding analysis refuses to adopt an active space
       ! whose inactive orbitals are not those, so such a run is told; the
       ! energy itself is still that of the wrong space.
@@ -599,6 +599,13 @@ contains
       result%occupied_weights = values
       n_keep_occ = count(values >= cut)
       ! Ascending, so the rejected ones come first and become inactive.
+      ! TODO(mqc): the projector's rank is the number of reference functions,
+      ! so the occupied orbitals beyond it all have weight zero, and come out in
+      ! whatever mixture the eigensolver returns, the core among them: 0.18 of
+      ! the fluorine 1s of HF lay in its other inactive orbital. No energy
+      ! depends on it, and the bonding analysis refuses such a core.
+      ! Diagonalising the reference's orbital energies over the inactive block
+      ! would tell them apart.
       call rotate(orbitals(:, 1:n_occupied), block_matrix(:, 1:n_occupied - n_keep_occ), &
                   chosen, cursor)
       result%n_inactive = cursor

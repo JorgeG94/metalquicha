@@ -32,6 +32,9 @@ module mqc_czt_bonding
                            aambs_atom_ranges, quasi_atomic_orbitals, &
                            quao_result_t, orient_quasi_atomic_orbitals, &
                            kinetic_bond_orders
+   use mqc_czt_core_space, only: core_shells_t, projected_orbitals_t, core_trial_t, &
+                                 core_departure_t, pick_core_orbitals, &
+                                 select_core_orbitals, check_core_space
    use mqc_czt_confinement, only: confinement_t, measure_confinement, &
                                   check_confinement, report_confinement
    use mqc_physical_constants, only: HARTREE_TO_KCALMOL
@@ -112,14 +115,6 @@ module mqc_czt_bonding
       !! orbital. The same line the report draws between a partly occupied
       !! orbital and an empty one.
 
-   real(dp), parameter :: CORE_WEIGHT_SLACK = 0.25_dp
-      !! How far an occupied orbital's weight in the atoms' core shells may
-      !! sit from one, for a core orbital, or from zero, for a valence one. A
-      !! core orbital carries nearly all of itself there and a valence one a
-      !! few per cent -- 0.96 and 0.03 are the worst met, in GaF -- so an
-      !! orbital between the two lines is a mixture, and the molecule's
-      !! orbitals as given have no core to set apart.
-
    real(dp), parameter :: SPIN_TOL = 0.05_dp
       !! How far `<S^2>` of a wave function may sit from `S(S+1)` before the
       !! no-sharing analysis takes it to have another spin. The next value up
@@ -128,6 +123,11 @@ module mqc_czt_bonding
    real(dp), parameter :: OCCUPATION_FLOOR = 1.0e-14_dp
       !! Occupations below this contribute nothing and are skipped, which also
       !! keeps them out of divisions.
+
+   real(dp), parameter :: FULL_TOL = 1.0e-8_dp
+      !! How far a natural occupation may sit from two for its orbital to be
+      !! one that every determinant holds full. Rounding leaves 1e-15 and the
+      !! fullest orbital with a hole in it, water's lone pair, 1.3e-6.
 
    integer, parameter :: NO_SHARING_CI_TRANSFORM = 0
       !! Carry a CI vector into the quasi-atomic basis rather than solving
@@ -229,7 +229,7 @@ contains
                                 minimal_basis, correlating, adaptation_split, &
                                 formation_table, free_atom_provider, &
                                 correlating_summary, atom_populations, molden, free_atom, &
-                                multiplicity, atom_charges)
+                                multiplicity, atom_charges, reference_orbitals)
       !! The quasi-atomic bonding analysis, start to finish
       ! TODO(mqc): the dummy arguments are interrupted by local declarations --
       ! `aambs` through `labels` sit between `occupations` and `active_orbitals`
@@ -382,6 +382,12 @@ contains
          !! (n_atoms) the charge each atom has free and in the no-sharing wave
          !! function. Absent is every atom neutral, or, for a charged molecule,
          !! no free atoms and no energy of formation. See `check_atom_charges`.
+      real(dp), intent(in), optional :: reference_orbitals(:, :)
+         !! (n_ao, n_mo) the canonical Hartree-Fock orbitals a correlated wave
+         !! function started from, occupied ones first. With them the wave
+         !! function's core is held to theirs and refused where it is another
+         !! space; see `check_core_space`. Absent, it is not asked, which is
+         !! right only where `orbitals` are those already.
 
       real(dp), allocatable :: s_mbs(:, :), mixed(:, :), projection(:, :)
       real(dp), allocatable :: valence_internal(:, :), kinetic(:, :)
@@ -413,7 +419,11 @@ contains
       class(free_atom_provider_t), allocatable :: named_free_atoms
       character(len=:), allocatable :: atom_name, set_name
       logical :: want_split, want_no_sharing, has_free_atoms
-      integer, allocatable :: core_off(:), core_n(:), val_off(:), val_n(:)
+      type(core_shells_t) :: core_shells
+      type(projected_orbitals_t) :: analysed, started_from
+      type(core_trial_t) :: trial
+      type(core_departure_t) :: departure
+      integer, allocatable :: val_off(:), val_n(:)
       integer, allocatable :: order(:), core_index(:), valence_index(:)
       real(dp), allocatable :: core_orbitals(:, :), core_density(:, :)
       real(dp), allocatable :: core_occupations(:)
@@ -469,13 +479,37 @@ contains
 
       call mo_aambs_overlap(orbitals, mixed, s_mbs, projection, error)
       call valence_virtual_orbitals(orbitals, projection, dims, vvo, error)
-      call aambs_atom_ranges(atomic_numbers, aambs, core_off, core_n, val_off, &
-                             val_n, error, minimal_basis)
+      call aambs_atom_ranges(atomic_numbers, aambs, core_shells%offset, &
+                             core_shells%count, val_off, val_n, error, minimal_basis)
       if (error%has_error()) return
+
+      ! Whether the wave function's core is one: asked before it is looked for,
+      ! so that a core the optimisation lost is refused as that.
+      if (present(reference_orbitals) .and. dims%n_core > 0) then
+         analysed%coefficients = orbitals
+         analysed%projection = projection
+         started_from%coefficients = reference_orbitals
+         call mo_aambs_overlap(reference_orbitals, mixed, s_mbs, started_from%projection, &
+                               error)
+         call mol%overlap(s_ao)
+         call propose_core(analysed, core_shells, dims, trial, occupations, &
+                           valence_wavefunction, &
+                           offers_valence_space(valence_wavefunction, dims, vvo%n_vvo, &
+                                                n_electrons, size(orbitals, 1)))
+         call check_core_space(s_ao, started_from, analysed, core_shells, dims, trial, &
+                               departure, error)
+         deallocate (s_ao)
+         if (error%has_error()) return
+         if (loud) then
+            write (line, "(a,es8.1,a)") "    core                        ", &
+               departure%total, " of an orbital outside the Hartree-Fock core at most"
+            call logger%info(trim(line))
+         end if
+      end if
 
       ! Which of the occupied orbitals are the chemical core. Not the first
       ! `n_core` of them: see `select_core_orbitals`.
-      call select_core_orbitals(projection, core_off, core_n, dims, core_index, &
+      call select_core_orbitals(projection, core_shells, dims, core_index, &
                                 valence_index, loud, error)
       if (error%has_error()) return
       core_orbitals = orbitals(:, core_index)
@@ -590,7 +624,8 @@ contains
                                           dims%n_valocc, mixed, val_off, val_n, free_quao, &
                                           error, valence_density=valence_density)
                if (sum(atomic_numbers) == n_electrons) then
-                  call measure_confinement(quao, free_quao, atomic_numbers - 2*core_n, &
+                  call measure_confinement(quao, free_quao, &
+                                           atomic_numbers - 2*core_shells%count, &
                                            confinement, error)
                end if
                if (error%has_error()) return
@@ -698,8 +733,8 @@ contains
                core_density(i, i) = filling(core_index(i))
             end do
             call quasi_atomic_orbitals(atomic_numbers, core_orbitals, dims%n_core, &
-                                       mixed, core_off, core_n, core_quao, error, &
-                                       valence_density=core_density)
+                                       mixed, core_shells%offset, core_shells%count, &
+                                       core_quao, error, valence_density=core_density)
             if (error%has_error()) return
             do i = 1, core_quao%n_quao
                populations(core_quao%atom_of(i)) = populations(core_quao%atom_of(i)) &
@@ -811,8 +846,8 @@ contains
          ! ranges. Left unoriented deliberately -- see `quao_interference`.
          if (dims%n_core > 0) then
             call quasi_atomic_orbitals(atomic_numbers, core_orbitals, &
-                                       dims%n_core, mixed, core_off, core_n, &
-                                       core_quao, error)
+                                       dims%n_core, mixed, core_shells%offset, &
+                                       core_shells%count, core_quao, error)
             if (error%has_error()) return
             call combine_quao_sets(core_quao, quao, full_quao, error)
          else
@@ -1176,7 +1211,7 @@ contains
 
       call aambs%destroy()
       deallocate (s_mbs, mixed, projection, valence_internal, kinetic, kbo)
-      deallocate (interference, core_off, core_n, val_off, val_n)
+      deallocate (interference, val_off, val_n)
    end subroutine run_quao_analysis
 
    subroutine write_quao_cubes(mol, quao, labels, atomic_numbers, element_symbols, &
@@ -1422,81 +1457,6 @@ contains
          end select
       end do
    end function file_safe
-
-   subroutine select_core_orbitals(projection, core_off, core_n, dims, core_index, &
-                                   valence_index, loud, error)
-      !! Which occupied orbitals are the chemical core, by where they lie
-      !!
-      !! The `n_core` occupied orbitals with the most weight in the atoms'
-      !! core minimal-basis shells, and the rest of the occupied ones. Not
-      !! the first `n_core` in the order given: that is the order of orbital
-      !! energies or of occupations, and a ligand's valence shell can lie
-      !! below a metal's outermost core shell. In KF the fluorine 2s is below
-      !! the potassium 3p, so counting from the bottom makes a fluorine 2s
-      !! core and leaves a potassium 3p in the valence space.
-      !!
-      !! A choice among the orbitals as given, not a rotation of them, so
-      !! wherever the core already comes first nothing changes, and a
-      !! correlated density stays diagonal in its natural orbitals.
-      real(dp), intent(in) :: projection(:, :)
-         !! (n_mo, n_mbs) `< MO | A#a >`, from `mo_aambs_overlap`
-      integer, intent(in) :: core_off(:), core_n(:)
-         !! (n_atoms) where each atom's core minimal-basis functions sit
-      type(aambs_dimensions_t), intent(in) :: dims
-      integer, allocatable, intent(out) :: core_index(:)
-         !! (n_core) the core orbitals, in the order they were given
-      integer, allocatable, intent(out) :: valence_index(:)
-         !! (n_valocc) the other occupied orbitals, likewise
-      logical, intent(in) :: loud
-      type(error_t), intent(inout) :: error
-
-      real(dp), allocatable :: weight(:)
-      logical, allocatable :: is_core(:)
-      character(len=160) :: line
-      integer :: n_occ, i, k, iatom, pick, weakest_core, strongest_valence
-
-      if (error%has_error()) return
-      n_occ = dims%n_occupied
-      allocate (weight(n_occ), is_core(n_occ))
-      weight = 0.0_dp
-      do iatom = 1, size(core_n)
-         do k = core_off(iatom) + 1, core_off(iatom) + core_n(iatom)
-            weight = weight + projection(1:n_occ, k)**2
-         end do
-      end do
-
-      is_core = .false.
-      do k = 1, dims%n_core
-         pick = maxloc(weight, dim=1, mask=.not. is_core)
-         is_core(pick) = .true.
-      end do
-      core_index = pack([(i, i=1, n_occ)], is_core)
-      valence_index = pack([(i, i=1, n_occ)],.not. is_core)
-      if (dims%n_core == 0 .or. dims%n_valocc == 0) return
-
-      weakest_core = minloc(weight, dim=1, mask=is_core)
-      strongest_valence = maxloc(weight, dim=1, mask=.not. is_core)
-      if (weight(weakest_core) < 1.0_dp - CORE_WEIGHT_SLACK &
-          .or. weight(strongest_valence) > CORE_WEIGHT_SLACK) then
-         write (line, "(a,i0,a,f6.3,a,i0,a,f6.3,a)") "occupied orbital ", weakest_core, &
-            " has ", weight(weakest_core), " of itself in the atoms' core shells and "// &
-            "orbital ", strongest_valence, " has ", weight(strongest_valence), "."
-         call error%set(ERROR_VALIDATION, "the occupied orbitals do not divide into a "// &
-                        "chemical core and a valence shell: "//trim(line)//" A core "// &
-                        "orbital carries nearly all of itself there and a valence "// &
-                        "one a few per cent, so these are mixtures, and the "// &
-                        "quasi-atomic analysis has no core to set apart.")
-         return
-      end if
-
-      if (loud .and. any(core_index /= [(i, i=1, dims%n_core)])) then
-         write (line, "(a,i0,a,f6.3,a,i0,a,f6.3,a)") "    core orbitals               "// &
-            "not the lowest: orbital ", strongest_valence, " (", &
-            weight(strongest_valence), " in the atoms' core shells) is valence, "// &
-            "orbital ", weakest_core, " (", weight(weakest_core), ") is core"
-         call logger%info(trim(line))
-      end if
-   end subroutine select_core_orbitals
 
    subroutine check_quao_request(mol, atomic_numbers, n_electrons, error, minimal_basis, &
                                  energy_decomposition, no_sharing, no_sharing_ci, &
@@ -2065,19 +2025,12 @@ contains
       character(len=160) :: line
       integer :: n_val
 
-      adopted = .false.
-      if (.not. present(offered)) return
-      if (.not. allocated(offered%orbitals)) return
+      adopted = offers_valence_space(offered, dims, n_vvo, n_electrons, &
+                                     size(valence_internal, 1))
+      if (.not. adopted) return
 
       n_val = dims%n_valocc + n_vvo
-      if (offered%n_active /= n_val) return
-      if (offered%n_inactive /= dims%n_core) return
-      if (offered%n_alpha + offered%n_beta /= n_electrons - 2*dims%n_core) return
-      if (size(offered%orbitals, 2) /= n_val) return
-      if (size(offered%orbitals, 1) /= size(valence_internal, 1)) return
-
       valence_internal = offered%orbitals
-      adopted = .true.
       if (loud) then
          write (line, "(a,i0,a,i0,a)") "    valence space               the "// &
             "calculation's own, CAS(", offered%n_alpha + offered%n_beta, ",", &
@@ -2085,6 +2038,68 @@ contains
          call logger%info(trim(line))
       end if
    end subroutine adopt_valence_space
+
+   pure function offers_valence_space(offered, dims, n_vvo, n_electrons, n_ao) &
+      result(offers)
+      !! Whether a calculation's active space has the size of the valence shell
+      type(valence_wavefunction_t), intent(in), optional :: offered
+      type(aambs_dimensions_t), intent(in) :: dims
+      integer, intent(in) :: n_vvo, n_electrons, n_ao
+      logical :: offers
+
+      integer :: n_val
+
+      offers = .false.
+      if (.not. present(offered)) return
+      if (.not. allocated(offered%orbitals)) return
+      n_val = dims%n_valocc + n_vvo
+      offers = offered%n_active == n_val .and. offered%n_inactive == dims%n_core &
+               .and. offered%n_alpha + offered%n_beta == n_electrons - 2*dims%n_core &
+               .and. size(offered%orbitals, 2) == n_val &
+               .and. size(offered%orbitals, 1) == n_ao
+   end function offers_valence_space
+
+   subroutine propose_core(analysed, shells, dims, trial, occupations, offered, adopted)
+      !! Which orbitals the analysis would take for the core, and their rivals
+      !!
+      !! The inactive orbitals where the calculation's own valence space is
+      !! used, and otherwise the occupied ones with the most weight in the
+      !! atoms' core shells, as `select_core_orbitals` has it.
+      type(projected_orbitals_t), intent(in) :: analysed
+      type(core_shells_t), intent(in) :: shells
+      type(aambs_dimensions_t), intent(in) :: dims
+      type(core_trial_t), intent(out) :: trial
+      real(dp), intent(in), optional :: occupations(:)
+      type(valence_wavefunction_t), intent(in), optional :: offered
+      logical, intent(in) :: adopted
+         !! `offered`'s active orbitals are the valence space
+
+      real(dp), allocatable :: weight(:)
+      logical, allocatable :: is_core(:), is_full(:)
+      integer :: n_mo, i, k
+
+      n_mo = size(analysed%coefficients, 2)
+      allocate (is_full(n_mo))
+      is_full = .false.
+      if (present(occupations)) is_full = abs(occupations - 2.0_dp) < FULL_TOL
+      if (adopted) then
+         is_core = [(i <= dims%n_core, i=1, dims%n_occupied)]
+      else
+         call pick_core_orbitals(analysed%projection, shells, dims, is_core, weight)
+      end if
+      trial%core = pack([(i, i=1, dims%n_occupied)], is_core)
+      is_full(trial%core) = .false.
+      trial%also_full = pack([(i, i=1, n_mo)], is_full)
+      trial%multiconfigurational = present(offered)
+      if (.not. adopted) return
+
+      trial%n_undetermined = size(trial%also_full)
+      do k = 1, offered%ormas%n_subspaces
+         if (offered%ormas%min_electrons(k) == 2*offered%ormas%n_orbitals(k)) then
+            trial%n_undetermined = trial%n_undetermined - offered%ormas%n_orbitals(k)
+         end if
+      end do
+   end subroutine propose_core
 
    subroutine inherit_valence_ci(mol, offered, valence_quao, valence_internal, &
                                  n_core, n_active, na, nb, to_quao, declined)
