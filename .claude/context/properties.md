@@ -817,6 +817,17 @@ What it cost to find out:
   3029.3, exclusion 2986.6 from 2966.4, Coulombic -2665.7 from -2653.6,
   interference -6274.5 from -6239.2. In 6-31G: 1132.9 from 1165.3, 3434.0 from
   3431.1, 2917.6 from 2909.4, -2829.3 from -2826.7, -5979.9 from -5946.9.
+- **Confined and free localization agree where the subspaces are spanned by
+  quasi-atomic orbitals, and only there.** `lone_pair_partition: "atomic"` makes
+  them so (`methods.md`): in eleven molecules `Psi0`, the populations and rows 4 to
+  7 are the free table's to 1e-6 millihartree, where the energy's lone pairs had
+  them up to 8000 apart. Rows 1 to 3 have the same sum and divide it by where
+  each atom's precursors come from; the two `_atomic` decks leave them unpinned
+  for that reason.
+- **Geometry moves a table more than rounding does.** Repeats over 1, 2 and 3
+  threads agree to 3e-6 millihartree; displacing every atom by up to 1e-7 A moves T
+  and V by up to 1e-3, linearly (plus and minus average back to 3e-6). A
+  "nudge" test has to take that out before it calls a table unstable.
 - An ORMAS-SCF through the bridge reported an energy of **zero**, swallowed the
   optimiser's errors and accepted it unconverged, since the branch that took the
   result was the complete space's alone.

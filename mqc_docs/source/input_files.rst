@@ -1926,6 +1926,32 @@ leaving it to how much of each localized orbital lies on one atom. **A scan need
 it**: a polar bond can cross that line as it stretches, and the partition and the
 energy jump with it.
 
+``"lone_pair_partition"`` beside them says what the lone pairs are while the
+orbitals are optimised:
+
+- ``"energy"`` (default): whatever makes the energy lowest. In a molecule of more
+  than two atoms those are not orbitals of one atom.
+- ``"atomic"``: each stays on its atom, a combination of that atom's quasi-atomic
+  orbitals in the valence space as it is at the end. This is for the bonding
+  analysis with ``restrict_localization``, and needs ``"freeze_core": true``:
+
+  .. code-block:: json
+
+     "mcscf": {
+       "full_valence": true,
+       "freeze_core": true,
+       "ormas": {"lone_pair_holes": 1, "lone_pair_partition": "atomic"}
+     }
+
+  The energy is then **not a minimum of the active space's energy**, and lies
+  above the default's: by 1 to 6 millihartree with one hole in ten small
+  molecules, by 20 in CF\ :sub:`2` (STO-3G), and by 93 in C\ :sub:`2`\ F\ :sub:`4`, where
+  twelve lone pairs share the hole. More holes bring it down fast.
+  `What it holds and what it does not`_ is below, and :doc:`bonding_analysis` has
+  what it is for. How many lone pairs each atom has is decided as without it.
+  Refused with lists of ``subspaces``, with a CASCI, with the core free, and
+  with every driver but ``Energy``.
+
 With ``optimize_orbitals`` the orbitals are optimised for the restricted space.
 Rotating one active orbital into another of a different subspace stops being
 redundant once the space is not complete, and those rotations are parameters
@@ -1956,6 +1982,27 @@ and which orbital is the lone pair differs from run to run. The wave function is
 the same one, and the bonding analysis chooses among its lone pairs by a rule of
 its own (:doc:`bonding_analysis`). A space whose windows exclude almost nothing
 can have several minima within a few microhartree.
+
+.. _What it holds and what it does not:
+
+With ``"lone_pair_partition": "atomic"`` the result satisfies three conditions:
+
+1. every lone pair lies in the space of its own atom's quasi-atomic orbitals,
+   which are those of the final valence space;
+2. an atom's lone pairs are the fullest natural orbitals of its block of the
+   density matrix: no density is shared between a lone pair and a bonding
+   orbital of one atom. With ``lone_pair_holes: 0`` every choice of them is full,
+   and the energy chooses instead;
+3. the energy is stationary, and a minimum, in the rotations of the valence
+   space into the empty orbitals, each atom's lone pairs and bonding orbitals
+   following their atom.
+
+It is not stationary in any rotation of a lone pair into a bonding orbital, of
+its own atom (but with no hole) or of another. The log gives the largest slope
+left there, and says that this is no minimum of the active space's energy; the
+curvature it prints is of the rotations in the third condition. A minimal basis
+with the core frozen has none of those, and the second condition is all there is
+to iterate.
 
 **The minimum is a local one, and which one it is depends on the start.** An
 ORMAS-SCF has several more often than a CASSCF. That same water has another, 1.0

@@ -815,6 +815,120 @@ them equal to 4e-5; H\ :sub:`2`\ O\ :sub:`2` in STO-3G has an orbital modificati
 run, and it says as much about the partition as about the molecule. Compare the
 two characters printed, and the equivalent atoms.
 
+.. _Lone pairs held to their atoms:
+
+**Lone pairs held to their atoms** are the way out where the free localization
+does not fit::
+
+    "mcscf": {
+      "full_valence": true,
+      "freeze_core": true,
+      "ormas": {"lone_pair_holes": 1, "lone_pair_partition": "atomic"}
+    }
+
+The paper asks two things of a wave function shorter than the full valence
+one: that "all orbitals of the full orbital valence space must occur" in it, and
+that its "formal configurational structure ... must be invariant under the
+transformation that generates the quasi-atomic orbitals"; and it wants the
+subspaces "based on approximate QUAO first order density assessments" (*J. Am.
+Chem. Soc.* **147**, 42262 (2025)). Lone pairs chosen by the
+energy fail the second. With ``"atomic"`` each subspace is spanned by
+quasi-atomic orbitals, those of the converged valence space, and an atom's lone
+pairs are the fullest natural orbitals of its own density block. The confined
+localization then finds the freely localized orbitals: in eleven small molecules
+``Psi-0``, the populations and the last four rows agree to 1e-6 millihartree, and
+equivalent atoms to 1e-7 electrons. The first three rows always have the same
+sum. How they divide it depends also on where each atom's precursors are taken
+from, the whole valence space or one subspace at a time.
+
+.. list-table:: Interference row, one hole (CF\ :sub:`2`: two), core held, millihartree
+   :header-rows: 1
+   :widths: 28 18 18 18 18
+
+   * -
+     - Energy above ``"energy"``
+     - ``"energy"``, confined
+     - ``"energy"``, free
+     - ``"atomic"``, either
+   * - H\ :sub:`2`\ O, 6-31G
+     - 2.0
+     - -1893
+     - -2172
+     - -2182
+   * - NH\ :sub:`3`, 6-31G
+     - 0.8
+     - -2982
+     - -3044
+     - -3049
+   * - HF, 6-31G
+     - 1.8
+     - -1129
+     - -1129
+     - -1136
+   * - F\ :sub:`2`, 6-31G
+     - 5.0
+     - -485
+     - -578
+     - -579
+   * - H\ :sub:`2`\ CO, 6-31G
+     - 5.5
+     - -3616
+     - -3901
+     - -3931
+   * - H\ :sub:`2`\ O\ :sub:`2`, STO-3G
+     - 6.2
+     - -2199
+     - -2598
+     - -2599
+   * - N\ :sub:`2`\ H\ :sub:`2`, STO-3G
+     - 3.7
+     - -3313
+     - -3455
+     - -3452
+   * - HCN, STO-3G
+     - 3.7
+     - -2541
+     - -3407
+     - -3403
+   * - CO\ :sub:`2`, STO-3G
+     - 4.4
+     - -3891
+     - -4396
+     - -4394
+   * - CF\ :sub:`2`, STO-3G
+     - 2.6
+     - -3256
+     - -2591
+     - -2592
+   * - CF\ :sub:`2`, 6-31G
+     - 11.5
+     - -2186
+     - -2931
+     - -2928
+
+**What it costs depends on the holes there are for the lone pairs.** A lone pair
+gives to a neighbour by leaning towards it or by an excitation, and only the
+second is left. One hole is one lone pair's at a time. CF\ :sub:`2` in STO-3G, six
+lone pairs on its fluorines and the carbon's left with the bonds, is 73.7
+millihartree above the energy's choice with no hole, 20.4 with one, 2.6 with
+two and 0.2 with three, and in 6-31G 11.5 with two; H\ :sub:`2`\ O\ :sub:`2` 18.2, 6.2 and 0.1 with none, one
+and two. C\ :sub:`2`\ F\ :sub:`4` in STO-3G has twelve lone
+pairs for one hole, and is 93 millihartree above: too much for its table to be
+taken for the molecule's. With no hole the run warns. Look at the energy with another
+hole, or with ``"energy"``, before reading a table as the molecule's.
+
+**It is not variational in what it holds.** The energy still has a slope along
+every rotation of a lone pair into a bonding orbital, so the virial theorem does
+not hold even in the limit of the basis, and kinetic and potential energy move by
+more than their sum: 9 and 11 millihartree in water where the energy of formation
+moves by 2, 29 and 24 in formaldehyde for 6. The lone-pair hybrids themselves are
+chosen by the density and not by the energy, since the energy does not choose
+well: with it the two oxygens of H\ :sub:`2`\ O\ :sub:`2` hold 8.223 and 8.230
+electrons, water's hydrogens differ by 0.001, and different starts end on
+different minima. The freely localized orbital modification of HF moves by 64
+millihartree between the two rules, so it depends on this choice, which is
+stated here for that reason. :doc:`input_files` has the exact conditions.
+
 **Tetrafluoroethylene** is what this is for: 36 valence electrons in 24
 orbitals, 18,116,083,216 determinants. With the twelve fluorine lone pairs
 closed and the six bonds correlated completely it is 853,776. Planar, C=C 1.31,

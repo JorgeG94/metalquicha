@@ -101,3 +101,13 @@ cmake -DCMAKE_BUILD_TYPE=Coverage-mqc -B build && cmake --build build && cmake -
 - The matrix and nvfortran cache `build/_deps`, built by the target `mqc_dependencies`. Only `main` saves, branches read. The configure is always from scratch and this project's own objects are never in it.
 - The key carries the CPU, because Release is `-march=native` and hosted runners are not all the same machine; the compilers, because `environment.yml` does not pin them; and the hash of `cmake/**`, so moving a pin misses. A miss costs only the old build time.
 - Object timestamps are what makes it work: the archive keeps them, so the restored objects are newer than the restored sources. Anything that touches `_deps/*-src` at configure time makes the cache useless without breaking anything; the number of `Building` lines in "Build the dependencies" shows it.
+
+**gfortran 13 can leave `x = matmul(a, y)` at the length `x` had.** With `x`
+allocatable and already allocated to another length, `a` a matrix and `y` a
+vector, and any `-O`, the product is inlined and `x` is not reallocated: 3
+elements for a product of 1, and anything done with `x` after that reads or
+writes past what it is multiplied with. A loop over atoms with different
+numbers of orbitals did it (`mqc_czt_atomic_partition`): most molecules ran and
+gave the right numbers, one aborted in `realloc`. `-fcheck=all` finds it at once.
+A product with the vector first, and one of two matrices, are reallocated.
+Allocate it and assign to `x(:)`.

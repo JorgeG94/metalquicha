@@ -474,6 +474,50 @@ The methods:
   and BF with two 9e-9 with no rotation that leaves the wave function in its
   space: the lone pair tilts off the axis, and turning the whole about the axis
   is free.
+- **`lone_pair_partition: "atomic"` holds each lone pair to one atom**
+  (`mqc_czt_atomic_partition`), for the bonding analysis. It is an equality
+  constraint and not a list of rotations left out. A valence space in which every
+  orbital is on an atom has quasi-atomic orbitals where `c_ij = M^A_ij - M^B_ij`
+  is zero for `i` on A and `j` on B, `M^A = T_A T_A^T` and `T_A` the overlaps with
+  A's free-atom orbitals. So how the atoms follow a rotation out of the valence
+  space is one linear solve (`tangent`), and its curvature is a trace with the
+  multipliers (`bend`). Leaving the lone pair/other atom rotations out and
+  alternating instead stops where the partial derivative vanishes, not the
+  derivative along what a step really does.
+  - `mqc_ormas_coupled` sees fewer parameters and knows nothing else of it:
+    `orbital_hessian_operator_t` maps them through `tangent`. The CI vector is
+    also told of the rotations within a subspace that go with a step
+    (`follow_with_ci`); without that its guess is wrong to first order.
+  - **Which hybrids of an atom are its lone pairs is not the energy's to say.** It
+    can be (`natural_hybrids = .false.`), and was measured: 0 to 4.4 millihartree
+    over the unconstrained energy with one hole, against 0.8 to 6.2 for natural
+    orbitals. But equivalent atoms come apart (H2O2 8.2226 and 8.2299 electrons,
+    F2 8.9963 and 9.0037, and H2O, NH3, N2H2, N2H4), and the end depends on the
+    start: two minima each in H2O2, N2H2 and F2, and in HF two different
+    hybrids at one energy, which is where the cone of the note above meets the
+    plane of fluorine's two sigma orbitals. The fullest natural orbitals of each atom's
+    density block came out the same from six starts in seven molecules, to 2e-10
+    hartree, with equivalent atoms equal to 1e-8.
+  - That rule raises the energy, so it cannot be part of a step: the hybrids are
+    turned between steps, when the gradient is a tenth of what they lack. Run
+    to convergence before each turn it took three times the products (H2CO 1707
+    for 467). Now it costs no more than the unconstrained run.
+  - **With no hole the density cannot choose**: every lone pair is full whatever it
+    is. The energy does then, has one minimum in the six molecules tried, and
+    keeps their symmetry.
+  - **The core has to be frozen.** Left free, F2 stopped with a lone pair off its
+    atom, H2O and HF went 300 iterations without converging, and H2O2 ended with
+    an orbital modification of 1829 millihartree for 386.
+  - **The cost is per lone pair and hole, not per molecule.** A lone pair on its
+    atom delocalizes by excitation alone, and one hole serves one at a time: CF2,
+    its six fluorine pairs (carbon's has a share of 0.893 and is not counted),
+    in STO-3G 73.7, 20.4, 2.6 and 0.2 millihartree with none to three holes, in
+    6-31G 11.5 with two, C2F4 with
+    twelve lone pairs and one hole 93.
+  - The reference is `AtomicLonePairs` in `ormas_scf_reference.py`: Jacobi sweeps
+    for the atoms and their response by finite differences. BFGS on the energy
+    leaves a gradient of 4e-8, and with it 7e-4 millihartree in a row; the
+    Newton steps on the gradient after it bring the whole table to 4e-6.
 - **The minimum found is a local one**, and there are several more often than not.
   Water with one hole ended at -76.038635064088 in every run made, but BFGS from
   the unrotated Hartree-Fock orbitals once ended at -76.037611027046, 1.0
