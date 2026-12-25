@@ -5880,7 +5880,7 @@ contains
       if (settings%mcscf%freeze_core) then
          is_gradient_request = .false.
          if (present(want_gradient)) is_gradient_request = want_gradient
-         call mcscf_frozen_core(settings, fragment, mol, space(1), is_gradient_request, &
+         call mcscf_frozen_core(settings, fragment, space(1), is_gradient_request, &
                                 n_frozen, error)
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())
@@ -6162,21 +6162,17 @@ contains
       call mol%destroy()
    end subroutine run_czt_mcscf
 
-   subroutine mcscf_frozen_core(settings, fragment, mol, n_inactive, want_gradient, n_frozen, &
-                                error)
+   subroutine mcscf_frozen_core(settings, fragment, n_inactive, want_gradient, n_frozen, error)
       !! How many core orbitals `keywords.mcscf.freeze_core` holds
       !!
       !! The reader has refused what is not implemented for a deck; a session
       !! or a step engine comes here without it.
       type(cuest_scf_settings_t), intent(in) :: settings
       type(physical_fragment_t), intent(in) :: fragment
-      type(czt_molecule_t), intent(in) :: mol
       integer, intent(in) :: n_inactive   !! Doubly occupied below the active space
       logical, intent(in) :: want_gradient
       integer, intent(out) :: n_frozen
       type(error_t), intent(inout) :: error
-
-      type(error_t) :: counted
 
       n_frozen = 0
       if (want_gradient .or. settings%mcscf%n_states > 1 .or. &
@@ -6189,15 +6185,7 @@ contains
          return
       end if
       n_frozen = settings%mcscf%n_frozen_core
-      if (n_frozen < 0) then
-         if (ecp_refuses_auto_frozen_core(mol%core_electrons, counted)) then
-            call error%set(ERROR_VALIDATION, "keywords.mcscf.freeze_core cannot count the "// &
-                           "core of a molecule with an effective core potential, which has "// &
-                           "replaced part of it. Give keywords.mcscf.n_frozen_core.")
-            return
-         end if
-         n_frozen = core_orbital_count(fragment%real_element_numbers())
-      end if
+      if (n_frozen < 0) n_frozen = core_orbital_count(fragment%real_element_numbers())
       if (n_frozen > n_inactive) then
          call error%set(ERROR_VALIDATION, "keywords.mcscf.freeze_core would hold "// &
                         int_to_text(n_frozen)//" core orbitals and the active space "// &

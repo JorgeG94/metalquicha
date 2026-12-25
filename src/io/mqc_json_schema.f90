@@ -1481,7 +1481,7 @@ contains
          return
       end if
       select case (lowered(trim(adjustl(method))))
-      case ("casscf", "casci", "ormas", "ormas-scf", "ormasscf")
+      case ("mcscf", "casscf", "casci", "ormas", "ormas-scf", "ormasscf")
          call error%set(ERROR_VALIDATION, "model.ecp is set, but the MCSCF path does "// &
                         "not carry an effective core potential yet: it would be "// &
                         "ignored and the calculation would run all-electron without "// &

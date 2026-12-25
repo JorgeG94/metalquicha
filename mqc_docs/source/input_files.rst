@@ -1719,7 +1719,7 @@ It matters most for a space that lets electrons out of the lone pairs, where a
 core orbital let go changes places with one of them (see
 `Restricting the Occupations`_ below). It is for the energy of one
 state: a gradient or any other driver, a state average, ``avas`` and a CASCI are
-refused with it, and an effective core potential needs ``n_frozen_core`` given.
+refused with it.
 ``keywords.correlation.freeze_core`` is another keyword and does not reach here.
 
 The spin split is not a keyword. ``molecular_multiplicity`` settles it: every
