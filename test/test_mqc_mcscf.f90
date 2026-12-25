@@ -24,14 +24,16 @@ module test_mqc_mcscf
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
-   use mqc_error, only: error_t
+   use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
    use mqc_czt_casci, only: run_czt_casci, casci_result_t, &
                             run_czt_ormas_ci
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
    use mqc_ormas_ci, only: ormas_density_matrices
-   use mqc_ormas_coupled, only: coupled_step_t, coupled_newton_step, coupled_softest_mode
+   use mqc_ormas_coupled, only: coupled_step_t, coupled_newton_step, coupled_softest_mode, &
+                                rotating_orbitals_t
+   use mqc_ormas_response, only: ormas_response_t
    use mqc_determinants, only: link_table_t, build_link_table
    use mqc_rdm, only: active_space_rdms
    use mqc_czt_mcscf, only: mcscf_fock_t, generalized_fock, orbital_gradient, &
@@ -85,6 +87,18 @@ module test_mqc_mcscf
    character(len=*), parameter :: DECK = "test_mcscf_deck_scratch.json"
       !! Where the end-to-end cases write the input they then read back
 
+   type, extends(rotating_orbitals_t) :: made_up_orbitals_t
+      !! Three rotations of three active orbitals: 1 with 2, 1 with 3, and one
+      !! with an orbital outside, which alone reaches the CI
+      real(dp) :: coupling = 0.0_dp
+         !! Hartree per radian, of the last rotation to the excitation 1 to 3
+   contains
+      procedure :: apply => made_up_apply
+      procedure :: integral_change => made_up_integral_change
+      procedure :: density_gradient => made_up_density_gradient
+      procedure :: active_pairs => made_up_active_pairs
+   end type made_up_orbitals_t
+
 contains
 
    subroutine collect_mqc_mcscf_tests(testsuite)
@@ -113,6 +127,8 @@ contains
                   new_unittest("the_lowest_curvature_is_found", test_softest_rotation), &
                   new_unittest("the_coupled_step_against_solved_responses", test_coupled_step), &
                   new_unittest("a_state_above_another_has_no_curvature", test_excited_state), &
+                  new_unittest("a_state_below_shows_in_a_rotation_alone", test_state_below), &
+                  new_unittest("rounding_does_not_choose_a_mode", test_rounding), &
                   new_unittest("a_shortfall_says_what_happened", test_shortfall), &
                   new_unittest("water_casscf_against_pyscf", test_water), &
                   new_unittest("casscf_improves_on_casci", test_variational), &
@@ -1699,6 +1715,11 @@ contains
       !! again has no minimum over the changes of the vector: whatever comes out
       !! of the search is no curvature. The state is an exact eigenvector, so
       !! nothing but the search can tell.
+      !!
+      !! The lowest state's mode comes with a change of the CI vector. The energy
+      !! along the two of them, to second order, has to be half the curvature
+      !! reported, converged or not: most of the change is what the CI undoes of
+      !! the rotations between the subspaces.
       type(error_type), allocatable, intent(out) :: error
       type(czt_molecule_t) :: mol
       type(rhf_result_t) :: scf
@@ -1709,6 +1730,8 @@ contains
       real(dp), allocatable, target :: a_block(:, :, :, :), b_block(:, :, :, :)
       real(dp), allocatable :: dm1(:, :), dm2(:, :, :, :), start(:, :), hamiltonian(:, :)
       real(dp), allocatable :: fixed(:, :), vector(:), values(:)
+      real(dp), allocatable :: dh(:, :), deri(:, :, :, :), coupling(:), image(:)
+      real(dp) :: worth
       integer, allocatable :: rows(:), cols(:)
       integer :: k, n, info, state
       integer, parameter :: N_INACTIVE = 3, N_ACTIVE = 4
@@ -1739,6 +1762,7 @@ contains
                                operator%fock)
          call orbital_hessian(mol, start, N_INACTIVE, N_ACTIVE, dm1, dm2, operator%fock, rows, &
                               cols, fixed, err)
+         fixed = 0.5_dp*(fixed + transpose(fixed))
          operator%dm1 = dm1
          operator%dm2 = dm2
          associate (a => N_INACTIVE + 1, b => N_INACTIVE + N_ACTIVE)
@@ -1766,11 +1790,176 @@ contains
                     merge("the lowest state should have a lowest curvature    ", &
                           "a state above another was said to have a curvature ", state == 1))
          if (allocated(error)) return
+         if (state == 1) then
+            allocate (image(n))
+            call operator%integral_change(mode%rotation, dh, deri)
+            call operator%response%perturb(dh, deri, coupling, err)
+            call operator%response%multiply(mode%ci_change, image)
+            worth = 0.5_dp*dot_product(mode%rotation, matmul(fixed, mode%rotation)) &
+                    + 2.0_dp*dot_product(mode%ci_change, coupling) &
+                    + dot_product(mode%ci_change, image)
+            call check(error, worth, 0.5_dp*mode%lowest, thr=1.0e-10_dp, &
+                       message="the change of the CI vector should be what makes the curvature")
+            if (allocated(error)) return
+         end if
          ci%ci_flat = hamiltonian(:, state + 1)
       end do
       call operator%response%destroy()
       call mol%destroy()
    end subroutine test_excited_state
+
+   subroutine three_levels(levels, response, err)
+      !! Two electrons in the first of three orbitals, of which one may leave it
+      !!
+      !! Without repulsion the states are the determinants' singlets and triplets,
+      !! at the sums of `levels`.
+      real(dp), intent(in) :: levels(3)                !! Hartree
+      type(ormas_response_t), intent(out) :: response
+      type(error_t), intent(inout) :: err
+
+      type(ormas_space_t) :: space
+      real(dp) :: h1e(3, 3), eri(3, 3, 3, 3)
+      real(dp), allocatable :: vector(:), dm1(:, :), dm2(:, :, :, :)
+      integer :: k
+
+      call build_ormas_space([1, 2], 3, 1, 1, [1, 0], [2, 1], space, err)
+      if (err%has_error()) return
+      h1e = 0.0_dp
+      eri = 0.0_dp
+      do k = 1, 3
+         h1e(k, k) = levels(k)
+      end do
+      allocate (vector(space%n_determinants))
+      do k = 1, size(vector)
+         vector = 0.0_dp
+         vector(k) = 1.0_dp
+         call ormas_density_matrices(space, vector, dm1, dm2, err)
+         if (err%has_error()) return
+         if (dm1(1, 1) > 1.5_dp) exit
+      end do
+      call response%prepare(space, h1e, eri, vector, dm1, err)
+   end subroutine three_levels
+
+   subroutine test_state_below(error)
+      !! A state below this one that only a rotation between two subspaces makes
+      !!
+      !! The changes of the CI vector the orbitals ask for have no part in it
+      !! here, so no vector held can give it away: the energy of what the
+      !! rotation itself makes of the state has to.
+      type(error_type), allocatable, intent(out) :: error
+      type(made_up_orbitals_t) :: orbitals
+      type(ormas_response_t) :: response
+      type(coupled_step_t) :: mode
+      type(error_t) :: err
+      real(dp) :: fixed(3, 3)
+      integer :: k
+      real(dp), parameter :: SECOND(2) = [-0.95_dp, -1.05_dp]
+         !! Hartree, the level of orbital 2: above that of orbital 1, and below
+
+      orbitals%coupling = 0.1_dp
+      fixed = 0.0_dp
+      do k = 1, 3
+         fixed(k, k) = 0.2_dp + 0.1_dp*real(k, dp)
+      end do
+      do k = 1, 2
+         call three_levels([-1.0_dp, SECOND(k), -0.2_dp], response, err)
+         call coupled_softest_mode(orbitals, response, fixed, mode, err)
+         call check(error,.not. err%has_error(), "the search should run: "//err%get_message())
+         if (allocated(error)) return
+         call check(error, mode%settled .eqv. k == 1, &
+                    merge("the lowest state should have a lowest curvature    ", &
+                          "a state below was in plain sight and went unnoticed", k == 1))
+         if (allocated(error)) return
+         call response%destroy()
+      end do
+   end subroutine test_state_below
+
+   subroutine test_rounding(error)
+      !! Two modes of one negative curvature, told apart by the last bits alone
+      !!
+      !! A diagonaliser returns whatever basis of the two those bits ask for. The
+      !! way taken off a saddle, and the softest mode, must not follow them.
+      type(error_type), allocatable, intent(out) :: error
+      type(made_up_orbitals_t) :: orbitals
+      type(ormas_response_t) :: response
+      type(coupled_step_t) :: step(2), mode(2)
+      type(error_t) :: err
+      real(dp) :: fixed(3, 3), gradient(3)
+      integer :: k
+      real(dp), parameter :: LAST_BITS = 1.0e-14_dp
+
+      call three_levels([-1.0_dp, -0.9_dp, -0.2_dp], response, err)
+      gradient = 0.0_dp
+      do k = 1, 2
+         fixed = 0.0_dp
+         fixed(1, 1) = -0.1_dp
+         fixed(2, 2) = -0.1_dp
+         fixed(3, 3) = 0.5_dp
+         if (k == 1) then
+            fixed(1, 1) = fixed(1, 1) - LAST_BITS
+         else
+            fixed(1, 2) = LAST_BITS
+            fixed(2, 1) = LAST_BITS
+         end if
+         call coupled_newton_step(orbitals, response, fixed, gradient, 0.1_dp, 1.0e-6_dp, 0, &
+                                  step(k), err)
+         call coupled_softest_mode(orbitals, response, fixed, mode(k), err)
+         call check(error, step(k)%settled .and. mode(k)%settled .and. .not. err%has_error(), &
+                    "both searches should end")
+         if (allocated(error)) return
+         call check(error, maxval(abs(step(k)%rotation)), 0.1_dp, thr=1.0e-3_dp, &
+                    message="a way down should be followed as far as the region goes")
+         if (allocated(error)) return
+      end do
+      call check(error, maxval(abs(step(1)%rotation - step(2)%rotation)) < 1.0e-10_dp, &
+                 "the last bits chose the way off a saddle")
+      if (allocated(error)) return
+      call check(error, maxval(abs(mode(1)%rotation - mode(2)%rotation)) < 1.0e-10_dp, &
+                 "the last bits chose the softest mode")
+      call response%destroy()
+   end subroutine test_rounding
+
+   subroutine made_up_apply(this, x, hx, error)
+      !! No Hessian of its own: the tests hand theirs over
+      class(made_up_orbitals_t), intent(inout) :: this
+      real(dp), intent(in) :: x(:)
+      real(dp), intent(out) :: hx(:)
+      type(error_t), intent(inout) :: error
+
+      hx = this%coupling*x
+      call error%set(ERROR_VALIDATION, "the made-up orbitals have no Hessian")
+   end subroutine made_up_apply
+
+   subroutine made_up_integral_change(this, rotation, dh1e, deri)
+      !! The last rotation puts `coupling` between orbitals 1 and 3
+      class(made_up_orbitals_t), intent(in) :: this
+      real(dp), intent(in) :: rotation(:)
+      real(dp), allocatable, intent(out) :: dh1e(:, :), deri(:, :, :, :)
+
+      allocate (dh1e(3, 3), deri(3, 3, 3, 3), source=0.0_dp)
+      dh1e(1, 3) = this%coupling*rotation(3)
+      dh1e(3, 1) = dh1e(1, 3)
+   end subroutine made_up_integral_change
+
+   subroutine made_up_density_gradient(this, ddm1, ddm2, gradient)
+      !! The derivative of `integral_change` against a change of the density
+      class(made_up_orbitals_t), intent(in) :: this
+      real(dp), intent(in) :: ddm1(:, :), ddm2(:, :, :, :)
+      real(dp), intent(out) :: gradient(:)
+
+      gradient = 0.0_dp*ddm2(1, 1, 1, 1)
+      gradient(3) = this%coupling*(ddm1(1, 3) + ddm1(3, 1))
+   end subroutine made_up_density_gradient
+
+   function made_up_active_pairs(this) result(pairs)
+      class(made_up_orbitals_t), intent(in) :: this
+      integer, allocatable :: pairs(:, :)
+
+      allocate (pairs(2, 3), source=0)
+      if (this%coupling < 0.0_dp) return
+      pairs(:, 1) = [2, 1]
+      pairs(:, 2) = [3, 1]
+   end function made_up_active_pairs
 
    subroutine test_coupled_hessian(error)
       !! The Hessian with the CI vector's response, for windows left open
