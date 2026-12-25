@@ -205,6 +205,11 @@ MOLECULES = {
     # Its full valence CI has its lowest root in another symmetry than its
     # lowest diagonal determinant. For the formation resolution only.
     "c2": _mol("C2", "C", diatomic("C", "C", 1.243)),
+    # Lone pairs on two atoms that a twofold axis exchanges. For the formation
+    # resolution only.
+    "h2o2": _mol("H2O2", "O", [("O", 0.0, 0.7375, -0.0528), ("O", 0.0, -0.7375, -0.0528),
+                               ("H", 0.8190, 0.8170, 0.4220),
+                               ("H", -0.8190, -0.8170, 0.4220)]),
     # Three parallel HBr 3.8 A apart, for a many-body expansion over X2C.
     "hbr3": _mol("(HBr)3", "Br", [atom for k in range(3) for atom in
                                   [("Br", 3.8*k, 0.0, 0.0), ("H", 3.8*k, 0.0, 1.4145)]]),
@@ -242,7 +247,8 @@ ECP_MOLECULES = ["rbh", "agh", "snh4", "teh2", "hi", "i2", "sr", "csh",
                  "auh", "hgcl2", "pbh4", "iatom", "ch3i"]
 
 ALL = [m for m in MOLECULES
-       if m not in ("oh", "o2", "ch3", "h2_cation", "w2dimer", "h2pair", "hcn", "h3op", "c2")
+       if m not in ("oh", "o2", "ch3", "h2_cation", "w2dimer", "h2pair", "hcn", "h3op", "c2",
+                    "h2o2")
        and m not in ECP_MOLECULES]
 
 # --------------------------------------------------------------------------
@@ -6378,6 +6384,14 @@ FORMATION_CASES = [
     ("water", "def2-svp", False, None, "mcscf_cartesian", None),
 ]
 
+#: One hole in lone pairs that are each held to one atom while the orbitals are
+#: optimised (`mcscf.ormas.lone_pair_partition: "atomic"`). The orbitals are
+#: `tools/ormas_reference/ormas_scf_reference.py`'s. The first three rows and
+#: the steps of each atom behind them are not pinned: they depend on whether an
+#: atom's precursors are taken from the whole valence space or one subspace at a
+#: time. The quasi-atoms and the rows between atoms do not.
+ATOMIC_FORMATION_CASES = [("water", "6-31g"), ("h2o2", "sto-3g")]
+
 #: The same for open shells: a Hartree-Fock deck is restricted open-shell, a
 #: CASSCF one starts from it. H2+ is measured against H and a bare proton, which
 #: the deck has to say.
@@ -6421,13 +6435,17 @@ def formation_entries(written, dry_run):
     steps = ("configurational_promotion", "orbital_modification",
              "antisymmetry_exclusion")
     entries = []
-    cases = [(*case, 1, None) for case in FORMATION_CASES] \
-        + [(*case[:5], None, *case[5:]) for case in OPEN_FORMATION_CASES]
-    for name, basis, optimised, route, free_atoms, holes, multiplicity, charges in cases:
+    cases = [(*case, 1, None, False) for case in FORMATION_CASES] \
+        + [(*case, True, None, None, 1, 1, None, True) for case in ATOMIC_FORMATION_CASES] \
+        + [(*case[:5], None, *case[5:], False) for case in OPEN_FORMATION_CASES]
+    for (name, basis, optimised, route, free_atoms, holes, multiplicity, charges,
+         atomic) in cases:
         mol = MOLECULES[name]
         atoms = [(s, (x, y, z)) for s, x, y, z in mol.atoms]
         ref = ieda_formation_reference.formation(atoms, basis, verbose=False,
-                                                 unit="Angstrom", casscf=optimised,
+                                                 unit="Angstrom",
+                                                 casscf=optimised and not atomic,
+                                                 atomic_pairs=atomic,
                                                  free_atoms=free_atoms or "uhf",
                                                  spin=multiplicity - 1,
                                                  atom_charges=charges,
@@ -6438,7 +6456,7 @@ def formation_entries(written, dry_run):
             + (f"_m{multiplicity}" if multiplicity > 1 else "")
         stem = f"cpu_{name}_{tag}_quao_formation" + ("_casscf" if optimised else "") \
             + (f"_{route}" if route else "") + (f"_{free_atoms}" if free_atoms else "") \
-            + (f"_ormas{holes}" if holes is not None else "")
+            + (f"_ormas{holes}" if holes is not None else "") + ("_atomic" if atomic else "")
         deck = deck_for(f"{CPU_MQC}/quao", stem)
         written.add(str((VALIDATION / deck).relative_to(INPUTS)))
         if not dry_run:
@@ -6467,6 +6485,9 @@ def formation_entries(written, dry_run):
                 d["keywords"]["mcscf"] = {"full_valence": True, "optimize_orbitals": False}
             if holes is not None:
                 d["keywords"]["mcscf"]["ormas"] = {"lone_pair_holes": holes}
+            if atomic:
+                d["keywords"]["mcscf"]["freeze_core"] = True
+                d["keywords"]["mcscf"]["ormas"]["lone_pair_partition"] = "atomic"
             _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
         rows = list(ref["rows"].values())
         pins = {
@@ -6497,13 +6518,23 @@ def formation_entries(written, dry_run):
                 round(float(p[1].sum()), 10) for p in parts]
             pins[f"bonding_formation.atoms[*].{key}.electron_repulsion"] = [
                 round(float(p[2].sum()), 10) for p in parts]
+        if atomic:
+            pins = {key: value for key, value in pins.items()
+                    if ".rows[*]." not in key and not any(f".{s}." in key for s in steps)}
+            pins["bonding_formation.atoms[*].quasi_atom"] = [
+                round(float(free + sum(ref[step][a].sum() for step in ("conf", "orb", "excl"))), 10)
+                for a, free in enumerate(ref["free_energy"])]
+            for k in range(3, 7):
+                for part, column in (("energy", 0), ("kinetic", 1), ("potential", 2)):
+                    pins[f"bonding_formation.rows[{k}].{part}"] = round(float(rows[k][column]), 10)
         entries.append({
             "name": f"Energy of formation resolved {mol.label} {basis}"
                     f"{f' multiplicity {multiplicity}' if multiplicity > 1 else ''}"
-                    f"{' full valence CASSCF' if optimised else ''}"
+                    f"{' full valence CASSCF' if optimised and not atomic else ''}"
                     f"{f' by {route}' if route else ''}"
                     f"{f' from {free_atoms} atoms' if free_atoms else ''}"
-                    f"{f' ORMAS, at most {holes} lone-pair holes' if holes is not None else ''} (CPU)",
+                    f"{f' ORMAS, at most {holes} lone-pair holes' if holes is not None else ''}"
+                    f"{' in lone pairs held to their atoms' if atomic else ''} (CPU)",
             "input": deck,
             # What the deck's own method reports: the SCF energy, or the
             # multiconfigurational one, which is then also the wave function
@@ -6515,6 +6546,8 @@ def formation_entries(written, dry_run):
             "reference_note": (
                 "tools/cpu_validation/ieda_formation_reference.py: the "
                 "resolution rebuilt in numpy over PySCF integrals, "
+                + ("on the orbitals of tools/ormas_reference/ormas_scf_reference.py, " if atomic
+                   else "")
                 + ("full valence MCSCF free atoms averaged over the ground term"
                    + (" in Cartesian d functions" if free_atoms == "mcscf_cartesian" else "")
                    if free_atoms else "unrestricted Hartree-Fock free atoms")
@@ -7082,7 +7115,8 @@ def main():
         return 0
 
     if args.only_formation:
-        for name in {c[0] for c in FORMATION_CASES + OPEN_FORMATION_CASES}:
+        for name in {c[0] for c in FORMATION_CASES + ATOMIC_FORMATION_CASES
+                     + OPEN_FORMATION_CASES}:
             mol = MOLECULES[name]
             if mol.xyz:
                 mol.atoms = read_xyz(INPUTS / mol.xyz)

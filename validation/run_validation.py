@@ -5,6 +5,7 @@ Runs calculations and validates total energies against expected values
 """
 
 import json
+import re
 import math
 import subprocess
 import sys
@@ -182,7 +183,8 @@ def extract_raman_activities(json_data: Dict) -> Optional[List[float]]:
 def resolve_output_path(data, path: str):
     """Follow a dotted path into the output, `[*]` mapping over a list
 
-    `atomic_charges.atoms[*].charge` is every atom's charge, in order;
+    `atomic_charges.atoms[*].charge` is every atom's charge, in order, and
+    `bonding_formation.rows[3].energy` one row's, counted from zero;
     `stability.lowest_curvature` is one number. Raises KeyError where the
     output has no such entry, which the caller reports as a failure: a
     property the deck asked for and the file does not hold is the thing
@@ -193,7 +195,8 @@ def resolve_output_path(data, path: str):
             return node
         head, rest = parts[0], parts[1:]
         spread = head.endswith("[*]")
-        key = head[:-3] if spread else head
+        one = re.fullmatch(r"(.+)\[(\d+)\]", head)
+        key = head[:-3] if spread else one[1] if one else head
         if not isinstance(node, dict) or key not in node:
             raise KeyError(key)
         child = node[key]
@@ -201,6 +204,10 @@ def resolve_output_path(data, path: str):
             if not isinstance(child, list):
                 raise KeyError(head)
             return [walk(item, rest) for item in child]
+        if one:
+            if not isinstance(child, list) or int(one[2]) >= len(child):
+                raise KeyError(head)
+            child = child[int(one[2])]
         return walk(child, rest)
     return walk(data, path.split("."))
 

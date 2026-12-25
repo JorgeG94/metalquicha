@@ -20,6 +20,18 @@ derivative are the Hamiltonian's.
 A frozen core (``keywords.mcscf.freeze_core``) is the same minimisation without
 the rotations of the lowest orbitals.
 
+Lone pairs held to their atoms (``keywords.mcscf.ormas.lone_pair_partition:
+"atomic"``) are the same energy over fewer orbitals (`AtomicLonePairs`). Only the
+rotations that move the valence space are variables. After each one the
+quasi-atomic orbitals of the new valence space are found again by the Jacobi
+sweeps of ``ieda_formation_reference.py``, and every atom's lone pairs and
+bonding orbitals are the closest ones in its own. How they follow is
+differentiated numerically, where the Fortran solves the linear equations of
+the constraint. When that has settled, each atom's lone pairs become the fullest
+natural orbitals of its block of the density, and it starts again, until
+nothing turns. With no hole allowed them every choice of an atom's lone pairs
+has them full, and their rotations into its bonding orbitals are variables too.
+
 Windows that exclude nothing have to give PySCF's CASSCF; that is checked first.
 
 Run from anywhere: ``python3 tools/ormas_reference/ormas_scf_reference.py``
@@ -39,6 +51,7 @@ from scipy.sparse.linalg import LinearOperator, eigsh
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cpu_validation"))
 from gen_cpu_validation import bse_to_pyscf  # noqa: E402
+import ieda_formation_reference as formation  # noqa: E402
 
 
 #: Hartree on `S^2 - S(S+1)` where a spin is asked for
@@ -117,6 +130,7 @@ class RestrictedEnergy:
                         optimize=True)
         energy, state = self.lowest(fock[active, active], eri[active, active, active, active])
         d1, d2 = direct_spin1.make_rdm12(state, self.n_active, self.electrons)
+        self.d1 = d1
         mean = (np.einsum("nitu,tu->ni", eri[:, :core, active, active], d1)
                 - 0.5 * np.einsum("ntiu,tu->ni", eri[:, active, :core, active], d1))
         general = np.zeros_like(fock)
@@ -158,6 +172,160 @@ class RestrictedEnergy:
         return energy, abs(slope).max()
 
 
+class AtomicLonePairs:
+    """Orbitals of the lowest energy with every lone pair on one atom.
+
+    The orbitals are the core, held; the lone pairs, `n_pairs` of them; the rest
+    of the valence space; and the others. The lone pairs are the first of the
+    problem's two subspaces.
+    """
+
+    #: Radians, to differentiate how an atom's orbitals follow the valence space
+    STEP = 1e-4
+
+    def __init__(self, problem, mol, atoms, n_pairs, unit="Bohr", holes=1):
+        tables = formation.aambs_tables()
+        minimal = formation.build_minimal(atoms, tables, unit=unit)
+        order = formation.minimal_file_order(minimal, atoms, tables)
+        self.problem, self.n_pairs = problem, n_pairs
+        self.overlap = mol.intor("int1e_ovlp")
+        self.mixed = gto.intor_cross("int1e_ovlp", mol, minimal)[:, order]
+        self.ranges, offset = [], 0
+        for symbol, _ in atoms:
+            _, _, core, valence = formation.aambs_shells(symbol, tables)
+            self.ranges.append((offset + core, valence))
+            offset += core + valence
+        self.first = problem.n_inactive
+        self.last = problem.n_inactive + problem.n_active
+        self.moves = [(p, q) for p in range(self.last, mol.nao)
+                      for q in range(self.first, self.last)]
+        self.home, self.holes = None, holes
+
+    @staticmethod
+    def closest(vectors):
+        u, _, vt = np.linalg.svd(vectors, full_matrices=False)
+        return u @ vt
+
+    def quasi_atoms(self, orbitals):
+        _, atom_of, turn = formation.quasi_atomic(orbitals[:, self.first:self.last],
+                                                  self.mixed, self.ranges)
+        return atom_of, turn
+
+    def seat(self, orbitals):
+        """Put lone pairs that are nearly atomic on the atoms that have most of them."""
+        atom_of, turn = self.quasi_atoms(orbitals)
+        n, active = self.last - self.first, np.zeros((self.last - self.first,) * 2)
+        share = np.array([[np.sum(turn[i, atom_of == a] ** 2) for a in range(len(self.ranges))]
+                          for i in range(self.n_pairs)])
+        where = share.argmax(axis=1)
+        home, at = [-1] * n, [0, self.n_pairs]
+        for a in range(len(self.ranges)):
+            mine = turn[:, atom_of == a]
+            pairs = self.closest(mine[:self.n_pairs][where == a].T)
+            left = np.linalg.svd(np.eye(mine.shape[1]) - pairs @ pairs.T)[0]
+            left = left[:, :mine.shape[1] - pairs.shape[1]]
+            for kind, block in enumerate((pairs, left)):
+                for column in (mine @ block).T:
+                    active[:, at[kind]], home[at[kind]] = column, a
+                    at[kind] += 1
+        self.home = np.array(home)
+        out = orbitals.copy()
+        out[:, self.first:self.last] = orbitals[:, self.first:self.last] @ active
+        return out
+
+    def keep(self, orbitals):
+        """Each atom's lone pairs and bonding orbitals, the closest its atom has."""
+        atom_of, turn = self.quasi_atoms(orbitals)
+        active = np.zeros_like(turn)
+        for a in range(len(self.ranges)):
+            mine = turn[:, atom_of == a]
+            here = np.where(self.home == a)[0]
+            pairs, rest = here[here < self.n_pairs], here[here >= self.n_pairs]
+            inside = self.closest(mine[pairs].T)
+            active[:, pairs] = mine @ inside
+            other = mine[rest].T
+            active[:, rest] = mine @ self.closest(other - inside @ (inside.T @ other))
+        out = orbitals.copy()
+        out[:, self.first:self.last] = orbitals[:, self.first:self.last] @ active
+        return out
+
+    def natural(self, orbitals):
+        """Each atom's lone pairs its fullest natural orbitals, and how far they turned."""
+        out, turned = orbitals.copy(), 0.0
+        for a in range(len(self.ranges)):
+            here = np.where(self.home == a)[0]
+            n = int(np.sum(here < self.n_pairs))
+            if n in (0, len(here)):
+                continue
+            _, vectors = np.linalg.eigh(-self.problem.d1[np.ix_(here, here)])
+            block = np.zeros_like(vectors)
+            block[:, :n] = vectors[:, :n] @ self.closest(vectors[:n, :n].T)
+            block[:, n:] = vectors[:, n:] @ self.closest(vectors[n:, n:].T)
+            turned = max(turned, abs(block[n:, :n]).max())
+            out[:, self.first + here] = orbitals[:, self.first + here] @ block
+        return out, turned
+
+    def moved(self, orbitals, x):
+        kappa = np.zeros((orbitals.shape[1],) * 2)
+        for (p, q), value in zip(self.moves, x):
+            kappa[p, q], kappa[q, p] = value, -value
+        return self.keep(orbitals @ expm(kappa))
+
+    def slope(self, orbitals, x):
+        """The energy and its derivative along `moves`, what follows them included."""
+        here = self.moved(orbitals, x)
+        energy, partial = self.problem(here)
+        total = np.zeros(len(x))
+        for k in range(len(x)):
+            step = np.zeros(len(x))
+            step[k] = self.STEP
+            change = (self.moved(orbitals, x + step) - self.moved(orbitals, x - step)) \
+                / (2.0 * self.STEP)
+            kappa = here.T @ self.overlap @ change
+            total[k] = sum(g * 0.5 * (kappa[p, q] - kappa[q, p])
+                           for g, (p, q) in zip(partial, self.problem.pairs))
+        return energy, total
+
+    def minimise(self, orbitals, threshold=1e-9, verbose=True):
+        """The energy and the orbitals, from a reference with its lone pairs in front.
+
+        BFGS on the energy goes to the minimum, and has no digits left near it.
+        The gradient has, and the rows of a table are first order in it, so from
+        there on its zero is looked for with one Hessian, by differences.
+        """
+        orbitals, hessian = self.seat(orbitals), None
+        if not self.holes:
+            self.moves += [(self.first + p, self.first + q) for q in range(self.n_pairs)
+                           for p in range(self.n_pairs, len(self.home))
+                           if self.home[p] == self.home[q]]
+        nothing = np.zeros(len(self.moves))
+        for cycle in range(60):
+            slope = 0.0
+            if self.moves and hessian is None:
+                found = minimize(lambda x: self.slope(orbitals, x), nothing, jac=True,
+                                 method="BFGS", options={"gtol": 1e-5, "maxiter": 200})
+                orbitals = self.moved(orbitals, found.x)
+                hessian = np.array([(self.slope(orbitals, x)[1] - self.slope(orbitals, -x)[1])
+                                    / 2e-3 for x in 1e-3 * np.eye(len(self.moves))])
+                if np.linalg.eigvalsh(0.5 * (hessian + hessian.T))[0] < 0.0:
+                    raise SystemExit("BFGS stopped at a saddle point")
+            for _ in range(30 if self.moves else 0):
+                along = self.slope(orbitals, nothing)[1]
+                slope = abs(along).max()
+                if slope < threshold:
+                    break
+                orbitals = self.moved(orbitals, -np.linalg.solve(hessian, along))
+            energy, _ = self.problem(orbitals)
+            turned_orbitals, turned = self.natural(orbitals) if self.holes else (orbitals, 0.0)
+            if verbose:
+                print(f"   cycle {cycle}: {energy:.12f}   largest gradient {slope:.1e}   "
+                      f"lone pairs to turn by {turned:.1e}", flush=True)
+            if max(turned, slope) < threshold:
+                return energy, orbitals
+            orbitals = turned_orbitals
+        raise SystemExit("the lone pairs did not settle on their atoms")
+
+
 def reference(atoms, basis, n_inactive, n_active, electrons, first, low, high, starts=4,
               kick=0.2, unit="Angstrom", hold_spin=False, frozen=0):
     mol = gto.M(atom=atoms, unit=unit, verbose=0,
@@ -182,6 +350,30 @@ N2_STRETCHED = [("N", (0.0, 0.0, 0.0)), ("N", (0.0, 0.0, 1.6))]
 
 WATER = [("O", (0.0, 0.0, 0.0)), ("H", (0.0, 1.43, 1.11)), ("H", (0.0, -1.43, 1.11))]
 FLUORINE = [("F", (0.0, 0.0, 0.0)), ("F", (0.0, 0.0, 1.412))]
+
+
+def water_on_its_atoms(holes):
+    """Water with its two lone pairs held to the oxygen, from Hartree-Fock orbitals."""
+    mol = gto.M(atom=WATER, unit="Bohr", verbose=0,
+                basis={s: bse_to_pyscf("6-31g", s) for s in "OH"})
+    mf = scf.RHF(mol)
+    mf.conv_tol = 1e-13
+    mf.kernel()
+    problem = RestrictedEnergy(mol, 1, 6, (4, 4), [1, 3], [4 - holes, 4], [4, 4 + holes],
+                               False, frozen=1)
+    held = AtomicLonePairs(problem, mol, WATER, 2, holes=holes)
+    # The two virtual orbitals most like the free atoms', and among the four
+    # valence occupied ones those with the most of the oxygen in front.
+    c = mf.mo_coeff
+    weight = c[:, 5:].T @ held.mixed @ np.linalg.inv(held.mixed.T @ np.linalg.solve(
+        held.overlap, held.mixed)) @ held.mixed.T @ c[:, 5:]
+    turn = np.linalg.eigh(-weight)[1]
+    c = np.hstack([c[:, :5], c[:, 5:] @ turn])
+    _, atom_of, rotation = formation.quasi_atomic(c[:, 1:7], held.mixed, held.ranges)
+    on_oxygen = rotation[:4, atom_of == 0]
+    order = np.linalg.eigh(-on_oxygen @ on_oxygen.T)[1]
+    c[:, 1:5] = c[:, 1:5] @ order
+    return held.minimise(c)[0]
 
 
 def c2(distance):
@@ -224,3 +416,7 @@ if __name__ == "__main__":
     _, one_hole = reference(FLUORINE, "6-31g", 2, 8, (7, 7), [1, 7], [11, 0], [12, 3],
                             frozen=2)
     print(f"   reference {one_hole:.12f}")
+    for holes in (1, 0):
+        print(f"Water 6-31G, (8,6), {holes} holes in two lone pairs held to the oxygen, "
+              "the core frozen")
+        print(f"   reference {water_on_its_atoms(holes):.12f}")

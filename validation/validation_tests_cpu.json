@@ -11641,6 +11641,86 @@
             "reference_note": "tools/cpu_validation/ieda_formation_reference.py: the resolution rebuilt in numpy over PySCF integrals, unrestricted Hartree-Fock free atoms. Hartree."
         },
         {
+            "name": "Energy of formation resolved H2O 6-31g ORMAS, at most 1 lone-pair holes in lone pairs held to their atoms (CPU)",
+            "input": "inputs/cpu/mqc/quao/cpu_water_6-31g_quao_formation_casscf_ormas1_atomic.json",
+            "expected_energy": -76.037003195769,
+            "type": "unfragmented",
+            "output_tolerance": 1e-06,
+            "expected_output": {
+                "bonding_formation.energy": -76.0370031958,
+                "bonding_formation.energy_no_sharing": -73.9938057089,
+                "bonding_formation.s2": 0.0,
+                "bonding_formation.neutral_weight": 0.2680848206,
+                "bonding_formation.energy_of_formation.energy": -0.2602274819,
+                "bonding_formation.energy_of_formation.kinetic": 0.3893740702,
+                "bonding_formation.energy_of_formation.potential": -0.649601552,
+                "bonding_formation.atoms[*].free_atom": [
+                    -74.7803098955,
+                    -0.4982329092,
+                    -0.4982329092
+                ],
+                "bonding_formation.atoms[*].quasi_atom": [
+                    -74.0219119964,
+                    0.2838863822,
+                    0.2838863817
+                ],
+                "bonding_formation.rows[3].energy": -0.5396664764,
+                "bonding_formation.rows[3].kinetic": 0.0,
+                "bonding_formation.rows[3].potential": -0.5396664764,
+                "bonding_formation.rows[4].energy": 0.479618373,
+                "bonding_formation.rows[4].kinetic": 1.6596095784,
+                "bonding_formation.rows[4].potential": -1.1799912053,
+                "bonding_formation.rows[5].energy": -0.3403269103,
+                "bonding_formation.rows[5].kinetic": 0.0,
+                "bonding_formation.rows[5].potential": -0.3403269103,
+                "bonding_formation.rows[6].energy": -2.1824889497,
+                "bonding_formation.rows[6].kinetic": -5.210653561,
+                "bonding_formation.rows[6].potential": 3.0281646113
+            },
+            "reference_note": "tools/cpu_validation/ieda_formation_reference.py: the resolution rebuilt in numpy over PySCF integrals, on the orbitals of tools/ormas_reference/ormas_scf_reference.py, unrestricted Hartree-Fock free atoms. Hartree."
+        },
+        {
+            "name": "Energy of formation resolved H2O2 sto-3g ORMAS, at most 1 lone-pair holes in lone pairs held to their atoms (CPU)",
+            "input": "inputs/cpu/mqc/quao/cpu_h2o2_sto-3g_quao_formation_casscf_ormas1_atomic.json",
+            "expected_energy": -148.849602465028,
+            "type": "unfragmented",
+            "output_tolerance": 1e-06,
+            "expected_output": {
+                "bonding_formation.energy": -148.849602465,
+                "bonding_formation.energy_no_sharing": -146.6571613631,
+                "bonding_formation.s2": 0.0,
+                "bonding_formation.neutral_weight": 0.2106180387,
+                "bonding_formation.energy_of_formation.energy": -0.3081382416,
+                "bonding_formation.energy_of_formation.kinetic": -0.6217003559,
+                "bonding_formation.energy_of_formation.potential": 0.3135621142,
+                "bonding_formation.atoms[*].free_atom": [
+                    -73.8041502613,
+                    -73.8041502613,
+                    -0.4665818504,
+                    -0.4665818504
+                ],
+                "bonding_formation.atoms[*].quasi_atom": [
+                    -73.1521302002,
+                    -73.1521302002,
+                    -0.1137972771,
+                    -0.1137972771
+                ],
+                "bonding_formation.rows[3].energy": -0.1253064085,
+                "bonding_formation.rows[3].kinetic": 0.0,
+                "bonding_formation.rows[3].potential": -0.1253064085,
+                "bonding_formation.rows[4].energy": 0.9588036557,
+                "bonding_formation.rows[4].kinetic": 0.8362943352,
+                "bonding_formation.rows[4].potential": 0.1225093205,
+                "bonding_formation.rows[5].energy": -0.5520462788,
+                "bonding_formation.rows[5].kinetic": 0.0,
+                "bonding_formation.rows[5].potential": -0.5520462788,
+                "bonding_formation.rows[6].energy": -2.5991984788,
+                "bonding_formation.rows[6].kinetic": -4.5529568613,
+                "bonding_formation.rows[6].potential": 1.9537583825
+            },
+            "reference_note": "tools/cpu_validation/ieda_formation_reference.py: the resolution rebuilt in numpy over PySCF integrals, on the orbitals of tools/ormas_reference/ormas_scf_reference.py, unrestricted Hartree-Fock free atoms. Hartree."
+        },
+        {
             "name": "RI-MP2 (relaxed density) bonding analysis on caambs H2O cc-pvtz (CPU)",
             "input": "inputs/cpu/mqc/quao/cpu_water_cc-pvtz_rimp2_quao_caambs.json",
             "expected_energy": -76.318284952867,
