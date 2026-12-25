@@ -430,10 +430,26 @@ own energy differenced. The driver tightens the amplitudes for a gradient and
 leaves the SCF at the deck's tolerance, which is then the larger error: 2e-7
 hartree/bohr on water at the default 1e-8, and 4e-5 hartree/bohr^2 (0.35 cm^-1)
 in the Hessian differenced from it.
+**RI-MP2 and double-hybrid gradients run on terco the same way**, after
+`trc_run_rimp2`; `refuse_rimp2_gradient` names an open shell, a continuum
+and every orbital frozen, then asks `trc_check_rimp2_gradient`. **Plain
+RI-MP2 with spin-component scaling is refused for a gradient**: the scaling
+is applied to the two parts on this side and terco differentiates the
+unscaled energy it holds, so the gradient would not be the energy's. A
+double hybrid's weights terco has itself. Measured on water in cc-pVDZ
+against its own energies differenced: 2e-9 for RI-MP2, core frozen or not,
+1.5e-8 for B2PLYP (the grid); over a fitted reference it is 3e-10 from the
+CPU backend's, and over an exact one 3.4e-6, which is the CPU backend's
+fitted Z-vector again. The analytic RI-MP2 and all-electron B2PLYP Hessians
+are 2e-9 and 4e-9 from the CPU backend's. **No dipole derivatives come with
+a correlated Hessian**: terco's are the reference's, so the driver leaves
+the intensities out and logs why. The CPU backend refuses a frozen-core
+double-hybrid gradient; terco runs it.
 Conventional coupled cluster on that backend is
 refused by name. **A Hessian request asks terco for its analytic one**
 (`trc_set_hessian_method`, whose default is finite differences, then
-`trc_run_hessian` after the gradient): Hartree-Fock and Kohn-Sham. There is
+`trc_run_hessian` after the gradient): Hartree-Fock, Kohn-Sham, and RI-MP2
+or a double hybrid over a closed shell with exact integrals. There is
 no check function for it, so what terco does not cover comes back
 `TRC_ERR_UNSUPPORTED` after the SCF and is **declined, not failed**:
 `has_hessian` stays false, terco's message goes to the log, and the dispatch

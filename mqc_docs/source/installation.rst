@@ -169,10 +169,12 @@ What terco runs:
   from mqc's own radii, so it is the cavity the CPU backend builds.
 - RI-CCSD and RI-CCSD(T) over closed-shell Hartree-Fock, over
   ``model.aux_basis``.
-- Analytic gradients for all of the above except RI-MP2, the double hybrids,
-  the continuum and a fitted spherical basis, on one rank. The RI-CCSD and
-  RI-CCSD(T) gradients need a closed shell with exact integrals in the
-  reference, and a terco of ABI 1.41 or later. When a gradient
+- Analytic gradients for all of the above except the continuum and a fitted
+  spherical basis, on one rank. The RI-MP2 and double-hybrid gradients need a
+  closed shell in vacuum and no spin-component scaling of plain RI-MP2, whose
+  scaled energy terco's gradient is not the derivative of; the reference may
+  be fitted. The RI-CCSD and RI-CCSD(T) gradients need a closed shell with
+  exact integrals in the reference, and a terco of ABI 1.41 or later. When a gradient
   follows, the correlation energy is converged to 1e-10 hartree and the
   amplitudes to 1e-8, or tighter if ``keywords.cc.tolerance`` asks for it.
   The SCF stays at ``keywords.scf.tolerance``, and at its default of 1e-8 that is
