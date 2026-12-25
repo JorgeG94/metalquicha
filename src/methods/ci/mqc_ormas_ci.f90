@@ -46,6 +46,13 @@ module mqc_ormas_ci
       !! Bytes the excitation intermediate may occupy at once. It is built one
       !! run of alpha strings at a time and consumed before the next, so a
       !! larger space means more runs, not a larger array.
+   integer, parameter :: SOLVE_ITERATIONS = 600
+      !! Davidson iterations of an `ormas_solve` that is not told how many
+   ! Converged in tens, unless the start is nearly another state. An orbital
+   ! optimiser's is, when a long first step has carried the last vector to an
+   ! excited state's side: the lowest root then grows out of an overlap of
+   ! 1e-6, and N2 with one hole needed 252 where the solver's own 200 ended the
+   ! whole optimisation, once in twenty to fifty runs.
    public :: ormas_density_matrices
    ! For `mqc_ormas_response`, which takes the closed subspaces out the same way.
    public :: closed_split_t
@@ -1118,7 +1125,7 @@ contains
       real(dp), allocatable, target :: folded(:, :)
       real(dp), allocatable :: diagonal(:), residuals(:)
       integer(int64), allocatable :: alpha(:), beta(:)
-      integer :: iterations_taken, sigma_products
+      integer :: iterations_taken, sigma_products, limit
       logical :: converged
 
       if (error%has_error()) return
@@ -1146,15 +1153,17 @@ contains
       operator%beta_table => beta_table
       operator%plan => plan
 
+      limit = SOLVE_ITERATIONS
+      if (present(max_iterations)) limit = max_iterations
       if (present(guess)) then
          call davidson_flat(operator, diagonal, n_roots, energies, vectors, residuals, &
                             iterations_taken, sigma_products, converged, error, &
-                            tolerance, max_iterations, guess=guess, &
+                            tolerance, limit, guess=guess, &
                             verbose=verbose, energy_offset=energy_offset)
       else
          call davidson_flat(operator, diagonal, n_roots, energies, vectors, residuals, &
                             iterations_taken, sigma_products, converged, error, &
-                            tolerance, max_iterations, verbose=verbose, &
+                            tolerance, limit, verbose=verbose, &
                             energy_offset=energy_offset)
       end if
       if (error%has_error()) return

@@ -91,6 +91,7 @@ contains
                   new_unittest("restricted_space_optimisation", test_ormas_scf), &
                   new_unittest("open_windows_reach_the_minimum", test_open_windows), &
                   new_unittest("windows_wide_open_are_a_casscf", test_wide_windows), &
+                  new_unittest("a_slow_restricted_ci_gets_there", test_slow_ci), &
                   new_unittest("water_casscf_against_pyscf", test_water), &
                   new_unittest("casscf_improves_on_casci", test_variational), &
                   new_unittest("a_deck_asking_for_casscf_gets_one", test_deck_casscf), &
@@ -672,6 +673,62 @@ contains
       call check(error, result%energy, REFERENCE, thr=1.0e-9_dp, &
                  message="windows that exclude nothing against PySCF's CASSCF")
    end subroutine test_wide_windows
+
+   subroutine test_slow_ci(error)
+      !! A restricted CI from a start that has little of the answer in it
+      !!
+      !! What an orbital optimiser hands its CI after a long step. The solve
+      !! is not stalled, only slow, and stopping it at 200 iterations ended an
+      !! ORMAS-SCF of N2 once in twenty to fifty runs. Here its orbitals are
+      !! turned so far that it takes well over 200 every time. The starts are
+      !! generic, so that no symmetry or spin keeps either from the lowest
+      !! state, and it is one another they are held to.
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(casci_result_t) :: ci
+      type(ormas_space_t) :: space
+      type(error_t) :: err
+      real(dp), allocatable :: kappa(:, :), rotation(:, :), start(:, :), guess(:, :)
+      real(dp) :: found(2)
+      integer :: i, j, n_mo
+
+      integer, parameter :: FIRST(2) = [1, 2], LOW(2) = [1, 8], HIGH(2) = [2, 9]
+
+      call build_czt_molecule(NITROGEN_Z, NITROGEN_SYM, N2_STRETCHED, "sto-3g", mol, err)
+      call run_czt_rhf(mol, 14, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error, scf%converged, "the SCF should converge")
+      if (allocated(error)) return
+      n_mo = size(scf%orbitals, 2)
+      allocate (kappa(n_mo, n_mo), start(size(scf%orbitals, 1), n_mo))
+      kappa = 0.0_dp
+      do j = 1, n_mo
+         do i = j + 1, n_mo
+            kappa(i, j) = 5.0_dp/real(i + j, dp)
+            kappa(j, i) = -kappa(i, j)
+         end do
+      end do
+      call rotation_matrix(kappa, rotation)
+      call pic_gemm(scf%orbitals, rotation, start)
+
+      call build_ormas_space(FIRST, 8, 5, 5, LOW, HIGH, space, err)
+      allocate (guess(int(space%n_determinants), 1))
+      do j = 1, 2
+         do i = 1, size(guess, 1)
+            guess(i, 1) = sin(real(i*j, dp))
+         end do
+         call run_czt_ormas_ci(mol, start, 2, 8, 5, 5, FIRST, LOW, HIGH, ci, err, &
+                               tolerance=1.0e-11_dp, guess=guess)
+         call check(error,.not. err%has_error(), "the slow solve should end: "// &
+                    err%get_message())
+         if (allocated(error)) return
+         found(j) = ci%energy
+      end do
+      call check(error, found(1), found(2), thr=1.0e-9_dp, &
+                 more="and in the same state from either start")
+      call space%destroy()
+      call mol%destroy()
+   end subroutine test_slow_ci
 
    subroutine test_nitrogen(error)
       !! N2, cc-pVDZ, CAS(6,6)
