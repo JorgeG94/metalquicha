@@ -414,6 +414,12 @@ contains
                                restricted_water_matches_the_reference), &
                   new_unittest("optimised_restricted_space_is_inherited", &
                                optimised_restricted_space_is_inherited), &
+                  new_unittest("core_turned_into_a_closed_lone_pair_is_refused", &
+                               core_turned_into_a_closed_lone_pair_is_refused), &
+                  new_unittest("core_lost_to_the_lone_pairs_is_refused", &
+                               core_lost_to_the_lone_pairs_is_refused), &
+                  new_unittest("core_mixed_with_an_inactive_orbital_is_refused", &
+                               core_mixed_with_an_inactive_orbital_is_refused), &
                   new_unittest("restricted_space_too_large_is_refused", &
                                restricted_space_too_large_is_refused), &
                   new_unittest("soft_lone_pairs_match_the_reference", &
@@ -2937,6 +2943,213 @@ contains
                                 :, IEDA_CORE, IEDA_ROW_ORBITAL, 1))) < 0.01_dp, &
                  "the core was mixed with the closed lone pairs")
    end subroutine optimised_restricted_space_is_inherited
+
+   subroutine analyse_turned_core(angle, energy, formation, err)
+      !! Hydrogen fluoride with one lone-pair hole, its core turned by `angle`
+      !!
+      !! Into a lone pair that is full in every determinant: the pair normal to
+      !! the axis has no single excitation of the state's symmetry. The space
+      !! those two orbitals span is occupied by four electrons whatever the
+      !! angle, so the wave function and its energy are the same.
+      real(dp), intent(in) :: angle          !! Radians
+      real(dp), intent(out) :: energy        !! The CI's, hartree
+      type(ieda_formation_t), intent(out) :: formation
+      type(error_t), intent(inout) :: err
+
+      integer, parameter :: HF_Z(2) = [9, 1]
+      character(len=2), parameter :: HF_SYM(2) = ["F ", "H "]
+      real(dp), parameter :: HF(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 1.733_dp], [3, 2])
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(avas_result_t) :: valence
+      type(casci_result_t) :: ci
+      type(valence_wavefunction_t) :: offered
+      real(dp), allocatable :: natural(:, :), occupations(:), orbitals(:, :), s_ao(:, :)
+      real(dp), allocatable :: core(:), full(:), share(:)
+      integer, allocatable :: first(:), low(:), high(:)
+      integer :: turn, i, n_in, n_act
+
+      energy = 0.0_dp
+      call build_czt_molecule(HF_Z, HF_SYM, HF, "6-31g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
+      call valence_select(mol, HF_Z, HF_SYM, HF, scf%orbitals, 10, valence, err)
+      call lone_pair_partition(mol, HF_Z, HF_SYM, HF, 1, valence, first, low, high, err)
+      if (err%has_error()) return
+      n_in = valence%n_inactive
+      n_act = valence%n_active
+      orbitals = valence%orbitals
+      ! The first pass finds the full lone pair, the second has the core in it.
+      do turn = 1, 2
+         call run_czt_ormas_ci(mol, orbitals, n_in, n_act, 4, 4, first, low, high, ci, err, &
+                               tolerance=1.0e-11_dp)
+         call natural_orbitals(orbitals, n_in, n_act, ci%dm1, natural, occupations, err)
+         if (err%has_error()) return
+         if (turn == 2) exit
+         call mol%overlap(s_ao)
+         core = orbitals(:, 1)
+         full = natural(:, n_in + 1)
+         share = matmul(matmul(full, s_ao), orbitals(:, n_in + 1:n_in + n_act))
+         orbitals(:, 1) = cos(angle)*core + sin(angle)*full
+         do i = 1, n_act
+            orbitals(:, n_in + i) = orbitals(:, n_in + i) &
+                                    + share(i)*((cos(angle) - 1.0_dp)*full - sin(angle)*core)
+         end do
+      end do
+      energy = ci%energy
+
+      offered%n_inactive = n_in
+      offered%n_active = n_act
+      offered%n_alpha = 4
+      offered%n_beta = 4
+      offered%energy = ci%energy
+      offered%orbitals = orbitals(:, n_in + 1:n_in + n_act)
+      offered%ormas = ci%ormas
+      offered%ci_flat = ci%ci_flat
+      call run_quao_analysis(mol, HF_Z, HF_SYM, HF, natural, 10, err, verbose=.false., &
+                             occupations=occupations, valence_wavefunction=offered, &
+                             restrict_localization=.true., adaptation_split=.true., &
+                             formation_table=formation, reference_orbitals=scf%orbitals)
+      call mol%destroy()
+   end subroutine analyse_turned_core
+
+   subroutine core_turned_into_a_closed_lone_pair_is_refused(error)
+      !! Nothing in the energy says which of two full orbitals is the core
+      !!
+      !! What an ORMAS-SCF with a lone-pair hole does to F2 and HF, made here
+      !! by hand. Its inactive orbitals carried up to 0.25 of a lone pair, a
+      !! different share on every run at one energy, each under the line that
+      !! `select_core_orbitals` draws, and F2's orbital modification came out
+      !! between 1.9 and 37.2 hartree.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: ANGLES(2) = [0.02_dp, 0.3_dp]
+         !! 4e-4 and 0.09 of the core orbital
+      type(ieda_formation_t) :: formation
+      type(error_t) :: err
+      real(dp) :: energy, turned
+      integer :: k
+
+      call analyse_turned_core(0.0_dp, energy, formation, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, formation%available, "the reference's own core was not analysed")
+      if (allocated(error)) return
+
+      do k = 1, size(ANGLES)
+         call analyse_turned_core(ANGLES(k), turned, formation, err)
+         call check(error, turned, energy, thr=TOL_REFERENCE, &
+                    more="the turn was meant to leave the wave function alone")
+         if (allocated(error)) return
+         call check(error, err%has_error(), "a core with a lone pair in it was analysed")
+         if (allocated(error)) return
+         call check(error,.not. formation%available, "a refused core left a table")
+         if (allocated(error)) return
+         call check(error, index(err%get_message(), "is not determined") > 0 &
+                    .and. index(err%get_message(), "lone_pair_holes: 0") > 0, &
+                    "the refusal does not say why, or what to do: "//err%get_message())
+         if (allocated(error)) return
+         call err%clear()
+      end do
+   end subroutine core_turned_into_a_closed_lone_pair_is_refused
+
+   subroutine core_lost_to_the_lone_pairs_is_refused(error)
+      !! The same through the bridge, where the optimiser does it
+      !!
+      !! F2 mixes its cores with lone pairs that are full anyway; water swaps
+      !! its core with one that is not. The energy stands in both, and no
+      !! table and no bond index does. With the lone pairs closed F2's core is
+      !! kept, and the two halves of the molecule agree.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: F2(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 2.668_dp], [3, 2])
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+
+      call lone_pair_settings(settings)
+      settings%mcscf%optimize_orbitals = .true.
+      settings%mcscf%ormas_lone_pair_holes = 1
+      call small_fragment(WATER_Z, WATER, 0, 1, fragment)
+      call expect_no_table(settings, fragment, "water", error)
+      if (allocated(error)) return
+
+      settings%basis_set = "sto-3g"
+      call small_fragment([9, 9], F2, 0, 1, fragment)
+      call expect_no_table(settings, fragment, "F2", error)
+      if (allocated(error)) return
+
+      settings%mcscf%ormas_lone_pair_holes = 0
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error,.not. result%has_error, result%error%get_message())
+      if (allocated(error)) return
+      call check(error, result%formation_resolution%available, &
+                 "F2 with its lone pairs closed was refused")
+      if (allocated(error)) return
+      associate (steps => result%formation_resolution%atom_steps)
+         call check(error, maxval(abs(steps(:, :, :, 1) - steps(:, :, :, 2))), 0.0_dp, &
+                    thr=TOL_REFERENCE, more="the two atoms of F2 differ")
+      end associate
+   end subroutine core_lost_to_the_lone_pairs_is_refused
+
+   subroutine expect_no_table(settings, fragment, name, error)
+      !! The calculation ends with an energy and its bonding analysis with nothing
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      character(len=*), intent(in) :: name
+      type(error_type), allocatable, intent(out) :: error
+
+      type(calculation_result_t) :: result
+
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error,.not. result%has_error, name//": "//result%error%get_message())
+      if (allocated(error)) return
+      call check(error, result%has_energy, name//" lost its energy with its analysis")
+      if (allocated(error)) return
+      call check(error,.not. (result%formation_resolution%available .or. result%has_quao_rows), &
+                 name//" was analysed over a core that is not one")
+   end subroutine expect_no_table
+
+   subroutine core_mixed_with_an_inactive_orbital_is_refused(error)
+      !! An active space smaller than the valence shell, its core among the inactive
+      !!
+      !! What AVAS hands over: every occupied orbital its projector has nothing
+      !! to say about is inactive, in whatever mixture the eigensolver returns.
+      !! In HF 0.18 of the fluorine 1s lay in the other one. The mixture is
+      !! rounding's to choose, so it is made by hand here.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: ANGLES(2) = [0.0_dp, 0.1_dp]   !! None, and 0.01 of the core
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: orbitals(:, :), occupations(:)
+      integer :: k
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "6-31g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      allocate (occupations(size(scf%orbitals, 2)))
+      occupations = 0.0_dp
+      occupations(1:5) = 2.0_dp
+      do k = 1, size(ANGLES)
+         orbitals = scf%orbitals
+         orbitals(:, 1) = cos(ANGLES(k))*scf%orbitals(:, 1) + sin(ANGLES(k))*scf%orbitals(:, 2)
+         orbitals(:, 2) = cos(ANGLES(k))*scf%orbitals(:, 2) - sin(ANGLES(k))*scf%orbitals(:, 1)
+         call run_quao_analysis(mol, WATER_Z, WATER_SYM, WATER, orbitals, 10, err, &
+                                verbose=.false., occupations=occupations, &
+                                reference_orbitals=scf%orbitals)
+         call check(error, err%has_error() .eqv. k == 2, &
+                    "the reference's core was refused, or a mixed one was not: "// &
+                    err%get_message())
+         if (allocated(error)) return
+      end do
+      call check(error, index(err%get_message(), "is not determined") > 0, &
+                 "refused for another reason: "//err%get_message())
+      call mol%destroy()
+   end subroutine core_mixed_with_an_inactive_orbital_is_refused
 
    subroutine restricted_space_too_large_is_refused(error)
       !! C2F4's CAS(36,24) is refused by name, and before the reference is run

@@ -4714,6 +4714,7 @@ contains
                                    analysis_error, verbose=settings%verbose, &
                                    threshold=settings%bonding_threshold, &
                                    occupations=occupations, &
+                                   reference_orbitals=scf%orbitals, &
                                    max_sweeps=settings%bonding_max_sweeps, &
                                    rows=result%quao_rows, &
                                    cube=settings%bonding_cube, &
@@ -5348,6 +5349,7 @@ contains
       character(len=:), allocatable :: unsupported
       real(dp), allocatable :: overlap(:, :)
       real(dp), allocatable :: natural(:, :), occupations(:), reference(:, :)
+      real(dp), allocatable :: hartree_fock(:, :)
       character(len=MAX_ELEMENT_SYMBOL_LEN), allocatable :: symbols(:)
       character(len=MAX_LINE_LENGTH) :: line
       integer :: iatom, diis_size, accel_kind
@@ -5764,6 +5766,7 @@ contains
          allocate (reference(size(scf%orbitals, 1), size(scf%orbitals, 2)))
          reference = scf%orbitals
       end if
+      hartree_fock = reference
       if (use_valence) then
          ! The whole valence shell, sized by counting the free-atom minimal
          ! basis. Here rather than earlier for the same reason as AVAS: the
@@ -6081,6 +6084,7 @@ contains
                                       free_atom=trim(settings%bonding_free_atom), &
                                       multiplicity=fragment%multiplicity, &
                                       atom_charges=settings%bonding_atom_charges, &
+                                      reference_orbitals=hartree_fock, &
                                       formation_table=result%formation_resolution, &
                                       correlating_summary=result%quao_correlating, &
                                       atom_energy=ieda_atom, &
@@ -6113,6 +6117,7 @@ contains
                                       free_atom=trim(settings%bonding_free_atom), &
                                       multiplicity=fragment%multiplicity, &
                                       atom_charges=settings%bonding_atom_charges, &
+                                      reference_orbitals=hartree_fock, &
                                       formation_table=result%formation_resolution, &
                                       correlating_summary=result%quao_correlating, &
                                       atom_energy=ieda_atom, &

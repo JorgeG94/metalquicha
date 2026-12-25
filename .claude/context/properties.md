@@ -522,6 +522,45 @@ one and takes from the other. `free_atom_hybrids` also refuses below 0.5 now
 (`MIN_CORRESPONDENCE`); 0.1 let KF through at 0.103, and the lowest sensible
 value seen is CaO's 0.84.
 
+**An inactive orbital is not a core orbital, and the weight test above cannot
+say so** (`mqc_czt_core_space`, `check_core_space`). F2 in 6-31G with one
+lone-pair hole was analysed as if it were: orbital modification 37204 mEh,
+Coulombic -36576, the total right and nothing flagged. What it cost to find out:
+
+- *It is a mixture there and not a swap.* The hole goes to one combination of
+  the pairs along the axis; the five others are full in every determinant
+  (occupation 2 to 1e-15). The core and those are one closed space, any
+  division of it is the same wave function, and the optimiser leaves it where
+  rounding took it. **Six runs of one deck at one energy (to 1e-12) gave 1937,
+  2554, 5964, 11133, 16348 and 37204 mEh.** HF, which looked sound at 175,
+  gave 175 to 184. A second run of a deck is a test worth making.
+- *Each inactive orbital held 0.02 to 0.25 of a lone pair, so each passed the
+  0.75 line.* Water was caught because its core is exchanged outright: the
+  orbital with the weight was not the inactive one.
+- *The measure is the Hartree-Fock core, not the atoms'.* Canonical core
+  orbitals already have 0.04 of themselves outside the atoms' core shells in
+  KF and GaF and 0.16 in CaO; over them F2's 0.02 does not show. What is
+  asked is the most any combination of the Hartree-Fock core orbitals has
+  outside the core (one less the smallest squared singular value), so neither
+  basis nor choice of orbitals enters.
+- *Two lines, because there are two faults.* In orbitals that are also full
+  (the wave function does not say): over 0.001, or anything at all where an
+  optimisation over the valence shell left one full. Anywhere: over 0.035.
+  The second is not a wide gap. Full valence CASSCFs go up to 0.015, but
+  0.021 in BF and 0.025 in AlF in cc-pVTZ; one-hole NH2F is 0.052 to 0.106;
+  water, H2S and HOF 1.0. A CASSCF's core does mix with its fullest valence
+  orbital, and a few thousandths put 100 mEh in the core shell of the orbital
+  modification, which PySCF agrees with.
+- **"Orbital modification, core" in the table by shell shows it at once**:
+  under 3 mEh for a core that stayed, 38 at 0.0014, hartrees at 0.1.
+- *AVAS had the same fault.* Its projector has the rank of the reference
+  functions, so the other occupied orbitals are degenerate at zero and come
+  back mixed: 0.18 of the 1s in HF, 0.42 in NaCl. Only the second was refused.
+- F2's uneven atoms (8.99 and 9.01 electrons, up to 8.97 and 9.03) were the
+  division as well. The wave function does not break the symmetry: Mulliken
+  populations of its whole density are 9 to 1e-9 where those of the two
+  inactive orbitals are 1.55 and 2.45.
+
 **A relaxed density's core does not hold two electrons per orbital.** The
 atoms table added `2*core` to each atom whatever the occupations said: NaF at
 RI-MP2/cc-pVTZ on `caambs` totalled 19.8379 where the correlating table of
@@ -712,8 +751,8 @@ What it cost to find out:
   result was the complete space's alone.
 - With no hole the ORMAS-SCF is the CASSCF of the bonds with the lone pairs
   inactive, so PySCF checks it: water in 6-31G, CASSCF(4,4), to 3e-12.
-- One or more holes on optimised orbitals converges, but in water the core is
-  then in the lone pairs' subspace and the analysis refuses it: `methods.md`.
+- One or more holes on optimised orbitals converges, but the core is then
+  seldom the inactive orbitals, and the analysis refuses it: next paragraph.
 
 **The MAAOs need each atom's precursors**, the per-atom singular vectors
 `quasi_atomic_orbitals` used to discard after orthogonalising them; they are

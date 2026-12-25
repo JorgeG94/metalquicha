@@ -444,7 +444,10 @@ The methods:
 - **The minimum need not have the core inactive**, which is what
   `keywords.mcscf.freeze_core` is for. Water with one hole ends with
   its out-of-plane lone pair inactive and the oxygen 1s in the lone pairs'
-  subspace, and the bonding analysis refuses that. Held out of
+  subspace, and the bonding analysis refuses that. In F2 and HF the core comes
+  out mixed with lone pairs that never have the hole, which are as inactive as
+  it is: curvature zero, a different mixture every run, and refused as well
+  (`mqc_czt_core_space`; `properties.md`). Held out of
   the lone pairs, the core gives a stationary point 1.0e-4 hartree higher that
   is a saddle of the energy as posed (relaxed curvature -2.6e-3).
   `freeze_core` leaves out every rotation of the lowest orbitals, not only those

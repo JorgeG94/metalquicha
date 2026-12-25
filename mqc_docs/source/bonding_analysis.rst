@@ -1614,6 +1614,41 @@ less than 0.75 of it in the core shells for a core orbital, or more than 0.25
 for a valence one -- the molecule's orbitals have no core to set apart, and
 the analysis says so instead of guessing.
 
+**A correlated wave function's core is also held to the Hartree-Fock one it
+started from.** Optimising orbitals can carry a core orbital into the active
+space, and a core orbital is so deep that a tenth of a lone pair in it moves
+hartrees between the rows of the energy of formation while their sum stays
+right. The most any combination of the Hartree-Fock core orbitals has outside
+the core is printed, for every wave function but a determinant::
+
+    core                         4.1E-03 of an orbital outside the Hartree-Fock core at most
+
+and two things are refused, with the energy kept:
+
+- **a core the wave function does not determine**. Where another orbital is
+  full in every determinant, exchanging it with the core, or mixing the two,
+  changes neither the wave function nor the energy. An optimisation with
+  ``keywords.mcscf.ormas.lone_pair_holes`` of one or more leaves such lone pairs
+  in a linear molecule -- the hole goes to a pair along the axis -- and mixes
+  them with the core at no cost. F\ :sub:`2` in 6-31G printed an orbital
+  modification of 1.9, 2.6, 6.0, 11.1, 16.3 and 37.2 hartree in six runs of one deck
+  that agree on the energy to 1e-12, against 0.33 with the lone pairs closed.
+  Its two atoms differed as well, by up to 0.07 electron. AVAS does the same to
+  orbitals it leaves inactive. More than 0.001 of an orbital there is refused,
+  and any after an optimisation over a complete valence shell that left one
+  full;
+- **a core that is another space**. More than 0.035 of a core orbital outside is
+  refused, unless what replaced it lies better in the atoms' core shells. Water
+  with one hole exchanges its oxygen core with a lone pair, which is 1.0;
+  NH\ :sub:`2`\ F moves 0.05 to 0.11, and its orbital modification is 9.5 hartree
+  for 0.7. A full valence CASSCF moves some by right -- 0.004 in water in 6-31G,
+  0.025 in AlF in cc-pVTZ, the most met -- so the line is a judgement, and the
+  printed number says how near a run came.
+
+``"lone_pair_holes": 0`` keeps the core, since closed lone pairs are told from it
+by their orbital energies. So does a CI on the reference orbitals,
+``"optimize_orbitals": false`` with ``"full_valence": true``.
+
 When the orientation is slow
 ----------------------------
 
@@ -2023,9 +2058,10 @@ keyword named, and the run stops:
 
 What only the converged wave function decides is a **warning**, and the energy
 stands: an orientation that stalls, a valence space the minimal basis cannot
-separate, occupied orbitals that mix core and valence, a free atom whose
-orbitals do not correspond to its atom's, a molecular basis too small for the
-correlating shells, a decomposition that fails one of its own checks, a full
+separate, occupied orbitals that mix core and valence, a correlated wave
+function that did not keep the Hartree-Fock core (`Which orbitals are core`_), a
+free atom whose orbitals do not correspond to its atom's, a molecular basis too
+small for the correlating shells, a decomposition that fails one of its own checks, a full
 valence CI that does not converge on a state of the multiplicity asked for, a
 singly occupied orbital that lies in the core. So is ``model.unrestricted``
 where the solution breaks spin symmetry; where it is the closed shell after

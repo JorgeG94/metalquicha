@@ -1939,8 +1939,13 @@ squared counts as none.
 The minimum is of the space as given, and an inactive orbital can change places
 with one of a nearly full subspace on the way there. Water in 6-31G with one
 lone-pair hole ends with a lone pair inactive and the oxygen core among the lone
-pairs, which the bonding analysis refuses. ``"freeze_core": true`` keeps the core
-where it was, at 0.1 millihartree there. A space whose windows exclude
+pairs. In a linear molecule such as F\ :sub:`2` or HF some lone pairs never have the
+hole, and nothing in the energy tells those from the core: the two come out
+mixed, differently on every run. The energy is right in both cases, and the
+bonding analysis refuses both, as it does any core that is not the Hartree-Fock
+one. ``"freeze_core": true`` keeps the core where it was, at 0.1 millihartree in
+that water; so do ``lone_pair_holes: 0`` and a CI on the reference orbitals. A
+space whose windows exclude
 almost nothing can have several minima within a few microhartree. The minimum is
 a local one, as for any orbital optimisation: that same water has another, 1.0
 millihartree higher, that other starts lead to.
