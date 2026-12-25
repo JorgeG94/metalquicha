@@ -55,6 +55,7 @@ module mqc_ormas_ci
    ! 1e-6, and N2 with one hole needed 252 where the solver's own 200 ended the
    ! whole optimisation, once in twenty to fifty runs.
    public :: ormas_density_matrices
+   public :: ormas_transition_densities
    ! For `mqc_ormas_response`, which takes the closed subspaces out the same way.
    public :: closed_split_t
    public :: split_closed_subspaces
@@ -892,7 +893,21 @@ contains
       call unfold_closed_shell(split, space%n_active_orbitals, dm1_open, dm2_open, dm1, dm2)
    end subroutine ormas_density_matrices
 
-   subroutine densities_in_space(space, ci, dm1, dm2, error, max_columns)
+   subroutine ormas_transition_densities(space, ci, other, dm1, dm2, error)
+      !! `<c|..|x> + <x|..|c>`, laid out as `ormas_density_matrices` lays out
+      !! the densities: what they change by to first order as `c` moves by `x`
+      !!
+      !! One build, exact in `x`. Every subspace takes part, so a space with
+      !! closed ones costs what the whole of it does.
+      type(ormas_space_t), intent(in) :: space
+      real(dp), intent(in) :: ci(:), other(:)   !! (n_determinants) `c` and `x`
+      real(dp), allocatable, intent(out) :: dm1(:, :), dm2(:, :, :, :)
+      type(error_t), intent(inout) :: error
+
+      call densities_in_space(space, ci, dm1, dm2, error, other=other)
+   end subroutine ormas_transition_densities
+
+   subroutine densities_in_space(space, ci, dm1, dm2, error, max_columns, other)
       !! `ormas_density_matrices` with every subspace of the partition in play
       type(ormas_space_t), intent(in) :: space
       real(dp), intent(in) :: ci(:)
@@ -900,6 +915,8 @@ contains
       type(error_t), intent(inout) :: error
       integer(int64), intent(in), optional :: max_columns
          !! Testing only: the tiled route, in tiles of this many columns
+      real(dp), intent(in), optional :: other(:)
+         !! As `ormas_transition_densities`; not by the tiled route
 
       type(ormas_closure_t) :: closure
       type(link_table_t) :: alpha_table, beta_table
@@ -925,7 +942,7 @@ contains
       else
          call plan_ormas_product(space, alpha_table, beta_table, plan, error)
          if (error%has_error()) return
-         call ormas_pair_products(space, closure, plan, ci, dm1, paired)
+         call ormas_pair_products(space, closure, plan, ci, dm1, paired, other)
       end if
 
       allocate (dm2(norb, norb, norb, norb))
@@ -1059,7 +1076,7 @@ contains
    end subroutine ormas_apply
 
    subroutine ormas_solve(space, h1e, eri, n_roots, energies, vectors, error, &
-                          tolerance, max_iterations, guess, verbose, energy_offset)
+                          tolerance, max_iterations, guess, verbose, energy_offset, products)
       !! The lowest states of a restricted active space, iteratively
       !!
       !! Everything from the partition and the integrals: the strings, the
@@ -1082,6 +1099,8 @@ contains
       real(dp), intent(in), optional :: energy_offset
          !! Added to the eigenvalue before printing, so the table shows the
          !! total rather than the active-space energy alone
+      integer, intent(inout), optional :: products
+         !! Hamiltonian products spent are added to it
 
       type(closed_split_t) :: split
       real(dp), allocatable :: h_open(:, :), eri_open(:, :, :, :), open_guess(:, :)
@@ -1095,7 +1114,8 @@ contains
       if (.not. split%reduced .or. size(h1e, 1) /= space%n_active_orbitals .or. &
           size(eri, 1) /= space%n_active_orbitals) then
          call solve_in_space(space, h1e, eri, n_roots, energies, vectors, error, &
-                             tolerance, max_iterations, guess, verbose, energy_offset)
+                             tolerance, max_iterations, guess, verbose, energy_offset, &
+                             products)
          return
       end if
 
@@ -1110,11 +1130,12 @@ contains
             end do
          end if
          call solve_in_space(split%open, h_open, eri_open, n_roots, energies, vectors, &
-                             error, tolerance, max_iterations, open_guess, verbose, offset)
+                             error, tolerance, max_iterations, open_guess, verbose, offset, &
+                             products)
       else
          call solve_in_space(split%open, h_open, eri_open, n_roots, energies, vectors, &
                              error, tolerance, max_iterations, verbose=verbose, &
-                             energy_offset=offset)
+                             energy_offset=offset, products=products)
       end if
       ! Unconverged is an error that leaves its vectors, for a caller that goes
       ! on from them: they are over the whole space like any others.
@@ -1128,7 +1149,7 @@ contains
    end subroutine ormas_solve
 
    subroutine solve_in_space(space, h1e, eri, n_roots, energies, vectors, error, &
-                             tolerance, max_iterations, guess, verbose, energy_offset)
+                             tolerance, max_iterations, guess, verbose, energy_offset, products)
       !! `ormas_solve` with every subspace of the partition in play
       type(ormas_space_t), intent(in), target :: space
       real(dp), intent(in) :: h1e(:, :), eri(:, :, :, :)
@@ -1141,6 +1162,7 @@ contains
       real(dp), intent(in), optional :: guess(:, :)
       logical, intent(in), optional :: verbose
       real(dp), intent(in), optional :: energy_offset
+      integer, intent(inout), optional :: products   !! As `ormas_solve`
 
       type(ormas_operator_t) :: operator
       type(ormas_closure_t), target :: closure
@@ -1190,6 +1212,7 @@ contains
                             tolerance, limit, verbose=verbose, &
                             energy_offset=energy_offset)
       end if
+      if (present(products)) products = products + sigma_products
       if (error%has_error()) return
 
       if (.not. converged) then

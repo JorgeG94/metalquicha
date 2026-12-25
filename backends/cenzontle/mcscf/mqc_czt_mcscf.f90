@@ -57,13 +57,13 @@ module mqc_czt_mcscf
    use mqc_determinants, only: link_table_t, build_link_table
    use mqc_rdm, only: active_space_rdms, spin_squared
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
-   use mqc_ormas_ci, only: ormas_density_matrices
-   use mqc_davidson, only: davidson_flat, sigma_operator_t
    use mqc_ormas_response, only: ormas_response_t
+   use mqc_ormas_coupled, only: rotating_orbitals_t, coupled_step_t, coupled_newton_step, &
+                                coupled_softest_mode
    use pic_logger, only: logger => global_logger
    use pic_lapack_interfaces, only: pic_syev
    use mqc_orbital_rotation, only: rotation_matrix, level_shifted_step, &
-                                   rotation_hessian_t, subspace_newton_step, &
+                                   subspace_newton_step, &
                                    step_control_t, &
                                    MIN_CURVATURE, SADDLE_CURVATURE, MAX_ROTATION, &
                                    MIN_ROTATION, ENERGY_RESOLUTION, TRUST_GROWTH
@@ -149,6 +149,9 @@ module mqc_czt_mcscf
          !! `<S^2>` of the one state, zero under state averaging
       integer :: iterations = 0
       integer :: n_determinants = 0
+      integer :: ci_products = 0
+         !! Products of the CI Hamiltonian a restricted space's optimisation
+         !! took, those of its CI solves included; zero for a complete space
       logical :: converged = .false.
       logical :: stalled = .false.
          !! The optimisation stopped because no step downhill could be found,
@@ -180,10 +183,8 @@ module mqc_czt_mcscf
    real(dp), parameter :: RESPONSE_TOLERANCE_TIGHT = 1.0e-6_dp
       !! To which a CI response is solved close to convergence. Looser, the
       !! products of a small space do not resolve a curvature of 1e-5.
-   real(dp), parameter :: RESPONSE_SHARE = 1.0e-2_dp
-      !! The same further out, as a share of the Newton equations' tolerance
 
-   type, extends(rotation_hessian_t) :: orbital_hessian_operator_t
+   type, extends(rotating_orbitals_t) :: orbital_hessian_operator_t
       !! The orbital Hessian, applied to vectors without being built: at fixed
       !! CI, or with `response` that of the energy the CI is solved again for
       !!
@@ -207,6 +208,9 @@ module mqc_czt_mcscf
          !! Relative residual each response is solved to
    contains
       procedure :: apply => orbital_hessian_apply
+      procedure :: integral_change => operator_integral_change
+      procedure :: density_gradient => operator_density_gradient
+      procedure :: active_pairs => operator_active_pairs
    end type orbital_hessian_operator_t
 
    integer, parameter :: ITERATIVE_HESSIAN_ABOVE = 800
@@ -214,50 +218,31 @@ module mqc_czt_mcscf
       !! iteratively instead of building and diagonalising the Hessian
    integer, parameter :: ITERATIVE_SUBSPACE = 40
       !! Largest Krylov subspace of an iterative Newton step
-   integer, parameter :: COUPLED_SUBSPACE = 120
-      !! The same with the CI's response, where the softest modes decide the
-      !! step and a subspace cut off before it resolves them creeps
    real(dp), parameter :: ITERATIVE_TOLERANCE = 1.0e-4_dp
       !! Residual of the projected Newton equations, relative to the gradient,
       !! at which an iterative step stops expanding
-   real(dp), parameter :: LOOSEST_TOLERANCE = 0.1_dp
-      !! The same far from convergence, where the products cost a CI response
-      !! each: the largest gradient element, up to this
-   real(dp), parameter :: COUPLED_CURVATURE = 1.0e-6_dp
-      !! `MIN_CURVATURE` for a Hessian with the CI's response, in hartree per
-      !! radian squared. The usual floor is there for modes an incomplete
-      !! Hessian cannot tell from flat; here a curvature of 1e-4 is one, and a
-      !! step held back by 1e-3 took hundreds of iterations along it.
-   real(dp), parameter :: RADIUS_PER_ELEMENT = 2.0_dp
-      !! 2-norm a coupled step may have for each radian the trust radius allows
-      !! its largest element
-   real(dp), parameter :: CURVATURE_TOLERANCE = 1.0e-5_dp
-      !! Residual norm to which `softest_rotation` finds the lowest curvature,
-      !! and so how far the value can be from an eigenvalue: no further than
-      !! `SADDLE_CURVATURE` is from zero
-   integer, parameter :: DENSE_CURVATURE_UP_TO = 120
-      !! Rotations up to which `softest_rotation` builds the Hessian, for no
-      !! more products than one Newton step may take
-   integer, parameter :: CURVATURE_ROOTS = 3
-      !! Lowest curvatures it converges where it does not
-   integer, parameter :: CURVATURE_SUBSPACE = 600
-      !! Vectors, and iterations, it may then use
-   ! The soft modes come a few 1e-6 apart, and the one-electron diagonal is a
-   ! poor preconditioner for them. Asked for one root of 56 rotations, the
-   ! Davidson went 200 iterations in 16 vectors without arriving, and in as
-   ! many vectors as there are rotations it stopped on the second eigenvalue at
-   ! a residual of 1.4e-6: only a second root shows there was a first. Looser
-   ! than 1e-5 the value cannot decide what it is for (4e-5 for 5e-6), and
-   ! tighter than about 2e-6 the products do not have it, their responses being
-   ! solved to `RESPONSE_TOLERANCE_TIGHT`. The subspace is never collapsed: 371
-   ! rotations took up to 210 vectors, which held in full are a megabyte.
-
-   type, extends(sigma_operator_t) :: curvature_operator_t
-      !! An orbital Hessian as something `davidson_flat` can multiply by
-      type(orbital_hessian_operator_t), pointer :: hessian => null()
-   contains
-      procedure :: apply => curvature_apply
-   end type curvature_operator_t
+   real(dp), parameter :: LOOSEST_TOLERANCE = 0.1_dp, TIGHTEST_TOLERANCE = 0.01_dp
+      !! `step_control_t%tolerance` of a coupled step, far from convergence and
+      !! close to it. The square root of the largest gradient element between.
+   real(dp), parameter :: FLAT_CURVATURE = -3.0e-7_dp
+      !! A curvature below this and above `SADDLE_CURVATURE` passes for a
+      !! minimum's, but not before a coupled optimisation has looked for lower
+      !! energies either way along it
+   integer, parameter :: FLAT_TRIALS = 4
+      !! Steps it takes to look
+   integer, parameter :: EXPLORE_FIRST = 4, EXPLORE_LATER = 0
+      !! Rounds in which the first coupled step and the others look for ways
+      !! down beside the gradient
+   real(dp), parameter :: CI_TOLERANCE = 1.0e-11_dp
+      !! Residual norm of a CI whose energy or densities are handed out, and of
+      !! every CI but those of a coupled optimisation on its way
+   real(dp), parameter :: LOOSEST_CI = 1.0e-5_dp
+      !! The most any of those is let have
+   real(dp), parameter :: CI_SHARE_OF_GRADIENT = 1.0e-3_dp
+      !! Its residual norm over the largest gradient element of the step before
+   real(dp), parameter :: CI_SHARE_OF_STEP = 2.0e-2_dp
+      !! Its residual norm over the square root of what the step is to gain, so
+      !! that what the CI lacks does not decide whether the energy fell
 
 contains
 
@@ -541,17 +526,13 @@ contains
 
       real(dp), allocatable :: kappa_stack(:, :, :), fock_stack(:, :, :)
       real(dp), allocatable :: dh(:, :), deri(:, :, :, :), ddm1(:, :), ddm2(:, :, :, :)
-      real(dp), allocatable :: general(:, :)
+      real(dp) :: from_response(size(x))
       integer :: n_mo, l
 
       if (error%has_error()) return
       n_mo = size(this%a_block, 1)
       allocate (kappa_stack(n_mo, n_mo, 1), fock_stack(n_mo, n_mo, 1))
-      kappa_stack = 0.0_dp
-      do l = 1, size(this%rows)
-         kappa_stack(this%rows(l), this%cols(l), 1) = x(l)
-         kappa_stack(this%cols(l), this%rows(l), 1) = -x(l)
-      end do
+      kappa_stack(:, :, 1) = antisymmetric_matrix(x, this%rows, this%cols, n_mo)
       call one_index_fock_many(this%a_block, this%b_block, this%fock, this%dm1, this%dm2, &
                                this%n_inactive, this%n_active, kappa_stack, fock_stack)
       do l = 1, size(this%rows)
@@ -562,19 +543,73 @@ contains
 
       ! The rotation changes the active Hamiltonian, the vector follows it, and
       ! the densities' change has a gradient of its own.
-      call one_index_active_integrals(this%a_block, this%b_block, this%fock%inactive, &
-                                      this%n_inactive, this%n_active, kappa_stack(:, :, 1), &
-                                      dh, deri)
+      call this%integral_change(x, dh, deri)
       call this%response%respond(dh, deri, ddm1, ddm2, error, this%response_tolerance)
       if (error%has_error()) return
+      call this%density_gradient(ddm1, ddm2, from_response)
+      hx = hx + from_response
+   end subroutine orbital_hessian_apply
+
+   subroutine operator_integral_change(this, rotation, dh1e, deri)
+      !! The active integrals differentiated along a rotation
+      class(orbital_hessian_operator_t), intent(in) :: this
+      real(dp), intent(in) :: rotation(:)   !! (n_param)
+      real(dp), allocatable, intent(out) :: dh1e(:, :), deri(:, :, :, :)
+
+      call one_index_active_integrals(this%a_block, this%b_block, this%fock%inactive, &
+                                      this%n_inactive, this%n_active, &
+                                      antisymmetric_matrix(rotation, this%rows, this%cols, &
+                                                           size(this%a_block, 1)), dh1e, deri)
+   end subroutine operator_integral_change
+
+   subroutine operator_density_gradient(this, ddm1, ddm2, gradient)
+      !! The orbital gradient a change of the active densities adds
+      class(orbital_hessian_operator_t), intent(in) :: this
+      real(dp), intent(in) :: ddm1(:, :), ddm2(:, :, :, :)
+      real(dp), intent(out) :: gradient(:)   !! (n_param)
+
+      real(dp), allocatable :: general(:, :)
+      integer :: l
+
       call general_fock_from_blocks(this%a_block, this%b_block, this%fock%inactive, &
                                     this%n_inactive, this%n_active, ddm1, ddm2, .true., &
                                     general)
       do l = 1, size(this%rows)
-         hx(l) = hx(l) + 2.0_dp*(general(this%cols(l), this%rows(l)) &
-                                 - general(this%rows(l), this%cols(l)))
+         gradient(l) = 2.0_dp*(general(this%cols(l), this%rows(l)) &
+                               - general(this%rows(l), this%cols(l)))
       end do
-   end subroutine orbital_hessian_apply
+   end subroutine operator_density_gradient
+
+   function operator_active_pairs(this) result(pairs)
+      !! The two active orbitals each rotation mixes, zeros where it does not
+      class(orbital_hessian_operator_t), intent(in) :: this
+      integer, allocatable :: pairs(:, :)   !! (2, n_param)
+
+      integer :: l
+
+      allocate (pairs(2, size(this%rows)), source=0)
+      do l = 1, size(this%rows)
+         if (min(this%rows(l), this%cols(l)) <= this%n_inactive) cycle
+         if (max(this%rows(l), this%cols(l)) > this%n_inactive + this%n_active) cycle
+         pairs(:, l) = [this%rows(l), this%cols(l)] - this%n_inactive
+      end do
+   end function operator_active_pairs
+
+   pure function antisymmetric_matrix(flat, rows, cols, n_mo) result(kappa)
+      !! Rotation parameters as the matrix `rotation_matrix` exponentiates
+      real(dp), intent(in) :: flat(:)          !! (n_param)
+      integer, intent(in) :: rows(:), cols(:)  !! From `rotation_parameters`
+      integer, intent(in) :: n_mo
+      real(dp) :: kappa(n_mo, n_mo)
+
+      integer :: l
+
+      kappa = 0.0_dp
+      do l = 1, size(rows)
+         kappa(rows(l), cols(l)) = flat(l)
+         kappa(cols(l), rows(l)) = -flat(l)
+      end do
+   end function antisymmetric_matrix
 
    function approximate_hessian_diagonal(fock, rows, cols) result(diagonal)
       !! The one-electron approximation to the orbital Hessian's diagonal
@@ -598,43 +633,36 @@ contains
       end do
    end function approximate_hessian_diagonal
 
-   subroutine curvature_apply(this, vector, image, error)
-      !! The orbital Hessian times a vector, for the eigensolver
-      class(curvature_operator_t), intent(inout) :: this
-      real(dp), intent(in) :: vector(:)
-      real(dp), intent(out) :: image(:)
-      type(error_t), intent(inout) :: error
-
-      call this%hessian%apply(vector, image, error)
-   end subroutine curvature_apply
-
    subroutine softest_rotation(operator, length, kappa, lowest, predicted, products, &
-                               settled, error, iterative)
+                               settled, error, iterative, ci_change, start)
       !! The rotation of lowest curvature, and what following it is worth
       !!
       !! Off every symmetry the orbitals have, since the rotation out of a
       !! saddle usually breaks one.
-      type(orbital_hessian_operator_t), intent(inout), target :: operator
+      type(orbital_hessian_operator_t), intent(inout) :: operator   !! With a `response`
       real(dp), intent(in) :: length
          !! Largest element of `kappa`, in radians
       real(dp), allocatable, intent(out) :: kappa(:, :)
       real(dp), intent(out) :: lowest
          !! The lowest curvature if `settled`, an upper bound on it otherwise
       real(dp), intent(out) :: predicted   !! Positive for a negative curvature
-      integer, intent(out) :: products     !! Hessian-vector products spent
+      integer, intent(out) :: products     !! Hamiltonian products spent
       logical, intent(out) :: settled
-         !! Whether `lowest` is the lowest curvature to `CURVATURE_TOLERANCE`,
-         !! from products whose CI responses were all solved. False says nothing
-         !! about a minimum, and a negative `lowest` is a way down all the same.
+         !! Whether `lowest` is the lowest curvature, or below
+         !! `SADDLE_CURVATURE` for certain. False says nothing about a
+         !! minimum, and a negative `lowest` is a way down all the same.
       type(error_t), intent(inout) :: error
       logical, intent(in), optional :: iterative
-         !! Search without building the Hessian, which is otherwise done above
-         !! `DENSE_CURVATURE_UP_TO` rotations
+         !! False: build the Hessian from its products with every rotation, each
+         !! with a CI response solved for it, and diagonalise that. Many times
+         !! dearer, and what the search is held to in the unit tests.
+      real(dp), allocatable, intent(out), optional :: ci_change(:)
+         !! As `coupled_step_t`, of the search and for a rotation by `kappa`
+      real(dp), intent(in), optional :: start(:, :)   !! As `coupled_softest_mode`
 
-      type(curvature_operator_t) :: adapter
-      real(dp), allocatable :: diagonal(:), start(:, :), values(:), vectors(:, :), residuals(:)
-      real(dp), allocatable :: unit(:)
-      integer :: n_mo, n_param, l, k, iterations, subspace, info
+      type(coupled_step_t) :: mode
+      real(dp), allocatable :: fixed(:, :), values(:), vectors(:, :), unit(:)
+      integer :: n_mo, n_param, k, info, already
       logical :: search
 
       lowest = 0.0_dp
@@ -644,32 +672,24 @@ contains
       if (error%has_error()) return
       n_mo = size(operator%a_block, 1)
       n_param = size(operator%rows)
-      allocate (kappa(n_mo, n_mo))
-      kappa = 0.0_dp
       if (n_param == 0) then
+         allocate (kappa(n_mo, n_mo), source=0.0_dp)
          settled = .true.
          return
       end if
 
-      search = n_param > DENSE_CURVATURE_UP_TO
+      search = .true.
       if (present(iterative)) search = iterative
+      already = operator%response%products
       if (search) then
-         ! Generic vectors, so that no symmetry is missing from all of them.
-         diagonal = approximate_hessian_diagonal(operator%fock, operator%rows, operator%cols)
-         allocate (start(n_param, min(CURVATURE_ROOTS, n_param)))
-         do k = 1, size(start, 2)
-            do l = 1, n_param
-               start(l, k) = (1.0_dp + 0.5_dp*sin(real(k*l, dp)))/max(diagonal(l), 0.1_dp)
-               if (k > 1) start(l, k) = start(l, k)*sin(real(k*k*l + k, dp))
-            end do
-         end do
-         adapter%hessian => operator
-         subspace = min(CURVATURE_SUBSPACE, n_param)
-         call davidson_flat(adapter, diagonal, size(start, 2), values, vectors, residuals, &
-                            iterations, products, settled, error, &
-                            tolerance=CURVATURE_TOLERANCE, max_iterations=subspace, &
-                            max_subspace=subspace, guess=start)
+         call orbital_hessian_from_blocks(operator%a_block, operator%b_block, &
+                                          operator%n_inactive, operator%n_active, &
+                                          operator%dm1, operator%dm2, operator%fock, &
+                                          operator%rows, operator%cols, fixed)
+         call coupled_softest_mode(operator, operator%response, fixed, mode, error, start)
          if (error%has_error()) return
+         settled = mode%settled
+         lowest = mode%lowest
       else
          allocate (vectors(n_param, n_param), values(n_param), unit(n_param))
          do k = 1, n_param
@@ -678,7 +698,6 @@ contains
             call operator%apply(unit, vectors(:, k), error)
             if (error%has_error()) return
          end do
-         products = n_param
          vectors = 0.5_dp*(vectors + transpose(vectors))
          call pic_syev(vectors, values, jobz="V", uplo="U", info=info)
          if (info /= 0) then
@@ -686,17 +705,47 @@ contains
                            "diagonalized (info = "//to_char(info)//")")
             return
          end if
-         settled = .true.
+         settled = operator%response%unsolved == 0
+         lowest = values(1)
+         mode%rotation = vectors(:, 1)
       end if
-      if (allocated(operator%response)) settled = settled .and. operator%response%unsolved == 0
-      lowest = values(1)
-      vectors(:, 1) = vectors(:, 1)*(length/maxval(abs(vectors(:, 1))))
-      predicted = -0.5_dp*lowest*dot_product(vectors(:, 1), vectors(:, 1))
-      do l = 1, n_param
-         kappa(operator%rows(l), operator%cols(l)) = vectors(l, 1)
-         kappa(operator%cols(l), operator%rows(l)) = -vectors(l, 1)
-      end do
+      products = operator%response%products - already
+      associate (scale => length/maxval(abs(mode%rotation)))
+         if (present(ci_change) .and. search) ci_change = scale*mode%ci_change
+         mode%rotation = scale*mode%rotation
+      end associate
+      predicted = -0.5_dp*lowest*dot_product(mode%rotation, mode%rotation)
+      kappa = antisymmetric_matrix(mode%rotation, operator%rows, operator%cols, n_mo)
    end subroutine softest_rotation
+
+   subroutine coupled_rotation(operator, gradient, trust, explore, step, kappa, error)
+      !! The next rotation of an optimisation whose Hessian has the CI in it
+      type(orbital_hessian_operator_t), intent(inout) :: operator   !! With a `response`
+      real(dp), intent(in) :: gradient(:, :)   !! (n_mo, n_mo), as `orbital_gradient`
+      real(dp), intent(in) :: trust
+         !! Largest element a rotation may have, in radians
+      integer, intent(in) :: explore   !! As `coupled_newton_step`
+      type(coupled_step_t), intent(out) :: step
+      real(dp), allocatable, intent(out) :: kappa(:, :)
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: fixed(:, :), flat_gradient(:)
+      integer :: l
+
+      if (error%has_error()) return
+      flat_gradient = [(gradient(operator%rows(l), operator%cols(l)), l=1, size(operator%rows))]
+      call orbital_hessian_from_blocks(operator%a_block, operator%b_block, &
+                                       operator%n_inactive, operator%n_active, &
+                                       operator%dm1, operator%dm2, operator%fock, &
+                                       operator%rows, operator%cols, fixed)
+      call coupled_newton_step(operator, operator%response, fixed, flat_gradient, trust, &
+                               max(TIGHTEST_TOLERANCE, &
+                                   min(LOOSEST_TOLERANCE, sqrt(maxval(abs(flat_gradient))))), &
+                               explore, step, error)
+      if (error%has_error()) return
+      kappa = antisymmetric_matrix(step%rotation, operator%rows, operator%cols, &
+                                   size(operator%a_block, 1))
+   end subroutine coupled_rotation
 
    subroutine iterative_newton_step(operator, gradient, escape, kappa, lowest, predicted, &
                                     products, error, control)
@@ -1477,10 +1526,10 @@ contains
       !! true curvature smaller than the one used here.
       !!
       !! **Except for a restricted space whose windows let electrons change
-      !! subspace**, where it is most of the curvature. The step is then a
-      !! trust-region Newton step on the Hessian with the CI vector's response
-      !! in it (`mqc_ormas_response`), and a minimum is called one by the lowest
-      !! curvature of that Hessian.
+      !! subspace**, where it is most of the curvature. The step then minimises
+      !! over the orbitals and the CI vector together, to second order and in a
+      !! trust region (`mqc_ormas_coupled`), and a minimum is called one by the
+      !! lowest curvature of the energy with its CI solved again.
       !!
       !! **Convergence means a small gradient *and* no negative curvature.** An
       !! optimiser built from the gradient alone stops wherever it vanishes,
@@ -1528,6 +1577,7 @@ contains
       type(link_table_t) :: alpha, beta
       real(dp), allocatable, target :: a_mo(:, :, :, :), b_mo(:, :, :, :)
       integer :: hessian_products
+      integer :: ci_products, density_builds   !! Over a restricted space, so far
       type(orbital_hessian_operator_t), target :: hessian_operator
       logical :: iterative
       logical :: coupled   !! Whether the Hessian carries the CI vector's response
@@ -1537,14 +1587,22 @@ contains
       real(dp), allocatable :: step_matrix(:, :)
       real(dp), allocatable :: guess(:, :, :)
       real(dp), allocatable :: flat_guess(:, :)
+      real(dp), allocatable :: ci_change(:)
+         !! First-order change of the CI vector along `kappa`, if `coupled`
+      type(coupled_step_t) :: step
+      real(dp), allocatable :: soft_modes(:, :)
+         !! (n_param, 3) the softest of the last coupled step's
       real(dp), allocatable :: eri_packed(:, :)
       integer, allocatable :: rows(:), cols(:), held(:)
       character(len=160) :: line
       real(dp) :: tol, largest, previous, trust, scaling, lowest, predicted
-      real(dp) :: energy, trial_energy, resolution, newton_tolerance
+      real(dp) :: energy, trial_energy, energy_gain, resolution
+      real(dp) :: ci_residual   !! Residual norm the last CI was asked for
       integer :: cycles, iteration, n_ao, n_mo, trial, n_roots, j
       real(dp) :: spin_wanted
       logical :: loud, have_guess, accepted, saddle, averaged, penalise
+      logical :: flat   !! See `FLAT_CURVATURE`
+      logical :: both_ways   !! The step is along a mode that has no gradient
       logical :: curvature_known   !! Whether `lowest` can say this is a minimum
       logical :: other_spin_below
          !! The CI or its response has needed the penalty on other spins
@@ -1675,6 +1733,9 @@ contains
                        eri_packed=eri_packed)
       end if
       if (error%has_error()) return
+      ci_products = ci%sigma_products
+      density_builds = 0
+      ci_residual = CI_TOLERANCE
       energy = ci%energy
       if (averaged) energy = weighted_sum(ci%energies, weights)
       previous = energy
@@ -1682,28 +1743,41 @@ contains
       do iteration = 1, cycles
          result%iterations = iteration
 
-         if (allocated(dm1)) deallocate (dm1)
-         if (allocated(dm2)) deallocate (dm2)
-         if (restricted) then
-            call ormas_density_matrices(space, ci%ci_flat, dm1, dm2, error)
-         else if (averaged) then
-            call sa_density_matrices(ci%vectors, weights, alpha, beta, dm1, dm2, error)
-         else
-            call active_space_rdms(ci%ci_vector, alpha, beta, dm1, dm2, error)
-         end if
-         if (error%has_error()) return
-
          ! One AO integral pass per macro-iteration: the generalised Fock
          ! matrix and the Hessian are both read out of these blocks.
          call mo_integral_blocks(mol, current, n_inactive + n_active, a_mo, b_mo, eri_packed)
-         call fock_from_blocks(mol, current, n_inactive, n_active, dm1, dm2, a_mo, b_mo, fock)
-         if (allocated(gradient)) deallocate (gradient)
-         if (restricted) then
-            call orbital_gradient(fock, n_inactive, n_active, gradient, subspaces)
-         else
-            call orbital_gradient(fock, n_inactive, n_active, gradient)
-         end if
-         largest = maxval(abs(gradient))
+         do
+            if (allocated(dm1)) deallocate (dm1)
+            if (allocated(dm2)) deallocate (dm2)
+            if (restricted) then
+               call move_alloc(ci%dm1, dm1)
+               call move_alloc(ci%dm2, dm2)
+            else if (averaged) then
+               call sa_density_matrices(ci%vectors, weights, alpha, beta, dm1, dm2, error)
+            else
+               call active_space_rdms(ci%ci_vector, alpha, beta, dm1, dm2, error)
+            end if
+            if (error%has_error()) return
+            call fock_from_blocks(mol, current, n_inactive, n_active, dm1, dm2, a_mo, b_mo, &
+                                  fock)
+            if (allocated(gradient)) deallocate (gradient)
+            if (restricted) then
+               call orbital_gradient(fock, n_inactive, n_active, gradient, subspaces)
+            else
+               call orbital_gradient(fock, n_inactive, n_active, gradient)
+            end if
+            largest = maxval(abs(gradient))
+
+            ! What converges is the gradient of a CI solved all the way.
+            if (largest >= tol .or. ci_residual <= CI_TOLERANCE) exit
+            ci_residual = CI_TOLERANCE
+            call solve_ci(mol, current, n_inactive, n_active, n_alpha, n_beta, alpha, beta, &
+                          guess, have_guess, penalise, ci, error, subspaces, min_electrons, &
+                          max_electrons, flat_guess, eri_packed=eri_packed)
+            if (error%has_error()) return
+            ci_products = ci_products + ci%sigma_products
+            energy = ci%energy
+         end do
 
          ! Built before the convergence test rather than after it, because the
          ! test needs the smallest eigenvalue: a zero gradient at a saddle is
@@ -1727,25 +1801,30 @@ contains
                                                          spin_penalty=other_spin_below)
                end associate
             end if
-            newton_tolerance = max(ITERATIVE_TOLERANCE, min(LOOSEST_TOLERANCE, largest))
             if (coupled .and. largest < tol) then
-               hessian_operator%response_tolerance = RESPONSE_TOLERANCE_TIGHT
+               if (allocated(step%model%modes)) then
+                  soft_modes = step%model%modes(:, 1:min(size(rows), 3))
+               end if
+               step = coupled_step_t()
                call softest_rotation(hessian_operator, MAX_ROTATION, kappa, lowest, predicted, &
-                                     hessian_products, curvature_known, error)
+                                     hessian_products, curvature_known, error, &
+                                     ci_change=ci_change, start=soft_modes)
             else if (coupled) then
-               hessian_operator%response_tolerance = max(RESPONSE_TOLERANCE_TIGHT, &
-                                                         RESPONSE_SHARE*newton_tolerance)
-               call iterative_newton_step(hessian_operator, gradient, MAX_ROTATION, kappa, &
-                                          lowest, predicted, hessian_products, error, &
-                                          step_control_t(max_subspace=COUPLED_SUBSPACE, &
-                                                         tolerance=newton_tolerance, &
-                                                         softest_allowed=COUPLED_CURVATURE, &
-                                                         radius=RADIUS_PER_ELEMENT*trust))
+               call coupled_rotation(hessian_operator, gradient, trust, &
+                                     merge(EXPLORE_FIRST, EXPLORE_LATER, iteration == 1), &
+                                     step, kappa, error)
+               lowest = step%lowest
+               predicted = step%predicted
+               if (allocated(step%ci_change)) call move_alloc(step%ci_change, ci_change)
             else
                call iterative_newton_step(hessian_operator, gradient, MAX_ROTATION, kappa, &
                                           lowest, predicted, hessian_products, error)
             end if
-            if (coupled) other_spin_below = hessian_operator%response%penalised
+            if (coupled) then
+               other_spin_below = hessian_operator%response%penalised
+               ci_products = ci_products + hessian_operator%response%products
+               density_builds = density_builds + hessian_operator%response%density_builds
+            end if
             nullify (hessian_operator%a_block, hessian_operator%b_block)
             deallocate (a_mo, b_mo)
          else
@@ -1761,6 +1840,11 @@ contains
             write (line, "(a,i4,f20.12,2es16.4,2es12.2)") "    ", iteration, &
                energy, energy - previous, largest, trust, lowest
             call logger%info(trim(line))
+            if (coupled) then
+               write (line, "(a,i0,a,i0,a)") "           ", ci_products, " CI products and ", &
+                  density_builds, " transition densities so far"
+               call logger%verbose(trim(line))
+            end if
          end if
          previous = energy
 
@@ -1770,8 +1854,11 @@ contains
          ! lowers it, so a saddle whose way down turns both passes for a
          ! minimum. C2 at 8 bohr converges on one.
          saddle = lowest < SADDLE_CURVATURE
+         flat = .false.
          if (largest < tol) then
-            if (.not. saddle) then
+            flat = coupled .and. curvature_known .and. .not. saddle .and. &
+                   lowest < FLAT_CURVATURE
+            if (.not. saddle .and. .not. flat) then
                ! Without the lowest curvature this is a stationary point of
                ! unknown kind, and no step is better than another: say so and
                ! hand back what there is.
@@ -1783,8 +1870,13 @@ contains
             ! radius: the old one records how the previous direction behaved and
             ! is usually small by the time a run has settled.
             trust = MAX_ROTATION
-            if (loud) call logger%info("    the gradient has vanished at a saddle "// &
-                                       "point; following the negative curvature out")
+            if (loud .and. saddle) then
+               call logger%info("    the gradient has vanished at a saddle "// &
+                                "point; following the negative curvature out")
+            else if (loud) then
+               call logger%info("    the gradient has vanished on a flat mode; looking "// &
+                                "for lower energies along it")
+            end if
          end if
 
          ! The trust region is what makes this converge rather than oscillate:
@@ -1795,7 +1887,8 @@ contains
          accepted = .false.
 
          ! ---- take it, backtracking until it descends ----------------------
-         do trial = 1, MAX_BACKTRACKS
+         both_ways = coupled .and. largest < tol
+         do trial = 1, merge(2, 1, both_ways)*MAX_BACKTRACKS
             if (accepted) exit
             scaling = maxval(abs(kappa))
             if (scaling > trust) then
@@ -1807,12 +1900,22 @@ contains
             if (allocated(rotation)) deallocate (rotation)
             call rotation_matrix(step_matrix, rotation)
             call pic_gemm(current, rotation, updated)
+            if (coupled) then
+               ! From where the step says the vector goes, and no further than
+               ! the step can use.
+               flat_guess(:, 1) = hessian_operator%response%moved_state( &
+                                  ci_change, min(1.0_dp, trust/max(scaling, tiny(1.0_dp))))
+               ci_residual = min(LOOSEST_CI, CI_SHARE_OF_STEP*sqrt(max(predicted, 0.0_dp)))
+               if (largest >= tol) ci_residual = min(ci_residual, CI_SHARE_OF_GRADIENT*largest)
+               ci_residual = max(CI_TOLERANCE, ci_residual)
+            end if
 
             if (restricted) then
                call solve_ci(mol, updated, n_inactive, n_active, n_alpha, n_beta, &
                              alpha, beta, guess, have_guess, penalise, trial_ci, error, &
                              subspaces, min_electrons, max_electrons, flat_guess, &
-                             eri_packed=eri_packed)
+                             eri_packed=eri_packed, tolerance=ci_residual)
+               ci_products = ci_products + trial_ci%sigma_products
             else
                call solve_ci(mol, updated, n_inactive, n_active, n_alpha, n_beta, &
                              alpha, beta, guess, have_guess, penalise, trial_ci, error, &
@@ -1826,18 +1929,45 @@ contains
             ! molecule's energy. Gallium's, near 1900 hartree, has units ten
             ! times as large, and a good step was rejected on its rounding.
             resolution = max(ENERGY_RESOLUTION, 16.0_dp*spacing(energy))
-            if (trial_energy < energy .or. predicted < resolution) then
+            accepted = trial_energy < energy .or. predicted < resolution
+            if (both_ways) accepted = trial_energy < energy
+            if (flat) accepted = energy - trial_energy > 0.1_dp*predicted
+            if (accepted) then
                current = updated
                ci = trial_ci
+               energy_gain = energy - trial_energy
                energy = trial_energy
-               trust = min(MAX_ROTATION, trust*TRUST_GROWTH)
-               accepted = .true.
+               if (coupled) then
+                  trust = next_trust(trust, scaling, energy_gain, predicted)
+               else
+                  trust = min(MAX_ROTATION, trust*TRUST_GROWTH)
+               end if
                exit
             end if
+            if (flat .and. trial == FLAT_TRIALS) exit
+            if (both_ways) then
+               ! Down to second order either way, and not to third.
+               kappa = -kappa
+               ci_change = -ci_change
+               if (modulo(trial, 2) == 1) cycle
+               predicted = 0.25_dp*predicted
+            end if
             trust = 0.5_dp*trust
+            if (coupled .and. allocated(step%model%modes)) then
+               ! The step for the smaller region, on the model there is.
+               trust = 0.5_dp*min(2.0_dp*trust, scaling)
+               call step%restrict(trust)
+               kappa = antisymmetric_matrix(step%rotation, rows, cols, n_mo)
+               predicted = step%predicted
+               ci_change = 0.0_dp
+            end if
             if (trust < MIN_ROTATION) exit
          end do
 
+         if (flat .and. .not. accepted) then
+            result%converged = .true.
+            exit
+         end if
          if (.not. accepted) then
             result%stalled = .true.
             call logger%warning("    no step downhill was found; stopping")
@@ -1863,6 +1993,7 @@ contains
       result%active_energy = ci%active_energy
       if (averaged) result%active_energy = energy - ci%core_energy
       result%gradient_norm = largest
+      if (restricted) result%ci_products = ci_products
       result%n_determinants = ci%n_determinants
       result%orbitals = current
       ! Whichever of the two the CI actually produced. A restricted space fills
@@ -1895,6 +2026,11 @@ contains
             write (line, "(a,f22.12)") "    energy, NOT converged   ", result%energy
          end if
          call logger%info(trim(line))
+         if (coupled) then
+            write (line, "(a,i0,a,i0,a)") "    spent                     ", ci_products, &
+               " products of the CI Hamiltonian, ", density_builds, " transition densities"
+            call logger%info(trim(line))
+         end if
          if (.not. averaged) then
             call report_spin_square(result%spin_square)
             if (penalise) call logger%info("    the CI was solved with a penalty on spin: "// &
@@ -1934,6 +2070,22 @@ contains
       call alpha%destroy()
       call beta%destroy()
    end subroutine run_czt_casscf
+
+   pure function next_trust(trust, length, gained, predicted) result(next)
+      !! The trust radius after a step that went down, by how well the model
+      !! foresaw it
+      real(dp), intent(in) :: trust       !! What the step was held to, radians
+      real(dp), intent(in) :: length      !! Its largest element
+      real(dp), intent(in) :: gained, predicted   !! Hartree, both positive downhill
+      real(dp) :: next
+
+      next = trust
+      if (predicted < ENERGY_RESOLUTION .or. gained > 0.75_dp*predicted) then
+         next = min(MAX_ROTATION, 2.0_dp*trust)
+      else if (gained < 0.25_dp*predicted) then
+         next = max(MIN_ROTATION, 0.5_dp*min(trust, length))
+      end if
+   end function next_trust
 
    function casscf_shortfall(result, gradient_tol) result(reason)
       !! Why an orbital optimisation is not converged, as a sentence for the
@@ -2130,7 +2282,7 @@ contains
    subroutine solve_ci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
                        alpha, beta, guess, have_guess, penalise, ci, error, &
                        subspaces, min_electrons, max_electrons, flat_guess, n_roots, &
-                       eri_packed)
+                       eri_packed, tolerance)
       !! One CASCI, started from the previous vector when there is one
       !!
       !! After the first couple of macro-iterations the orbitals barely move, so
@@ -2157,17 +2309,21 @@ contains
          !! active space only.
       real(dp), intent(in), optional :: eri_packed(:, :)
          !! `mol%eris_packed`, when the caller already holds it
+      real(dp), intent(in), optional :: tolerance
+         !! Residual norm of a restricted CI that has a guess, `CI_TOLERANCE` if
+         !! absent. Every other solve goes to that.
 
-      real(dp), parameter :: CI_TOLERANCE = 1.0e-11_dp
-         !! Residual norm every CI solve here converges to, whichever branch
+      real(dp) :: wanted
 
       ! A restricted space has no alpha-by-beta rectangle to keep a guess in, so
       ! it carries the flat vector instead.
       if (present(subspaces)) then
+         wanted = CI_TOLERANCE
+         if (present(tolerance)) wanted = tolerance
          if (have_guess .and. present(flat_guess)) then
             call run_czt_ormas_ci(mol, orbitals, n_inactive, n_active, n_alpha, &
                                   n_beta, subspaces, min_electrons, max_electrons, &
-                                  ci, error, tolerance=CI_TOLERANCE, guess=flat_guess, &
+                                  ci, error, tolerance=wanted, guess=flat_guess, &
                                   eri_packed=eri_packed, spin_penalty=penalise)
          else
             call run_czt_ormas_ci(mol, orbitals, n_inactive, n_active, n_alpha, &

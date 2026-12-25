@@ -575,7 +575,7 @@ contains
    end subroutine ormas_starting_vectors
 
    subroutine ormas_solve_of_spin(space, h_eff, eri_act, spin_wanted, energies, vectors, &
-                                  error, tolerance, guess, verbose, energy_offset)
+                                  error, tolerance, guess, verbose, energy_offset, products)
       !! The lowest state of one spin in a restricted space
       !!
       !! `penalise_spin` puts a multiple of `S^2` in the integrals and
@@ -592,6 +592,7 @@ contains
          !! (n_determinants, 1), a vector already near the state wanted
       logical, intent(in) :: verbose
       real(dp), intent(in) :: energy_offset     !! Added to what is printed
+      integer, intent(inout) :: products        !! As `ormas_solve`
 
       integer, parameter :: FOLLOWED = 8
          !! Roots of the loose solve
@@ -620,7 +621,7 @@ contains
          call ormas_solve(space, h_eff, penalised, min(FOLLOWED, n_determinants), energies, &
                           start, unsettled, tolerance=LOOSE, guess=found, verbose=verbose, &
                           max_iterations=LOOSE_ITERATIONS, &
-                          energy_offset=energy_offset - lift)
+                          energy_offset=energy_offset - lift, products=products)
          ! Most often one of the higher roots that has not settled, of a
          ! dissociated molecule's many near one energy. The solve below has to
          ! converge whatever this one did.
@@ -633,7 +634,7 @@ contains
       end if
       call ormas_solve(space, h_eff, penalised, 1, energies, vectors, error, &
                        tolerance=tolerance, guess=start(:, 1:1), verbose=verbose, &
-                       energy_offset=energy_offset - lift)
+                       energy_offset=energy_offset - lift, products=products)
       if (error%has_error()) return
       energies = energies - lift
    end subroutine ormas_solve_of_spin
@@ -715,16 +716,17 @@ contains
 
       if (penalised) then
          call ormas_solve_of_spin(space, h_eff, eri_act, spin_wanted, energies, vectors, &
-                                  error, tolerance, guess, loud, result%core_energy)
+                                  error, tolerance, guess, loud, result%core_energy, &
+                                  result%sigma_products)
       else if (roots == 1 .and. .not. present(guess)) then
          call ormas_starting_vectors(space, h_eff, eri_act, 1, start, error)
          call ormas_solve(space, h_eff, eri_act, roots, energies, vectors, error, &
                           tolerance=tolerance, guess=start, verbose=loud, &
-                          energy_offset=result%core_energy)
+                          energy_offset=result%core_energy, products=result%sigma_products)
       else
          call ormas_solve(space, h_eff, eri_act, roots, energies, vectors, error, &
                           tolerance=tolerance, guess=guess, verbose=loud, &
-                          energy_offset=result%core_energy)
+                          energy_offset=result%core_energy, products=result%sigma_products)
       end if
       if (error%has_error()) return
       call clk%lap("Davidson")
@@ -737,7 +739,8 @@ contains
          if (loud) call report_wrong_spin(result%spin_square, spin_wanted)
          penalised = .true.
          call ormas_solve_of_spin(space, h_eff, eri_act, spin_wanted, energies, vectors, &
-                                  error, tolerance, guess, loud, result%core_energy)
+                                  error, tolerance, guess, loud, result%core_energy, &
+                                  result%sigma_products)
          if (error%has_error()) return
          call ormas_density_matrices(space, vectors(:, 1), result%dm1, result%dm2, error)
          if (error%has_error()) return

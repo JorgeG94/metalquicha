@@ -657,6 +657,12 @@ contains
          call check(error, result%energy, N2_REFERENCE, thr=1.0e-9_dp, &
                     message="N2 with one hole against the brute-force minimum")
          if (allocated(error)) return
+         ! 350 or so from either start; 3267 with a CI response solved for
+         ! every product with the orbital Hessian.
+         call check(error, result%ci_products > 0 .and. result%ci_products < 800, &
+                    "N2 took more products of the CI Hamiltonian than its orbitals are "// &
+                    "worth")
+         if (allocated(error)) return
       end do
 
       do start = 1, 2
@@ -1735,8 +1741,10 @@ contains
       !! `tools/ormas_reference/ormas_scf_reference.py`'s, which minimises over
       !! PySCF's full CI with the spin held by PySCF's own operator.
       !!
-      !! At 3.4 bohr that script finds a second singlet from two starts in six,
-      !! -74.527385674. From the Hartree-Fock orbitals it finds this one.
+      !! At 3.4 bohr that script finds two singlets. BFGS from the
+      !! Hartree-Fock orbitals ends at -74.526241438, and two starts in six at
+      !! the lower one asked for here, which this optimiser goes to since it
+      !! looks for ways down that the gradient has no part in.
       type(error_type), allocatable, intent(out) :: error
       real(dp) :: energy, geometry(3, 2)
       logical :: ok
@@ -1745,7 +1753,7 @@ contains
       character(len=3) :: apart
 
       real(dp), parameter :: DISTANCE(2) = [2.9_dp, 3.4_dp]
-      real(dp), parameter :: SINGLET(2) = [-74.616937870051_dp, -74.526241438160_dp]
+      real(dp), parameter :: SINGLET(2) = [-74.616937870051_dp, -74.527385673549_dp]
 
       do k = 1, 2
          write (apart, "(f3.1)") DISTANCE(k)

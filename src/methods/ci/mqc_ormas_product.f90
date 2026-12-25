@@ -45,6 +45,8 @@ module mqc_ormas_product
    public :: plan_ormas_product
    public :: ormas_product
    public :: ormas_pair_products
+   public :: ormas_one_electron
+   public :: ormas_one_electron_overlaps
    public :: ormas_exchange_parity
    public :: ormas_team_size
    public :: average_exchange
@@ -60,6 +62,8 @@ module mqc_ormas_product
       !! Determinants a thread has to be given to be worth starting. The
       !! threads meet twice in every run, and a small space has many runs of
       !! next to nothing.
+   integer, parameter :: OVERLAP_GROUPS = 64
+      !! Pieces `ormas_one_electron_overlaps` is summed in
    integer, parameter :: TILE = 64
       !! Edge of the tiles a vector is transposed in
 
@@ -724,8 +728,11 @@ contains
       if (halved) call add_transpose(space, real(parity, dp), sigma)
    end subroutine ormas_product
 
-   subroutine ormas_pair_products(space, closure, plan, ci, dm1, products)
+   subroutine ormas_pair_products(space, closure, plan, ci, dm1, products, other)
       !! `<c|E_pq|c>` and `sum_K <K|E_pq|c> <K|E_rs|c>` over the closure
+      !!
+      !! With `other`, what both have beside a second vector: `<c|E_pq|x> +
+      !! <x|E_pq|c>`, and the same of the products.
       !!
       !! The products `ormas_density_matrices` makes its two-particle matrix of,
       !! over ordered pairs. Threaded, halved and reproducible as
@@ -736,11 +743,12 @@ contains
       real(dp), intent(in) :: ci(:)
       real(dp), intent(out) :: dm1(:, :)        !! (norb, norb)
       real(dp), intent(out) :: products(:, :)   !! (norb^2, norb^2), `p + (q-1)norb`
+      real(dp), intent(in), optional :: other(:)   !! (n_determinants), `x`
 
       type(run_entries_t) :: entries
       type(active_pairs_t) :: active
-      real(dp), allocatable, target :: gathered_room(:), block_room(:)
-      real(dp), pointer, contiguous :: gathered(:, :), block_of(:, :)
+      real(dp), allocatable, target :: gathered_room(:), block_room(:), other_room(:)
+      real(dp), pointer, contiguous :: gathered(:, :), block_of(:, :), second(:, :)
       real(dp), allocatable :: summed(:, :, :), traced(:, :)
       integer :: norb, n_pairs, longest, n_threads, thread, parity
       integer :: run, first, width, ia, ga, gb, n, m, k, last
@@ -753,6 +761,9 @@ contains
       longest = maxval(plan%run_last - plan%run_first + 1)
       parity = 0
       if (plan%same_strings) parity = ormas_exchange_parity(space, ci)
+      if (parity /= 0 .and. present(other)) then
+         if (ormas_exchange_parity(space, other) /= parity) parity = 0
+      end if
       halved = parity /= 0
       n_threads = ormas_team_size(space)
       allocate (summed(n_pairs, n_pairs, n_threads), traced(n_pairs, n_threads))
@@ -760,11 +771,12 @@ contains
       !$omp parallel default(shared) num_threads(n_threads) &
       !$omp   private(thread, run, first, width, ia, ga, gb, n, m, k, last, base) &
       !$omp   private(entries, active, changed, gathered, block_of) &
-      !$omp   private(gathered_room, block_room)
+      !$omp   private(gathered_room, block_room, other_room, second)
       thread = omp_get_thread_num() + 1
       call allocate_entries(plan, entries)
       call allocate_active(n_pairs, active)
       allocate (gathered_room(longest*n_pairs), block_room(n_pairs*n_pairs))
+      if (present(other)) allocate (other_room(longest*n_pairs))
       !$omp do schedule(static)
       do k = 1, n_threads
          summed(:, :, k) = 0.0_dp
@@ -793,25 +805,36 @@ contains
             call gather_piece(space, plan%alpha, plan%alpha%ordered, plan%alpha%phase, &
                               entries%phase, ia, ga, gb, first, width, entries, active, &
                               ci, gathered)
+            if (present(other)) then
+               second(1:width, 1:active%n) => other_room(1:width*active%n)
+               call gather_piece(space, plan%alpha, plan%alpha%ordered, plan%alpha%phase, &
+                                 entries%phase, ia, ga, gb, first, width, entries, active, &
+                                 other, second)
+            end if
 
             if (space%compatible(gb, ga)) then
                base = space%alpha_base(ia) + space%block_offset(gb, ga) &
                       + first - 1 - space%beta_offset(gb)
                last = width
                if (halved) last = min(width, ia - first + 1)
-               do n = 1, active%n
-                  m = active%list(n)
-                  traced(m, thread) = traced(m, thread) &
-                                      + dot_product(gathered(1:last, n), ci(base + 1:base + last))
-                  if (halved .and. last == ia - first + 1) then
-                     traced(m, thread) = traced(m, thread) &
-                                         - 0.5_dp*gathered(last, n)*ci(base + last)
-                  end if
-               end do
+               if (present(other)) then
+                  call trace_pairs(active, gathered, other(base + 1:base + width), last, &
+                                   halved .and. last == ia - first + 1, traced(:, thread))
+                  call trace_pairs(active, second, ci(base + 1:base + width), last, &
+                                   halved .and. last == ia - first + 1, traced(:, thread))
+               else
+                  call trace_pairs(active, gathered, ci(base + 1:base + width), last, &
+                                   halved .and. last == ia - first + 1, traced(:, thread))
+               end if
             end if
 
             if (halved) call weigh_transposes(first, width, ia, sqrt(0.5_dp), gathered)
-            call pic_gemm(gathered, gathered, block_of, transa="T")
+            if (present(other)) then
+               if (halved) call weigh_transposes(first, width, ia, sqrt(0.5_dp), second)
+               call pic_gemm(gathered, second, block_of, transa="T")
+            else
+               call pic_gemm(gathered, gathered, block_of, transa="T")
+            end if
             do m = 1, active%n
                do n = 1, active%n
                   summed(active%list(n), active%list(m), thread) = &
@@ -830,7 +853,155 @@ contains
          products = products + scale*summed(:, :, k)
          dm1 = dm1 + scale*reshape(traced(:, k), [norb, norb])
       end do
+      if (present(other)) products = products + transpose(products)
    end subroutine ormas_pair_products
+
+   pure subroutine trace_pairs(active, gathered, row, last, on_diagonal, traced)
+      !! Add `<row|E_pq|c>` over one piece to the traces of its pairs
+      type(active_pairs_t), intent(in) :: active
+      real(dp), intent(in) :: gathered(:, :)   !! (width, active%n), of `c`
+      real(dp), intent(in) :: row(:)           !! (width)
+      integer, intent(in) :: last              !! Places taken
+      logical, intent(in) :: on_diagonal
+         !! The last of them is its own transpose, and counts half
+      real(dp), intent(inout) :: traced(:)     !! (n_pairs)
+
+      integer :: n, m
+
+      do n = 1, active%n
+         m = active%list(n)
+         traced(m) = traced(m) + dot_product(gathered(1:last, n), row(1:last))
+         if (on_diagonal) traced(m) = traced(m) - 0.5_dp*gathered(last, n)*row(last)
+      end do
+   end subroutine trace_pairs
+
+   subroutine ormas_one_electron(space, alpha_table, beta_table, matrix, ci, image)
+      !! `sum_pq m_pq E_pq c`, what of it lies in the space
+      type(ormas_space_t), intent(in) :: space
+      type(link_table_t), intent(in) :: alpha_table, beta_table   !! From `build_ormas_links`
+      real(dp), intent(in) :: matrix(:, :)   !! (norb, norb), of any symmetry
+      real(dp), intent(in) :: ci(:)          !! (n_determinants)
+      real(dp), intent(out) :: image(:)      !! (n_determinants)
+
+      real(dp) :: weight
+      integer(int64) :: to, from, beta_from, width
+      integer :: ia, ja, ib, jb, ga, ha, gb, hb, row
+
+      !$omp parallel do default(shared) schedule(dynamic, STRING_CHUNK) &
+      !$omp   num_threads(ormas_team_size(space)) &
+      !$omp   private(ia, ja, ib, jb, ga, ha, gb, hb, row, weight, to, from, beta_from, width)
+      do ia = 1, alpha_table%n_strings
+         ga = space%alpha_string_class(ia)
+         to = space%alpha_base(ia)
+         image(to + 1:to + space%row_length(ga)) = 0.0_dp
+         ! `<I|E_pq|J>` is `<J|E_qp|I>`: a row of `I` read backwards.
+         do row = 1, alpha_table%n_rows
+            ja = alpha_table%dest(row, ia)
+            if (ja == 0) cycle
+            weight = matrix(alpha_table%des(row, ia), alpha_table%cre(row, ia))* &
+                     real(alpha_table%phase(row, ia), dp)
+            if (abs(weight) <= 0.0_dp) cycle
+            ha = space%alpha_string_class(ja)
+            from = space%alpha_base(ja)
+            do gb = 1, space%n_beta_classes
+               if (.not. (space%compatible(gb, ga) .and. space%compatible(gb, ha))) cycle
+               width = space%beta_class_size(gb)
+               image(to + space%block_offset(gb, ga) + 1: &
+                     to + space%block_offset(gb, ga) + width) = &
+                  image(to + space%block_offset(gb, ga) + 1: &
+                        to + space%block_offset(gb, ga) + width) &
+                  + weight*ci(from + space%block_offset(gb, ha) + 1: &
+                              from + space%block_offset(gb, ha) + width)
+            end do
+         end do
+         do ib = 1, beta_table%n_strings
+            gb = space%beta_string_class(ib)
+            if (.not. space%compatible(gb, ga)) cycle
+            from = to + space%block_offset(gb, ga) + ib - space%beta_offset(gb)
+            do row = 1, beta_table%n_rows
+               jb = beta_table%dest(row, ib)
+               if (jb == 0) cycle
+               hb = space%beta_string_class(jb)
+               if (.not. space%compatible(hb, ga)) cycle
+               beta_from = to + space%block_offset(hb, ga) + jb - space%beta_offset(hb)
+               image(from) = image(from) + real(beta_table%phase(row, ib), dp)* &
+                             matrix(beta_table%des(row, ib), beta_table%cre(row, ib))*ci(beta_from)
+            end do
+         end do
+      end do
+      !$omp end parallel do
+   end subroutine ormas_one_electron
+
+   subroutine ormas_one_electron_overlaps(space, alpha_table, beta_table, left, right, overlaps)
+      !! `<l|E_pq|r>` for every orbital pair
+      type(ormas_space_t), intent(in) :: space
+      type(link_table_t), intent(in) :: alpha_table, beta_table   !! From `build_ormas_links`
+      real(dp), intent(in) :: left(:), right(:)   !! (n_determinants)
+      real(dp), intent(out) :: overlaps(:, :)     !! (norb, norb)
+
+      real(dp), allocatable :: of_string(:, :, :)
+      real(dp) :: summed
+      integer(int64) :: to, from, beta_from, width
+      integer :: ia, ja, ib, jb, ga, ha, gb, hb, row, p, q, norb, group, n_groups
+
+      norb = space%n_active_orbitals
+      n_groups = min(OVERLAP_GROUPS, alpha_table%n_strings)
+      allocate (of_string(norb, norb, n_groups))
+      !$omp parallel do default(shared) schedule(dynamic) &
+      !$omp   num_threads(ormas_team_size(space)) &
+      !$omp   private(group, ia, ja, ib, jb, ga, ha, gb, hb, row, p, q, summed, to, from) &
+      !$omp   private(beta_from, width)
+      do group = 1, n_groups
+         of_string(:, :, group) = 0.0_dp
+         ! Added up in the same pieces whatever the thread count.
+         do ia = group, alpha_table%n_strings, n_groups
+            ga = space%alpha_string_class(ia)
+            to = space%alpha_base(ia)
+            do row = 1, alpha_table%n_rows
+               ja = alpha_table%dest(row, ia)
+               if (ja == 0) cycle
+               ha = space%alpha_string_class(ja)
+               from = space%alpha_base(ja)
+               summed = 0.0_dp
+               do gb = 1, space%n_beta_classes
+                  if (.not. (space%compatible(gb, ga) .and. space%compatible(gb, ha))) cycle
+                  width = space%beta_class_size(gb)
+                  summed = summed + dot_product( &
+                           left(to + space%block_offset(gb, ga) + 1: &
+                                to + space%block_offset(gb, ga) + width), &
+                           right(from + space%block_offset(gb, ha) + 1: &
+                                 from + space%block_offset(gb, ha) + width))
+               end do
+               p = alpha_table%des(row, ia)
+               q = alpha_table%cre(row, ia)
+               of_string(p, q, group) = of_string(p, q, group) &
+                                        + real(alpha_table%phase(row, ia), dp)*summed
+            end do
+            do ib = 1, beta_table%n_strings
+               gb = space%beta_string_class(ib)
+               if (.not. space%compatible(gb, ga)) cycle
+               from = to + space%block_offset(gb, ga) + ib - space%beta_offset(gb)
+               do row = 1, beta_table%n_rows
+                  jb = beta_table%dest(row, ib)
+                  if (jb == 0) cycle
+                  hb = space%beta_string_class(jb)
+                  if (.not. space%compatible(hb, ga)) cycle
+                  beta_from = to + space%block_offset(hb, ga) + jb - space%beta_offset(hb)
+                  p = beta_table%des(row, ib)
+                  q = beta_table%cre(row, ib)
+                  of_string(p, q, group) = of_string(p, q, group) + &
+                                           real(beta_table%phase(row, ib), dp)* &
+                                           left(from)*right(beta_from)
+               end do
+            end do
+         end do
+      end do
+      !$omp end parallel do
+      overlaps = 0.0_dp
+      do group = 1, n_groups
+         overlaps = overlaps + of_string(:, :, group)
+      end do
+   end subroutine ormas_one_electron_overlaps
 
    function ormas_exchange_parity(space, vector) result(parity)
       !! Whether a vector is even or odd under exchanging the two spins' strings

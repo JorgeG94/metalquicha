@@ -36,10 +36,13 @@ module mqc_ormas_response
    use mqc_ormas_space, only: ormas_space_t, ormas_closure_t, build_ormas_closure, &
                               ormas_strings
    use mqc_ormas_ci, only: closed_split_t, split_closed_subspaces, fold_closed_shell, &
-                           build_ormas_links, ormas_diagonal, ormas_density_matrices, &
+                           build_ormas_links, ormas_diagonal, &
+                           ormas_transition_densities, &
                            penalise_spin
    use mqc_ormas_product, only: ormas_plan_t, plan_ormas_product, ormas_product, &
-                                average_exchange
+                                average_exchange, ormas_exchange_parity, ormas_one_electron, &
+                                ormas_one_electron_overlaps
+   use mqc_davidson, only: tall_dot
    implicit none
    private
 
@@ -104,7 +107,11 @@ module mqc_ormas_response
       real(dp), allocatable :: dm1(:, :)        !! (n_orbitals, n_orbitals), of the state
       real(dp) :: energy = 0.0_dp
          !! Of `vector` over `space`, with what `penalise_spin` adds to it
+      logical :: even = .false.
+         !! Whether `vector` is even to the bit under exchanging the spins'
+         !! strings, and every vector of its response is to be kept so
       integer :: products = 0                   !! Hamiltonian products spent so far
+      integer :: density_builds = 0             !! Transition densities built so far
       integer :: unsolved = 0
          !! Responses since `prepare` that did not reach their tolerance. What
          !! `respond` returned for them is as far as the solve got, down to no
@@ -112,6 +119,15 @@ module mqc_ormas_response
    contains
       procedure :: prepare => response_prepare
       procedure :: respond => response_respond
+      procedure :: perturb => response_perturb
+      procedure :: multiply => response_multiply
+      procedure :: change_of_densities => response_change_of_densities
+      procedure :: moved_state => response_moved_state
+      procedure :: rotated_state => response_rotated_state
+      procedure :: rotated_overlaps => response_rotated_overlaps
+      procedure :: project => project_states
+      procedure :: find_partner
+      procedure :: penalise => response_penalise
       procedure :: destroy => response_destroy
    end type ormas_response_t
 
@@ -153,6 +169,9 @@ contains
       call build_ormas_closure(this%space, this%closure, error)
       call build_ormas_links(this%space, alpha, .true., this%alpha_table, error)
       call build_ormas_links(this%space, beta, .false., this%beta_table, error)
+      if (this%space%n_alpha == this%space%n_beta .and. .not. error%has_error()) then
+         this%even = ormas_exchange_parity(this%space, this%vector) == 1
+      end if
       if (present(spin_penalty)) this%penalised = spin_penalty
       call build_hamiltonian(this, error)
    end subroutine response_prepare
@@ -197,7 +216,7 @@ contains
 
       allocate (image(size(this%vector)))
       call ormas_product(this%space, this%closure, this%plan, this%vector, image)
-      this%energy = dot_product(this%vector, image)
+      this%energy = tall_dot(this%vector, image)
       this%diagonal = this%diagonal - this%energy
    end subroutine build_hamiltonian
 
@@ -216,11 +235,8 @@ contains
       real(dp), intent(in), optional :: tolerance
          !! Residual relative to the right-hand side; `DEFAULT_TOLERANCE` if absent
 
-      real(dp), allocatable :: h_open(:, :), eri_open(:, :, :, :), folded(:, :)
-      real(dp), allocatable :: right(:), shift(:), up1(:, :), up2(:, :, :, :)
-      real(dp), allocatable :: down1(:, :), down2(:, :, :, :)
-      type(ormas_plan_t) :: change
-      real(dp) :: closed_energy, length, tol, coupling
+      real(dp), allocatable :: right(:), shift(:)
+      real(dp) :: length, tol, coupling
       integer :: k
       logical :: solved, found
 
@@ -228,21 +244,62 @@ contains
       tol = DEFAULT_TOLERANCE
       if (present(tolerance)) tol = tolerance
 
+      call this%perturb(dh1e, deri, right, error)
+      if (error%has_error()) return
+      right = -right
+      allocate (shift(size(right)))
+      call solve_response(this, right, tol, shift, solved)
+      ! The usual way to fail is a state of another spin below this one. The
+      ! penalty takes it away; it is not there from the start because the
+      ! products with it cost up to half as much again, and most states are
+      ! their space's lowest.
+      if (.not. solved .and. .not. this%penalised) then
+         call this%penalise(error)
+         if (error%has_error()) return
+         call solve_response(this, right, tol, shift, solved)
+      end if
+      length = sqrt(dot_product(right, right))
+      do while (this%n_partners < MAX_PARTNERS)
+         if (solved .and. (this%no_more_partners .or. &
+                           sqrt(dot_product(shift, shift)) <= TOO_LONG*length)) exit
+         call this%find_partner(right, shift, found)
+         if (.not. found) exit
+         call solve_response(this, right, tol, shift, solved)
+      end do
+      coupling = 0.0_dp
+      do k = 1, this%n_partners
+         coupling = max(coupling, abs(dot_product(this%partners(:, k), right)))
+      end do
+      if (.not. solved .or. coupling > PARTNER_COUPLING) this%unsolved = this%unsolved + 1
+
+      call this%change_of_densities(shift, ddm1, ddm2, error)
+   end subroutine response_respond
+
+   subroutine response_perturb(this, dh1e, deri, image, error)
+      !! `(V - <V>) c`, for a change `V` of the integrals; one product
+      class(ormas_response_t), intent(inout) :: this
+      real(dp), intent(in) :: dh1e(:, :), deri(:, :, :, :)
+         !! Change of the active integrals, with the symmetry of integrals
+      real(dp), allocatable, intent(out) :: image(:)
+         !! (space%n_determinants), exactly zero for a change that moves nothing
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: h_open(:, :), eri_open(:, :, :, :), folded(:, :)
+      real(dp), allocatable :: even1(:, :), even2(:, :, :, :)
+      type(ormas_plan_t) :: change
+      real(dp) :: closed_energy, length
+
+      if (error%has_error()) return
+      allocate (image(size(this%vector)))
+      image = 0.0_dp
       if (this%split%reduced) then
          ! Linear in the integrals, so the change folds as they do.
-         call fold_closed_shell(this%split, dh1e, deri, up1, up2, closed_energy)
-         call symmetric_integrals(up1, up2, h_open, eri_open)
-         deallocate (up1, up2)
+         call fold_closed_shell(this%split, dh1e, deri, even1, even2, closed_energy)
+         call symmetric_integrals(even1, even2, h_open, eri_open)
       else
          call symmetric_integrals(dh1e, deri, h_open, eri_open)
       end if
-      if (max(maxval(abs(h_open)), maxval(abs(eri_open))) < NO_CHANGE) then
-         allocate (ddm1(this%n_orbitals, this%n_orbitals))
-         allocate (ddm2(this%n_orbitals, this%n_orbitals, this%n_orbitals, this%n_orbitals))
-         ddm1 = 0.0_dp
-         ddm2 = 0.0_dp
-         return
-      end if
+      if (max(maxval(abs(h_open)), maxval(abs(eri_open))) < NO_CHANGE) return
       call absorb_one_electron(h_open, eri_open, this%space%n_alpha + this%space%n_beta, &
                                folded, error)
       call plan_ormas_product(this%space, this%alpha_table, this%beta_table, change, error, &
@@ -253,69 +310,130 @@ contains
                         "symmetry, so the restricted CI's response to it cannot be worked out.")
          return
       end if
-
-      allocate (right(size(this%vector)), shift(size(this%vector)))
-      call ormas_product(this%space, this%closure, change, this%vector, right)
+      call ormas_product(this%space, this%closure, change, this%vector, image)
       this%products = this%products + 1
-      call change%destroy()
-      right = -right
       ! Twice: what one projection leaves of the state is rounding of `V c`, and
       ! where the change moves the vector little or not at all that is a large
       ! part of the right-hand side. `H - E` is zero on it, and the solve took
       ! it to curvatures of 1e14.
-      length = sqrt(dot_product(right, right))
-      call project_out(this%vector, right)
-      call project_out(this%vector, right)
-      if (sqrt(dot_product(right, right)) <= ROUNDING*length) right = 0.0_dp
-      call solve_response(this, right, tol, shift, solved)
-      ! The usual way to fail is a state of another spin below this one. The
-      ! penalty takes it away; it is not there from the start because the
-      ! products with it cost up to half as much again, and most states are
-      ! their space's lowest.
-      if (.not. solved .and. .not. this%penalised) then
-         this%penalised = .true.
-         call build_hamiltonian(this, error)
-         if (error%has_error()) return
-         call solve_response(this, right, tol, shift, solved)
-      end if
-      length = sqrt(dot_product(right, right))
-      do while (this%n_partners < MAX_PARTNERS)
-         if (solved .and. (this%no_more_partners .or. &
-                           sqrt(dot_product(shift, shift)) <= TOO_LONG*length)) exit
-         call find_partner(this, right, shift, found)
-         if (.not. found) then
-            this%no_more_partners = .true.
-            exit
-         end if
-         call solve_response(this, right, tol, shift, solved)
-      end do
-      coupling = 0.0_dp
-      do k = 1, this%n_partners
-         coupling = max(coupling, abs(dot_product(this%partners(:, k), right)))
-      end do
-      if (.not. solved .or. coupling > PARTNER_COUPLING) this%unsolved = this%unsolved + 1
+      length = sqrt(tall_dot(image, image))
+      call project_out(this%vector, image)
+      call project_out(this%vector, image)
+      if (sqrt(tall_dot(image, image)) <= ROUNDING*length) image = 0.0_dp
+   end subroutine response_perturb
 
-      ! `<c|..|x> + <x|..|c>`, as half the difference of the densities of
-      ! `c + x` and `c - x`: exact, whatever the length of `x`, which is made
-      ! that of `c` so that neither is lost against the other.
-      length = sqrt(dot_product(shift, shift))
-      if (length > 0.0_dp) then
-         right = this%vector + shift/length
-         call ormas_density_matrices(this%space, right, up1, up2, error)
-         right = this%vector - shift/length
-         call ormas_density_matrices(this%space, right, down1, down2, error)
+   subroutine response_multiply(this, vector, image)
+      !! `(H - E) x` without the state and its partners; one product
+      class(ormas_response_t), intent(inout) :: this
+      real(dp), intent(in) :: vector(:)   !! (space%n_determinants), orthogonal to them
+      real(dp), intent(out) :: image(:)
+
+      integer :: i
+
+      call ormas_product(this%space, this%closure, this%plan, vector, image)
+      this%products = this%products + 1
+      !$omp parallel do default(shared) schedule(static) private(i)
+      do i = 1, size(image)
+         image(i) = image(i) - this%energy*vector(i)
+      end do
+      !$omp end parallel do
+      call this%project(image)
+   end subroutine response_multiply
+
+   subroutine response_change_of_densities(this, shift, ddm1, ddm2, error)
+      !! `<c|..|x> + <x|..|c>`, with the closed subspaces put back
+      class(ormas_response_t), intent(inout) :: this
+      real(dp), intent(in) :: shift(:)   !! (space%n_determinants) `x`, orthogonal to the state
+      real(dp), allocatable, intent(out) :: ddm1(:, :), ddm2(:, :, :, :)
+         !! Laid out as `ormas_density_matrices` lays out the densities
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: open1(:, :), open2(:, :, :, :)
+
+      if (error%has_error()) return
+      if (maxval(abs(shift)) > 0.0_dp) then
+         call ormas_transition_densities(this%space, this%vector, shift, open1, open2, error)
+         this%density_builds = this%density_builds + 1
          if (error%has_error()) return
-         up1 = 0.5_dp*length*(up1 - down1)
-         up2 = 0.5_dp*length*(up2 - down2)
       else
          associate (n => this%space%n_active_orbitals)
-            allocate (up1(n, n), up2(n, n, n, n))
+            allocate (open1(n, n), open2(n, n, n, n))
          end associate
-         up1 = 0.0_dp
-         up2 = 0.0_dp
+         open1 = 0.0_dp
+         open2 = 0.0_dp
       end if
-      call unfold_change(this, up1, up2, ddm1, ddm2)
-   end subroutine response_respond
+      call unfold_change(this, open1, open2, ddm1, ddm2)
+   end subroutine response_change_of_densities
+
+   function response_moved_state(this, shift, scale) result(moved)
+      !! `c + scale x`, normalised, over the space `prepare` was given
+      class(ormas_response_t), intent(in) :: this
+      real(dp), intent(in) :: shift(:)   !! (space%n_determinants) `x`
+      real(dp), intent(in) :: scale
+      real(dp), allocatable :: moved(:)
+
+      moved = this%vector + scale*shift
+      if (this%even) call average_exchange(this%space, moved)
+      moved = moved/sqrt(tall_dot(moved, moved))
+      if (allocated(this%split%sign)) moved = this%split%sign*moved
+   end function response_moved_state
+
+   subroutine response_rotated_state(this, kappa, image)
+      !! What a rotation among the active orbitals makes of the state, to first
+      !! order and as far as the space holds it, without the state and its
+      !! partners
+      class(ormas_response_t), intent(in) :: this
+      real(dp), intent(in) :: kappa(:, :)
+         !! (n_orbitals, n_orbitals), antisymmetric. A closed subspace's
+         !! orbitals take no part: rotating one leaves the space.
+      real(dp), intent(out) :: image(:)       !! (space%n_determinants)
+
+      if (this%split%reduced) then
+         associate (o => this%split%open_orbital)
+            call ormas_one_electron(this%space, this%alpha_table, this%beta_table, &
+                                    kappa(o, o), this%vector, image)
+         end associate
+      else
+         call ormas_one_electron(this%space, this%alpha_table, this%beta_table, kappa, &
+                                 this%vector, image)
+      end if
+      if (this%even) call average_exchange(this%space, image)
+      call this%project(image)
+   end subroutine response_rotated_state
+
+   subroutine response_rotated_overlaps(this, vector, overlaps)
+      !! `<y|v>` with the `rotated_state` of every pair: element `(p, q)` for
+      !! `kappa_pq = 1 = -kappa_qp`
+      class(ormas_response_t), intent(in) :: this
+      real(dp), intent(in) :: vector(:)
+         !! (space%n_determinants), orthogonal to the state and its partners
+      real(dp), allocatable, intent(out) :: overlaps(:, :)   !! (n_orbitals, n_orbitals)
+
+      real(dp), allocatable :: open (:, :)
+
+      allocate (overlaps(this%n_orbitals, this%n_orbitals), source=0.0_dp)
+      associate (n => this%space%n_active_orbitals)
+         allocate (open (n, n))
+      end associate
+      call ormas_one_electron_overlaps(this%space, this%alpha_table, this%beta_table, vector, &
+                                       this%vector, open)
+      open = open - transpose(open)
+      if (this%split%reduced) then
+         overlaps(this%split%open_orbital, this%split%open_orbital) = open
+      else
+         overlaps = open
+      end if
+   end subroutine response_rotated_overlaps
+
+   subroutine response_penalise(this, error)
+      !! Put the penalty on other spins into the Hamiltonian
+      class(ormas_response_t), intent(inout) :: this
+      type(error_t), intent(inout) :: error
+
+      this%penalised = .true.
+      this%no_more_partners = .false.
+      call build_hamiltonian(this, error)
+   end subroutine response_penalise
 
    subroutine symmetric_integrals(h1e, eri, h_even, eri_even)
       !! The integrals averaged over their permutational symmetry
@@ -349,12 +467,20 @@ contains
       real(dp), intent(in) :: unit(:)
       real(dp), intent(inout) :: vector(:)
 
-      vector = vector - dot_product(unit, vector)*unit
+      real(dp) :: overlap
+      integer :: i
+
+      overlap = tall_dot(unit, vector)
+      !$omp parallel do default(shared) schedule(static) private(i)
+      do i = 1, size(vector)
+         vector(i) = vector(i) - overlap*unit(i)
+      end do
+      !$omp end parallel do
    end subroutine project_out
 
    subroutine project_states(this, vector)
       !! Take the state and its partners out of a vector
-      type(ormas_response_t), intent(in) :: this
+      class(ormas_response_t), intent(in) :: this
       real(dp), intent(inout) :: vector(:)
 
       integer :: k
@@ -370,7 +496,7 @@ contains
       !!
       !! By inverse iteration, from what a failed solve left: such a state is
       !! what `H - E` makes nothing of, so most of it is that already.
-      type(ormas_response_t), intent(inout) :: this
+      class(ormas_response_t), intent(inout) :: this
       real(dp), intent(in) :: right(:)   !! What was solved for
       real(dp), intent(in) :: start(:)   !! What came out, zero if nothing did
       logical, intent(out) :: found
@@ -381,6 +507,8 @@ contains
       logical :: solved
 
       found = .false.
+      this%no_more_partners = .true.
+      if (this%n_partners >= MAX_PARTNERS) return
       vector = start
       call project_states(this, vector)
       if (maxval(abs(vector)) <= 0.0_dp) vector = right
@@ -403,6 +531,7 @@ contains
       end do
       found = step <= PARTNER_STEPS .and. abs(excess - this%energy) < DEGENERATE
       if (.not. found) return
+      this%no_more_partners = .false.
       if (.not. allocated(this%partners)) then
          allocate (this%partners(size(vector), MAX_PARTNERS))
       end if
@@ -520,7 +649,9 @@ contains
       if (allocated(this%dm1)) deallocate (this%dm1)
       this%n_orbitals = 0
       this%energy = 0.0_dp
+      this%even = .false.
       this%products = 0
+      this%density_builds = 0
       this%unsolved = 0
       this%n_partners = 0
       this%no_more_partners = .false.

@@ -43,9 +43,10 @@ module test_mqc_ormas_ci
    use mqc_ormas_ci, only: ormas_diagonal, full_space_index, ormas_lowest, &
                            ormas_sigma, ormas_sigma_direct, ormas_solve, &
                            ormas_sigma_tiled, ormas_density_matrices, build_ormas_links, &
-                           penalise_spin
+                           penalise_spin, ormas_transition_densities
    use mqc_ormas_product, only: ormas_plan_t, plan_ormas_product, ormas_product, &
-                                ormas_exchange_parity, ormas_team_size
+                                ormas_exchange_parity, ormas_team_size, average_exchange, &
+                                ormas_one_electron, ormas_one_electron_overlaps
    use mqc_ormas_response, only: ormas_response_t
    use omp_lib, only: omp_get_max_threads, omp_set_num_threads
    implicit none
@@ -77,6 +78,9 @@ contains
                   new_unittest("nearly_even_guess_does_not_stall", test_noisy_parity), &
                   new_unittest("chained_solves_do_not_stall", test_chained), &
                   new_unittest("densities_rebuild_the_energy", test_densities), &
+                  new_unittest("transition_densities_are_a_difference", test_transition), &
+                  new_unittest("one_electron_operators_against_the_product", &
+                               test_one_electron), &
                   new_unittest("closed_subspaces_are_inactive", test_closed), &
                   new_unittest("contained_rotation_matches_the_complete_one", &
                                test_contained_rotation), &
@@ -1237,6 +1241,133 @@ contains
       ! And against the complete-space densities where the two must agree.
       call densities_against_cas(error)
    end subroutine test_densities
+
+   subroutine test_transition(error)
+      !! The densities between two vectors, against those of their sum and
+      !! difference
+      !!
+      !! `<c|..|x> + <x|..|c>` is half of what the densities of `c + x` and
+      !! `c - x` differ by, which is how it was built before it had a route of
+      !! its own. Three spaces: two spins alike with both vectors even, where
+      !! half of each is worked over; the same with an uneven one; and unequal
+      !! counts.
+      type(error_type), allocatable, intent(out) :: error
+
+      call transition_of(3, .true., error)
+      if (allocated(error)) return
+      call transition_of(3, .false., error)
+      if (allocated(error)) return
+      call transition_of(2, .false., error)
+   end subroutine test_transition
+
+   subroutine transition_of(n_beta, even, error)
+      !! `test_transition` for one count of beta electrons
+      integer, intent(in) :: n_beta
+      logical, intent(in) :: even
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ormas_space_t) :: space
+      type(error_t) :: err
+      real(dp), allocatable :: c(:), x(:), dm1(:, :), dm2(:, :, :, :)
+      real(dp), allocatable :: up1(:, :), up2(:, :, :, :), down1(:, :), down2(:, :, :, :)
+
+      call build_ormas_space([1, 3, 5], 6, 3, n_beta, [2, 0, 0], [4, 4, 2], space, err)
+      call two_vectors(space, even, c, x)
+      call ormas_transition_densities(space, c, x, dm1, dm2, err)
+      call ormas_density_matrices(space, c + x, up1, up2, err)
+      call ormas_density_matrices(space, c - x, down1, down2, err)
+      call check(error,.not. err%has_error(), "the densities should be built")
+      if (allocated(error)) return
+      call check(error, maxval(abs(dm1 - 0.5_dp*(up1 - down1))), 0.0_dp, thr=1.0e-11_dp, &
+                 more="one particle, against the sum and the difference")
+      if (allocated(error)) return
+      call check(error, maxval(abs(dm2 - 0.5_dp*(up2 - down2))), 0.0_dp, thr=1.0e-11_dp, &
+                 more="two particles, against the sum and the difference")
+      call space%destroy()
+   end subroutine transition_of
+
+   subroutine two_vectors(space, even, c, x)
+      !! Two generic vectors, even under exchanging the spins if asked
+      type(ormas_space_t), intent(in) :: space
+      logical, intent(in) :: even
+      real(dp), allocatable, intent(out) :: c(:), x(:)
+
+      integer :: i
+
+      allocate (c(space%n_determinants), x(space%n_determinants))
+      do i = 1, size(c)
+         c(i) = sin(real(i, dp))
+         x(i) = cos(1.7_dp*real(i, dp))
+      end do
+      if (even) then
+         call average_exchange(space, c)
+         call average_exchange(space, x)
+      end if
+      c = c/norm2(c)
+      x = x/norm2(x)
+   end subroutine two_vectors
+
+   subroutine test_one_electron(error)
+      !! A one-electron operator on a restricted vector, and its elements
+      !! between two
+      !!
+      !! A symmetric one against the CI product of the same integrals with no
+      !! repulsion. For any other, `<x|m|c>` contracted from the elements and
+      !! from the image, and the transpose of the elements with the vectors
+      !! exchanged.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: NORB = 6
+      type(ormas_space_t) :: space
+      type(ormas_closure_t) :: closure
+      type(link_table_t) :: alpha_table, beta_table
+      type(ormas_plan_t) :: plan
+      type(error_t) :: err
+      integer(int64), allocatable :: alpha(:), beta(:)
+      real(dp), allocatable :: c(:), x(:), image(:), expected(:), folded(:, :)
+      real(dp) :: matrix(NORB, NORB), eri(NORB, NORB, NORB, NORB), elements(NORB, NORB)
+      real(dp) :: turned(NORB, NORB)
+      integer :: p, q
+
+      call build_ormas_space([1, 3, 5], NORB, 3, 2, [2, 0, 0], [4, 4, 2], space, err)
+      call two_vectors(space, .false., c, x)
+      call ormas_strings(space, alpha, beta, err)
+      call build_ormas_closure(space, closure, err)
+      call build_ormas_links(space, alpha, .true., alpha_table, err)
+      call build_ormas_links(space, beta, .false., beta_table, err)
+      do q = 1, NORB
+         do p = 1, NORB
+            matrix(p, q) = 1.0_dp/real(p + q, dp)
+         end do
+      end do
+      eri = 0.0_dp
+      call absorb_one_electron(matrix, eri, 5, folded, err)
+      call plan_ormas_product(space, alpha_table, beta_table, plan, err, folded)
+      call check(error,.not. err%has_error() .and. plan%usable, "the product should be planned")
+      if (allocated(error)) return
+      allocate (image(size(c)), expected(size(c)))
+      call ormas_product(space, closure, plan, c, expected)
+      call ormas_one_electron(space, alpha_table, beta_table, matrix, c, image)
+      call check(error, maxval(abs(image - expected)), 0.0_dp, thr=1.0e-12_dp, &
+                 more="a symmetric operator against the CI product")
+      if (allocated(error)) return
+
+      do q = 1, NORB
+         do p = 1, NORB
+            matrix(p, q) = sin(real(p + 7*q, dp))
+         end do
+      end do
+      call ormas_one_electron(space, alpha_table, beta_table, matrix, c, image)
+      call ormas_one_electron_overlaps(space, alpha_table, beta_table, x, c, elements)
+      call check(error, sum(matrix*elements), dot_product(x, image), thr=1.0e-12_dp, &
+                 more="the elements against the image")
+      if (allocated(error)) return
+      call ormas_one_electron_overlaps(space, alpha_table, beta_table, c, x, turned)
+      call check(error, maxval(abs(elements - transpose(turned))), 0.0_dp, thr=1.0e-12_dp, &
+                 more="the elements with the vectors exchanged")
+      call space%destroy()
+      call closure%destroy()
+   end subroutine test_one_electron
 
    subroutine densities_against_cas(error)
       !! With windows that restrict nothing, `mqc_rdm`'s answer, element by

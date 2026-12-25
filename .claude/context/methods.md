@@ -371,9 +371,9 @@ The methods:
   (-5e-6 at water's Hartree-Fock orbitals in 6-31G, one lone-pair hole) where
   the energy with its CI solved again has -0.24. The two-step optimiser sat
   1500 iterations on a saddle at -76.037569 and took 2300 to -76.038635.
-  `mqc_ormas_response` solves `(H - E) x = -(V - <V>) c` per Hessian product
-  and `run_czt_casscf` uses it when any window is open; 16 iterations there, 8
-  for stretched N2, quadratic at the end. Fixed windows and complete spaces go
+  `run_czt_casscf` minimises over the orbitals and the CI vector together when
+  any window is open (`mqc_ormas_coupled`, below). Fixed windows and complete
+  spaces go
   the old way. **Before this it could also be silently wrong**: water in STO-3G
   with one electron let into the upper two of four active orbitals converged in
   one iteration on the Hartree-Fock orbitals, at -74.962007, which are a saddle
@@ -382,19 +382,59 @@ The methods:
   - `MIN_CURVATURE` (1e-3) as the shift's floor holds back the real soft modes
     of such a surface (1e-5) and brings the creeping back; the floor is 1e-6.
   - A step cut to the trust radius keeps the direction of its softest mode. The
-    shift is raised until the step fits instead (`radius`).
-  - The Krylov space has to resolve the softest mode: at 40 vectors it crept.
+    shift is raised until the step fits instead (`step_restrict`).
+- **The CI's half of the step is solved for one rotation, not for every one
+  tried.** The first version solved `(H - E) x = -(V - <V>) c` to convergence
+  for each product with the orbital Hessian, ten to thirty CI products each.
+  `mqc_ormas_coupled` keeps the orbital Hessian at a fixed CI vector `A` whole
+  (it costs no CI product), and minimises the second-order energy over a few CI
+  changes `X` exactly: `S_X = A - 2 (W^T X)(X^T (H - E) X)^-1 (X^T W)`, dense,
+  diagonalised every round. `W^T x` is the orbital gradient of one transition
+  density, for all rotations at once. The step on `S_X` leaves a residual in the
+  CI equations only, which over the diagonal is the next vector. Two products
+  and one density a round, about ten rounds a step. What it saved is in
+  `performance.md`. `ormas_response_t%respond` is left for the unit tests, which
+  hold the search to a Hessian built from it a column at a time.
+  - `S_X` is above `S` whatever `X` is, so a negative eigenvalue of it is a way
+    down for certain, and nothing else about it is certain.
+  - **What hides a way down is a rotation `X` has not met**, and those are the
+    rotations between two subspaces and no others. At a fixed CI vector they
+    have curvatures of 0.1 to 1 and in truth 0 to 0.1: in six molecules the CI
+    took 0.8 to all of the curvature of exactly as many modes as there are such
+    pairs, and no more than 0.65 of any other. A search that took the lowest
+    modes of `S_X` and generic rotations settled at 2.2e-5 for 1.0e-5 on two-hole
+    water at every tolerance. `ci_basis_t`'s family is the cure: `P K c` for every
+    such pair `K = E_pq - E_qp`, which is what the CI undoes the rotation with,
+    never stored but made again (it is one one-electron operator on the vector,
+    whatever the combination). One product and one density for each pair, once
+    per check.
+  - The lowest curvature is looked for where the gradient is under the threshold
+    and nowhere else. A CI on the way there is solved to 1e-3 of the gradient or
+    0.02 of the square root of what the step should gain, from the vector the
+    step predicts, and to 1e-11 before a gradient is called converged.
+  - The first step also follows the softest modes for four rounds. Without it a
+    run goes to the nearest saddle first, more often than not (N2, C2, B2,
+    H2CO), and leaves it from there: a third more products, and for H2O2 a
+    minimum 65 microhartree higher.
+  - The model is good: gains come within a few per cent of what it says up to
+    the 0.2 radian a step may have. Water with one hole still takes thirty
+    steps, because the way is long.
+  - `S_X` is diagonalised every round, 0.2 s for 1000 rotations and 1.6 s for
+    2000 on one thread. Past a few thousand that is what a small CI would wait
+    for.
 - **Whether it is a minimum rests on one eigenvalue, and that is hard to get.**
-  The soft modes come 3e-6 apart. A Davidson for one root in 16 vectors never
-  ended (56 rotations); in as many vectors as rotations it settled on the second
-  eigenvalue at a residual of 1.4e-6, five times in five. `softest_rotation`
-  diagonalises the Hessian up to 120 rotations and above that converges three
-  roots to 1e-5 without collapsing (83 to 211 products for 371 rotations).
+  The soft modes come 3e-6 apart, and one that is missed looks like none.
+  `softest_rotation` converges three together and then shows the basis three
+  generic rotations before it believes them. At 80 points along five
+  optimisations it was right about the sign against the whole Hessian every
+  time but one, at -1.02e-5 for a threshold of -1.0e-5.
   A curvature that is not established, or rests on a CI response that did not
   converge (`ormas_response_t%unsolved`), is never called a minimum: the run
   ends unconverged and the message carries the energy.
-- **A curvature down to -1e-5 passes as a minimum** (`SADDLE_CURVATURE`). One
-  stationary point of two-hole water at -6.3e-6 lies 8 microhartree up.
+- **A curvature down to -1e-5 passes as a minimum** (`SADDLE_CURVATURE`), but
+  one under -3e-7 is walked along both ways first (`FLAT_CURVATURE`). One
+  stationary point of two-hole water at -6.3e-6 lies 8 microhartree up, and is
+  left that way.
 - **The CI inside needs more than 200 iterations now and then.** A long first
   step can leave the last vector with an overlap of 1e-6 with the new lowest
   state; stretched N2 took 252, and at a limit of 200 one optimisation in twenty
@@ -405,13 +445,18 @@ The methods:
   its out-of-plane lone pair inactive and the oxygen 1s in the lone pairs'
   subspace, and the bonding analysis refuses that. Held out of
   the lone pairs, the core gives a stationary point 1.0e-4 hartree higher that
-  is a saddle of the energy as posed (relaxed curvature -2.6e-3). Nothing in the
-  input asks for it yet.
-- **The minimum found is a local one.** With one hole this optimiser ended at
-  -76.038635064087 in every run made (some 400, from several starts), but it is
-  not the only minimum: BFGS from the unrotated Hartree-Fock orbitals ends at
-  -76.037611027046, 1.0 millihartree higher, where the lowest curvature is
-  +1.3e-3.
+  is a saddle of the energy as posed (relaxed curvature -2.6e-3).
+- **With a hole allowed the orbitals need not be unique, and the bonding
+  analysis is then not either.** F2 and HF in 6-31G with one hole have a rotation
+  between the lone pairs and the bond orbitals of curvature zero (1e-11) at
+  their minimum. Runs that took different ways there agree to 1e-12 hartree and
+  give an orbital modification of 927, 4045 and 4486 millihartree for F2 with
+  its core frozen, and 3243 to 37204 without. Water has no such mode. A lowest
+  curvature of zero in the log is the sign of it.
+- **The minimum found is a local one.** Water with one hole ended at
+  -76.038635064088 in every run made, but it is not the only minimum: BFGS from
+  the unrotated Hartree-Fock orbitals once ended at -76.037611027046, 1.0
+  millihartree higher, where the lowest curvature is +1.3e-3.
 - **Nearly complete windows have many minima.** Water with two holes is within
   1.5e-6 hartree of the CASSCF, and ends between -76.0392270 and -76.0392284 by
   the start and, through rounding, the thread count: distinct shallow minima,
@@ -430,8 +475,9 @@ The methods:
     components at one energy to 1e-14. No orbital rotation couples them but by
     what the orbitals lack of the symmetry, and dividing that by zero gave
     curvatures of -0.02 to -50, and no result from 8 runs in 40.
-    `find_partner` takes the partner from the failed solve by inverse iteration,
-    or from one that ended with a response a thousand times its right-hand side:
+    `find_partner` takes the partner by inverse iteration from what a solve
+    could not reduce, or from the lowest vector of `H - E` over the basis where
+    that is within a millihartree of zero:
     the two energies differ by rounding, and divided by that a coupling of
     rounding passes for solved (one run in seventy).
     The response is then taken without it; coupled by more than 1e-5 hartree per
@@ -443,13 +489,11 @@ The methods:
 - **An open window needs the spin control as much as a complete space.** C2 in
   STO-3G, CAS(8,8) with one hole, converged on triplets for a singlet deck: at
   2.9 bohr -74.626216964 for a singlet at -74.616937870, at 3.4 bohr
-  -74.550014571 for one at -74.526241438. The last has a lower singlet solution,
-  -74.527385674, that two of six random starts reach and the Hartree-Fock
-  orbitals do not.
+  -74.550014571 for one at -74.527385674. That one is a flat minimum (lowest
+  curvature 1e-7) and has another singlet above it, -74.526241438, where BFGS
+  from the Hartree-Fock orbitals and the optimiser before this one ended.
 - The reference for all of it is `tools/ormas_reference/ormas_scf_reference.py`,
   BFGS on the energy with PySCF's full CI, which knows no Hessian.
-- **One coupled step is dear for a large CI**: up to one Hessian product per
-  rotation, each some ten to forty CI products and two density builds.
 
 ## CASCI and CASSCF: which state
 

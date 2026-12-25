@@ -98,6 +98,29 @@ Things worth knowing before optimising anything here, all of them measured.
   dropped: 87 of 120 reseeded solves on a small space, and stretched N2 in an
   ORMAS-SCF, never reached 1e-11. It is the mistake recorded below for the
   complete space, made a third time.
+* **An ORMAS-SCF is counted in products of its CI Hamiltonian, and a CI response
+  solved inside every orbital product is what makes them many.** Products of one
+  optimisation from the Hartree-Fock orbitals, first with the response solved
+  per product and the lowest curvature worked out every step, then with the
+  orbitals and the CI vector stepped together (`mqc_ormas_coupled`,
+  `methods.md`), one thread:
+
+  | One hole in the lone pairs or first orbital | rotations | before | now |
+  |---|---|---|---|
+  | N2 STO-3G, 1.6 A | 23 | 3267 | 348 |
+  | B2 STO-3G, 1.6 A, triplet | 23 | 5104 | 676 |
+  | H2CO STO-3G | 36 | 5349 | 772 |
+  | Water 6-31G | 56 | 14986 | 868 |
+  | Water 6-31G, two holes | 56 | 9810 | 687 |
+  | N2 6-31G, 2.0 A | 103 | 20605 | 587 |
+  | O2 6-31G, triplet | 109 | 1209 | 172 |
+  | H2CO 6-31G | 156 | 13757 | 562 |
+  | H2O2 6-31G | 164 | 25523 | 658 |
+
+  The transition densities went from 245 to 4274 builds to 43 to 259. The first
+  CI from nothing, 40 products and up to 300 with the penalty, and the check of
+  the curvature at the end, 70 to 180, are now half of a short run. The gain
+  grows with the rotations, since a step no longer costs by how many there are.
 * **What limits an ORMAS solve now is the Davidson's memory**, 16 vectors and
   their images and a few more: 5 GB for C2F4 with one hole, 50 GB with two.
 * **Once the product was fast, the Davidson around it was a third of the
