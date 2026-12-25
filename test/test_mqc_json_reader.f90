@@ -141,6 +141,7 @@ contains
                   new_unittest("avas_orbital_labels", test_avas_keywords), &
                   new_unittest("ormas_partition", test_ormas_keywords), &
                   new_unittest("full_valence_space", test_full_valence), &
+                  new_unittest("mcscf_frozen_core", test_mcscf_frozen_core), &
                   new_unittest("optimization_hess_end", test_hess_end), &
                   new_unittest("optimization_target", test_opt_target), &
                   new_unittest("conical_intersection_keys", test_conical_keys), &
@@ -4634,6 +4635,60 @@ contains
                  "two automatic selections at once should be refused")
       if (allocated(error)) return
    end subroutine test_full_valence
+
+   subroutine test_mcscf_frozen_core(error)
+      !! `keywords.mcscf.freeze_core`, off unless asked for, and what it is
+      !! refused with
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+      integer :: k
+
+      character(len=*), parameter :: SPACE = '"n_active_electrons": 6, "n_active_orbitals": 6'
+      character(len=8), parameter :: METHOD(5) = [character(len=8) :: "casscf", "casci", &
+                                                                                             "casscf", "casscf", "casscf"]
+      character(len=8), parameter :: DRIVER(5) = [character(len=8) :: "Energy", "Energy", &
+                                                                                           "Energy", "Gradient", "Energy"]
+      character(len=96), parameter :: KEYS(5) = [character(len=96) :: &
+                                                 SPACE//', "n_frozen_core": 2', &
+                                                 SPACE//', "freeze_core": true', &
+                                                 SPACE//', "freeze_core": true, "n_states": 2', &
+                                                 SPACE//', "freeze_core": true', &
+                                                 '"avas": {"orbitals": ["N 2p"]}, "freeze_core": true']
+         !! A count and nothing frozen; orbitals that do not move; a state
+         !! average; a gradient; orbitals that are nobody's core
+
+      call write_deck('"method": "casscf", "basis": "cc-pvdz"', "Energy", &
+                      '"mcscf": {'//SPACE//'}', "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error,.not. config%mcscf_freeze_core .and. config%mcscf_n_frozen_core == -1, &
+                 "the core should move unless a deck holds it")
+      if (allocated(error)) return
+
+      call write_deck('"method": "casscf", "basis": "cc-pvdz"', "Energy", &
+                      '"mcscf": {'//SPACE//', "freeze_core": true, "n_frozen_core": 3}', "", &
+                      two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%mcscf_freeze_core .and. config%mcscf_n_frozen_core == 3, &
+                 "the frozen core and its size should be read")
+      if (allocated(error)) return
+
+      do k = 1, size(KEYS)
+         call write_deck('"method": "'//trim(METHOD(k))//'", "basis": "cc-pvdz"', &
+                         trim(DRIVER(k)), '"mcscf": {'//trim(KEYS(k))//'}', "", two_atoms())
+         call read_deck(config, parse_error)
+         call check(error, parse_error%has_error(), "accepted: "//trim(METHOD(k))//" "// &
+                    trim(DRIVER(k))//" "//trim(KEYS(k)))
+         if (allocated(error)) return
+         call check(error, index(parse_error%get_message(), "keywords.mcscf.freeze_core") > 0, &
+                    "refused without naming the key: "//parse_error%get_message())
+         if (allocated(error)) return
+      end do
+   end subroutine test_mcscf_frozen_core
 
    subroutine test_ormas_keywords(error)
       !! `keywords.mcscf.ormas`, the subspaces and their occupation windows

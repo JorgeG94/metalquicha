@@ -4666,6 +4666,46 @@ MANUAL_CASES = [
                       "max_electrons": [2, 9]},
         },
     },
+    {
+        "stem": "cpu_h2o_6-31g_ormas_scf_one_hole_frozen_core",
+        "name": "ORMAS-SCF(8,6) water 6-31G, one lone-pair hole, the core frozen (CPU)",
+        "expected_energy": -76.038997037206,
+        "tolerance": 1e-9,
+        "reference_note": (
+            "tools/ormas_reference/ormas_scf_reference.py with the rotations of the lowest "
+            "orbital left out: the determinants the windows allow picked out of PySCF's full "
+            "CI, and the energy minimised over the other orbitals by SciPy's BFGS. Four "
+            "starting points reach this number, and with windows that exclude nothing the "
+            "same script gives PySCF's CASSCF with frozen = 1 to 4e-13. Let go, the core "
+            "ends among the lone pairs, 0.1 millihartree lower."),
+        "xyz": "w1.xyz",
+        "basis": "6-31g",
+        "method": "casscf",
+        "mcscf": {
+            "n_active_electrons": 8,
+            "n_active_orbitals": 6,
+            "freeze_core": True,
+            "ormas": {"subspaces": [1, 3], "min_electrons": [3, 0],
+                      "max_electrons": [4, 8]},
+        },
+    },
+    {
+        "stem": "cpu_h2o_6-31g_casscf_8e6o_frozen_core",
+        "name": "CASSCF(8,6) water 6-31G, the core frozen (CPU)",
+        "expected_energy": -76.039592818124,
+        "tolerance": 1e-9,
+        "reference_note": (
+            "PySCF 2.15.1, mcscf.CASSCF(mf, 6, 8) with frozen = 1, conv_tol 1e-12 and "
+            "conv_tol_grad 1e-7, with this repository's basis JSON."),
+        "xyz": "w1.xyz",
+        "basis": "6-31g",
+        "method": "casscf",
+        "mcscf": {
+            "n_active_electrons": 8,
+            "n_active_orbitals": 6,
+            "freeze_core": True,
+        },
+    },
 ]
 
 

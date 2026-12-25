@@ -595,6 +595,11 @@ module mqc_method_config
          !! produced. Both spellings parse to `METHOD_TYPE_MCSCF`, so the
          !! distinction is carried here instead: defaulted from the method name
          !! by the reader and overridable by `keywords.mcscf.optimize_orbitals`.
+      logical :: freeze_core = .false.
+         !! Leave the core orbitals as the reference SCF made them while the
+         !! others are optimised
+      integer :: n_frozen_core = -1
+         !! How many of them; -1 counts them from the elements
 
       ! State averaging
       integer :: n_states = 1
@@ -972,6 +977,8 @@ contains
       this%mcscf%n_active_orbitals = 0
       this%mcscf%n_inactive_orbitals = -1
       this%mcscf%optimize_orbitals = .true.
+      this%mcscf%freeze_core = .false.
+      this%mcscf%n_frozen_core = -1
       this%mcscf%n_states = 1
       if (allocated(this%mcscf%state_weights)) deallocate (this%mcscf%state_weights)
       if (allocated(this%mcscf%gradient_roots)) deallocate (this%mcscf%gradient_roots)

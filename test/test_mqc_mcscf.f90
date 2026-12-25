@@ -105,6 +105,7 @@ contains
                   new_unittest("nitrogen_casscf_against_pyscf", test_nitrogen), &
                   new_unittest("restricted_space_optimisation", test_ormas_scf), &
                   new_unittest("open_windows_reach_the_minimum", test_open_windows), &
+                  new_unittest("a_frozen_core_stays_where_it_was", test_frozen_core), &
                   new_unittest("windows_wide_open_are_a_casscf", test_wide_windows), &
                   new_unittest("a_slow_restricted_ci_gets_there", test_slow_ci), &
                   new_unittest("the_lowest_curvature_is_found", test_softest_rotation), &
@@ -679,6 +680,72 @@ contains
          if (allocated(error)) return
       end do
    end subroutine test_open_windows
+
+   subroutine test_frozen_core(error)
+      !! The rotations of the lowest orbitals left out of the optimisation
+      !!
+      !! N2 over a complete space, two of its four inactive orbitals held and
+      !! then all four, against PySCF's `mcscf.CASSCF` with `frozen` set to as
+      !! many. Water with one lone-pair hole against
+      !! `tools/ormas_reference/ormas_scf_reference.py`: let go, its core ends
+      !! among the lone pairs, 0.1 millihartree lower. The held orbitals come
+      !! back to the bit.
+      type(error_type), allocatable, intent(out) :: error
+      type(casscf_result_t) :: result
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      integer :: k
+
+      integer, parameter :: HELD(2) = [2, 4]
+      real(dp), parameter :: N2_HELD(2) = [-108.848218161862_dp, -108.830783579574_dp]
+      real(dp), parameter :: WATER_HELD = -76.038532517672_dp
+      real(dp), parameter :: BENT(3, 3) = reshape( &
+                             [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.43_dp, 1.11_dp, &
+                              0.0_dp, -1.43_dp, 1.11_dp], [3, 3])
+
+      call build_czt_molecule(NITROGEN_Z, NITROGEN_SYM, N2_STRETCHED, "6-31g", mol, err)
+      call run_czt_rhf(mol, 14, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error, scf%converged, "the SCF of N2 should converge")
+      if (allocated(error)) return
+      do k = 1, 2
+         call run_czt_casscf(mol, scf%orbitals, 4, 6, 3, 3, result, err, &
+                             max_iterations=100, gradient_tol=1.0e-6_dp, n_frozen=HELD(k))
+         call check(error,.not. err%has_error() .and. result%converged, &
+                    "N2 should converge: "//err%get_message())
+         if (allocated(error)) return
+         call check(error, result%energy, N2_HELD(k), thr=1.0e-9_dp, &
+                    message="N2 with a frozen core against PySCF")
+         if (allocated(error)) return
+         call check(error, maxval(abs(result%orbitals(:, 1:HELD(k)) &
+                                      - scf%orbitals(:, 1:HELD(k)))), 0.0_dp, &
+                    thr=1.0e-14_dp, more="a held orbital moved")
+         if (allocated(error)) return
+      end do
+      call run_czt_casscf(mol, scf%orbitals, 4, 6, 3, 3, result, err, n_frozen=5)
+      call check(error, err%has_error(), "more frozen orbitals than inactive were accepted")
+      if (allocated(error)) return
+      call err%clear()
+      call mol%destroy()
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, BENT, "6-31g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error, scf%converged, "the SCF of water should converge")
+      if (allocated(error)) return
+      call run_czt_casscf(mol, scf%orbitals, 1, 6, 4, 4, result, err, max_iterations=100, &
+                          gradient_tol=1.0e-6_dp, subspaces=[1, 3], min_electrons=[3, 0], &
+                          max_electrons=[4, 8], n_frozen=1)
+      call check(error,.not. err%has_error() .and. result%converged, &
+                 "water should converge: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, result%energy, WATER_HELD, thr=1.0e-9_dp, &
+                 message="water with one hole and a frozen core against the "// &
+                 "brute-force minimum")
+      if (allocated(error)) return
+      call check(error, maxval(abs(result%orbitals(:, 1) - scf%orbitals(:, 1))), 0.0_dp, &
+                 thr=1.0e-14_dp, more="the oxygen core moved")
+      call mol%destroy()
+   end subroutine test_frozen_core
 
    subroutine test_wide_windows(error)
       !! Windows that exclude nothing give the CASSCF of the whole space

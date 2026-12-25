@@ -374,6 +374,11 @@ module mqc_config_types
          !! the same method type, so the spelling is the only place the
          !! distinction survives; the reader defaults this from it and lets
          !! `keywords.mcscf.optimize_orbitals` override.
+      logical :: mcscf_freeze_core = .false.
+         !! `keywords.mcscf.freeze_core`: leave the core orbitals as the
+         !! reference SCF made them while the others are optimised
+      integer :: mcscf_n_frozen_core = -1
+         !! `keywords.mcscf.n_frozen_core`, -1 counts the core from the elements
       integer :: mcscf_max_macro_iter = 100
       real(dp) :: mcscf_orbital_convergence = 1.0e-6_dp
       logical :: mcscf_orbital_convergence_set = .false.

@@ -261,6 +261,10 @@ contains
       ! as the excited-state block is, so every deck without it hashes as it
       ! did before the keyword existed.
       if (config%scf%restricted_open) call h%text("restricted_open")
+      if (config%mcscf%freeze_core) then
+         call h%text("mcscf frozen core")
+         call h%int(config%mcscf%n_frozen_core)
+      end if
       if (config%excited%enabled) then
          call h%text("excited")
          call h%int(config%excited%n_states)

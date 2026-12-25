@@ -1687,6 +1687,10 @@ alongside the CI coefficients.
   (default: true, or false if the method is spelled ``casci``). All three
   spellings are one method type, so this is the only thing that distinguishes
   CASSCF from CASCI; set it only to contradict the name.
+- ``freeze_core``: Leave the core orbitals as the reference SCF made them while
+  the others are optimised (default: false)
+- ``n_frozen_core``: How many of them, the lowest inactive orbitals (default: -1,
+  counted from the elements). Needs ``freeze_core``
 - ``max_macro_iter``: Orbital optimisation iterations (default: 100)
 - ``orbital_convergence``: Largest orbital gradient element accepted as
   converged (default: 1e-6, or 1e-8 when ``properties.bonding_analysis`` asks
@@ -1703,6 +1707,18 @@ projected Hessian. That is the solver the second-order SCF uses. It reaches the
 same orbitals in the same number of iterations and is several times faster for
 large rotation spaces: PSB3 CAS(6,6)/6-31G* (2139 rotations) takes about 2.5 s
 per macro-iteration on 4 threads. There is no keyword for the choice.
+
+``freeze_core`` leaves out every rotation of a core orbital: with the active
+orbitals, with the virtual ones and with the other inactive ones. Convergence,
+and whether the orbitals are at a minimum, are then of the rotations left. The
+energy is a little higher than with the core let go, by 0.01 millihartree for N2
+at 1.6 Angstrom, CAS(6,6)/6-31G. It is PySCF's ``frozen`` and GAMESS's ``FCORE``.
+It matters most for a space that lets electrons out of the lone pairs, where a
+core orbital let go changes places with one of them (see
+`Restricting the Occupations`_ below). It is for the energy of one
+state: a gradient or any other driver, a state average, ``avas`` and a CASCI are
+refused with it, and an effective core potential needs ``n_frozen_core`` given.
+``keywords.correlation.freeze_core`` is another keyword and does not reach here.
 
 The spin split is not a keyword. ``molecular_multiplicity`` settles it: every
 inactive orbital is doubly occupied and contributes nothing to Ms, so the whole
@@ -1912,8 +1928,10 @@ like the rest; a subspace held full or empty is inactive or virtual in all but
 name. The optimiser alternates between the CI and the orbitals. Where the
 windows let electrons move between subspaces, its orbital step also carries how
 the CI vector follows the orbitals, since the excitations a window allows do
-nearly what those rotations do; each iteration is then dearer and there are few
-of them. A run that does not reach ``orbital_convergence``, or reaches it where
+nearly what those rotations do; an iteration then costs some twenty to thirty
+products of the CI Hamiltonian, and showing at the end that the orbitals are at
+a minimum about a hundred and one or two more for every pair of orbitals in
+different subspaces. The log says how many were spent. A run that does not reach ``orbital_convergence``, or reaches it where
 the orbitals cannot be shown to be at a minimum, is an error, not a result; the
 message says which. A negative curvature smaller than 1e-5 hartree per radian
 squared counts as none.
@@ -1921,8 +1939,8 @@ squared counts as none.
 The minimum is of the space as given, and an inactive orbital can change places
 with one of a nearly full subspace on the way there. Water in 6-31G with one
 lone-pair hole ends with a lone pair inactive and the oxygen core among the lone
-pairs, which the bonding analysis refuses. ``lone_pair_holes: 0``, or a CI on the
-reference orbitals, keeps the core where it was. A space whose windows exclude
+pairs, which the bonding analysis refuses. ``"freeze_core": true`` keeps the core
+where it was, at 0.1 millihartree there. A space whose windows exclude
 almost nothing can have several minima within a few microhartree. The minimum is
 a local one, as for any orbital optimisation: that same water has another, 1.0
 millihartree higher, that other starts lead to.

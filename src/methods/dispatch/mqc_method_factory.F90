@@ -450,6 +450,8 @@ contains
       end if
 
       ! Convergence
+      m%options%hold_core = config%mcscf%freeze_core
+      m%options%n_held_core = config%mcscf%n_frozen_core
       m%options%max_macro_iter = config%mcscf%max_macro_iter
       m%options%max_micro_iter = config%mcscf%max_micro_iter
       m%options%orbital_tol = config%mcscf%orbital_convergence

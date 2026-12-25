@@ -441,11 +441,15 @@ The methods:
   to fifty died of it. `ormas_solve` allows 600, whoever calls it and penalised
   or not; `mqc_czt_casci`'s 400 is a complete space's. The loose solve that
   looks for a spin has 200, since it need not settle.
-- **The minimum need not have the core inactive.** Water with one hole ends with
+- **The minimum need not have the core inactive**, which is what
+  `keywords.mcscf.freeze_core` is for. Water with one hole ends with
   its out-of-plane lone pair inactive and the oxygen 1s in the lone pairs'
   subspace, and the bonding analysis refuses that. Held out of
   the lone pairs, the core gives a stationary point 1.0e-4 hartree higher that
   is a saddle of the energy as posed (relaxed curvature -2.6e-3).
+  `freeze_core` leaves out every rotation of the lowest orbitals, not only those
+  with the lone pairs, which core-bond and bond-lone pair rotations combine to.
+  Water is then a minimum at -76.038532517672, 0.10 millihartree up.
 - **With a hole allowed the orbitals need not be unique, and the bonding
   analysis is then not either.** F2 and HF in 6-31G with one hole have a rotation
   between the lone pairs and the bond orbitals of curvature zero (1e-11) at

@@ -74,6 +74,9 @@ module mqc_method_mcscf
       integer :: initial_space(4) = 0
 
       ! Convergence settings
+      ! Not the parent's `freeze_core`, which is `keywords.correlation`'s.
+      logical :: hold_core = .false.   !! `freeze_core` of `mcscf_config_t`
+      integer :: n_held_core = -1      !! `n_frozen_core` of `mcscf_config_t`
       integer :: max_macro_iter = 100
          !! Maximum macro (orbital optimization) iterations
       integer :: max_micro_iter = 50
@@ -169,6 +172,8 @@ contains
       if (allocated(this%options%ormas_lone_pairs)) then
          settings%mcscf%ormas_lone_pairs = this%options%ormas_lone_pairs
       end if
+      settings%mcscf%freeze_core = this%options%hold_core
+      settings%mcscf%n_frozen_core = this%options%n_held_core
       settings%mcscf%max_macro_iter = this%options%max_macro_iter
       settings%mcscf%orbital_convergence = this%options%orbital_tol
       settings%mcscf%orbital_convergence_set = this%options%orbital_tol_set

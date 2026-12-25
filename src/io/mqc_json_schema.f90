@@ -702,6 +702,8 @@ contains
       call allow(keys, "n_active_orbitals")
       call allow(keys, "n_inactive_orbitals")
       call allow(keys, "optimize_orbitals")
+      call allow(keys, "freeze_core")
+      call allow(keys, "n_frozen_core")
       call allow(keys, "max_macro_iter")
       call allow(keys, "orbital_convergence")
       call allow(keys, "n_states")

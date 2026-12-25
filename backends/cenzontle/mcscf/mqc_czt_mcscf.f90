@@ -480,7 +480,8 @@ contains
       end do
    end subroutine orbital_gradient
 
-   subroutine rotation_parameters(n_mo, n_inactive, n_active, rows, cols, subspaces, held)
+   subroutine rotation_parameters(n_mo, n_inactive, n_active, rows, cols, subspaces, held, &
+                                  n_frozen)
       !! The rotations that are real parameters, as a flat list
       !!
       !! Everything second order works in this list rather than in the `n_mo` by
@@ -493,11 +494,15 @@ contains
          !! `(rows(k), cols(k))` is the orbital pair parameter `k` rotates
       integer, intent(in), optional :: subspaces(:)   !! As `orbital_gradient`
       integer, intent(in), optional :: held(:)        !! As `is_redundant`
+      integer, intent(in), optional :: n_frozen
+         !! Lowest inactive orbitals no rotation touches, none if absent
 
-      integer :: p, q, n_param
+      integer :: p, q, n_param, first
 
+      first = 1
+      if (present(n_frozen)) first = n_frozen + 1
       n_param = 0
-      do q = 1, n_mo
+      do q = first, n_mo
          do p = q + 1, n_mo
             if (.not. is_redundant(p, q, n_inactive, n_active, subspaces, held)) then
                n_param = n_param + 1
@@ -507,7 +512,7 @@ contains
 
       allocate (rows(n_param), cols(n_param))
       n_param = 0
-      do q = 1, n_mo
+      do q = first, n_mo
          do p = q + 1, n_mo
             if (is_redundant(p, q, n_inactive, n_active, subspaces, held)) cycle
             n_param = n_param + 1
@@ -1512,7 +1517,7 @@ contains
    subroutine run_czt_casscf(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
                              result, error, max_iterations, gradient_tol, verbose, &
                              subspaces, min_electrons, max_electrons, n_states, weights, &
-                             iterative_hessian)
+                             iterative_hessian, n_frozen)
       !! Two-step CASSCF: solve the CI, move the orbitals, repeat
       !!
       !! Each macro-iteration solves the CI problem exactly at the current
@@ -1569,8 +1574,16 @@ contains
          !! of building and diagonalising the orbital Hessian. Absent, it is
          !! iterative above `ITERATIVE_HESSIAN_ABOVE` rotations. A restricted
          !! space with a window open always is.
+      integer, intent(in), optional :: n_frozen
+         !! Lowest inactive orbitals to leave as they come, none if absent. No
+         !! rotation of one is a parameter, with an active or a virtual orbital
+         !! or with another inactive one, and convergence is of the rest.
+      ! All of a frozen orbital's rotations or none: with those among core
+      ! and lone pairs alone left out, the ones between core and bonds and
+      ! between bonds and lone pairs combine to the same thing.
 
       type(ormas_space_t) :: space
+      integer :: frozen
       logical :: restricted
       type(casci_result_t) :: ci, trial_ci
       type(mcscf_fock_t) :: fock
@@ -1631,6 +1644,14 @@ contains
          end if
       end if
 
+      frozen = 0
+      if (present(n_frozen)) frozen = n_frozen
+      if (frozen < 0 .or. frozen > n_inactive) then
+         call error%set(ERROR_VALIDATION, "mcscf: "//to_char(frozen)//" frozen orbitals of "// &
+                        to_char(n_inactive)//" inactive ones")
+         return
+      end if
+
       cycles = 50
       if (present(max_iterations)) cycles = max_iterations
       ! `keywords.mcscf.max_macro_iter` reaches here unchecked -- the schema
@@ -1674,9 +1695,10 @@ contains
          held = [(-1, j=1, space%n_subspaces)]
          where (space%min_electrons == 2*space%n_orbitals) held = 2
          where (space%max_electrons == 0) held = 0
-         call rotation_parameters(n_mo, n_inactive, n_active, rows, cols, subspaces, held)
+         call rotation_parameters(n_mo, n_inactive, n_active, rows, cols, subspaces, held, &
+                                  n_frozen=frozen)
       else
-         call rotation_parameters(n_mo, n_inactive, n_active, rows, cols)
+         call rotation_parameters(n_mo, n_inactive, n_active, rows, cols, n_frozen=frozen)
       end if
 
       iterative = size(rows) > ITERATIVE_HESSIAN_ABOVE
@@ -1708,6 +1730,11 @@ contains
                              to_char(n_roots)//" states")
          else
             call logger%info("  complete active space SCF")
+         end if
+         if (frozen > 0) then
+            call logger%info("    frozen core: the lowest "//to_char(frozen)//" of "// &
+                             to_char(n_inactive)//" inactive orbitals stay as the "// &
+                             "reference SCF made them")
          end if
          call logger%info("    iter            energy          change      max gradient"// &
                           "       trust    curvature")
@@ -1766,6 +1793,8 @@ contains
             else
                call orbital_gradient(fock, n_inactive, n_active, gradient)
             end if
+            gradient(1:frozen, :) = 0.0_dp
+            gradient(:, 1:frozen) = 0.0_dp
             largest = maxval(abs(gradient))
 
             ! What converges is the gradient of a CI solved all the way.
@@ -1984,7 +2013,8 @@ contains
          return
       end if
       if (result%converged .and. restricted) then
-         call canonicalize_closed(fock, n_inactive, n_active, held, subspaces, current, error)
+         call canonicalize_closed(fock, n_inactive, n_active, frozen, held, subspaces, &
+                                  current, error)
          if (error%has_error()) return
       end if
 
@@ -2142,7 +2172,8 @@ contains
       end if
    end function casscf_shortfall
 
-   subroutine canonicalize_closed(fock, n_inactive, n_active, held, subspaces, orbitals, error)
+   subroutine canonicalize_closed(fock, n_inactive, n_active, n_frozen, held, subspaces, &
+                                  orbitals, error)
       !! Tell the inactive orbitals from those of the subspaces held full
       !!
       !! Both are doubly occupied in every determinant, so nothing in the energy
@@ -2153,6 +2184,7 @@ contains
       !! matrices are over closed shells and do not change.
       type(mcscf_fock_t), intent(in) :: fock   !! At `orbitals`
       integer, intent(in) :: n_inactive, n_active
+      integer, intent(in) :: n_frozen   !! Of the inactive, left as they are
       integer, intent(in) :: held(:), subspaces(:)   !! As `is_redundant`
       real(dp), intent(inout) :: orbitals(:, :)
       type(error_t), intent(inout) :: error
@@ -2162,9 +2194,9 @@ contains
       integer :: p, info
 
       closed = pack([(p, p=1, n_inactive + n_active)], &
-                    [(p <= n_inactive, p=1, n_inactive), &
+                    [(p > n_frozen, p=1, n_inactive), &
                      (held(subspace_of(p, subspaces)) == 2, p=1, n_active)])
-      if (n_inactive == 0 .or. size(closed) == n_inactive) return
+      if (n_inactive == n_frozen .or. size(closed) == n_inactive - n_frozen) return
 
       block = fock%general(closed, closed)
       allocate (values(size(closed)))

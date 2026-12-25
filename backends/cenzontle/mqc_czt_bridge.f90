@@ -5355,6 +5355,7 @@ contains
       type(scf_convergence_t) :: scf_conv
       logical :: conv_ok
       integer :: space(4)
+      integer :: n_frozen   !! Core orbitals the optimisation leaves alone
       integer, allocatable :: ormas_first(:), ormas_min(:), ormas_max(:)
          !! The partition of a restricted space, from the deck's lists or made
          !! from the lone pairs. Unallocated for a complete one.
@@ -5860,6 +5861,20 @@ contains
          end if
       end if
 
+      n_frozen = 0
+      if (settings%mcscf%freeze_core) then
+         is_gradient_request = .false.
+         if (present(want_gradient)) is_gradient_request = want_gradient
+         call mcscf_frozen_core(settings, fragment, mol, space(1), is_gradient_request, &
+                                n_frozen, error)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+      end if
+
       orbital_tol = orbital_threshold(settings)
       if (settings%mcscf%optimize_orbitals .and. asks_for_ormas(settings)) then
          call run_czt_casscf(mol, reference, space(1), space(2), space(3), space(4), &
@@ -5868,7 +5883,7 @@ contains
                              gradient_tol=orbital_tol, &
                              verbose=settings%verbose, &
                              subspaces=ormas_first, min_electrons=ormas_min, &
-                             max_electrons=ormas_max)
+                             max_electrons=ormas_max, n_frozen=n_frozen)
       else if (settings%mcscf%optimize_orbitals) then
          ! `state_weights` is unallocated for a single state, which makes it
          ! an absent optional argument.
@@ -5878,7 +5893,7 @@ contains
                              gradient_tol=orbital_tol, &
                              verbose=settings%verbose, &
                              n_states=settings%mcscf%n_states, &
-                             weights=settings%mcscf%state_weights)
+                             weights=settings%mcscf%state_weights, n_frozen=n_frozen)
       end if
       ! Whichever of the two ran: its error, its convergence and its energy.
       if (settings%mcscf%optimize_orbitals) then
@@ -6129,6 +6144,50 @@ contains
 
       call mol%destroy()
    end subroutine run_czt_mcscf
+
+   subroutine mcscf_frozen_core(settings, fragment, mol, n_inactive, want_gradient, n_frozen, &
+                                error)
+      !! How many core orbitals `keywords.mcscf.freeze_core` holds
+      !!
+      !! The reader has refused what is not implemented for a deck; a session
+      !! or a step engine comes here without it.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(czt_molecule_t), intent(in) :: mol
+      integer, intent(in) :: n_inactive   !! Doubly occupied below the active space
+      logical, intent(in) :: want_gradient
+      integer, intent(out) :: n_frozen
+      type(error_t), intent(inout) :: error
+
+      type(error_t) :: counted
+
+      n_frozen = 0
+      if (want_gradient .or. settings%mcscf%n_states > 1 .or. &
+          allocated(settings%mcscf%avas_orbitals) .or. &
+          allocated(settings%mcscf%initial_orbitals)) then
+         call error%set(ERROR_VALIDATION, "keywords.mcscf.freeze_core is for the energy of "// &
+                        "one state, from the reference SCF's orbitals: a gradient, a "// &
+                        "state average, an AVAS space and a start from the orbitals of "// &
+                        "another geometry are not implemented with it.")
+         return
+      end if
+      n_frozen = settings%mcscf%n_frozen_core
+      if (n_frozen < 0) then
+         if (ecp_refuses_auto_frozen_core(mol%core_electrons, counted)) then
+            call error%set(ERROR_VALIDATION, "keywords.mcscf.freeze_core cannot count the "// &
+                           "core of a molecule with an effective core potential, which has "// &
+                           "replaced part of it. Give keywords.mcscf.n_frozen_core.")
+            return
+         end if
+         n_frozen = core_orbital_count(fragment%real_element_numbers())
+      end if
+      if (n_frozen > n_inactive) then
+         call error%set(ERROR_VALIDATION, "keywords.mcscf.freeze_core would hold "// &
+                        int_to_text(n_frozen)//" core orbitals and the active space "// &
+                        "leaves "//int_to_text(n_inactive)//" inactive. Freeze fewer "// &
+                        "with keywords.mcscf.n_frozen_core.")
+      end if
+   end subroutine mcscf_frozen_core
 
    subroutine start_from_neighbour(settings, mol, space, reference, error)
       !! Replace the starting orbitals by those a nearby geometry converged to

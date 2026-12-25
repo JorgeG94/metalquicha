@@ -480,6 +480,8 @@ contains
       ! in the adapter, one hop after the spelling has been discarded.
       call optional_logical(json, "keywords.mcscf.optimize_orbitals", &
                             config%mcscf_optimize_orbitals)
+      call optional_logical(json, "keywords.mcscf.freeze_core", config%mcscf_freeze_core)
+      call optional_int(json, "keywords.mcscf.n_frozen_core", config%mcscf_n_frozen_core)
       call read_mcscf_state_averaging(json, config, error)
       if (error%has_error()) return
       call read_mcscf_pt2(json, config, error)
@@ -725,6 +727,8 @@ contains
       call check_cosx_run(config, error)
       if (error%has_error()) return
       call check_state_averaged_run(config, error)
+      if (error%has_error()) return
+      call check_frozen_core_run(config, error)
       if (error%has_error()) return
       call check_interaction_energy_run(config, error)
       if (error%has_error()) return
@@ -1253,6 +1257,45 @@ contains
          return
       end if
    end subroutine check_state_averaged_run
+
+   subroutine check_frozen_core_run(config, error)
+      !! Refuse `keywords.mcscf.freeze_core` where it has no implementation, or
+      !! no meaning
+      type(mqc_config_t), intent(in) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.mcscf.freeze_core "
+
+      if (.not. config%mcscf_freeze_core) then
+         if (config%mcscf_n_frozen_core >= 0) then
+            call error%set(ERROR_VALIDATION, "keywords.mcscf.n_frozen_core says how many "// &
+                           "core orbitals to freeze, and nothing is frozen without "// &
+                           "keywords.mcscf.freeze_core: true.")
+         end if
+         return
+      end if
+      if (.not. config%mcscf_optimize_orbitals) then
+         call error%set(ERROR_VALIDATION, KEY//"holds the core still while the other "// &
+                        "orbitals are optimised, and a CASCI optimises none. Drop it, or "// &
+                        "ask for 'casscf'.")
+      else if (config%mcscf_n_states > 1) then
+         call error%set(ERROR_VALIDATION, KEY//"is not implemented together with state "// &
+                        "averaging (keywords.mcscf.n_states > 1).")
+      else if (allocated(config%mcscf_avas_orbitals)) then
+         call error%set(ERROR_VALIDATION, KEY//"is not implemented together with "// &
+                        "keywords.mcscf.avas: AVAS mixes the inactive orbitals among "// &
+                        "themselves, so none of them is a core orbital of the reference. "// &
+                        "Give the active space by counts or with full_valence.")
+      else if (config%calc_type /= CALC_TYPE_ENERGY) then
+         ! The energy is not stationary in the rotations left out, and what
+         ! they add to a derivative is not worked out.
+         call error%set(ERROR_VALIDATION, KEY//"has energies only: with the core held the "// &
+                        "energy is not stationary in the core's rotations, and the "// &
+                        "response of the orbitals a derivative then needs is not "// &
+                        "implemented. Use driver 'Energy', or let the core go for driver '"// &
+                        calc_type_to_string(config%calc_type)//"'.")
+      end if
+   end subroutine check_frozen_core_run
 
    pure function is_fragmented(config) result(fragmented)
       !! Whether the deck asks for a many-body expansion: fragments declared on
