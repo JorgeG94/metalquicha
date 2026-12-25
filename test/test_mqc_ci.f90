@@ -47,6 +47,7 @@ contains
                   new_unittest("diagonal_matches_the_matrix", test_diagonal), &
                   new_unittest("blocking_is_exact", test_blocking), &
                   new_unittest("the_two_routes_agree", test_routes), &
+                  new_unittest("a_nearly_even_vector_is_not_even", test_near_parity), &
                   new_unittest("refusals", test_refusals) &
                   ]
    end subroutine collect_mqc_ci_tests
@@ -569,6 +570,51 @@ contains
          call beta%destroy()
       end do
    end subroutine test_routes
+
+   subroutine test_near_parity(error)
+      !! A vector even but for rounding has the image of that vector, not of
+      !! its even part
+      !!
+      !! The half-vector route returns an image that is even to the bit. For a
+      !! vector carrying an odd part of 2e-13 that is another vector's, and a
+      !! Davidson that keeps the one it handed in has a residual no correction
+      !! lowers, of the energy times what was dropped. The odd part of the
+      !! image is what is looked at: next to the whole of it 2e-13 is nothing.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      integer, parameter :: WIDE = 7
+      real(dp), allocatable :: h1e(:, :), eri(:, :, :, :), folded(:, :)
+      real(dp), allocatable :: ci(:, :), sigma(:, :), reference(:, :)
+      type(link_table_t) :: alpha, beta
+      integer :: ia, ib, n
+
+      call wide_integrals(WIDE, h1e, eri)
+      call absorb_one_electron(h1e, eri, 6, folded, err)
+      call build_link_table(WIDE, 3, alpha, err)
+      call build_link_table(WIDE, 3, beta, err)
+      call check(error,.not. err%has_error(), "the setup should succeed")
+      if (allocated(error)) return
+      n = alpha%n_strings
+      allocate (ci(n, n), sigma(n, n), reference(n, n))
+      do ib = 1, n
+         do ia = 1, n
+            ci(ia, ib) = 1.0_dp/real(ia + ib, dp) + 2.0e-13_dp*sin(real(3*ia + 7*ib, dp))
+         end do
+      end do
+
+      call sigma_vector(folded, ci, alpha, beta, sigma, err)
+      call check(error,.not. err%has_error(), "the sigma build should succeed")
+      if (allocated(error)) return
+      call sigma_general(folded, ci, alpha, beta, reference)
+      sigma = sigma - transpose(sigma)
+      reference = reference - transpose(reference)
+      call check(error, maxval(abs(reference)) > 1.0e-13_dp, "the comparison is of nothing")
+      if (allocated(error)) return
+      call check(error, maxval(abs(sigma - reference)) < 0.1_dp*maxval(abs(reference)), &
+                 "the odd part of a nearly even vector was dropped")
+      call alpha%destroy()
+      call beta%destroy()
+   end subroutine test_near_parity
 
    subroutine wide_integrals(norb, h1e, eri)
       !! The model Hamiltonian of `model_integrals`, over any number of orbitals
