@@ -250,6 +250,39 @@ warns: that is two isotope tables, not two couplings. Caps and ghosts are
 refused as on the CPU; terco gives a ghost centre no isotope. 3e-9 relative
 from the CPU backend on water.
 
+## NMR spectra from the outputs
+
+`python/mqc/spectra.py` draws the one- and two-dimensional NMR spectra from
+`nmr_shielding` and `spin_spin_coupling` alone; it runs no calculation, and
+only the Overhauser pair needs anything else, a geometry, which **the output
+file does not carry**. `cosy` and `tocsy` share `_coherence_transfer`: the
+lowering operator after the first pulse, a mixer (a pulse, or
+`exp(-i H_J t)`), the raising operator at detection, in the eigenstates
+`_hamiltonian_blocks` gives the one-dimensional `_exact_lines` too. The work
+is the square of the number of transitions, sixteenfold a nucleus, hence
+`MAX_2D_SPINS = 8` and networks cut by `min_coupling_hz`. **A line put on its
+nearest grid point makes two antiphase lines closer than a step cancel to
+exactly nothing**, where the truth is small and goes as `J^2`; on the surface
+lines are shared between two points in proportion. **A peak's strength is
+not read off the surface, or off any grid a line was moved to**: off the
+surface it carries the dispersive tail of every other peak and moves 10 per
+cent between 1024 and 2048 points, and off a window binned at a quarter of
+the line width an unresolved antiphase peak came out a third low
+(`(J/fwhm)^2` is the closed form for two weakly coupled spins). Each pair of
+places is therefore summed from its own lines' exact complex Lorentzians on
+points an eighth of a width apart, which gives the closed form to 6e-6.
+**Averaging a coupling over a set of carbons before the transfer function is
+none of their couplings**: `hsqc` and `hmbc` sum over the carbons of a set,
+each with its own couplings and its own count of attached hydrogens, as
+`dept` does. `noesy` and `roesy`
+are `exp(-R t)` of the full relaxation matrix with the tumbling time and the
+mixing time as inputs; their check is the two-spin closed form, the sign
+change at `omega tau = sqrt(5)/2`, and 120.12 kHz for two protons an angstrom
+apart. In the slow limit the volumes add up to the nuclei only as `1/tau`:
+0.9 per cent short at 100 ns and 400 MHz, which is physics and not an error.
+`hsqc` and `hmbc` are transfer efficiencies of the computed couplings and do
+use the couplings to carbon, which `nmr` leaves out.
+
 ## Static polarizability
 
 `properties.polarizability` on an energy deck: `static_polarizability` in
