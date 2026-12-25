@@ -675,6 +675,7 @@ contains
       type(key_set_t) :: keys
       call allow(keys, "lone_pair_holes")
       call allow(keys, "lone_pairs")
+      call allow(keys, "lone_pair_partition")
       call require(keys, "lone_pair_holes")
    end function ormas_lone_pair_keys
 
@@ -1110,6 +1111,16 @@ contains
                            "cuts the full valence space in two, and needs "// &
                            "keywords.mcscf.full_valence to be true.")
          end if
+         return
+      end if
+
+      call core%get(ormas, "lone_pair_partition", entry, found)
+      if (found .and. associated(entry)) then
+         call error%set(ERROR_VALIDATION, "keywords.mcscf.ormas.lone_pair_partition says "// &
+                        "how the lone pairs that lone_pair_holes sets apart are chosen, and "// &
+                        "this ormas block has no lone_pair_holes. Subspaces given as lists "// &
+                        "do not say which orbitals are lone pairs, nor on which atoms, and "// &
+                        "are always chosen by the energy.")
          return
       end if
 

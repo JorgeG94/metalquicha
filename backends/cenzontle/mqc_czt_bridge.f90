@@ -86,7 +86,7 @@ module mqc_czt_bridge
    use mqc_czt_ri_ccsd_gradient, only: czt_ri_ccsd_gradient
    use mqc_cube_config, only: cube_config_t
    use mqc_czt_molden, only: check_molden_basis
-   use mqc_aambs, only: aambs_dimensions, aambs_dimensions_t
+   use mqc_aambs, only: aambs_dimensions, aambs_dimensions_t, aambs_set_name
    use mqc_io_helpers, only: get_basename
    use mqc_czt_free_atom, only: FREE_ATOM_LAST_VERIFIED
    use mqc_czt_mcscf_free_atom, only: free_atom_kind, FREE_ATOM_UHF
@@ -102,6 +102,7 @@ module mqc_czt_bridge
    use mqc_czt_iao, only: lowdin_orthonormalize
    use mqc_czt_avas, only: avas_select, avas_result_t, valence_select, &
                            lone_pair_partition
+   use mqc_czt_atomic_partition, only: atomic_partition_t, open_atomic_partition
    use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, casscf_shortfall, &
                             natural_orbitals
    use mqc_czt_mcscf_gradient, only: czt_mcscf_gradient
@@ -5366,6 +5367,9 @@ contains
          !! The partition of a restricted space, from the deck's lists or made
          !! from the lone pairs. Unallocated for a complete one.
       logical :: is_gradient_request
+      type(atomic_partition_t), allocatable :: atomic_pairs
+         !! The lone pairs held to their atoms. Unallocated leaves them to the
+         !! energy, and is then an absent optional argument.
 
       if (allocated(settings%mcscf%ormas_subspaces)) then
          ormas_first = settings%mcscf%ormas_subspaces
@@ -5890,6 +5894,18 @@ contains
          end if
       end if
 
+      if (settings%mcscf%ormas_atomic_partition) then
+         allocate (atomic_pairs)
+         call hold_lone_pairs(settings, fragment, mol, symbols, space, n_frozen, ormas_first, &
+                              atomic_pairs, error)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+      end if
+
       orbital_tol = orbital_threshold(settings)
       if (settings%mcscf%optimize_orbitals .and. asks_for_ormas(settings)) then
          call run_czt_casscf(mol, reference, space(1), space(2), space(3), space(4), &
@@ -5898,7 +5914,8 @@ contains
                              gradient_tol=orbital_tol, &
                              verbose=settings%verbose, &
                              subspaces=ormas_first, min_electrons=ormas_min, &
-                             max_electrons=ormas_max, n_frozen=n_frozen)
+                             max_electrons=ormas_max, n_frozen=n_frozen, &
+                             partition=atomic_pairs)
       else if (settings%mcscf%optimize_orbitals) then
          ! `state_weights` is unallocated for a single state, which makes it
          ! an absent optional argument.
@@ -6193,6 +6210,61 @@ contains
                         "with keywords.mcscf.n_frozen_core.")
       end if
    end subroutine mcscf_frozen_core
+
+   subroutine hold_lone_pairs(settings, fragment, mol, symbols, space, n_frozen, &
+                              first_orbital, partition, error)
+      !! What the orbital optimisation needs to hold the lone pairs to their
+      !! atoms, `keywords.mcscf.ormas.lone_pair_partition: "atomic"`
+      !!
+      !! The reader has refused what is not implemented for a deck; a session
+      !! or a step engine comes here without it.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(czt_molecule_t), intent(in) :: mol
+      character(len=*), intent(in) :: symbols(:)
+      integer, intent(in) :: space(4)
+         !! Inactive and active orbitals, active alpha and beta electrons
+      integer, intent(in) :: n_frozen
+      integer, intent(in), optional :: first_orbital(:)   !! Of each subspace
+      type(atomic_partition_t), intent(out) :: partition
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.mcscf.ormas.lone_pair_partition 'atomic' "
+
+      if (error%has_error()) return
+      if (settings%mcscf%ormas_lone_pair_holes < 0 .or. .not. present(first_orbital)) then
+         call error%set(ERROR_VALIDATION, KEY//"needs keywords.mcscf.ormas.lone_pair_holes, "// &
+                        "which is what sets lone pairs apart.")
+      else if (.not. settings%mcscf%optimize_orbitals) then
+         call error%set(ERROR_VALIDATION, KEY//"is for optimised orbitals, and a CASCI "// &
+                        "optimises none.")
+      else if (n_frozen /= space(1)) then
+         call error%set(ERROR_VALIDATION, KEY//"needs the whole core frozen "// &
+                        "(keywords.mcscf.freeze_core: true): "//int_to_text(n_frozen)//" of "// &
+                        int_to_text(space(1))//" inactive orbitals are.")
+      end if
+      if (error%has_error()) return
+
+      if (settings%mcscf%ormas_lone_pair_holes == 0) then
+         call logger%warning("  "//KEY//"with lone_pair_holes: 0 is a poor wave function. "// &
+                             "A closed lone pair on one atom cannot lean into the bonds, and "// &
+                             "no excitation makes up for it. In six small molecules it cost 3 "// &
+                             "to 74 millihartree against the lone pairs the energy chooses, "// &
+                             "with one hole 1 to 20, and with two under 3. Allow a hole or "// &
+                             "two.")
+      end if
+      if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO .and. &
+          aambs_set_name(trim(settings%bonding_minimal_basis)) /= aambs_set_name("aambs")) then
+         call logger%warning("  "//KEY//"uses the aambs free-atom orbitals, and "// &
+                             "properties.bonding_analysis.minimal_basis names others: the "// &
+                             "lone pairs are then not combinations of the analysis's own "// &
+                             "quasi-atomic orbitals.")
+      end if
+      call open_atomic_partition(partition, mol, fragment%element_numbers, symbols, &
+                                 fragment%coordinates, space(1), space(2), &
+                                 first_orbital(2) - 1, &
+                                 settings%mcscf%ormas_lone_pair_holes > 0, error)
+   end subroutine hold_lone_pairs
 
    subroutine start_from_neighbour(settings, mol, space, reference, error)
       !! Replace the starting orbitals by those a nearby geometry converged to

@@ -665,6 +665,9 @@ module mqc_method_config
       integer, allocatable :: ormas_lone_pairs(:)
          !! `keywords.mcscf.ormas.lone_pairs`: how many lone pairs each atom
          !! has. Unallocated decides it by each orbital's share on one atom.
+      logical :: ormas_atomic_partition = .false.
+         !! `keywords.mcscf.ormas.lone_pair_partition`: hold every lone pair to
+         !! one atom's quasi-atomic orbitals while the orbitals are optimised
    end type mcscf_config_t
 
    !============================================================================
@@ -972,6 +975,7 @@ contains
       end if
       this%mcscf%ormas_lone_pair_holes = -1
       if (allocated(this%mcscf%ormas_lone_pairs)) deallocate (this%mcscf%ormas_lone_pairs)
+      this%mcscf%ormas_atomic_partition = .false.
       this%mcscf%full_valence = .false.
       this%mcscf%n_active_electrons = 0
       this%mcscf%n_active_orbitals = 0

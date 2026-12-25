@@ -739,6 +739,8 @@ contains
       if (error%has_error()) return
       call check_frozen_core_run(config, error)
       if (error%has_error()) return
+      call check_atomic_partition_run(config, error)
+      if (error%has_error()) return
       call check_interaction_energy_run(config, error)
       if (error%has_error()) return
       call check_bonding_files_run(config, error)
@@ -1314,6 +1316,31 @@ contains
                         calc_type_to_string(config%calc_type)//"'.")
       end if
    end subroutine check_frozen_core_run
+
+   subroutine check_atomic_partition_run(config, error)
+      !! Refuse `keywords.mcscf.ormas.lone_pair_partition: "atomic"` where it has
+      !! no implementation, or no meaning
+      type(mqc_config_t), intent(in) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.mcscf.ormas.lone_pair_partition 'atomic' "
+
+      if (.not. config%mcscf_ormas_atomic_partition) return
+      ! Every driver but Energy is refused by `check_frozen_core_run`, for the
+      ! core that has to be frozen here. It would be refused for the lone pairs
+      ! too: the energy is not stationary in the rotations they are held from.
+      if (.not. config%mcscf_optimize_orbitals) then
+         call error%set(ERROR_VALIDATION, KEY//"holds the lone pairs to their atoms while "// &
+                        "the orbitals are optimised, and a CASCI optimises none. Drop it, "// &
+                        "or ask for 'casscf'.")
+      else if (.not. config%mcscf_freeze_core) then
+         call error%set(ERROR_VALIDATION, KEY//"needs keywords.mcscf.freeze_core: true. A "// &
+                        "lone pair that never has a hole is as full as the core, so with "// &
+                        "the core free the two mix, and the valence space whose "// &
+                        "quasi-atomic orbitals the lone pairs are made of is not "// &
+                        "determined.")
+      end if
+   end subroutine check_atomic_partition_run
 
    subroutine check_core_count(key, count, error)
       !! Refuse a number of core orbitals that is no number of orbitals
@@ -2643,6 +2670,8 @@ contains
                            "so it is zero or more")
             return
          end if
+         call read_lone_pair_partition(json, config, error)
+         if (error%has_error()) return
          call json%info("keywords.mcscf.ormas.lone_pairs", found=found, n_children=n_atoms)
          if (.not. found) return
          allocate (config%mcscf_ormas_lone_pairs(n_atoms))
@@ -2675,6 +2704,29 @@ contains
          if (error%has_error()) return
       end do
    end subroutine read_ormas_partition
+
+   subroutine read_lone_pair_partition(json, config, error)
+      !! `keywords.mcscf.ormas.lone_pair_partition`: what chooses the lone pairs
+      type(deck_file_t), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=:), allocatable :: text
+
+      call optional_string(json, "keywords.mcscf.ormas.lone_pair_partition", text)
+      if (.not. allocated(text)) return
+      select case (to_lower(trim(adjustl(text))))
+      case ("energy")
+         config%mcscf_ormas_atomic_partition = .false.
+      case ("atomic")
+         config%mcscf_ormas_atomic_partition = .true.
+      case default
+         call error%set(ERROR_VALIDATION, "keywords.mcscf.ormas.lone_pair_partition '"// &
+                        trim(text)//"' is not known. 'energy' lets the orbital "// &
+                        "optimisation choose the lone pairs, and 'atomic' holds each to "// &
+                        "one atom.")
+      end select
+   end subroutine read_lone_pair_partition
 
    subroutine read_mcscf_pt2(json, config, error)
       !! `keywords.mcscf.pt2`: the perturbative correction on the CAS wave function

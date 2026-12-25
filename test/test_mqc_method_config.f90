@@ -67,6 +67,7 @@ contains
       touched%mcscf%ormas_subspaces = [1, 3]
       touched%mcscf%ormas_lone_pair_holes = 1
       touched%mcscf%ormas_lone_pairs = [2, 0, 0]
+      touched%mcscf%ormas_atomic_partition = .true.
       touched%mcscf%interstate_pair = [1, 2]
       touched%mcscf%keep_orbitals = .true.
       touched%mcscf%initial_space = [1, 2, 1, 1]
@@ -131,6 +132,9 @@ contains
       if (allocated(error)) return
       call check(error, touched%mcscf%ormas_lone_pair_holes, &
                  fresh%mcscf%ormas_lone_pair_holes, "mcscf%ormas_lone_pair_holes")
+      if (allocated(error)) return
+      call check(error, touched%mcscf%ormas_atomic_partition .eqv. &
+                 fresh%mcscf%ormas_atomic_partition, "mcscf%ormas_atomic_partition")
       if (allocated(error)) return
       call check(error,.not. allocated(touched%mcscf%ormas_lone_pairs), &
                  "reset left a count of lone pairs behind")

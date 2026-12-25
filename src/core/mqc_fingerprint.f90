@@ -409,6 +409,9 @@ contains
          call add_optional_ints(h, mcscf%ormas_max_electrons)
          call h%int(mcscf%ormas_lone_pair_holes)
          call add_optional_ints(h, mcscf%ormas_lone_pairs)
+         ! Only where it is asked for, so that the checkpoints of every run
+         ! that does not are still their own.
+         if (mcscf%ormas_atomic_partition) call h%text("atomic lone pairs")
 
          call h%text("frozen core")
          call h%flag(mcscf%freeze_core)
