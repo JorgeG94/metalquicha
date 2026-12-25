@@ -132,7 +132,10 @@ contains
       ! TODO(mqc): the MP2/CC refusal below guards BACKEND_CUEST only. On a
       ! cuEST build `backend: auto` falls into the default branch and runs
       ! `run_cuest_scf` for an MP2 or CC deck too -- which is exactly what the
-      ! refusal's own message advises the user to do.
+      ! refusal's own message advises the user to do. The deck then returns an
+      ! SCF-only energy, without its correlation and without a word. A
+      ! checkpoint of one hashes as a fitted deck, so a CPU run of the same
+      ! deck refuses it, unless that deck asked for density_fitting itself.
       if (settings%local%enabled .and. &
           (settings%backend == BACKEND_CUEST .or. settings%backend == BACKEND_TERCO)) then
          call result%error%set(ERROR_VALIDATION, "DLPNO-MP2 (keywords.correlation.local) "// &

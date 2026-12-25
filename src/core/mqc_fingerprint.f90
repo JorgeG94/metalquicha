@@ -20,18 +20,21 @@ module mqc_fingerprint
    use mqc_calc_types, only: CALC_TYPE_HESSIAN
    use mqc_calculation_defaults, only: DEFAULT_DISPLACEMENT, DEFAULT_RESPONSE_TOL, &
                                        HESSIAN_METHOD_ANALYTIC
-   use mqc_method_types, only: METHOD_TYPE_GFN1, METHOD_TYPE_GFN2, METHOD_TYPE_MCSCF, &
+   use mqc_method_types, only: METHOD_TYPE_GFN1, METHOD_TYPE_GFN2, METHOD_TYPE_MCSCF, METHOD_TYPE_HF, &
                                METHOD_TYPE_DFT, METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD, &
                                METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12, &
                                METHOD_TYPE_CCSD_T
    use mqc_error, only: error_t
    use mqc_xc_spec, only: xc_spec_t, xc_spec_from_name
    use mqc_combinatorics, only: COUNTERPOISE_NONE
+   use mqc_cuest_iface, only: parse_backend_name, method_runs_on_cuest, BACKEND_AUTO, BACKEND_CUEST
+   use mqc_cuest_bridge, only: cuest_backend_available
    implicit none
    private
 
    public :: hasher_t
    public :: calculation_fingerprint
+   public :: reference_is_fitted
    public :: FINGERPRINT_LEN
 
    integer, parameter :: FINGERPRINT_LEN = 16
@@ -231,7 +234,7 @@ contains
             call add_dft_extras(h, config%dft)
          end if
          ! Tagged and guarded, so an exact reference hashes as it always did.
-         if (config%scf%density_fitting) then
+         if (reference_is_fitted(config, cuest_backend_available())) then
             call h%text("fitted reference")
             call h%flag(config%scf%cosx)
             if (config%scf%cosx) then
@@ -328,11 +331,6 @@ contains
 
    subroutine add_dft_extras(h, dft)
       !! The grid level, the cut-offs and the dispersion, where a deck set them
-      ! TODO(mqc): `small_rho_cutoff` is not hashed. A deck that says nothing
-      ! has zero and `dft_config_t` has 1e-7, so either value may be the one
-      ! nobody asked for, and hashing it always would refuse every stored
-      ! checkpoint. Two decks differing only in it share a fingerprint, and a
-      ! restart would mix energies a pruned grid apart.
       type(hasher_t), intent(inout) :: h
       type(dft_config_t), intent(in) :: dft
 
@@ -349,6 +347,11 @@ contains
       if (dft%screening_tolerance /= usual%screening_tolerance) then
          call h%text("grid screening")
          call h%real(dft%screening_tolerance)
+      end if
+      ! Zero and below all keep the whole grid.
+      if (dft%small_rho_cutoff > 0.0_dp) then
+         call h%text("small rho cutoff")
+         call h%real(dft%small_rho_cutoff)
       end if
       if (dft%use_dispersion) then
          call h%text("dispersion")
@@ -436,6 +439,45 @@ contains
          call h%flag(mcscf%orbital_convergence_set)
       end associate
    end subroutine add_mcscf
+
+   function reference_is_fitted(config, cuest_built) result(fitted)
+      !! Whether the SCF is density-fitted, asked for or not
+      !!
+      !! cuEST has no exact two-electron integrals, so it fits every reference
+      !! it is given, whatever `keywords.scf.density_fitting` says.
+      ! What reaches it is what `hf_run` and `dft_run` send. A backend named
+      ! 'cuest' is refused MP2 and coupled cluster; 'auto' is not, and keeps on
+      ! the CPU only what the last select asks about.
+      type(method_config_t), intent(in) :: config
+      logical, intent(in) :: cuest_built
+         !! Whether `auto` can mean cuEST, which it does in a build that has it
+      logical :: fitted
+
+      type(error_t) :: error
+      integer :: backend
+
+      fitted = config%scf%density_fitting
+      if (fitted) return
+      call parse_backend_name(config%backend, backend, error)
+      ! An unknown name is the reader's to refuse.
+      if (error%has_error()) return
+      select case (backend)
+      case (BACKEND_CUEST)
+         fitted = method_runs_on_cuest(int(config%method_type))
+      case (BACKEND_AUTO)
+         if (.not. cuest_built .or. trim(config%relativistic) /= "none" &
+             .or. config%corr%local%enabled) return
+         select case (config%method_type)
+         case (METHOD_TYPE_HF, METHOD_TYPE_DFT, METHOD_TYPE_MP2, METHOD_TYPE_CCSD, &
+               METHOD_TYPE_CCSD_T)
+            fitted = .true.
+         case default
+            ! Explicit correlation and the multiconfigurational methods run on the CPU.
+         end select
+      case default
+         ! The others fit when they are told to.
+      end select
+   end function reference_is_fitted
 
    subroutine add_optional_ints(h, values)
       !! An array that need not be there, told from one that is empty

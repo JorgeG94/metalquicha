@@ -83,6 +83,24 @@ Here is a complete example with all available options:
      "driver": "Energy"
    }
 
+Types of Values
+---------------
+
+Every value has to be of the type its key takes, and one that is not is refused
+with the key, the type expected and the type given, as in
+``molecules[0].geometry[5] must be a number, and the deck gives it a string``.
+Entries of a list are counted from zero in such a message.
+
+- A whole number does where a real is wanted, and ``50.0`` does for ``50``.
+  ``1.5`` is not a count, ``"0.74 A"`` is not a number and ``"yes"`` is not
+  ``true``.
+- A section is an object: ``"scf": "tight"`` is refused, and ``"scf": {}`` asks
+  for the defaults.
+- ``schema.name`` and ``schema.version`` are strings, and a number does for
+  either: no calculation reads them.
+- ``null`` is no value of any key, section or list entry. To leave a key at its
+  default, leave the key out.
+
 Backend Selection
 -----------------
 
@@ -1173,7 +1191,9 @@ SCF Options
   shorter list than it sounds.
 - ``allow_crap_scf``: Accept a non-converged SCF instead of stopping (default:
   false). Off because the energy of an SCF that ran out of iterations has the
-  right magnitude and nothing downstream can tell.
+  right magnitude and nothing downstream can tell. A run without it that resumes
+  a ``system.checkpoint`` written with it computes the unconverged fragments
+  again.
 - ``linear_dependence_threshold``: Overlap eigenvalues at or below this are
   dropped when the orthogonaliser is built (default: 1e-7).
 
@@ -1696,7 +1716,10 @@ alongside the CI coefficients.
 - ``max_macro_iter``: Orbital optimisation iterations (default: 100)
 - ``orbital_convergence``: Largest orbital gradient element accepted as
   converged (default: 1e-6, or 1e-8 when ``properties.bonding_analysis`` asks
-  for ``adaptation_split``, whose rows are first order in the orbitals)
+  for ``adaptation_split``, or for ``restrict_localization`` beside ``ormas``,
+  which are first order in the orbitals). Because of that second default,
+  writing ``1e-6`` out is not the same request as leaving the key out, and a
+  ``system.checkpoint`` of the one is refused by the other
 
 Each macro-iteration solves the CI exactly at the current orbitals, then takes
 one trust-region Newton step on the orbitals and backtracks if the energy rises.
@@ -1945,7 +1968,8 @@ orbitals are optimised:
 
   The energy is then **not a minimum of the active space's energy**, and lies
   above the default's: by 1 to 6 millihartree with one hole in ten small
-  molecules, by 20 in CF\ :sub:`2` (STO-3G), and by 93 in C\ :sub:`2`\ F\ :sub:`4`, where
+  molecules, by 12 in CO, 20 in CF\ :sub:`2` and 25 in BF (STO-3G), and by 93 in
+  C\ :sub:`2`\ F\ :sub:`4`, where
   twelve lone pairs share the hole. More holes bring it down fast.
   `What it holds and what it does not`_ is below, and :doc:`bonding_analysis` has
   what it is for. How many lone pairs each atom has is decided as without it.
@@ -2008,7 +2032,10 @@ to iterate.
 ORMAS-SCF has several more often than a CASSCF. That same water has another, 1.0
 millihartree higher. CO in 6-31G at 1.13 Angstrom, six electrons in six orbitals
 with a hole allowed in the first three, has one at -112.7478 and one at -112.7597
-hartree, and from the Hartree-Fock orbitals the higher is found. Nothing in the
+hartree, and with C written first the higher is found from the Hartree-Fock
+orbitals. The order of the atoms and the orientation of the molecule decide it as
+well: the same molecule with O written first ends in the lower, 11.8 millihartree
+down, and so did one of nine random orientations with C first. Nothing in the
 output says that a lower one exists: ``converged`` means that every small rotation
 of the orbitals raises the energy. Where the energy itself matters, compare it
 with that of another active space or window, or follow the state along a geometry
@@ -2735,9 +2762,7 @@ Troubleshooting
    the usual cause is a misspelling or a key written at the wrong level.
 
 **"... must be an integer, and the deck gives it a string"**
-   A known key with a value of the wrong JSON type. ``"yes"`` is not ``true``,
-   ``1.5`` is not a count and ``null`` is not a way to leave a key out. A whole
-   number does where a real is wanted, and so does ``50.0`` for ``50``.
+   A known key with a value of the wrong JSON type: see `Types of Values`_.
 
 **"fragment charges sum to N but the molecular charge is M"**
    ``fragment_charges`` must add up to ``molecular_charge``. This is checked

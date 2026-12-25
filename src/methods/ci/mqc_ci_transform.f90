@@ -44,7 +44,6 @@ module mqc_ci_transform
    public :: gather_restricted_ci
    public :: rotation_stays_within
    public :: transform_restricted_ci
-   public :: expand_restricted_ci
    public :: MAX_RECTANGLE
    public :: rotation_is_orthogonal
    public :: orthogonality_defect
@@ -133,7 +132,10 @@ contains
          !! (n_strings, n_strings)
       type(error_t), intent(inout) :: error
 
-      integer :: n_orb
+      integer(int64), allocatable :: strings(:)
+      integer, allocatable :: occupancy(:, :)
+      real(dp), allocatable :: rows(:, :), work(:, :)
+      integer :: n_orb, n_str, i, j, k, p, filled
 
       if (error%has_error()) return
 
@@ -151,23 +153,7 @@ contains
                         "the transformation would not preserve the wave function.")
          return
       end if
-      call string_minors(rotation, n_electrons, matrix, error)
-   end subroutine string_rotation_matrix
 
-   subroutine string_minors(rotation, n_electrons, matrix, error)
-      !! `string_rotation_matrix` for any square matrix, orthogonal or not
-      real(dp), intent(in) :: rotation(:, :)
-      integer, intent(in) :: n_electrons   !! Of one spin
-      real(dp), allocatable, intent(out) :: matrix(:, :)   !! (n_strings, n_strings)
-      type(error_t), intent(inout) :: error
-
-      integer(int64), allocatable :: strings(:)
-      integer, allocatable :: occupancy(:, :)
-      real(dp), allocatable :: rows(:, :), work(:, :)
-      integer :: n_orb, n_str, i, j, k, p, filled
-
-      if (error%has_error()) return
-      n_orb = size(rotation, 1)
       call generate_strings(n_orb, n_electrons, strings, error)
       if (error%has_error()) return
       n_str = size(strings)
@@ -215,7 +201,7 @@ contains
       !$omp end parallel
 
       deallocate (strings, occupancy)
-   end subroutine string_minors
+   end subroutine string_rotation_matrix
 
    pure function determinant(a) result(value)
       !! Gaussian elimination with partial pivoting, on a copy
@@ -409,50 +395,20 @@ contains
       real(dp), allocatable, intent(out) :: transformed(:)
       type(error_t), intent(inout) :: error
 
-      real(dp) :: before, after
-
-      if (error%has_error()) return
-      if (.not. rotation_is_orthogonal(rotation)) then
-         call error%set(ERROR_VALIDATION, "the orbital rotation of a restricted wave "// &
-                        "function is not orthogonal, so it does not relate two "// &
-                        "orthonormal sets of determinants.")
-         return
-      end if
-      call expand_restricted_ci(space, rotation, flat, transformed, error)
-      if (error%has_error()) return
-
-      before = sum(flat**2)
-      after = sum(transformed**2)
-      if (abs(after - before) > TOL_NORM*max(1.0_dp, before)) then
-         call error%set(ERROR_VALIDATION, "the restricted CI vector changed norm "// &
-                        "under an orthogonal rotation, by "//to_char(after - before)//".")
-      end if
-   end subroutine transform_restricted_ci
-
-   subroutine expand_restricted_ci(space, transformation, flat, transformed, error)
-      !! `transform_restricted_ci` for any matrix that mixes no two subspaces
-      !!
-      !! For one that is not orthogonal it is one factor of a transformation,
-      !! and the norm is not kept.
-      type(ormas_space_t), intent(in) :: space
-      real(dp), intent(in) :: transformation(:, :)   !! (n_active, n_active)
-      real(dp), intent(in) :: flat(:)          !! (space%n_determinants)
-      real(dp), allocatable, intent(out) :: transformed(:)
-      type(error_t), intent(inout) :: error
-
       type(minor_matrix_t), allocatable :: minors(:, :)
       real(dp), allocatable :: block(:)
       integer(int64) :: at, a
       integer :: k, n, ga, gb, lo, hi, nb, na, ia
+      real(dp) :: before, after
 
       if (error%has_error()) return
       if (int(size(flat), int64) /= space%n_determinants .or. &
-          size(transformation, 1) /= space%n_active_orbitals) then
+          size(rotation, 1) /= space%n_active_orbitals) then
          call error%set(ERROR_VALIDATION, "the coefficient list or the orbital "// &
                         "rotation does not belong to this restricted space.")
          return
       end if
-      if (.not. rotation_stays_within(space%first_orbital, transformation)) then
+      if (.not. rotation_stays_within(space%first_orbital, rotation)) then
          call error%set(ERROR_VALIDATION, "the orbital rotation mixes two "// &
                         "occupation-restricted subspaces, so it carries the wave "// &
                         "function out of its own space.")
@@ -466,7 +422,7 @@ contains
          do n = 0, space%n_orbitals(k)
             if (.not. (any(space%alpha_class(k, :) == n) .or. &
                        any(space%beta_class(k, :) == n))) cycle
-            call string_minors(transformation(lo:hi, lo:hi), n, minors(k, n)%m, error)
+            call string_rotation_matrix(rotation(lo:hi, lo:hi), n, minors(k, n)%m, error)
             if (error%has_error()) return
          end do
       end do
@@ -502,7 +458,14 @@ contains
             deallocate (block)
          end do
       end do
-   end subroutine expand_restricted_ci
+
+      before = sum(flat**2)
+      after = sum(transformed**2)
+      if (abs(after - before) > TOL_NORM*max(1.0_dp, before)) then
+         call error%set(ERROR_VALIDATION, "the restricted CI vector changed norm "// &
+                        "under an orthogonal rotation, by "//to_char(after - before)//".")
+      end if
+   end subroutine transform_restricted_ci
 
    subroutine apply_and_turn(minor, block)
       !! `X^T M` for the block seen as `X`, with `M`'s index the fastest of `X`

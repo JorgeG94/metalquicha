@@ -85,7 +85,8 @@ module mqc_czt_ieda_formation
    real(dp), parameter :: TOL_ORTHONORMAL = 1.0e-8_dp
    real(dp), parameter :: MIN_CORRESPONDENCE = 0.5_dp
       !! Smallest singular value the overlap of a free atom's minimal
-      !! orbitals with the atom's molecule-adapted ones may have. Orbitals
+      !! orbitals with the atom's molecule-adapted ones may have, and that of
+      !! the atom's quasi-atomic orbitals with the space it claims. Orbitals
       !! that correspond overlap by 0.9 or more, and 0.84 is the lowest met
       !! in a molecule whose table made sense (CaO in def2-SVP). KF and GaF
       !! with a valence orbital counted as core came through at 0.10 and
@@ -255,6 +256,17 @@ contains
          call pic_gemm(basis, factor, work)
          adapted(:, mine) = work
          deallocate (work, metric, basis, inside, root, factor)
+         if (this_smallest < MIN_CORRESPONDENCE) then
+            call error%set(ERROR_VALIDATION, "the quasi-atomic orbitals of atom "// &
+                           to_char(a)//" overlap the orbitals it claims of the valence "// &
+                           "space by only "//to_char(this_smallest)//" in their worst "// &
+                           "direction. They are not that atom's orbitals, so there is no "// &
+                           "molecule-adapted atom to resolve the energy of formation "// &
+                           "from. Occupation-restricted subspaces that cut across the "// &
+                           "atoms do this: localize over the complete valence space with "// &
+                           "properties.bonding_analysis.restrict_localization: false.")
+            return
+         end if
       end do
    end subroutine adapted_atomic_orbitals
 

@@ -257,7 +257,7 @@ contains
       call pic_gemm(work, analysed%coefficients(:, trial%core), cross, transa="T")
       call core_was_lost(cross, core_projection(reference%projection, core_index, shells), &
                          core_projection(analysed%projection, trial%core, shells), &
-                         least_kept, lost, error)
+                         shells, least_kept, lost, error)
       if (error%has_error()) return
       departure%total = max(1.0_dp - least_kept, 0.0_dp)
       lowest = all(core_index == [(i, i=1, dims%n_core)])
@@ -282,27 +282,30 @@ contains
       end if
    end subroutine check_core_space
 
-   subroutine core_was_lost(cross, reference, analysed, least_kept, lost, error)
+   subroutine core_was_lost(cross, reference, analysed, shells, least_kept, lost, error)
       !! Whether a direction left the core for something less of a core
       !!
       !! The two spaces are paired direction by direction by the singular
       !! vectors of their overlap. Over the directions that left by more than
       !! `CORE_DEPARTURE_MAX`, the weight in the atoms' core shells is a
       !! quadratic form before and after, and no combination of them may have
-      !! lost any. Looking at the worst direction of either space instead lets a
-      !! semicore shell that gained hide a 1s that did not: in CaO the canonical
-      !! calcium 3p has up to 0.16 of an oxygen 2s to lose.
+      !! lost any. Nor may any combination of one atom's core functions have
+      !! lost more than `CORE_DEPARTURE_MAX` of itself, however little any one
+      !! direction moved. Looking at the worst direction of either space instead
+      !! lets a semicore shell that gained hide a 1s that did not: in CaO the
+      !! canonical calcium 3p has up to 0.16 of an oxygen 2s to lose.
       real(dp), intent(in) :: cross(:, :)
          !! (n_core, n_core), the reference's core orbitals over the analysed ones
       real(dp), intent(in) :: reference(:, :), analysed(:, :)
          !! (n_core, n_core_functions), `core_projection` of either
+      type(core_shells_t), intent(in) :: shells
       real(dp), intent(out) :: least_kept   !! The smallest squared singular value
       logical, intent(out) :: lost
       type(error_t), intent(inout) :: error
 
       real(dp), allocatable :: a(:, :), sigma(:), u(:, :), vt(:, :)
-      real(dp), allocatable :: before(:, :), after(:, :), gain(:, :), values(:)
-      integer :: n, left, info
+      real(dp), allocatable :: before(:, :), after(:, :), loss(:, :)
+      integer :: n, left, info, iatom, at
 
       least_kept = 0.0_dp
       lost = .false.
@@ -317,20 +320,47 @@ contains
          return
       end if
       least_kept = sigma(n)**2
+      ! Of each atom's own functions first. A canonical core orbital that was a
+      ! mixture already loses more of a function than of itself.
+      at = 0
+      do iatom = 1, size(shells%count)
+         if (shells%count(iatom) == 0) cycle
+         associate (r => reference(:, at + 1:at + shells%count(iatom)), &
+                    a_core => analysed(:, at + 1:at + shells%count(iatom)))
+            loss = matmul(transpose(r), r) - matmul(transpose(a_core), a_core)
+         end associate
+         lost = lost .or. greatest_eigenvalue(loss, error) > CORE_DEPARTURE_MAX
+         at = at + shells%count(iatom)
+      end do
+
       left = count(1.0_dp - sigma**2 > CORE_DEPARTURE_MAX)
       if (left == 0) return
       before = matmul(transpose(u(:, n - left + 1:)), reference)
       after = matmul(vt(n - left + 1:, :), analysed)
-      gain = matmul(after, transpose(after)) - matmul(before, transpose(before))
-      allocate (values(left))
-      call pic_syev(gain, values, jobz="N", uplo="U", info=info)
+      loss = matmul(before, transpose(before)) - matmul(after, transpose(after))
+      lost = lost .or. greatest_eigenvalue(loss, error) > 0.0_dp
+   end subroutine core_was_lost
+
+   function greatest_eigenvalue(matrix, error) result(greatest)
+      !! Of a symmetric matrix, which is overwritten
+      real(dp), intent(inout) :: matrix(:, :)
+      type(error_t), intent(inout) :: error
+      real(dp) :: greatest
+
+      real(dp), allocatable :: values(:)
+      integer :: info
+
+      greatest = 0.0_dp
+      if (error%has_error()) return
+      allocate (values(size(matrix, 1)))
+      call pic_syev(matrix, values, jobz="N", uplo="U", info=info)
       if (info /= 0) then
          call error%set(ERROR_VALIDATION, "the core shells' weight in two sets of core "// &
                         "orbitals could not be compared (info = "//to_char(info)//")")
          return
       end if
-      lost = values(1) < 0.0_dp
-   end subroutine core_was_lost
+      greatest = values(size(values))
+   end function greatest_eigenvalue
 
    function way_out(trial, n_core, counted_from_below, undetermined) result(text)
       !! What a wrong core does to the analysis, and what to ask for instead

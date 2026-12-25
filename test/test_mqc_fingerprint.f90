@@ -16,12 +16,14 @@ module test_mqc_fingerprint
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp, int32
    use mqc_error, only: error_t
-   use mqc_fingerprint, only: calculation_fingerprint
+   use mqc_fingerprint, only: calculation_fingerprint, reference_is_fitted
    use mqc_physical_fragment, only: system_geometry_t, bond_t
    use mqc_method_config, only: method_config_t
+   use mqc_config_types, only: mqc_config_t
    use mqc_method_types, only: METHOD_TYPE_GFN2, METHOD_TYPE_DFT, METHOD_TYPE_HF, &
                                METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_T, &
-                               METHOD_TYPE_CCSD_T_F12, METHOD_TYPE_MCSCF
+                               METHOD_TYPE_CCSD_T_F12, METHOD_TYPE_MCSCF, METHOD_TYPE_CCSD, &
+                               METHOD_TYPE_CCSD_F12
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN
    use mqc_combinatorics, only: COUNTERPOISE_NONE, COUNTERPOISE_VMFC, COUNTERPOISE_SSFC
    implicit none
@@ -57,6 +59,8 @@ contains
                   new_unittest("double_hybrid_correlation_moves_it", test_dh_correlation), &
                   new_unittest("correlation_settings_do_not_move_hf", test_correlation_absent), &
                   new_unittest("fitted_reference_moves_it", test_fitted_reference), &
+                  new_unittest("a_fitting_backend_moves_it", test_fitting_backend), &
+                  new_unittest("the_whole_grid_has_one_hash", test_whole_grid), &
                   new_unittest("local_correlation_settings_move_it", test_local_correlation), &
                   new_unittest("f12_settings_move_it", test_f12), &
                   new_unittest("mcscf_settings_move_it", test_mcscf), &
@@ -608,7 +612,7 @@ contains
       type(system_geometry_t) :: sys
       type(method_config_t) :: a, b
       integer :: i
-      integer, parameter :: N_SETTINGS = 14
+      integer, parameter :: N_SETTINGS = 15
       character(len=40) :: what
 
       call water_dimer(sys)
@@ -669,6 +673,9 @@ contains
             a%neo%active = .true.
             b%neo%active = .true.
             b%neo%epc = "17-2"
+         case (15)
+            what = "the density below which grid points go"
+            b%dft%small_rho_cutoff = 1.0e-3_dp
          end select
          call differ(error, sys, sys, a, b, "changing "//trim(what))
          if (allocated(error)) return
@@ -824,6 +831,94 @@ contains
       b%scf%cosx = .true.
       call differ(error, sys, sys, a, b, "chain-of-spheres exchange")
    end subroutine test_fitted_reference
+
+   subroutine test_fitting_backend(error)
+      !! A backend that always fits gives another energy than an exact one
+      !!
+      !! `auto` is cuEST on a GPU build, so a checkpoint begun there and resumed
+      !! on a CPU build would mix fitted fragments with exact ones.
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: config, named
+      integer :: k
+      integer, parameter :: SENT(3) = [METHOD_TYPE_MP2, METHOD_TYPE_CCSD, METHOD_TYPE_CCSD_T]
+      integer, parameter :: KEPT(4) = [METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_F12, &
+                                       METHOD_TYPE_CCSD_T_F12, METHOD_TYPE_MCSCF]
+
+      call water_dimer(sys)
+      call dft(config)
+      call check(error, reference_is_fitted(config, cuest_built=.true.), &
+                 "'auto' is cuEST where the build has it, and cuEST always fits")
+      if (allocated(error)) return
+      call check(error,.not. reference_is_fitted(config, cuest_built=.false.), &
+                 "'auto' is exact where the build has no cuEST")
+      if (allocated(error)) return
+
+      call dft(named)
+      named%backend = "libcint"
+      call check(error,.not. reference_is_fitted(named, cuest_built=.true.), &
+                 "the CPU backend is exact unless the deck asks for a fit")
+      if (allocated(error)) return
+      call dft(named)
+      named%relativistic = "sfx2c1e"
+      call check(error,.not. reference_is_fitted(named, cuest_built=.true.), &
+                 "'auto' keeps a relativistic reference on the CPU")
+      if (allocated(error)) return
+      do k = 1, size(SENT)
+         call correlated(named, SENT(k))
+         call check(error, reference_is_fitted(named, cuest_built=.true.), &
+                    "'auto' sends the SCF of MP2 and coupled cluster to cuEST")
+         if (allocated(error)) return
+         call check(error,.not. reference_is_fitted(named, cuest_built=.false.), &
+                    "a CPU build should leave a correlated deck's hash alone")
+         if (allocated(error)) return
+         named%corr%local%enabled = .true.
+         call check(error,.not. reference_is_fitted(named, cuest_built=.true.), &
+                    "'auto' keeps local correlation on the CPU")
+         if (allocated(error)) return
+      end do
+      do k = 1, size(KEPT)
+         call correlated(named, KEPT(k))
+         call check(error,.not. reference_is_fitted(named, cuest_built=.true.), &
+                    "explicit correlation and CASSCF never reach cuEST")
+         if (allocated(error)) return
+      end do
+
+      call dft(named)
+      named%backend = "cuest"
+      call differ(error, sys, sys, config, named, "a backend that always fits")
+      if (allocated(error)) return
+      call dft(config)
+      config%scf%density_fitting = .true.
+      call check(error, calculation_fingerprint(sys, config, CALC_TYPE_ENERGY) == &
+                 calculation_fingerprint(sys, named, CALC_TYPE_ENERGY), &
+                 "a fit is the same approximation whichever backend makes it")
+   end subroutine test_fitting_backend
+
+   subroutine test_whole_grid(error)
+      !! No cut-off, a cut-off of zero and one below it are one calculation
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: unset, zero, below
+      type(mqc_config_t) :: deck
+
+      call water_dimer(sys)
+      call dft(unset)
+      call dft(zero)
+      call dft(below)
+      zero%dft%small_rho_cutoff = deck%dft_small_rho_cutoff
+      below%dft%small_rho_cutoff = -1.0_dp
+      call check(error, abs(unset%dft%small_rho_cutoff - deck%dft_small_rho_cutoff) <= 0.0_dp, &
+                 "the deck and the method configuration should have one default")
+      if (allocated(error)) return
+      call check(error, calculation_fingerprint(sys, unset, CALC_TYPE_ENERGY) == &
+                 calculation_fingerprint(sys, zero, CALC_TYPE_ENERGY), &
+                 "writing the default out should not move the hash")
+      if (allocated(error)) return
+      call check(error, calculation_fingerprint(sys, unset, CALC_TYPE_ENERGY) == &
+                 calculation_fingerprint(sys, below, CALC_TYPE_ENERGY), &
+                 "zero and below all keep the whole grid")
+   end subroutine test_whole_grid
 
    subroutine correlated(config, method_type)
       !! The DFT helper's settings under a correlated method type

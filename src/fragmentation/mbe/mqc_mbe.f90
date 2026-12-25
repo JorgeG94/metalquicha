@@ -657,10 +657,12 @@ contains
       end do
    end subroutine score_unconverged
 
-   subroutine report_unconverged(scf_status, fragment_count)
+   subroutine report_unconverged(scf_status, fragment_count, has_table)
       !! Say how many fragments did not converge, and name the first few
       integer, intent(in) :: scf_status(:)
       integer(int64), intent(in) :: fragment_count
+      logical, intent(in) :: has_table
+         !! Whether the run writes a fragment table to point at; a Hessian does not
 
       integer(int64) :: i, n_bad, n_unknown, shown
       character(len=256) :: line
@@ -691,8 +693,12 @@ contains
          call logger%warning("  fragment "//to_char(i))
       end do
       if (n_bad > 10_int64) then
-         call logger%warning("  ... and "//to_char(n_bad - 10_int64)// &
-                             " more; see the scf column of the fragment table")
+         if (has_table) then
+            call logger%warning("  ... and "//to_char(n_bad - 10_int64)// &
+                                " more; see the scf column of the fragment table")
+         else
+            call logger%warning("  ... and "//to_char(n_bad - 10_int64)//" more")
+         end if
       end if
    end subroutine report_unconverged
 
@@ -1586,6 +1592,9 @@ contains
          call print_detailed_breakdown(polymers, fragment_count, max_level, energies, delta_energies)
       end if
 
+      call report_unconverged(results(1:fragment_count)%scf_status, fragment_count, &
+                              has_table=.not. compute_hess)
+
       ! Populate json_data for non-Hessian case if present
       ! (Hessian case already handled above in the vibrational block)
       if (present(json_data) .and. .not. compute_hess) then
@@ -1703,8 +1712,6 @@ contains
                                    json_data%unconverged_deltas, &
                                    json_data%culprit_monomers, json_data%culprit_counts)
          end if
-
-         call report_unconverged(json_data%fragment_scf_status, fragment_count)
 
          ! Copy dipole if available
          if (mbe_result%has_dipole) then

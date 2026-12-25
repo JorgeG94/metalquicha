@@ -53,7 +53,8 @@ module mqc_czt_bonding
                                scatter_restricted_ci, gather_restricted_ci, &
                                rotation_stays_within, transform_restricted_ci, &
                                MAX_RECTANGLE
-   use mqc_ormas_space, only: ormas_space_t
+   use mqc_ormas_space, only: ormas_space_t, describes_a_cas
+   use mqc_ormas_partition, only: leaves_the_space
    use mqc_ormas_ci, only: ormas_density_matrices
    use mqc_czt_ieda, only: kinetic_decomposition, print_kinetic_decomposition, &
                            nuclear_attraction_per_atom, quao_nuclear_attraction, &
@@ -134,6 +135,22 @@ module mqc_czt_bonding
       !! How far a natural occupation may sit from two for its orbital to be
       !! one that every determinant holds full. Rounding leaves 1e-15 and the
       !! fullest orbital with a hole in it, water's lone pair, 1.3e-6.
+
+   real(dp), parameter :: UNRESTRICTED = 2.0e-4_dp
+      !! Hartree. What the complete space's Hamiltonian may put outside a
+      !! restricted space for its state to be one of the complete space. Half
+      !! converged orbitals put some there: 5.7e-5 at the most at a gradient of
+      !! 1e-6 (water with three holes), 4.7e-7 at 1e-8. The least met of a state
+      !! the windows did take something from is 7.8e-4 (HF at 3.4 Angstrom). The
+      !! energy missed is of the order of its square.
+   real(dp), parameter :: FAINT_LOW = 1.0e-10_dp, FAINT_HIGH = 5.0e-4_dp
+      !! Between these the fourth eigenvalue of a normalised pair of holes makes
+      !! the rows depend on how the orbitals were converged. F2 and Cl2 in STO-3G
+      !! from five starts at 1e-8: 0.01 to 0.4 millihartree between them, and
+      !! under 0.01 on either side of it.
+   integer(int64), parameter :: MAX_COMPLETE_PRODUCT = 20000000_int64
+      !! Determinants of a complete space past which that is not asked: one
+      !! product with its Hamiltonian. A CAS(14,14) has 11.8 million.
 
    integer, parameter :: NO_SHARING_CI_TRANSFORM = 0
       !! Carry a CI vector into the quasi-atomic basis rather than solving
@@ -572,7 +589,7 @@ contains
       if (present(restrict_localization)) restrict = restrict_localization
       if (restrict .and. adopted .and. present(valence_wavefunction)) then
          if (valence_wavefunction%ormas%n_subspaces > 1) then
-            call choose_partition(valence_wavefunction, &
+            call choose_partition(mol, core_orbitals, valence_wavefunction, &
                                   atomic_claims_t(atomic_numbers, mixed, val_off, val_n), &
                                   loud, adapted, moved, restriction, error)
             if (error%has_error()) return
@@ -646,6 +663,7 @@ contains
                end if
                if (error%has_error()) return
                call report_confinement(confinement, element_symbols, loud)
+               call claim_the_whole_space(quao, free_quao, element_symbols)
             end if
          else
             call quasi_atomic_orbitals(atomic_numbers, valence_internal, dims%n_valocc, &
@@ -2064,8 +2082,45 @@ contains
       end if
    end subroutine adopt_valence_space
 
-   subroutine choose_partition(offered, atoms, loud, adapted, moved, restriction, error)
+   subroutine claim_the_whole_space(quao, free_quao, element_symbols)
+      !! Each atom's precursors claimed of the whole valence space
+      !!
+      !! The paper's definition (its section 3.2, step i), whatever subspaces the
+      !! quasi-atomic orbitals themselves are confined to. The molecule-adapted
+      !! orbitals are made of them. An atom the subspaces gave more or fewer
+      !! orbitals than the free localization does keeps their claims, with a
+      !! warning; it has no counterpart in the free atom either, and a
+      !! resolution of the energy of formation is refused for that.
+      type(quao_result_t), intent(inout) :: quao   !! Confined
+      type(quao_result_t), intent(in) :: free_quao
+      character(len=*), intent(in) :: element_symbols(:)
+
+      integer :: i, j, n_confined, n_free
+
+      do i = 1, size(element_symbols)
+         n_confined = count(quao%atom_of == i)
+         n_free = count(free_quao%atom_of == i)
+         if (n_confined /= n_free) then
+            call logger%warning("  the occupation-restricted subspaces give "// &
+                                trim(adjustl(element_symbols(i)))//to_char(i)//" "// &
+                                to_char(n_confined)//" quasi-atomic orbitals where the "// &
+                                "free localization gives it "//to_char(n_free)//", so "// &
+                                "its precursors are those of the subspaces")
+            cycle
+         end if
+         quao%precursors(:, pack([(j, j=1, quao%n_quao)], quao%atom_of == i)) = &
+            free_quao%precursors(:, pack([(j, j=1, quao%n_quao)], free_quao%atom_of == i))
+      end do
+   end subroutine claim_the_whole_space
+
+   subroutine choose_partition(mol, core_orbitals, offered, atoms, loud, adapted, moved, &
+                               restriction, error)
       !! The subspaces the localization is confined to, and the wave function in them
+      !!
+      !! None where the windows took nothing from the wave function: they exclude
+      !! no determinant, or it is a state of the complete space all the same.
+      type(czt_molecule_t), intent(in) :: mol
+      real(dp), intent(in) :: core_orbitals(:, :)           !! (n_ao, n_inactive)
       type(valence_wavefunction_t), intent(in) :: offered   !! A restricted one
       type(atomic_claims_t), intent(in) :: atoms
       logical, intent(in) :: loud
@@ -2073,30 +2128,32 @@ contains
          !! `offered` in the orbitals of another partition, where `moved`
       logical, intent(out) :: moved
       integer, allocatable, intent(out) :: restriction(:)
-         !! The orbital each subspace starts at. Unallocated where the windows
-         !! exclude nothing and the localization is free.
+         !! The orbital each subspace starts at. Unallocated where the
+         !! localization is free.
       type(error_t), intent(inout) :: error
 
       type(settled_partition_t) :: settled
       real(dp), allocatable :: flat(:)
+      character(len=:), allocatable :: rule
       character(len=160) :: line
 
       moved = .false.
+      restriction = offered%ormas%first_orbital
       if (allocated(offered%ci_flat)) then
-         call settle_partition(offered%ormas, offered%ci_flat, offered%orbitals, atoms, &
-                               settled, error)
+         flat = offered%ci_flat
       else if (allocated(offered%ci)) then
          call gather_restricted_ci(offered%ormas, offered%ci, flat, error)
-         if (error%has_error()) return
-         call settle_partition(offered%ormas, flat, offered%orbitals, atoms, settled, error)
       end if
       if (error%has_error()) return
-      if (settled%complete) then
-         if (loud) call logger%info("    localization                free: the windows of "// &
-                                    "the occupation-restricted subspaces exclude nothing")
-         return
+      if (allocated(flat)) then
+         if (belongs_to_the_complete_space()) then
+            deallocate (restriction)
+            return
+         end if
+         if (error%has_error()) return
+         call settle_partition(offered%ormas, flat, offered%orbitals, atoms, settled, error)
+         if (error%has_error()) return
       end if
-      restriction = offered%ormas%first_orbital
       if (loud) then
          write (line, "(a,i0,a)") "    localization                confined to ", &
             size(restriction), " occupation-restricted subspaces"
@@ -2104,6 +2161,9 @@ contains
       end if
       if (.not. settled%moved) return
 
+      ! TODO(mqc): of a stretched bond's several states the one resolved is the
+      ! one the orbital optimisation ended in, by its starting orbitals and up to
+      ! 1.6e-4 hartree above another. The rows of a scan jump with it.
       moved = .true.
       adapted%ormas = offered%ormas
       adapted%n_inactive = offered%n_inactive
@@ -2115,13 +2175,68 @@ contains
       allocate (adapted%orbitals, mold=offered%orbitals)
       call pic_gemm(offered%orbitals, settled%rotation, adapted%orbitals)
       if (loud) then
-         call logger%info("    lone pairs                  the wave function lies in many "// &
-                          "partitions; the most atomic is used")
+         rule = "the most atomic is used"
+         if (settled%holds_free) rule = "one that holds the free orbitals is used"
+         call logger%info("    lone pairs                  the wave function lies in several "// &
+                          "partitions; "//rule)
          write (line, "(a,f8.5,a,f8.5,a)") "    atomic character            ", &
             settled%character, ", and ", settled%character_given, &
             " where the calculation left them"
          call logger%info(trim(line))
       end if
+      if (settled%faint > FAINT_LOW .and. settled%faint < FAINT_HIGH) then
+         write (line, "(a,es8.1)") "  the fourth eigenvalue of this bond's pair of "// &
+            "holes is only ", settled%faint
+         call logger%warning(trim(line)//". The bond is near the length where a second "// &
+                             "family of partitions appears: the exclusion, Coulombic and "// &
+                             "interference rows depend on the convergence of the orbitals "// &
+                             "by 0.01 to 0.4 millihartree, and step as the bond is "// &
+                             "stretched. A tighter keywords.mcscf.orbital_convergence "// &
+                             "helps, except at that length itself.")
+      end if
+
+   contains
+
+      logical function belongs_to_the_complete_space() result(belongs)
+         !! Whether the restriction restricts this wave function at all
+         real(dp), allocatable :: h_eff(:, :), eri_act(:, :, :, :), all_orbitals(:, :)
+         real(dp) :: core_energy, outside
+
+         belongs = describes_a_cas(offered%ormas)
+         if (belongs) then
+            if (loud) call logger%info("    localization                free: the windows "// &
+                                       "of the occupation-restricted subspaces exclude "// &
+                                       "nothing")
+            return
+         end if
+         if (n_strings(offered%n_active, offered%n_alpha)* &
+             n_strings(offered%n_active, offered%n_beta) > MAX_COMPLETE_PRODUCT) then
+            if (loud) call logger%info("    complete space              too large to ask "// &
+                                       "whether the subspaces took anything from the state")
+            return
+         end if
+         allocate (all_orbitals(size(offered%orbitals, 1), &
+                                offered%n_inactive + offered%n_active))
+         all_orbitals(:, :offered%n_inactive) = core_orbitals
+         all_orbitals(:, offered%n_inactive + 1:) = offered%orbitals
+         call active_space_integrals(mol, all_orbitals, offered%n_inactive, &
+                                     offered%n_active, h_eff, eri_act, core_energy, error)
+         call leaves_the_space(offered%ormas, flat, h_eff, eri_act, outside, error)
+         if (error%has_error()) return
+         belongs = outside < UNRESTRICTED
+         if (loud) then
+            write (line, "(a,es8.1,a)") "    complete space              its Hamiltonian "// &
+               "puts ", outside, " hartree of the state outside the subspaces"
+            call logger%info(trim(line))
+         end if
+         if (belongs .and. loud) then
+            call logger%info("    localization                free: the wave function is one "// &
+                             "of the complete space, which the")
+            call logger%info("                                occupation-restricted subspaces "// &
+                             "took nothing from")
+         end if
+      end function belongs_to_the_complete_space
+
    end subroutine choose_partition
 
    pure function offers_valence_space(offered, dims, n_vvo, n_electrons, n_ao) &

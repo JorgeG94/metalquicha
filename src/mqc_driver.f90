@@ -1045,7 +1045,8 @@ contains
                                                                 max_level), &
                                         size(polymers, 2) + 1, &
                                         fragment_calc_type == CALC_TYPE_ENERGY, &
-                                        checkpoint_error)
+                                        checkpoint_error, &
+                                        keep_unconverged=config%method_config%scf%allow_crap_scf)
          if (checkpoint_error%has_error()) then
             ! A checkpoint from another calculation is not a warning: its
             ! energies would be spliced into this one and the total would come

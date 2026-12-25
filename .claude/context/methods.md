@@ -507,13 +507,13 @@ The methods:
     keeps their symmetry.
   - **The core has to be frozen.** Left free, F2 stopped with a lone pair off its
     atom, H2O and HF went 300 iterations without converging, and H2O2 ended with
-    an orbital modification of 1829 millihartree for 386.
+    a Coulombic row of -1653 millihartree for -125.
   - **The cost is per lone pair and hole, not per molecule.** A lone pair on its
     atom delocalizes by excitation alone, and one hole serves one at a time: CF2,
     its six fluorine pairs (carbon's has a share of 0.893 and is not counted),
     in STO-3G 73.7, 20.4, 2.6 and 0.2 millihartree with none to three holes, in
-    6-31G 11.5 with two, C2F4 with
-    twelve lone pairs and one hole 93.
+    6-31G 11.5 with two, C2F4 with twelve lone pairs and one hole 93. Few pairs
+    are no guarantee: one hole in STO-3G costs CO 12 and BF 25.
   - The reference is `AtomicLonePairs` in `ormas_scf_reference.py`: Jacobi sweeps
     for the atoms and their response by finite differences. BFGS on the energy
     leaves a gradient of 4e-8, and with it 7e-4 millihartree in a row; the
@@ -526,7 +526,11 @@ The methods:
   of 54 small molecules and windows: higher for nine (CO in 6-31G by 12
   millihartree, NH3 in STO-3G by 0.7, singlet CH2 by 0.5, the rest under 0.4) and
   lower for nine (CO at 1.6 A by 49). All are minima. None is a reason to change a
-  constant: another set of molecules would ask for another.
+  constant: another set of molecules would ask for another. The order of the atoms
+  and the orientation decide too, through the signs and the generic directions: CO
+  in 6-31G at 1.13 A, six electrons in six orbitals with one hole in three of them,
+  ends at -112.747822810 with C first and at -112.759657310 with O first, and one
+  of nine random orientations with C first found the lower as well.
 - **An eigenvector's sign must not reach a decision.** The search for the softest
   modes adds a fixed direction to each, so that it leaves the symmetry, and mode
   plus direction is not mode minus direction. The sign is the diagonaliser's, from

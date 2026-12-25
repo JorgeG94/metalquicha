@@ -566,7 +566,14 @@ Coulombic -36576, the total right and nothing flagged. What it cost to find out:
   taken; but compared by the least character of each space, a calcium 3p the
   optimisation freed of the oxygen 2s covered for 0.15 of an oxygen 1s put into
   a lone pair. `core_was_lost` pairs the two spaces by singular vectors and asks
-  for a gain that is positive over all the directions past the line. GaF's
+  for a gain that is positive over all the directions past the line. **One
+  direction can hide it as well**: with the 1s and the 3p both in it the 3p's
+  gain covered for 0.109 of the 1s, so each atom's core functions are asked too,
+  and before anything else: CaO's canonical 3p with 0.010 of itself in the oxygen
+  2s crosses no line and has cost a calcium function 0.07.
+  CaO's RI-MP2 density passes at 0.40 and should: no atom's core function loses
+  more than 0.029, the 3p along the bond goes from 0.851 to 0.892 of its
+  function, and no core orbital has less than 0.89 of itself in the core shells. GaF's
   CASSCF still passes at 0.067: one direction left, the 3d/2s mixture of its
   canonical orbitals, and it gained. **Two directions that lost equal shares have
   arbitrary singular vectors**, so it is the smallest eigenvalue of the gain
@@ -588,7 +595,8 @@ Coulombic -36576, the total right and nothing flagged. What it cost to find out:
 **The subspaces need not be a property of the wave function, and then the
 confined table is not either** (`mqc_ormas_partition`,
 `mqc_czt_lone_pair_space`). F2 with one hole and its core held read 1466 to 4978
-mEh of orbital modification at one energy, HF 330 to 510. What it cost to find out:
+mEh of orbital modification at one energy, HF 330 to 510, with each atom's claims
+taken of one subspace at a time. What it cost to find out:
 
 - *It is the representation and not the state.* Runs half a hartree apart in a
   row had one AO density (1e-9), one kinetic energy (5e-11) and one set of natural
@@ -604,33 +612,101 @@ mEh of orbital modification at one energy, HF 330 to 510. What it cost to find o
   goes from 0.83 to 0.97 over the curve in STO-3G and a run stopped at 0.90, and
   with that much of one atom's orbitals on the other the intra-atomic rows and
   the Coulombic one move by hartrees, opposite ways.
-- *The rule is the character itself.* `settle_partition` goes round the curve
-  and takes the highest. In HF the maximum is the free localization's own value
-  to 1e-16, reached twice, with different orbitals called the bond; the fuller
-  lone pairs decide (1.97 against 1.89 electrons). **Rows four to seven are then the free
-  table's to 1e-9 and rows one to three are not**, since the precursors are
-  claimed subspace by subspace; their sum is.
-- *A null vector of the leak is not a curve.* F2 has six, and five of them turn
-  a full lone pair towards a bond orbital that can hold both holes, which costs
-  at second order. Newton steps over all six creep; `count_curves` tells them
-  apart by `<holes>` and refuses what it cannot.
-- *The wave function is carried, not solved again.* A rotation is three factors,
-  electrons into the lone pairs, a transformation inside each subspace,
-  electrons out; the first only closes holes and the last only opens them, so
-  nothing the space cuts off is missed (1e-12 against the complete space).
+- *The rule is the character itself.* `settle_partition` takes the highest. In
+  HF and HCl the maximum is the free localization's own value to 1e-16, so the
+  orbitals are the free ones and the table is the free table to the last row. It
+  is reached twice, with different orbitals called the bond, and the fuller lone
+  pairs (1.97 against 1.89 electrons) decide the names. Until the claims were
+  taken from the whole space there, those two gave 337.8 and 525.4 for the free
+  478.4, so the tie-break decided a row.
+- *Write the partitions down, do not follow them.* Two holes and two bond orbitals
+  are a matrix `M` with two eigenvalues of either sign or fewer, its lone pairs
+  the null vectors and a plane over which it vanishes, and such planes come in
+  **two families that do not meet** (a quadric's rulings). They run into one
+  where an eigenvalue vanishes, which is near equilibrium. Following one curve
+  by Newton steps from the partition given misses the other: stretched Cl2 (3.6 A
+  in STO-3G) then reads one of two tables by its starting orbitals, and orbitals
+  converged to 1e-6 are refused, since five null vectors of the leak that are no
+  curve stop being null.
+- *Take the angle from the side with the smallest eigenvalue* (`plane_at`), or two
+  vectors of length 1e12 cancel. And with two small eigenvalues nearly all of a
+  family is one partition and the rest passes in a small angle about the
+  quarters, so the points looked at crowd there.
+- *A secant search that ends returns its best point, not its last.* One returned
+  the last, 2e-3 radian off, and only the test of two starts saw it.
+- *Isolated partitions.* O2's triplet with one hole allowed in one orbital is the
+  complete space's state in STO-3G, in a partition leaning to one atom (7.986 and
+  8.014); in 6-31G it is not, by 4.3e-6 hartree. `leaves_the_space` asks that of
+  the Hamiltonian, and frees the localization.
+- *What it leaves outside is first order in the orbitals, so the line is above
+  their convergence and not at rounding.* States of the complete space: up to
+  5.7e-5 at a gradient of 1e-6, 4.7e-7 at 1e-8 (water, three holes). States the
+  windows took something from: 7.8e-4 or more. The line is 2e-4, and a confined
+  analysis converges to 1e-8 whether or not the energy of formation is asked for
+  (`needs_tight_orbitals`); at 1e-6 with a line of 1e-6 the same water was refused
+  without `adaptation_split` and free with it.
+- *For other isolated partitions* `find_images` finds the sign changes of natural
+  orbitals that leave the two-particle density alone, a linear system over two
+  elements, and the partitions they lead to. That is reflections and inversions,
+  not a rotation that mixes degenerate orbitals (a threefold axis). A descent from
+  every exchange of a lone pair with a bond orbital finds nothing in 13 molecules,
+  O2's included.
+- *Uneven atoms in a symmetric state may be a tie and not a partition.* O2 with
+  three lone pairs, 7.54 and 8.46, has a symmetric partition; both atoms claim
+  the third pair equally and rounding chose. `select_atomic_claims` refuses.
 - *Windows that exclude nothing* (two holes in any single-bonded diatomic) hold
   the wave function whatever the partition, and the localization is freed.
-- **A polyatomic molecule has one partition, and it is chosen by microhartrees.**
-  Its softest rotation takes 1e-5 to 1e-3 of the norm out. The optimiser tilts
-  the lone pairs into the bonds: H2O2 1597 mEh against 364 free, CF2 with two
-  holes 8644 against 425 and fluorines of 6.88 and 7.41 valence electrons, N2
-  with one 5268 against 685. Water's 428 against 697 is the mild end of it, its
-  hydrogens 0.619 and 0.660. All of it repeats, and none of it is a fault of the
-  analysis: a CI on Hartree-Fock orbitals keeps the localized lone pairs for its
-  partition, and water's hydrogens are then equal. The warning
-  on atomic character (0.05) catches CF2 and N2 and not H2O2 (0.041).
-- *The rest is the optimiser's threshold.* F2 in 6-31G repeats to 1e-5 mEh at an
-  orbital gradient of 1e-8, 4e-6 at 1e-9 and 4e-8 at 1e-10.
+- **A polyatomic molecule has one partition, and the energy chooses it.** Its
+  softest rotation takes 1e-5 to 1e-3 of the norm out. Against the partition made
+  of atomic orbitals the optimised one gains 2.1 mEh in water, 6.2 in H2O2, 3.7 in
+  N2H2 (one hole) and 2.55 in CF2 (two), so it is not a matter of microhartrees
+  and no convergence brings the atoms back. The lone pairs tilt into the bonds:
+  water's hydrogens have 0.619 and 0.660 electrons. Zero-hole runs tilt too. All of
+  it repeats, and none of it is a fault of the analysis.
+- **The tilt goes into exclusion and the Coulombic row, not into orbital
+  modification**, whose orbitals are claimed of the whole valence space: H2O2 one
+  hole 376 mEh against 364 free, but exclusion 2183 against 1230 and Coulombic
+  -1242 against -129; CF2 two holes 534 against 425, 7241 against 1308, -6814
+  against -349. So those two rows do not compare across partitions, and a sound
+  orbital modification says nothing about the partition. The warning on atomic
+  character (0.05) misses H2O2 (0.041).
+- **On a partition of atomic orbitals the confined table is the free one**, every
+  row to rounding, in H2O2, N2H2, water, CF2, F2, HF and HCl with zero to two
+  holes. `mcscf.ormas.lone_pair_partition: "atomic"` (`methods.md`) optimises on
+  such a partition: 19 molecules, basis sets and hole counts agree to 1e-6 mEh in
+  E, T and V of all seven rows, where the energy's lone pairs have them up to 6500
+  apart. So there `restrict_localization` only saves the size of the complete
+  space, and a gap between the two tables is a fault. The two `_atomic` decks
+  pin all seven rows to PySCF's orbitals and resolution; a second script, written
+  from the paper's definitions for a review, gave water's first three to 2e-6 mEh
+  and H2O2's to 5e-4. For rows one to three the agreement takes precursors claimed
+  of the whole valence space (`claim_the_whole_space`), the paper's definition
+  (section 3.2, step i: "the set of all molecular orbitals"; the union over atoms
+  "spans the full molecular valence space"). Claimed of a subspace at a time, water
+  in 6-31G has 215 of orbital modification for the free 315.
+- **With whole-space precursors the free atom always corresponds** (0.99), so
+  `free_atom_hybrids` cannot see quasi-atomic orbitals that are not the atom's.
+  `adapted_atomic_orbitals` asks it of their overlap with the claims, at the same
+  0.5: BF 0.46, CO 0.37 and N2 0.32 with one hole in STO-3G, refused, and 0.88 to
+  0.92 localized freely. CO with two holes passes at 0.504, a table nobody should
+  read (Coulombic -1507 for -185). With atomic lone pairs all four pass and are
+  the free table, and cost 25, 12, 6.5 and (two holes) 0.3 mEh over the energy's.
+- *The rest is the optimiser's threshold*, and more so where the fourth eigenvalue
+  of `M` is small. At 1e-8 a row of F2 or Cl2 spreads by 1e-4 mEh near equilibrium
+  and by up to 0.14 (Cl2, 3.475 A) and 0.37 (F2, 2.455 A) in STO-3G where the second
+  family appears; exclusion, Coulombic and interference, never orbital
+  modification. The eigenvalue goes as the square of the error in the orbitals
+  until it is one: over 1e-10 the spread is 0.01 mEh or more, and past 5e-4 it is
+  under that again, which are the two ends of the warning. A partition that
+  holds the free orbitals has the free table, so it is not warned of: F2 in 6-31G
+  with atomic lone pairs has an eigenvalue of 2.7e-4, and its confined and free
+  rows are the same at every threshold from 1e-5 to 1e-10. Exclusion steps there
+  by 8 to 9 mEh in 0.005 to 0.01 A.
+- **A stretched bond's wave function is itself one of several**, by the starting
+  orbitals: F2 at 2.60 A, Cl2 at 3.65 and ClF at 2.60 end 1.5e-4 to 1.6e-4 hartree
+  apart, with different rows. That is the optimiser's, and a scan can jump by it.
+- The wave function is carried by the string rotations of the complete space, exact
+  to rounding for the vector given, which is itself converged to that threshold.
 
 **A relaxed density's core does not hold two electrons per orbital.** The
 atoms table added `2*core` to each atom whatever the occupations said: NaF at
@@ -779,10 +855,10 @@ What it cost to find out:
   converged density.
 - **That does not catch a partition that only makes the orbitals less atomic.**
   N2 with its two lowest orbitals apart keeps 43% of the norm and neutral atoms,
-  and its orbital modification reads 4841 mEh against 1150 with the lone pairs apart. The mean atomic
-  character shows it (0.78 against 0.92 free; sound partitions lose 0.04 at
-  most), but the damage comes by degrees, so it warns above 0.05 and refuses
-  nothing.
+  and its Coulombic row reads -3280 mEh in 6-31G against -369 with the lone pairs
+  apart. The mean atomic character shows it (0.78 against 0.92 free; sound
+  partitions lose 0.04 at most), but the damage comes by degrees, so it warns
+  above 0.05 and refuses nothing.
 - **A share threshold makes the energy surface discontinuous.** BH2F's B-F bond
   crosses 0.9 between 1.30 and 1.32 A and the energy jumps 9 mEh. Al-F, Be-F,
   Mg-F and Na-O are above it at equilibrium. `ormas.lone_pairs` counts the pairs
@@ -811,19 +887,11 @@ What it cost to find out:
   the path's, so the closed orbitals are canonicalised at the end
   (`canonicalize_closed`): without it the Coulombic and interference sharing
   rows sat 1.4e-6 from the reference, opposite ways.
-- **Holes in the lone pairs move the rows by up to 64 mEh, on fixed orbitals.**
+- **Holes in the lone pairs move the rows by up to 40 mEh, on fixed orbitals.**
   C2F4 on Hartree-Fock orbitals, one hole (18.4 million determinants) against
-  none, STO-3G: promotion 1106.0 from 1169.5, orbital modification 3034.1 from
-  3029.3, exclusion 2986.6 from 2966.4, Coulombic -2665.7 from -2653.6,
-  interference -6274.5 from -6239.2. In 6-31G: 1132.9 from 1165.3, 3434.0 from
-  3431.1, 2917.6 from 2909.4, -2829.3 from -2826.7, -5979.9 from -5946.9.
-- **Confined and free localization agree where the subspaces are spanned by
-  quasi-atomic orbitals, and only there.** `lone_pair_partition: "atomic"` makes
-  them so (`methods.md`): in eleven molecules `Psi0`, the populations and rows 4 to
-  7 are the free table's to 1e-6 millihartree, where the energy's lone pairs had
-  them up to 8000 apart. Rows 1 to 3 have the same sum and divide it by where
-  each atom's precursors come from; the two `_atomic` decks leave them unpinned
-  for that reason.
+  none, STO-3G: promotion, modification and exclusion together 7126.7 from
+  7165.2, Coulombic -2665.7 from -2653.6, interference -6274.5 from -6239.2. In
+  6-31G: 7484.5 from 7505.8, -2829.3 from -2826.7, -5979.9 from -5946.9.
 - **Geometry moves a table more than rounding does.** Repeats over 1, 2 and 3
   threads agree to 3e-6 millihartree; displacing every atom by up to 1e-7 A moves T
   and V by up to 1e-3, linearly (plus and minus average back to 3e-6). A

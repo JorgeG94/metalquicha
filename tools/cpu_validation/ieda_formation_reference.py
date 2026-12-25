@@ -340,11 +340,10 @@ def quasi_atomic_apart(space, mixed, ranges, sizes):
     """Quasi-atomic orbitals that mix no two blocks of `space`.
 
     Every atom offers each block the orbitals of it that look most like its
-    own, and a block keeps the strongest offers until it is full. Returns also
-    each atom's precursors, the offers kept, for `adapted_atomic`.
+    own, and a block keeps the strongest offers until it is full.
     """
     n = space.shape[1]
-    rotation, claims = np.zeros((n, n)), np.zeros((n, n))
+    rotation = np.zeros((n, n))
     atom_of, at = [], 0
     for size in sizes:
         proj = space[:, at:at + size].T @ mixed
@@ -358,12 +357,11 @@ def quasi_atomic_apart(space, mixed, ranges, sizes):
         kept = sorted(offers[:size], key=lambda o: o[1])
         mine = np.array([o[1] for o in kept])
         block = np.column_stack([o[2] for o in kept])
-        claims[at:at + size, at:at + size] = block
         rotation[at:at + size, at:at + size] = refine(
             block @ inv_sqrt(block.T @ block), proj, mine, ranges)
         atom_of += list(mine)
         at += size
-    return space @ rotation, np.array(atom_of), rotation, claims
+    return space @ rotation, np.array(atom_of), rotation
 
 
 def lone_pairs_first(mol, space, n_occ, mixed, ranges):
@@ -446,15 +444,15 @@ def restricted_state(h1, eri, norb, nelec, ecore, allowed):
     return w[0] + ecore, ci
 
 
-def adapted_atomic(space, mixed, ranges, quao, atom_of, overlap, claims=None):
+def adapted_atomic(space, mixed, ranges, quao, atom_of, overlap):
     """The MAAO set: each atom's QUAOs put back into that atom's own span.
 
     The span is that of the atom's QUAO' set, which is the projection of its
     free-atom minimal orbitals on `space`; written here as that projection
     rather than through the singular vectors. Within the atom the projected
     orbitals are orthogonalised symmetrically; between atoms nothing is done.
-    Where the space was cut in blocks the span is that of `claims`, the
-    atom's precursors block by block.
+    `space` is the whole valence space even where the quasi-atomic orbitals
+    were confined to blocks of it.
     """
     proj = space.T @ mixed
     out = np.zeros_like(quao)
@@ -462,7 +460,7 @@ def adapted_atomic(space, mixed, ranges, quao, atom_of, overlap, claims=None):
         if cnt == 0:
             continue
         mine = np.where(atom_of == a)[0]
-        span = space @ (proj[:, off:off + cnt] if claims is None else claims[:, mine])
+        span = space @ proj[:, off:off + cnt]
         metric = np.linalg.inv(span.T @ overlap @ span)
         inside = span @ (metric @ (span.T @ overlap @ quao[:, mine]))
         out[:, mine] = inside @ inv_sqrt(inside.T @ overlap @ inside)
@@ -1287,9 +1285,9 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False, free_atoms=
         quao_v, atom_v, to_space = quasi_atomic(space, mixed, ranges_val)
         maao_v = adapted_atomic(space, mixed, ranges_val, quao_v, atom_v, overlap)
     else:
-        quao_v, atom_v, to_space, claims = quasi_atomic_apart(
+        quao_v, atom_v, to_space = quasi_atomic_apart(
             space, mixed, ranges_val, [n_pairs, n_val - n_pairs])
-        maao_v = adapted_atomic(space, mixed, ranges_val, quao_v, atom_v, overlap, claims)
+        maao_v = adapted_atomic(space, mixed, ranges_val, quao_v, atom_v, overlap)
     if n_core > 0:
         quao_c, atom_c, _ = quasi_atomic(core_space, mixed, ranges_core)
         maao_c = adapted_atomic(core_space, mixed, ranges_core, quao_c, atom_c, overlap)

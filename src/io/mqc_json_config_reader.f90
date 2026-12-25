@@ -54,7 +54,7 @@ module mqc_json_config_reader
    use mqc_config_types, only: mqc_config_t, input_fragment_t, bond_t
    use mqc_cube_config, only: CUBE_NONE, CUBE_OCCUPIED, CUBE_ALL, CUBE_LISTED
    use mqc_xyz_reader, only: read_xyz_file
-   use mqc_json_schema, only: ensure_valid_json
+   use mqc_json_schema, only: ensure_valid_json, json_type_name, json_type_fits
    use mqc_dispersion_names, only: dispersion_kind_is_known, DISPERSION_KINDS
    use mqc_dispersion_apply, only: dispersion_kind_available, dispersion_kind_option
    ! `json_integer` and `json_string` are imported here and not inside
@@ -64,7 +64,7 @@ module mqc_json_config_reader
    ! -- the parser's procedure-pointer component comes up null and the first
    ! `load` jumps to address zero. gfortran is unaffected.
    use json_module, only: json_file, json_integer, json_string, json_object, &
-                          json_array, json_logical, json_null, json_real
+                          json_array, json_logical, json_real
    implicit none
    private
 
@@ -171,9 +171,9 @@ contains
       config%fragment_breakdown = "csv"
 
       ! ---- schema ----------------------------------------------------------
-      call require_string(json, "schema.name", config%schema_name, error)
+      call require_label(json, "schema.name", config%schema_name, error)
       if (error%has_error()) return
-      call require_string(json, "schema.version", config%schema_version, error)
+      call require_label(json, "schema.version", config%schema_version, error)
       if (error%has_error()) return
       call optional_int(json, "schema.index_base", config%index_base)
       call optional_string(json, "schema.units", config%units)
@@ -765,28 +765,18 @@ contains
 
    subroutine read_reference_fragment(json, config, error)
       !! `keywords.fragmentation.reference_fragment`, a 0-based fragment index
-      !!
-      !! Presence and type are read before the value, because `optional_int`
-      !! reports a string it could not convert the same way it reports an
-      !! absent key -- and an index spelled `"0"` that silently vanished would
-      !! leave an Energy deck looking as though it never asked.
       type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
       character(len=*), parameter :: PATH = "keywords.fragmentation.reference_fragment"
-      integer :: kind
       logical :: found
 
-      call json%info(PATH, found=found, var_type=kind)
+      call json%info(PATH, found=found)
       if (.not. found) return
       config%reference_fragment_set = .true.
-      if (kind /= json_integer) then
-         call error%set(ERROR_VALIDATION, PATH//" must be an integer: the 0-based "// &
-                        "position of a fragment in the molecule's 'fragments' list.")
-         return
-      end if
-      call json%get(PATH, config%reference_fragment, found)
+      call require_int(json, PATH, config%reference_fragment, error)
+      if (error%has_error()) return
       if (config%reference_fragment < 0) then
          call error%set(ERROR_VALIDATION, PATH//" is "// &
                         int_to_key(config%reference_fragment)//", and it is 0-based -- "// &
@@ -1075,22 +1065,11 @@ contains
                call error%set(ERROR_VALIDATION, ROOT//".orbitals is an empty list")
                return
             end if
+            allocate (indices(n))
             do i = 1, n
-               call json%info(ROOT//".orbitals("//int_to_key(i)//")", found=found, &
-                              var_type=kind)
-               if (kind /= json_integer) then
-                  call error%set(ERROR_VALIDATION, ROOT//".orbitals entry "// &
-                                 int_to_key(i)//" is not an integer; a list holds "// &
-                                 "orbital numbers as the report prints them")
-                  return
-               end if
+               call require_int(json, ROOT//".orbitals("//int_to_key(i)//")", indices(i), error)
+               if (error%has_error()) return
             end do
-            call json%get(ROOT//".orbitals", indices, found)
-            if (.not. found .or. .not. allocated(indices)) then
-               call error%set(ERROR_VALIDATION, ROOT//".orbitals could not be read as "// &
-                              "a list of integers")
-               return
-            end if
             if (any(indices < 1)) then
                call error%set(ERROR_VALIDATION, ROOT//".orbitals: orbital numbers are "// &
                               "those of the printed report, which count from 1")
@@ -2143,7 +2122,7 @@ contains
       end if
       call json%info(path//"(1)", found=found, var_type=kind)
       select case (kind)
-      case (json_integer)
+      case (json_integer, json_real)
          call json%get(path, indices, found)
          if (.not. found) then
             call error%set(ERROR_VALIDATION, "keywords.neo.quantum_nuclei could not be read "// &
@@ -2161,8 +2140,8 @@ contains
          do i = 1, n
             call json%get(path//"("//int_to_key(i)//")", text, found)
             if (.not. found .or. len_trim(text) == 0) then
-               call error%set(ERROR_VALIDATION, "keywords.neo.quantum_nuclei: entry "// &
-                              int_to_key(i)//" is not an element symbol")
+               call error%set(ERROR_VALIDATION, "keywords.neo.quantum_nuclei["// &
+                              int_to_key(i - 1)//"] is not an element symbol")
                return
             end if
             config%neo_quantum_symbols(i) = trim(adjustl(text))
@@ -2185,7 +2164,6 @@ contains
       type(error_t), intent(inout) :: error
 
       character(len=*), parameter :: KEY = "properties.bonding_analysis.atom_charges"
-      character(len=:), allocatable :: item
       logical :: found
       integer :: i, kind, n
 
@@ -2199,15 +2177,7 @@ contains
       end if
       allocate (atom_charges(n))
       do i = 1, n
-         item = KEY//"("//int_to_key(i)//")"
-         ! The library converts: 0.5 and "1" would both be read as integers.
-         call json%info(item, found=found, var_type=kind)
-         if (.not. found .or. kind /= json_integer) then
-            call error%set(ERROR_VALIDATION, KEY//" is a list of integers, and entry "// &
-                           int_to_key(i)//" is not one.")
-            return
-         end if
-         call require_int(json, item, atom_charges(i), error)
+         call require_int(json, KEY//"("//int_to_key(i)//")", atom_charges(i), error)
          if (error%has_error()) return
       end do
    end subroutine read_atom_charges
@@ -2224,7 +2194,7 @@ contains
 
       character(len=*), parameter :: BLOCK = "keywords.optimization."
       logical :: found
-      integer :: i, kind, n
+      integer :: i, n
       integer :: states(2)
 
       if (error%has_error()) return
@@ -2237,15 +2207,7 @@ contains
                            "the two states to intersect.")
             return
          end if
-         ! The type is checked because the library converts: 1.5 and "1" would
-         ! both be read as 1.
          do i = 1, 2
-            call json%info(BLOCK//"states("//int_to_key(i)//")", found=found, var_type=kind)
-            if (.not. found .or. kind /= json_integer) then
-               call error%set(ERROR_VALIDATION, BLOCK//"states must be two integers, "// &
-                              "for example [1, 2].")
-               return
-            end if
             call require_int(json, BLOCK//"states("//int_to_key(i)//")", states(i), error)
             if (error%has_error()) return
          end do
@@ -2302,8 +2264,8 @@ contains
                            int_to_key(i)//")", atom)
          if (atom < 0) then
             call error%set(ERROR_VALIDATION, &
-                           "keywords.optimization.frozen_atoms entry "//trim(to_char(i))// &
-                           " is not an atom index. Indices are 0-based.")
+                           "keywords.optimization.frozen_atoms["//int_to_key(i - 1)// &
+                           "] is not an atom index. Indices are 0-based.")
             return
          end if
          config%opt_frozen_atoms(i) = atom + 1
@@ -2341,7 +2303,7 @@ contains
          config%opt_constraint_kinds(i) = constraint_from_string(kind_text)
          expected = constraint_atom_count(config%opt_constraint_kinds(i))
          if (expected == 0) then
-            call error%set(ERROR_VALIDATION, "constraint "//trim(to_char(i))// &
+            call error%set(ERROR_VALIDATION, shown(prefix)// &
                            ' has type "'//trim(kind_text)//'". Use bond, angle, '// &
                            "torsion, cartesian or bond-difference.")
             return
@@ -2349,12 +2311,12 @@ contains
 
          call json%info(prefix//".atoms", found=found, n_children=n_atoms_here)
          if (.not. found) then
-            call error%set(ERROR_VALIDATION, "constraint "//trim(to_char(i))// &
+            call error%set(ERROR_VALIDATION, shown(prefix)// &
                            " names no atoms")
             return
          end if
          if (n_atoms_here /= expected) then
-            call error%set(ERROR_VALIDATION, "constraint "//trim(to_char(i))//' is a "'// &
+            call error%set(ERROR_VALIDATION, shown(prefix)//' is a "'// &
                            trim(kind_text)//'", which is measured over '// &
                            trim(to_char(expected))//" atoms, but "// &
                            trim(to_char(n_atoms_here))//" were given.")
@@ -2365,7 +2327,7 @@ contains
             atom = -1
             call optional_int(json, prefix//".atoms("//int_to_key(k)//")", atom)
             if (atom < 0) then
-               call error%set(ERROR_VALIDATION, "constraint "//trim(to_char(i))// &
+               call error%set(ERROR_VALIDATION, shown(prefix)// &
                               " has an atom that is not an index. Indices are 0-based.")
                return
             end if
@@ -2486,8 +2448,7 @@ contains
          prefix = "keywords.guess.subscf.steps("//trim(to_char(i))//")"
          call optional_string(json, prefix//".basis", config%guess_steps(i)%basis)
          if (.not. allocated(config%guess_steps(i)%basis)) then
-            call error%set(ERROR_VALIDATION, "guess step "//trim(to_char(i))// &
-                           " has no basis")
+            call error%set(ERROR_VALIDATION, shown(prefix)//" has no basis")
             return
          end if
          call optional_int(json, prefix//".maxiter", config%guess_steps(i)%maxiter)
@@ -2524,7 +2485,7 @@ contains
       call require_int(json, prefix//".molecular_multiplicity", multiplicity, error)
       if (error%has_error()) return
       if (multiplicity <= 0) then
-         call error%set(ERROR_VALIDATION, prefix//".molecular_multiplicity must be >= 1")
+         call error%set(ERROR_VALIDATION, shown(prefix)//".molecular_multiplicity must be >= 1")
          return
       end if
 
@@ -2586,19 +2547,10 @@ contains
 
       character(len=*), parameter :: KEY = "keywords.correlation.local"
       character(len=:), allocatable :: text
-      integer :: kind
       logical :: given
 
       if (error%has_error()) return
-      call json%info(KEY, found=given, var_type=kind)
-      if (given) then
-         ! The block being there is the request, so `false` would turn it on.
-         if (kind /= json_object) then
-            call error%set(ERROR_VALIDATION, KEY//" must be an object, for example "// &
-                           '{"accuracy": "tight"}. Leave it out for the canonical energy.')
-            return
-         end if
-      end if
+      call json%info(KEY, found=given)
       if (given .and. .not. config%corr_local%enabled) then
          if (config%method /= METHOD_TYPE_DFT) then
             call error%set(ERROR_VALIDATION, KEY//" was given, and model.method is not a "// &
@@ -2817,8 +2769,8 @@ contains
                            config%mcscf_state_weights(i), error)
          if (error%has_error()) return
          if (config%mcscf_state_weights(i) < 0.0_dp) then
-            call error%set(ERROR_VALIDATION, "keywords.mcscf.weights("// &
-                           trim(to_char(i))//") is "// &
+            call error%set(ERROR_VALIDATION, "keywords.mcscf.weights["// &
+                           int_to_key(i - 1)//"] is "// &
                            trim(to_char(config%mcscf_state_weights(i)))// &
                            "; a state weight cannot be negative.")
             return
@@ -2876,7 +2828,7 @@ contains
          call require_int(json, PATH//"("//int_to_key(i)//")", roots(i), error)
          if (error%has_error()) return
          if (roots(i) < 1 .or. roots(i) > config%mcscf_n_states) then
-            call error%set(ERROR_VALIDATION, PATH//"("//trim(to_char(i))//") is "// &
+            call error%set(ERROR_VALIDATION, PATH//"["//int_to_key(i - 1)//"] is "// &
                            trim(to_char(roots(i)))//"; roots are 1-based and there are "// &
                            trim(to_char(config%mcscf_n_states))//" averaged states.")
             return
@@ -2924,23 +2876,23 @@ contains
          pair_path = PATH//"("//int_to_key(ip)//")"
          call json%get(pair_path, pair, found)
          if (.not. found .or. .not. allocated(pair)) then
-            call error%set(ERROR_PARSE, pair_path//" is not a list")
+            call error%set(ERROR_PARSE, shown(pair_path)//" is not a list")
             return
          end if
          if (size(pair) /= 2) then
-            call error%set(ERROR_VALIDATION, pair_path//" must be [state_i, state_j]")
+            call error%set(ERROR_VALIDATION, shown(pair_path)//" must be [state_i, state_j]")
             return
          end if
          do k = 1, 2
             if (pair(k) < 1 .or. pair(k) > config%mcscf_n_states) then
-               call error%set(ERROR_VALIDATION, pair_path//" entry "// &
+               call error%set(ERROR_VALIDATION, shown(pair_path)//" entry "// &
                               trim(to_char(pair(k)))//" is not one of the "// &
                               trim(to_char(config%mcscf_n_states))//" averaged states.")
                return
             end if
          end do
          if (pair(1) == pair(2)) then
-            call error%set(ERROR_VALIDATION, pair_path//": a coupling needs two "// &
+            call error%set(ERROR_VALIDATION, shown(pair_path)//": a coupling needs two "// &
                            "different states, not ["//trim(to_char(pair(1)))//", "// &
                            trim(to_char(pair(2)))//"].")
             return
@@ -3003,7 +2955,7 @@ contains
       call json%info(prefix//".symbols", found=has_symbols, n_children=natoms)
 
       if (has_xyz .and. has_symbols) then
-         call error%set(ERROR_VALIDATION, prefix// &
+         call error%set(ERROR_VALIDATION, shown(prefix)// &
                         ": give either xyz or symbols+geometry, not both")
          return
       end if
@@ -3014,23 +2966,23 @@ contains
          ! Relative to the input deck, so a deck and its geometries travel
          ! together regardless of where the job is launched from.
          call read_xyz_file(join_path(base_dir, xyz_rel), geom, error)
-         if (error%has_error()) call error%add_context(prefix//".xyz")
+         if (error%has_error()) call error%add_context(shown(prefix)//".xyz")
          return
       end if
 
       if (.not. has_symbols .or. natoms <= 0) then
-         call error%set(ERROR_VALIDATION, prefix// &
+         call error%set(ERROR_VALIDATION, shown(prefix)// &
                         ": must give either xyz or symbols+geometry")
          return
       end if
 
       call json%get(prefix//".geometry", flat, found)
       if (.not. found .or. .not. allocated(flat)) then
-         call error%set(ERROR_VALIDATION, prefix//".geometry is missing")
+         call error%set(ERROR_VALIDATION, shown(prefix)//".geometry is missing")
          return
       end if
       if (size(flat) /= 3*natoms) then
-         call error%set(ERROR_VALIDATION, prefix//".geometry: expected "// &
+         call error%set(ERROR_VALIDATION, shown(prefix)//".geometry: expected "// &
                         int_to_key(3*natoms)//" values, got "//int_to_key(size(flat)))
          return
       end if
@@ -3093,13 +3045,13 @@ contains
       call json%info(prefix//".fragment_potentials", found=has_list, n_children=n_pot)
       has_list = has_list .and. .not. allocated(shared)
       if (has_list .and. n_pot /= nfrag) then
-         call error%set(ERROR_VALIDATION, prefix// &
+         call error%set(ERROR_VALIDATION, shown(prefix)// &
                         ": 'fragment_potentials' has "//int_to_key(n_pot)// &
                         " entries for "//int_to_key(nfrag)//" fragments")
          return
       end if
       if (allocated(shared) .and. .not. uniform .and. nfrag > 1) then
-         call error%set(ERROR_VALIDATION, prefix// &
+         call error%set(ERROR_VALIDATION, shown(prefix)// &
                         ": 'fragment_potentials' is a single potential for "// &
                         int_to_key(nfrag)//" fragments, which only makes sense with "// &
                         "'uniform_system': true")
@@ -3112,16 +3064,16 @@ contains
 
          call json%get(frag_path, indices, found)
          if (.not. found .or. .not. allocated(indices)) then
-            call error%set(ERROR_PARSE, frag_path//" is not a list of atom indices")
+            call error%set(ERROR_PARSE, shown(frag_path)//" is not a list of atom indices")
             return
          end if
          n_here = size(indices)
          if (n_here == 0) then
-            call error%set(ERROR_VALIDATION, frag_path//" is empty")
+            call error%set(ERROR_VALIDATION, shown(frag_path)//" is empty")
             return
          end if
          if (any(indices < 0) .or. any(indices >= natoms)) then
-            call error%set(ERROR_VALIDATION, frag_path// &
+            call error%set(ERROR_VALIDATION, shown(frag_path)// &
                            ": atom index out of range for natoms="//int_to_key(natoms)// &
                            " (indices are 0-based)")
             return
@@ -3160,7 +3112,7 @@ contains
       if (uniform) then
          do ifrag = 2, nfrag
             if (size(fragments(ifrag)%indices) /= size(fragments(1)%indices)) then
-               call error%set(ERROR_VALIDATION, prefix// &
+               call error%set(ERROR_VALIDATION, shown(prefix)// &
                               ": 'uniform_system' is true but fragment "// &
                               int_to_key(ifrag)//" has "// &
                               int_to_key(size(fragments(ifrag)%indices))// &
@@ -3201,20 +3153,20 @@ contains
          bond_path = prefix//".connectivity("//int_to_key(ibond)//")"
          call json%get(bond_path, triple, found)
          if (.not. found .or. .not. allocated(triple)) then
-            call error%set(ERROR_PARSE, bond_path//" is not a list")
+            call error%set(ERROR_PARSE, shown(bond_path)//" is not a list")
             return
          end if
          if (size(triple) /= 3) then
-            call error%set(ERROR_VALIDATION, bond_path//" must be [i, j, order]")
+            call error%set(ERROR_VALIDATION, shown(bond_path)//" must be [i, j, order]")
             return
          end if
          if (any(triple(1:2) < 0) .or. any(triple(1:2) >= natoms)) then
-            call error%set(ERROR_VALIDATION, bond_path// &
+            call error%set(ERROR_VALIDATION, shown(bond_path)// &
                            ": atom index out of range for natoms="//int_to_key(natoms))
             return
          end if
          if (triple(3) <= 0) then
-            call error%set(ERROR_VALIDATION, bond_path//": bond order must be positive")
+            call error%set(ERROR_VALIDATION, shown(bond_path)//": bond order must be positive")
             return
          end if
 
@@ -3283,42 +3235,37 @@ contains
       found = .false.
       call json%info(path, found=there, var_type=kind)
       if (.not. there) return
-      found = kind == wanted
-      if (kind == json_integer .and. wanted == json_real) found = .true.
-      if (kind == json_real .and. wanted == json_integer) then
-         ! 2.0 is an integer that some writers put this way.
-         call json%get(path, number, there)
-         found = abs(number) < real(huge(1), dp) .and. abs(number - anint(number)) <= 0.0_dp
-      end if
+      number = 0.0_dp
+      if (kind == json_real) call json%get(path, number, there)
+      found = json_type_fits(kind, wanted, number)
       if (found .or. allocated(json%wrong_type)) return
-      json%wrong_type = path//" must be "//type_name(wanted)//", and the deck gives it "// &
-                        type_name(kind)//"."
+      json%wrong_type = shown(path)//" must be "//json_type_name(wanted)// &
+                        ", and the deck gives it "//json_type_name(kind)//"."
    end subroutine look_for
 
-   pure function type_name(kind) result(name)
-      !! A JSON type, as a message names it
-      integer, intent(in) :: kind
-      character(len=:), allocatable :: name
+   pure function shown(path) result(text)
+      !! A path as a message gives it: the library's `molecules(1).fragments(2)`
+      !! is `molecules[0].fragments[1]`
+      character(len=*), intent(in) :: path
+      character(len=:), allocatable :: text
 
-      select case (kind)
-      case (json_integer)
-         name = "an integer"
-      case (json_real)
-         name = "a number"
-      case (json_logical)
-         name = "true or false"
-      case (json_string)
-         name = "a string"
-      case (json_object)
-         name = "an object"
-      case (json_array)
-         name = "a list"
-      case (json_null)
-         name = "null"
-      case default
-         name = "something else"
-      end select
-   end function type_name
+      integer :: at, opened, closed, number, status
+
+      text = ""
+      at = 1
+      do
+         opened = index(path(at:), "(")
+         if (opened == 0) exit
+         opened = at + opened - 1
+         closed = opened + index(path(opened:), ")") - 1
+         if (closed < opened) exit
+         read (path(opened + 1:closed - 1), *, iostat=status) number
+         if (status /= 0) exit
+         text = text//path(at:opened - 1)//"["//int_to_key(number - 1)//"]"
+         at = closed + 1
+      end do
+      text = text//path(at:)
+   end function shown
 
    subroutine get_string(json, path, value, found)
       !! `json%get`, for a key whose value has to have this type
@@ -3376,11 +3323,30 @@ contains
 
       logical :: found
 
-      call json%get(path, value, found)
+      call get_string(json, path, value, found)
       if (.not. found .or. .not. allocated(value)) then
-         call error%set(ERROR_VALIDATION, "Missing required key: "//path)
+         call error%set(ERROR_VALIDATION, "Missing required key: "//shown(path))
       end if
    end subroutine require_string
+
+   subroutine require_label(json, path, value, error)
+      !! `require_string`, for a key no calculation reads: a number does too,
+      !! kept as the library writes it
+      type(deck_file_t), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      character(len=:), allocatable, intent(out) :: value
+      type(error_t), intent(out) :: error
+
+      integer :: kind
+      logical :: found
+
+      call json%info(path, found=found, var_type=kind)
+      if (found .and. (kind == json_integer .or. kind == json_real)) then
+         call json%get(path, value, found)
+      else
+         call require_string(json, path, value, error)
+      end if
+   end subroutine require_label
 
    subroutine require_int(json, path, value, error)
       !! Fetch an integer, or record a missing-key error
@@ -3392,7 +3358,7 @@ contains
       logical :: found
 
       call get_int(json, path, value, found)
-      if (.not. found) call error%set(ERROR_VALIDATION, "Missing required key: "//path)
+      if (.not. found) call error%set(ERROR_VALIDATION, "Missing required key: "//shown(path))
    end subroutine require_int
 
    subroutine require_real(json, path, value, error)
@@ -3405,7 +3371,7 @@ contains
       logical :: found
 
       call get_real(json, path, value, found)
-      if (.not. found) call error%set(ERROR_VALIDATION, "Missing required key: "//path)
+      if (.not. found) call error%set(ERROR_VALIDATION, "Missing required key: "//shown(path))
    end subroutine require_real
 
    subroutine optional_string(json, path, value)

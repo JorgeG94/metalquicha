@@ -2,30 +2,46 @@
 module mqc_czt_lone_pair_space
    !! Quasi-atomic orbitals confined to occupation-restricted subspaces depend
    !! on the orbitals each subspace spans, and those need not be a property of
-   !! the wave function. With at most one hole in the lone pairs of a diatomic
-   !! molecule with a single bond, the same wave function lies in the spaces of
-   !! a closed curve of partitions (`mqc_ormas_partition`). An orbital
-   !! optimisation stops anywhere on it, at one energy, and the rows of the
-   !! energy of formation differ by hartrees from one point to another.
+   !! the wave function: it can lie in the spaces of several partitions, or of
+   !! a continuum of them, at one energy, with the rows of the energy of
+   !! formation hartrees apart from one to another.
    !!
-   !! Of the partitions that hold the wave function, `settle_partition` takes
-   !! the one whose confined quasi-atomic orbitals are the most atomic. That is
-   !! the function the quasi-atomic orbitals themselves maximise, so the
-   !! partition is chosen by what defines them, and where one of the partitions
-   !! holds the freely localized orbitals it is the one found and the table is
-   !! that of the free localization. A complete space holds every partition, and
-   !! there the confinement has nothing to keep.
+   !! `settle_partition` takes the partition whose confined quasi-atomic
+   !! orbitals are the most atomic, which is the function the quasi-atomic
+   !! orbitals themselves maximise. Where a partition holds the freely localized
+   !! orbitals it is the one found, and the orbitals are those.
    !!
-   !! A freedom of another kind is refused by name.
+   !! What it can list is this:
+   !!
+   !! - *two holes, two bond orbitals, one hole in the lone pairs*, which is a
+   !!   single bond between two atoms. The wave function is a symmetric matrix
+   !!   `M` over pairs of holes, and a partition holds it where `l.M l' = 0` for
+   !!   all its lone pairs. `M` has two eigenvalues of either sign, or fewer, and
+   !!   the lone pairs are its null vectors and a plane in the rest: one of the
+   !!   two closed families of planes a quadric has. Both are followed, and they
+   !!   run into one where an eigenvalue vanishes.
+   !! - *images of the partition under sign changes of natural orbitals*. One
+   !!   that leaves the two-particle density as it is takes a partition that
+   !!   holds the wave function to another, whatever its windows and however many
+   !!   subspaces it has. Reflections and an inversion are of this kind, so the
+   !!   mirror image of lone pairs that lean to one side is found. A rotation
+   !!   that mixes degenerate natural orbitals, as a threefold axis has, is not.
+   !!
+   !! Any other freedom is refused by name, and so are two partitions that are
+   !! as atomic as each other and give the atoms different electrons.
+   ! TODO(mqc): an isolated partition no such sign change leads to is not found,
+   ! and the table is then that of the one given, without a word.
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
    use pic_lapack_interfaces, only: pic_syev
    use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
+   use mqc_physical_constants, only: PI
+   use mqc_ci_transform, only: scatter_restricted_ci
    use mqc_czt_quao, only: quasi_atomic_orbitals, quao_result_t
    use mqc_ormas_ci, only: ormas_density_matrices
    use mqc_ormas_partition, only: partition_leak, carry_to_partition
-   use mqc_ormas_space, only: ormas_space_t, describes_a_cas
+   use mqc_ormas_space, only: ormas_space_t
    implicit none
    private
 
@@ -35,36 +51,46 @@ module mqc_czt_lone_pair_space
 
    real(dp), parameter :: NO_LEAK = 1.0e-12_dp
       !! Squared norm per radian squared under which a rotation is said to leave
-      !! the wave function in its space, and what an orbital may lack of two
-      !! electrons and count as full. Rounding leaves 1e-15; in 23 partitions
-      !! of 13 molecules that hold their wave function alone, the softest
-      !! rotation takes out 3e-7.
-   real(dp), parameter :: BLOCKED = 1.0e-8_dp
-      !! Weight of a pair of holes in one orbital above which a full lone pair
-      !! cannot turn towards it
-   real(dp), parameter :: ARC_STEP = 0.05_dp
-      !! Radians between two points looked at on the curve
-   integer, parameter :: MAX_ARC_STEPS = 1000
-   integer, parameter :: MAX_RESTORE = 30
-      !! Newton steps back onto the curve. Three or four do.
-   integer, parameter :: MAX_REFINE = 60
-      !! Newton steps to the top of a maximum. Four or five do.
-   real(dp), parameter :: ON_THE_CURVE = 1.0e-10_dp
-      !! Radians the last step back onto the curve may have
-   real(dp), parameter :: AT_THE_TOP = 1.0e-9_dp
-      !! Slope of the atomic character, per radian, that is a maximum's
+      !! the wave function in its space, and squared norm outside a partition
+      !! under which that is said to hold it. Rounding leaves 1e-15; in 23
+      !! partitions of 13 molecules the softest rotation takes out 3e-7.
+   real(dp), parameter :: SYMMETRIC = 1.0e-6_dp
+      !! How far a matrix of two holes may be from a singlet's
+   real(dp), parameter :: FAINT = 1.0e-8_dp
+      !! An eigenvalue of that matrix whose sign may be rounding's
+   real(dp), parameter :: SMALLEST = 1.0e-24_dp
+      !! What a vanishing one is raised to, for its root to be divided by
+   integer, parameter :: EVEN_POINTS = 128
+      !! Partitions looked at around each closed family
+   integer, parameter :: HALVINGS = 40
+      !! How often the distance to a quarter turn is halved for more of them.
+      !! Where two eigenvalues are small, nearly all of the family is one
+      !! partition and the rest passes in a small angle about these.
+   integer, parameter :: MAX_BISECTIONS = 200
+   real(dp), parameter :: FLAT = 1.0e-15_dp
+      !! Slope of the character, per radian, that is rounding's
+   real(dp), parameter :: EXACTLY = 1.0e-10_dp
+      !! How far an occupation may be from two, or from none, and be that
+   real(dp), parameter :: NOT_ZERO = 1.0e-6_dp
+      !! An element of the two-particle density a symmetry has to respect. What
+      !! convergence leaves of one that should vanish is under 1e-8; water with
+      !! one hole, whose wave function leans to one side, has 1e-4.
+   integer, parameter :: MAX_SIGNS = 31       !! Orbitals whose signs fit an integer
+   integer, parameter :: MAX_PATTERNS = 256   !! Symmetries looked at, or twice that
    real(dp), parameter :: SAME = 1.0e-9_dp
       !! Under this two characters, or two occupations, are equal
-   real(dp), parameter :: SAME_POPULATION = 1.0e-6_dp
-      !! Electrons on an atom under which two partitions describe one atom
-   real(dp), parameter :: SHARED_ENOUGH = 0.7_dp
-      !! Least squared overlap of the lone pairs of two partitions a wave
-      !! function is carried between in one step
+   real(dp), parameter :: SAME_POPULATION = 1.0e-4_dp
+      !! Electrons on an atom under which two partitions describe one atom. The
+      !! two families of a pair of holes all but meet where an eigenvalue is
+      !! small, and orbitals converged to 1e-6 hold the point apart by 1e-5.
+   real(dp), parameter :: SAME_PARTITION = 1.0e-4_dp
+      !! Distance of two projectors on the lone pairs under which they are one
 
    character(len=*), parameter :: LOCALIZE_FREELY = "Localize over the complete "// &
                                   "valence space with properties.bonding_analysis."// &
-                                  "restrict_localization: false, or close the lone "// &
-                                  "pairs with keywords.mcscf.ormas.lone_pair_holes: 0."
+                                  "restrict_localization: false, where that space is "// &
+                                  "small enough, or close the lone pairs with "// &
+                                  "keywords.mcscf.ormas.lone_pair_holes: 0."
       !! The two analyses that do not depend on the partition
 
    type :: atomic_claims_t
@@ -77,10 +103,13 @@ module mqc_czt_lone_pair_space
 
    type :: settled_partition_t
       !! What became of a partition
-      logical :: complete = .false.
-         !! The windows exclude no determinant: there is no partition to keep
       logical :: moved = .false.
          !! The wave function lies in others as well, and one was chosen
+      real(dp) :: faint = 0.0_dp
+         !! Modulus of the fourth eigenvalue of a normalised pair of holes, on
+         !! which a second family of partitions rests; zero for any other state
+      logical :: holds_free = .false.
+         !! The one chosen holds the freely localized orbitals
       real(dp) :: character_given = 0.0_dp, character = 0.0_dp
          !! Mean atomic character confined to the partition given, and to the
          !! one chosen
@@ -91,36 +120,45 @@ module mqc_czt_lone_pair_space
          !! (n_determinants), the wave function in them; allocated when `moved`
    end type settled_partition_t
 
-   type :: family_t
-      !! The partitions of two subspaces with at most one hole in the first
-      integer :: n_lone = 0, n_closed = 0, n_orbitals = 0
-         !! Orbitals of the first subspace, those of them full in every
-         !! determinant, which come first, and all
+   type :: judge_t
+      !! What a partition's orbitals are judged by
+      integer :: n_lone = 0                       !! Orbitals of the first subspace
+      integer, allocatable :: first(:)            !! Where each subspace starts
       real(dp), allocatable :: dm1(:, :)          !! In the orbitals given
-      real(dp), allocatable :: holes(:, :, :, :)
-         !! `sum_st <a_qt a_ps a+_rs a+_st>` at `(p, q, r, s)`, in them: the
-         !! squared norm of the wave function with two electrons added. Zero
-         !! over the lone pairs.
-      real(dp), allocatable :: orbitals(:, :)     !! (n_ao, n_orbitals), them
-   end type family_t
+      real(dp), allocatable :: orbitals(:, :)     !! (n_ao, n_active), them
+      type(atomic_claims_t) :: atoms
+      real(dp) :: free = 0.0_dp                   !! Atomic character, not confined
+   end type judge_t
 
    type :: point_t
-      !! One partition of the family
+      !! One partition
       real(dp), allocatable :: rotation(:, :)     !! As `settled_partition_t`
-      real(dp), allocatable :: tangent(:, :)
-         !! (bond orbitals, open lone pairs), where the curve goes, of norm one
       real(dp) :: character = 0.0_dp
-      real(dp) :: slope = 0.0_dp                  !! Of `character` along `tangent`
+         !! Zero where the partition cannot be divided among the atoms
+      real(dp) :: filled = 0.0_dp                 !! Electrons in its lone pairs
       real(dp), allocatable :: population(:)      !! (n_atoms), valence electrons
+      real(dp), allocatable :: pull(:, :)
+         !! (bond orbitals, lone pairs), the character's gradient over the
+         !! rotations of a lone pair towards a bond orbital
    end type point_t
+
+   type :: planes_t
+      !! The lone pairs a matrix of two holes allows
+      real(dp), allocatable :: null_space(:, :)   !! (n, n - 4), in all of them
+      real(dp) :: p(2) = 0.0_dp, q(2) = 0.0_dp
+         !! Moduli of the eigenvalues of one sign, and of the other, which has
+         !! the smallest of the four
+      real(dp), allocatable :: vp(:, :), vq(:, :)   !! (n, 2), their vectors
+      real(dp) :: faint = 0.0_dp   !! The smallest of the four, as it was read
+   end type planes_t
 
 contains
 
    subroutine settle_partition(space, ci, orbitals, atoms, settled, error)
       !! The partition an analysis confined to subspaces is to use
       !!
-      !! Neither `complete` nor `moved` comes back where the wave function has
-      !! the partition given and no other near it, and nothing is changed.
+      !! `moved` comes back false where the wave function is not known to have
+      !! another partition, or the one given is the most atomic already.
       type(ormas_space_t), intent(in) :: space
       real(dp), intent(in) :: ci(:)            !! (space%n_determinants)
       real(dp), intent(in) :: orbitals(:, :)   !! (n_ao, n_active)
@@ -128,363 +166,490 @@ contains
       type(settled_partition_t), intent(out) :: settled
       type(error_t), intent(inout) :: error
 
-      type(family_t) :: family
-      type(point_t) :: start
-      type(point_t), allocatable :: curve(:)
-      real(dp), allocatable :: leak(:, :), values(:)
-      integer :: i, k, n_free, n_curves
+      type(judge_t) :: judge
+      type(planes_t) :: planes
+      type(point_t) :: given
+      type(point_t), allocatable :: candidates(:)
+      real(dp), allocatable :: dm2(:, :, :, :), leak(:, :), values(:)
+      logical :: is_family, one_hole
+      integer :: i, k, n_free
 
       if (error%has_error()) return
-      if (describes_a_cas(space)) then
-         settled%complete = .true.
-         return
-      end if
+      one_hole = space%n_subspaces == 2 .and. &
+                 space%max_electrons(1) == 2*space%n_orbitals(1) .and. &
+                 space%min_electrons(1) == 2*space%n_orbitals(1) - 1
+      is_family = .false.
+      if (one_hole) call open_planes(space, ci, planes, is_family, error)
+      if (error%has_error()) return
 
-      n_free = 0
-      do i = 1, space%n_subspaces
-         do k = i + 1, space%n_subspaces
-            call partition_leak(space, ci, i, k, leak, error)
-            call eigen(leak, values, error)
-            if (error%has_error()) return
-            n_free = n_free + count(values < NO_LEAK)
+      if (.not. is_family) then
+         n_free = 0
+         do i = 1, space%n_subspaces
+            do k = i + 1, space%n_subspaces
+               call partition_leak(space, ci, i, k, leak, error)
+               call eigen(leak, values, error)
+               if (error%has_error()) return
+               n_free = n_free + count(values < NO_LEAK)
+            end do
          end do
-      end do
-      if (n_free == 0) return
-
-      if (space%n_subspaces /= 2 .or. &
-          space%max_electrons(1) /= 2*space%n_orbitals(1) .or. &
-          space%min_electrons(1) /= 2*space%n_orbitals(1) - 1) then
-         call refuse(n_free, error)
-         return
+         if (n_free > 0) then
+            call error%set(ERROR_VALIDATION, "the wave function does not determine its "// &
+                           "occupation-restricted subspaces: "//to_char(n_free)// &
+                           " rotations between orbitals of two of them leave it, and its "// &
+                           "energy, as they are. Quasi-atomic orbitals confined to the "// &
+                           "subspaces, and every row of the energy of formation, would "// &
+                           "depend on where the calculation happened to stop. "// &
+                           LOCALIZE_FREELY)
+            return
+         end if
       end if
-      call open_family(space, ci, orbitals, family, start, error)
-      call count_curves(family, start, n_free, n_curves, error)
-      if (error%has_error() .or. n_curves == 0) return
 
-      call trace_curve(family, atoms, start, curve, error)
+      call ormas_density_matrices(space, ci, judge%dm1, dm2, error)
       if (error%has_error()) return
-      settled%character_given = curve(1)%character
-      call take_the_most_atomic(family, atoms, space, ci, curve, settled, error)
+      judge%n_lone = space%n_orbitals(1)
+      judge%first = space%first_orbital
+      judge%orbitals = orbitals
+      judge%atoms = atoms
+      given%rotation = identity(space%n_active_orbitals)
+      call measure(judge, given)
+      call measure_free(judge)
+      if (is_family) then
+         settled%faint = planes%faint
+         call follow_planes(judge, planes, candidates, error)
+      else
+         call find_images(judge, dm2, candidates, error)
+      end if
+      if (error%has_error()) return
+      call take_the_most_atomic(space, ci, judge, given,.not. is_family, candidates, &
+                                settled, error)
    end subroutine settle_partition
 
-   subroutine refuse(n_free, error)
-      !! A wave function that lies in partitions there is no choosing between
-      integer, intent(in) :: n_free   !! Rotations that leave it in its space
-      type(error_t), intent(inout) :: error
-
-      if (error%has_error()) return
-      call error%set(ERROR_VALIDATION, "the wave function does not determine its "// &
-                     "occupation-restricted subspaces: "//to_char(n_free)//" rotations "// &
-                     "between orbitals of two of them leave it, and its energy, as they "// &
-                     "are. Quasi-atomic orbitals confined to the subspaces, and every row "// &
-                     "of the energy of formation, would depend on where the calculation "// &
-                     "happened to stop. Localize over the complete valence space with "// &
-                     "properties.bonding_analysis.restrict_localization: false, where "// &
-                     "that space is small enough, or close the lone pairs with "// &
-                     "keywords.mcscf.ormas.lone_pair_holes: 0.")
-   end subroutine refuse
-
-   subroutine open_family(space, ci, orbitals, family, start, error)
-      !! The density matrices that say which partitions hold a wave function
-      type(ormas_space_t), intent(in) :: space
+   subroutine open_planes(space, ci, planes, is_family, error)
+      !! Whether a wave function is a singlet pair of holes, and its matrix
+      type(ormas_space_t), intent(in) :: space   !! With one hole at most in the first
       real(dp), intent(in) :: ci(:)
-      real(dp), intent(in) :: orbitals(:, :)
-      type(family_t), intent(out) :: family
-      type(point_t), intent(out) :: start
-         !! The partition given, its full lone pairs turned to the front
+      type(planes_t), intent(out) :: planes
+      logical, intent(out) :: is_family
       type(error_t), intent(inout) :: error
 
-      real(dp), allocatable :: dm2(:, :, :, :), block(:, :), values(:)
-      integer :: p, q, r, s, n
+      real(dp), allocatable :: whole(:, :), pair(:, :), values(:), vectors(:, :)
+      integer, allocatable :: order(:), positive(:), negative(:)
+      logical, allocatable :: left(:)
+      integer :: n, p, q, k
 
-      if (error%has_error()) return
-      call ormas_density_matrices(space, ci, family%dm1, dm2, error)
-      if (error%has_error()) return
+      is_family = .false.
       n = space%n_active_orbitals
-      family%n_orbitals = n
-      family%n_lone = space%n_orbitals(1)
-      family%orbitals = orbitals
-
-      ! Normal ordering of a_qt a_ps a+_rs a+_st, summed over both spins.
-      allocate (family%holes(n, n, n, n))
-      associate (d => family%dm1, w => family%holes)
-         do s = 1, n
-            do r = 1, n
-               do q = 1, n
-                  do p = 1, n
-                     w(p, q, r, s) = dm2(s, q, r, p)
-                     if (p == r) w(p, q, r, s) = w(p, q, r, s) - 2.0_dp*d(s, q)
-                     if (q == s) w(p, q, r, s) = w(p, q, r, s) - 2.0_dp*d(r, p)
-                     if (p == s) w(p, q, r, s) = w(p, q, r, s) + d(r, q)
-                     if (q == r) w(p, q, r, s) = w(p, q, r, s) + d(s, p)
-                     if (p == r .and. q == s) w(p, q, r, s) = w(p, q, r, s) + 4.0_dp
-                     if (p == s .and. q == r) w(p, q, r, s) = w(p, q, r, s) - 2.0_dp
-                  end do
-               end do
-            end do
-         end do
-      end associate
-
-      ! Fullest first
-      block = -family%dm1(:family%n_lone, :family%n_lone)
-      call eigen(block, values, error)
+      if (n < 4 .or. n - space%n_orbitals(1) /= 2 .or. space%n_alpha /= n - 1 .or. &
+          space%n_beta /= n - 1) return
+      call scatter_restricted_ci(space, ci, whole, error)
       if (error%has_error()) return
-      family%n_closed = count(2.0_dp + values < NO_LEAK)
-      allocate (start%rotation(n, n), source=0.0_dp)
-      do p = 1, n
-         start%rotation(p, p) = 1.0_dp
+      ! The string without orbital p is number n + 1 - p in ascending order, and
+      ! taking the electron out of the full shell has the sign (-1)^p.
+      allocate (pair(n, n))
+      do q = 1, n
+         do p = 1, n
+            pair(p, q) = whole(n + 1 - p, n + 1 - q)*(-1.0_dp)**(p + q)
+         end do
       end do
-      start%rotation(:family%n_lone, :family%n_lone) = block
-   end subroutine open_family
+      if (maxval(abs(pair - transpose(pair))) > SYMMETRIC) return
+      vectors = 0.5_dp*(pair + transpose(pair))
+      call eigen(vectors, values, error)
+      if (error%has_error()) return
 
-   subroutine count_curves(family, start, n_free, n_curves, error)
-      !! Sort the free rotations, and refuse those there is no following
+      allocate (order(n), left(n))
+      left = .true.
+      do k = 1, n
+         order(k) = maxloc(abs(values), 1, mask=left)
+         left(order(k)) = .false.
+      end do
+      ! Two of either sign, for a plane over which the matrix vanishes to
+      ! exist. That one does is known, so a sign too faint to read is the one
+      ! that is missing.
+      allocate (positive(0), negative(0))
+      do k = 1, 4
+         associate (at => order(k))
+            if (abs(values(at)) > FAINT) then
+               if (values(at) > 0.0_dp) positive = [positive, at]
+               if (values(at) < 0.0_dp) negative = [negative, at]
+            end if
+         end associate
+      end do
+      do k = 1, 4
+         if (abs(values(order(k))) > FAINT) cycle
+         if (size(positive) < 2) then
+            positive = [positive, order(k)]
+         else
+            negative = [negative, order(k)]
+         end if
+      end do
+      if (size(positive) /= 2 .or. size(negative) /= 2) return
+      if (any(positive == order(4))) then
+         call swap(positive, negative)
+      end if
+      planes%p = max(abs(values(positive)), SMALLEST)
+      planes%q = max(abs(values(negative)), SMALLEST)
+      planes%vp = vectors(:, positive)
+      planes%vq = vectors(:, negative)
+      planes%null_space = vectors(:, order(5:))
+      planes%faint = abs(values(order(4)))
+      is_family = .true.
+
+   contains
+
+      subroutine swap(one, other)
+         integer, allocatable, intent(inout) :: one(:), other(:)
+
+         integer, allocatable :: held(:)
+
+         held = one
+         one = other
+         other = held
+      end subroutine swap
+
+   end subroutine open_planes
+
+   subroutine plane_at(planes, family, angle, rotation, turning, error)
+      !! One partition of a family, and how its lone pairs move with the angle
       !!
-      !! A rotation of an open lone pair that costs nothing starts a curve. One
-      !! of a full lone pair towards a bond orbital does not where that orbital
-      !! can hold both holes: the lone pair would then have two, which shows in
-      !! second order only.
-      type(family_t), intent(in) :: family
-      type(point_t), intent(in) :: start
-      integer, intent(in) :: n_free
-      integer, intent(out) :: n_curves   !! Zero or one
+      !! With `y_j = v_j/sqrt(q_j) + sum_a R_ja u_a/sqrt(p_a)` for the two
+      !! eigenvectors `v` of one sign and `u` of the other, `y_i.M y_j = 0` for
+      !! every orthogonal `R`: the rotations are one family of planes and the
+      !! reflections the other. Written from the side that has the smallest
+      !! eigenvalue nothing cancels when that vanishes.
+      type(planes_t), intent(in) :: planes
+      integer, intent(in) :: family            !! 1 or -1, the determinant of `R`
+      real(dp), intent(in) :: angle
+      real(dp), allocatable, intent(out) :: rotation(:, :)
+         !! (n, n), lone pairs first
+      real(dp), allocatable, intent(out) :: turning(:, :)
+         !! (bond orbitals, lone pairs), the rotation of the one towards the
+         !! other per radian of `angle`
       type(error_t), intent(inout) :: error
 
-      real(dp), allocatable :: w(:, :, :, :), leak(:, :), values(:), towards(:, :)
-      real(dp), allocatable :: bonds(:, :)
-      real(dp) :: both
-      integer :: a, b, c, d, y, n_bond, n_compatible
+      real(dp), allocatable :: y(:, :), dy(:, :), projector(:, :), values(:), held(:, :)
+      real(dp) :: r(2, 2), dr(2, 2), metric(2, 2), inverse(2, 2)
+      real(dp) :: length
+      integer :: n, n_lone, j, a
 
-      n_curves = 0
-      if (error%has_error()) return
-      n_bond = family%n_orbitals - family%n_lone
-      call rotated_holes(family, start%rotation, w)
-      leak = open_leak(family, w)
-      call eigen(leak, values, error)
-      if (error%has_error()) return
-      n_curves = count(values < NO_LEAK)
+      n = size(planes%vp, 1)
+      n_lone = n - 2
+      r = reshape([cos(angle), family*sin(angle), -sin(angle), family*cos(angle)], [2, 2])
+      dr = reshape([-sin(angle), family*cos(angle), -cos(angle), -family*sin(angle)], [2, 2])
+      allocate (y(n, 2), dy(n, 2))
+      do j = 1, 2
+         y(:, j) = planes%vq(:, j)/sqrt(planes%q(j))
+         dy(:, j) = 0.0_dp
+         do a = 1, 2
+            y(:, j) = y(:, j) + r(j, a)*planes%vp(:, a)/sqrt(planes%p(a))
+            dy(:, j) = dy(:, j) + dr(j, a)*planes%vp(:, a)/sqrt(planes%p(a))
+         end do
+         length = norm2(y(:, j))
+         y(:, j) = y(:, j)/length
+         dy(:, j) = dy(:, j)/length
+      end do
+      metric = matmul(transpose(y), y)
+      inverse = reshape([metric(2, 2), -metric(2, 1), -metric(1, 2), metric(1, 1)], [2, 2])/ &
+                (metric(1, 1)*metric(2, 2) - metric(1, 2)*metric(2, 1))
 
-      allocate (towards(n_bond, n_bond), source=0.0_dp)
-      do b = 1, n_bond
-         do a = 1, n_bond
-            do y = 1, family%n_lone
-               towards(a, b) = towards(a, b) + &
-                               w(family%n_lone + a, y, family%n_lone + b, y) + &
-                               w(y, family%n_lone + a, y, family%n_lone + b)
-            end do
+      projector = -matmul(matmul(y, inverse), transpose(y)) &
+                  - matmul(planes%null_space, transpose(planes%null_space))
+      call eigen(projector, values, error)
+      if (error%has_error()) return
+      call move_alloc(projector, rotation)
+      held = matmul(transpose(y), rotation(:, :n_lone))
+      turning = matmul(matmul(matmul(transpose(rotation(:, n_lone + 1:)), dy), inverse), held)
+   end subroutine plane_at
+
+   subroutine follow_planes(judge, planes, candidates, error)
+      !! The maxima of the atomic character over both families of partitions
+      type(judge_t), intent(in) :: judge
+      type(planes_t), intent(in) :: planes
+      type(point_t), allocatable, intent(out) :: candidates(:)
+      type(error_t), intent(inout) :: error
+
+      type(point_t) :: point
+      real(dp), allocatable :: angle(:), height(:), slope(:)
+      integer :: family, k, n, before, after
+
+      if (error%has_error()) return
+      allocate (candidates(0))
+      angle = angles_to_look_at()
+      n = size(angle)
+      allocate (height(n), slope(n))
+      do family = 1, -1, -2
+         do k = 1, n
+            call look(family, angle(k), point, slope(k))
+            if (error%has_error()) return
+            height(k) = point%character
+         end do
+         do k = 1, n
+            before = modulo(k - 2, n) + 1
+            after = modulo(k, n) + 1
+            if (height(k) <= 0.0_dp .or. height(k) < height(before) .or. &
+                height(k) < height(after)) cycle
+            call climb(family, angle(k) - modulo(angle(k) - angle(before), 2.0_dp*PI), &
+                       angle(k), angle(k) + modulo(angle(after) - angle(k), 2.0_dp*PI), &
+                       slope(k), point)
+            if (error%has_error()) return
+            candidates = [candidates, point]
          end do
       end do
-      call eigen(towards, values, error)
-      bonds = -family%dm1(family%n_lone + 1:, family%n_lone + 1:)
-      n_compatible = count(values < NO_LEAK)
-      both = 1.0_dp
-      if (n_compatible > 0) then
-         both = 0.0_dp
-         associate (v => towards(:, 1), m => family%n_lone)
-            do d = 1, n_bond
-               do c = 1, n_bond
-                  do b = 1, n_bond
-                     do a = 1, n_bond
-                        both = both + v(a)*v(b)*v(c)*v(d)*w(m + a, m + b, m + c, m + d)
-                     end do
+
+   contains
+
+      subroutine look(family, angle, point, slope)
+         !! The partition at an angle, judged
+         integer, intent(in) :: family
+         real(dp), intent(in) :: angle
+         type(point_t), intent(out) :: point
+         real(dp), intent(out) :: slope   !! Of the character, per radian
+
+         real(dp), allocatable :: turning(:, :)
+
+         slope = 0.0_dp
+         call plane_at(planes, family, angle, point%rotation, turning, error)
+         if (error%has_error()) return
+         call measure(judge, point)
+         if (allocated(point%pull)) slope = sum(point%pull*turning)
+      end subroutine look
+
+      subroutine climb(family, before, at, after, slope_at, point)
+         !! The maximum between two points on either side of a higher one
+         integer, intent(in) :: family
+         real(dp), intent(in) :: before, at, after, slope_at
+         type(point_t), intent(out) :: point
+
+         real(dp) :: low, high, slope_low, slope_high, middle, slope
+         integer :: k
+
+         ! The slope at the highest point says on which side the top is.
+         low = merge(at, before, slope_at > 0.0_dp)
+         high = merge(after, at, slope_at > 0.0_dp)
+         call look(family, low, point, slope_low)
+         call look(family, high, point, slope_high)
+         call look(family, at, point, slope)
+         if (error%has_error()) return
+         if (.not. (slope_low > 0.0_dp .and. slope_high < 0.0_dp)) return
+         do k = 1, MAX_BISECTIONS
+            ! The secant's guess, or half the interval where it is no guess
+            middle = low + (high - low)*slope_low/(slope_low - slope_high)
+            if (modulo(k, 3) == 0 .or. middle <= low .or. middle >= high) then
+               middle = 0.5_dp*(low + high)
+            end if
+            if (middle <= low .or. middle >= high) exit
+            call look(family, middle, point, slope)
+            if (error%has_error()) return
+            if (slope > 0.0_dp) then
+               low = middle
+               slope_low = slope
+            else
+               high = middle
+               slope_high = slope
+            end if
+            if (min(slope_low, -slope_high) < FLAT) exit
+         end do
+         call look(family, merge(low, high, slope_low < -slope_high), point, slope)
+      end subroutine climb
+
+   end subroutine follow_planes
+
+   function angles_to_look_at() result(angle)
+      !! Even steps around the circle, and ever smaller ones about each quarter
+      real(dp), allocatable :: angle(:)   !! Ascending, in [0, 2 pi)
+
+      real(dp) :: held, offset
+      integer :: k, quarter, i, j
+
+      angle = [(2.0_dp*PI*k/EVEN_POINTS, k=0, EVEN_POINTS - 1)]
+      do quarter = 0, 3
+         offset = 2.0_dp*PI/EVEN_POINTS
+         do k = 1, HALVINGS
+            offset = 0.5_dp*offset
+            angle = [angle, modulo(0.5_dp*PI*quarter + offset, 2.0_dp*PI), &
+                     modulo(0.5_dp*PI*quarter - offset, 2.0_dp*PI)]
+         end do
+      end do
+      do i = 2, size(angle)
+         held = angle(i)
+         j = i - 1
+         do while (j >= 1)
+            if (angle(j) <= held) exit
+            angle(j + 1) = angle(j)
+            j = j - 1
+         end do
+         angle(j + 1) = held
+      end do
+   end function angles_to_look_at
+
+   subroutine find_images(judge, dm2, candidates, error)
+      !! The partition given under the sign changes that leave the wave function
+      !!
+      !! Over natural orbitals, a sign for each. Every element of the
+      !! two-particle density that is not zero says that the product of its four
+      !! signs is one: a system of equations over two elements. A symmetry that
+      !! mixes natural orbitals is not among its solutions.
+      type(judge_t), intent(in) :: judge
+      real(dp), intent(in) :: dm2(:, :, :, :)   !! In the orbitals given
+      type(point_t), allocatable, intent(out) :: candidates(:)
+      type(error_t), intent(inout) :: error
+
+      type(point_t) :: point
+      real(dp), allocatable :: natural(:, :), occupation(:), d(:, :, :, :), sign_of(:)
+      integer, allocatable :: equation(:), solutions(:)
+      logical, allocatable :: moves(:)
+      integer :: n, p, q, r, t, k, i, bit, row
+
+      allocate (candidates(0))
+      if (error%has_error()) return
+      n = size(judge%dm1, 1)
+      if (n > MAX_SIGNS) return
+      natural = judge%dm1
+      call eigen(natural, occupation, error)
+      if (error%has_error()) return
+      ! A full or an empty orbital changes sign for nothing.
+      moves = occupation > EXACTLY .and. occupation < 2.0_dp - EXACTLY
+      call rotated_tensor(dm2, natural, d)
+
+      ! Gauss elimination, a row for each leading bit
+      allocate (equation(0:n - 1), source=0)
+      do t = 1, n
+         do r = 1, n
+            do q = 1, n
+               do p = 1, n
+                  if (abs(d(p, q, r, t)) < NOT_ZERO) cycle
+                  row = 0
+                  do i = 1, 4
+                     k = merge(merge(p, q, i == 1), merge(r, t, i == 3), i <= 2)
+                     if (moves(k)) row = ieor(row, ibset(0, k - 1))
+                  end do
+                  do bit = n - 1, 0, -1
+                     if (.not. btest(row, bit)) cycle
+                     if (equation(bit) == 0) then
+                        equation(bit) = row
+                        exit
+                     end if
+                     row = ieor(row, equation(bit))
                   end do
                end do
             end do
-         end associate
-      end if
-      call eigen(bonds, values, error)
-      if (error%has_error()) return
+         end do
+      end do
+      solutions = solved()
 
-      if (n_curves > 1 .or. any(2.0_dp + values < NO_LEAK) .or. &
-          (family%n_closed > 0 .and. (n_compatible > 1 .or. both < BLOCKED)) .or. &
-          n_free /= n_curves + family%n_closed*n_compatible) call refuse(n_free, error)
-   end subroutine count_curves
+      allocate (sign_of(n))
+      do k = 1, size(solutions)
+         do i = 1, n
+            sign_of(i) = merge(-1.0_dp, 1.0_dp, btest(solutions(k), i - 1))
+         end do
+         point%rotation = matmul(natural*spread(sign_of, 1, n), transpose(natural))
+         if (is_known(point%rotation)) cycle
+         call measure(judge, point)
+         candidates = [candidates, point]
+      end do
 
-   subroutine rotated_holes(family, rotation, w)
-      !! `family%holes` in the orbitals of a partition
-      type(family_t), intent(in) :: family
-      real(dp), intent(in) :: rotation(:, :)
-      real(dp), allocatable, intent(out) :: w(:, :, :, :)
+   contains
+
+      function solved() result(patterns)
+         !! The patterns of changed signs that satisfy every equation
+         integer, allocatable :: patterns(:)
+
+         integer :: bit, k, held
+
+         patterns = [0]
+         ! A bit no equation leads with is free, and one that leads is settled
+         ! by the bits below it.
+         do bit = 0, n - 1
+            if (.not. moves(bit + 1)) cycle
+            if (equation(bit) == 0) then
+               if (size(patterns) >= MAX_PATTERNS) cycle
+               patterns = [patterns, ibset(patterns, bit)]
+            else
+               do k = 1, size(patterns)
+                  held = iand(patterns(k), equation(bit))
+                  if (mod(popcnt(held), 2) == 1) patterns(k) = ibset(patterns(k), bit)
+               end do
+            end if
+         end do
+      end function solved
+
+      logical function is_known(rotation) result(known)
+         !! Whether this is the partition given, or one of those already found
+         real(dp), intent(in) :: rotation(:, :)
+
+         integer :: k
+
+         known = distance(rotation, identity(n), judge%first) < SAME_PARTITION
+         do k = 1, size(candidates)
+            if (known) return
+            known = distance(rotation, candidates(k)%rotation, judge%first) < SAME_PARTITION
+         end do
+      end function is_known
+
+   end subroutine find_images
+
+   subroutine rotated_tensor(tensor, rotation, rotated)
+      !! A two-particle density in other orbitals
+      real(dp), intent(in) :: tensor(:, :, :, :)
+      real(dp), intent(in) :: rotation(:, :)   !! The other orbitals, one per column
+      real(dp), allocatable, intent(out) :: rotated(:, :, :, :)
 
       real(dp), allocatable :: before(:, :), after(:, :)
       integer :: n, turn
 
-      n = family%n_orbitals
-      before = reshape(family%holes, [n, n**3])
+      n = size(tensor, 1)
+      before = reshape(tensor, [n, n**3])
       allocate (after(n**3, n))
       ! Each product turns the index it acted on to the back.
       do turn = 1, 4
          call pic_gemm(before, rotation, after, transa="T")
          before = reshape(after, [n, n**3])
       end do
-      w = reshape(before, [n, n, n, n])
-   end subroutine rotated_holes
+      rotated = reshape(before, [n, n, n, n])
+   end subroutine rotated_tensor
 
-   pure function open_leak(family, w) result(leak)
-      !! `partition_leak` over the open lone pairs, from the pairs of holes
-      type(family_t), intent(in) :: family
-      real(dp), intent(in) :: w(:, :, :, :)   !! From `rotated_holes`
-      real(dp), allocatable :: leak(:, :)
-         !! Bond orbitals times open lone pairs, bond orbitals fastest
+   pure function distance(one, other, first) result(length)
+      !! Between the projectors on the subspaces of two partitions, the largest
+      real(dp), intent(in) :: one(:, :), other(:, :)   !! Their rotations
+      integer, intent(in) :: first(:)                  !! Where each subspace starts
+      real(dp) :: length
 
-      integer :: l, m, b, c, y, n_bond, n_open, row, column, lone
+      integer :: k, lo, hi
 
-      lone = family%n_lone
-      n_bond = family%n_orbitals - lone
-      n_open = lone - family%n_closed
-      allocate (leak(n_bond*n_open, n_bond*n_open), source=0.0_dp)
-      do m = family%n_closed + 1, lone
-         do c = 1, n_bond
-            column = c + (m - family%n_closed - 1)*n_bond
-            do l = family%n_closed + 1, lone
-               do b = 1, n_bond
-                  row = b + (l - family%n_closed - 1)*n_bond
-                  leak(row, column) = w(lone + b, m, l, lone + c) + w(m, lone + b, lone + c, l)
-                  if (l /= m) cycle
-                  do y = 1, lone
-                     leak(row, column) = leak(row, column) + &
-                                         w(lone + b, y, lone + c, y) + w(y, lone + b, y, lone + c)
-                  end do
-               end do
-            end do
-         end do
+      length = 0.0_dp
+      do k = 1, size(first)
+         lo = first(k)
+         hi = size(one, 2)
+         if (k < size(first)) hi = first(k + 1) - 1
+         length = max(length, norm2(matmul(one(:, lo:hi), transpose(one(:, lo:hi))) - &
+                                    matmul(other(:, lo:hi), transpose(other(:, lo:hi)))))
       end do
-      leak = 0.5_dp*(leak + transpose(leak))
-   end function open_leak
+   end function distance
 
-   subroutine turn(family, rotation, kappa)
-      !! Rotate the open lone pairs towards the bond orbitals by `kappa`
-      type(family_t), intent(in) :: family
-      real(dp), intent(inout) :: rotation(:, :)
-      real(dp), intent(in) :: kappa(:, :)   !! (bond orbitals, open lone pairs)
-
-      real(dp), allocatable :: generator(:, :), term(:, :), next(:, :), overlap(:, :)
-      integer :: k, i, n
-
-      n = family%n_orbitals
-      allocate (generator(n, n), source=0.0_dp)
-      associate (c => family%n_closed, m => family%n_lone)
-         generator(m + 1:, c + 1:m) = kappa
-         generator(c + 1:m, m + 1:) = -transpose(kappa)
-      end associate
-      term = rotation
-      allocate (next(n, n), overlap(n, n))
-      do k = 1, 30
-         call pic_gemm(term, generator, next)
-         term = next/real(k, dp)
-         rotation = rotation + term
-         if (maxval(abs(term)) < epsilon(1.0_dp)) exit
-      end do
-      ! What rounding took of the orthogonality, given back
-      call pic_gemm(rotation, rotation, overlap, transa="T")
-      overlap = -0.5_dp*overlap
-      do i = 1, n
-         overlap(i, i) = overlap(i, i) + 1.5_dp
-      end do
-      call pic_gemm(rotation, overlap, next)
-      rotation = next
-   end subroutine turn
-
-   subroutine land(family, point, along, error)
-      !! Bring a partition onto the curve, and find where that goes from there
-      type(family_t), intent(in) :: family
-      type(point_t), intent(inout) :: point   !! `rotation` in, and `tangent` out
-      real(dp), intent(in), optional :: along(:, :)
-         !! (n_orbitals, n_orbitals), a direction from `ambient` that `tangent`
-         !! is not to go against
-      type(error_t), intent(inout) :: error
-
-      real(dp), allocatable :: w(:, :, :, :), leak(:, :), values(:), slope(:), step(:)
-      integer :: attempt, b, l, y, i, n_bond, n_open
-
-      if (error%has_error()) return
-      associate (lone => family%n_lone, closed => family%n_closed)
-         n_bond = family%n_orbitals - lone
-         n_open = lone - closed
-         allocate (slope(n_bond*n_open))
-         do attempt = 1, MAX_RESTORE
-            call rotated_holes(family, point%rotation, w)
-            leak = open_leak(family, w)
-            call eigen(leak, values, error)
-            if (error%has_error()) return
-            slope = 0.0_dp
-            do l = 1, n_open
-               do b = 1, n_bond
-                  i = b + (l - 1)*n_bond
-                  do y = 1, lone
-                     slope(i) = slope(i) + w(closed + l, y, lone + b, y) + &
-                                w(y, closed + l, y, lone + b)
-                  end do
-               end do
-            end do
-            ! Across the curve only: along it, which is the first, is free.
-            step = 0.0_dp*slope
-            do i = 2, size(values)
-               step = step - leak(:, i)*dot_product(leak(:, i), slope)/values(i)
-            end do
-            point%tangent = reshape(leak(:, 1), [n_bond, n_open])
-            if (maxval(abs(step)) < 1.0e-13_dp) exit
-            call turn(family, point%rotation, reshape(step, [n_bond, n_open]))
-         end do
-      end associate
-      if (maxval(abs(step)) > ON_THE_CURVE) then
-         call error%set(ERROR_VALIDATION, "the partitions that hold this wave function "// &
-                        "could not be followed: a step along them does not come back to "// &
-                        "one. "//LOCALIZE_FREELY)
-         return
-      end if
-      if (.not. present(along)) return
-      if (sum(along*ambient(family, point)) < 0.0_dp) point%tangent = -point%tangent
-   end subroutine land
-
-   function ambient(family, point) result(direction)
-      !! A point's tangent in the orbitals given, `sum_bl |b> t_bl <l|`
-      type(family_t), intent(in) :: family
-      type(point_t), intent(in) :: point
-      real(dp), allocatable :: direction(:, :)
-
-      associate (u => point%rotation, c => family%n_closed, m => family%n_lone)
-         direction = matmul(matmul(u(:, m + 1:), point%tangent), transpose(u(:, c + 1:m)))
-      end associate
-   end function ambient
-
-   function lone_projector(family, point) result(projector)
-      !! The projector on a point's open lone pairs, in the orbitals given
-      type(family_t), intent(in) :: family
-      type(point_t), intent(in) :: point
-      real(dp), allocatable :: projector(:, :)
-
-      associate (l => point%rotation(:, family%n_closed + 1:family%n_lone))
-         projector = matmul(l, transpose(l))
-      end associate
-   end function lone_projector
-
-   subroutine measure(family, atoms, point, error)
-      !! The atomic character of the orbitals confined to a point's partition,
-      !! its slope along the curve and the atoms' populations
-      type(family_t), intent(in) :: family
-      type(atomic_claims_t), intent(in) :: atoms
-      type(point_t), intent(inout) :: point
-      type(error_t), intent(inout) :: error
+   subroutine measure(judge, point)
+      !! The atomic character of the orbitals confined to a partition, its
+      !! gradient over the rotations out of it, and the atoms' populations
+      type(judge_t), intent(in) :: judge
+      type(point_t), intent(inout) :: point   !! `rotation` in, the rest out
 
       type(quao_result_t) :: quao
       type(error_t) :: not_divided
       real(dp), allocatable :: rotated(:, :), projection(:, :), pull(:, :), own(:), density(:, :)
       logical :: starved
-      integer :: i, a, b, l, n
+      integer :: i, a, l, n, m
 
-      if (error%has_error()) return
-      n = family%n_orbitals
+      n = size(point%rotation, 1)
+      m = judge%n_lone
       point%character = 0.0_dp
-      point%slope = 0.0_dp
-      point%population = [(0.0_dp, a=1, size(atoms%count))]
-      allocate (rotated(size(family%orbitals, 1), n), density(n, n))
-      call pic_gemm(family%orbitals, point%rotation, rotated)
-      density = matmul(transpose(point%rotation), matmul(family%dm1, point%rotation))
-      call quasi_atomic_orbitals(atoms%atomic_numbers, rotated, family%n_lone, atoms%mixed, &
-                                 atoms%offset, atoms%count, quao, not_divided, &
-                                 valence_density=density, &
-                                 subspaces=[1, family%n_lone + 1], starved=starved)
+      point%population = [(0.0_dp, a=1, size(judge%atoms%count))]
+      if (allocated(point%pull)) deallocate (point%pull)
+      allocate (rotated(size(judge%orbitals, 1), n))
+      call pic_gemm(judge%orbitals, point%rotation, rotated)
+      density = matmul(transpose(point%rotation), matmul(judge%dm1, point%rotation))
+      point%filled = sum([(density(i, i), i=1, m)])
+      call quasi_atomic_orbitals(judge%atoms%atomic_numbers, rotated, m, judge%atoms%mixed, &
+                                 judge%atoms%offset, judge%atoms%count, quao, not_divided, &
+                                 valence_density=density, subspaces=judge%first, &
+                                 starved=starved)
       ! A partition that cannot be divided among the atoms is no candidate.
       if (not_divided%has_error() .or. starved) return
       point%character = quao%atomic_character
@@ -494,254 +659,130 @@ contains
          end associate
       end do
 
-      ! A maximum already of every rotation inside a subspace, so along the
-      ! curve the character changes as if the orbitals went with it rigidly.
-      allocate (projection(n, size(atoms%mixed, 2)), pull(n, n), own(n))
-      call pic_gemm(rotated, atoms%mixed, projection, transa="T")
+      ! A maximum already of every rotation inside a subspace, so towards
+      ! another partition the character changes as if the orbitals went rigidly.
+      allocate (projection(n, size(judge%atoms%mixed, 2)), pull(n, n), own(n))
+      call pic_gemm(rotated, judge%atoms%mixed, projection, transa="T")
       pull = 0.0_dp
       do i = 1, n
          associate (x => quao%to_valence_internal(:, i), &
-                    s => projection(:, atoms%offset(quao%atom_of(i)) + 1: &
-                                    atoms%offset(quao%atom_of(i)) &
-                                    + atoms%count(quao%atom_of(i))))
+                    s => projection(:, judge%atoms%offset(quao%atom_of(i)) + 1: &
+                                    judge%atoms%offset(quao%atom_of(i)) &
+                                    + judge%atoms%count(quao%atom_of(i))))
             own = matmul(s, matmul(x, s))
             do l = 1, n
                pull(:, l) = pull(:, l) + own*x(l)
             end do
          end associate
       end do
-      do l = 1, size(point%tangent, 2)
-         do b = 1, size(point%tangent, 1)
-            point%slope = point%slope + 2.0_dp/real(n, dp)*point%tangent(b, l)* &
-                          (pull(family%n_lone + b, family%n_closed + l) - &
-                           pull(family%n_closed + l, family%n_lone + b))
-         end do
-      end do
+      point%pull = 2.0_dp/real(n, dp)*(pull(m + 1:, :m) - transpose(pull(:m, m + 1:)))
    end subroutine measure
 
-   subroutine trace_curve(family, atoms, start, curve, error)
-      !! The partitions that hold the wave function, at even steps all the way round
-      type(family_t), intent(in) :: family
-      type(atomic_claims_t), intent(in) :: atoms
-      type(point_t), intent(in) :: start
-      type(point_t), allocatable, intent(out) :: curve(:)   !! The first is `start`
-      type(error_t), intent(inout) :: error
+   subroutine measure_free(judge)
+      !! The atomic character with nothing confined, which no partition exceeds
+      type(judge_t), intent(inout) :: judge
 
-      type(point_t), allocatable :: seen(:)
-      type(point_t) :: point
-      real(dp), allocatable :: first_direction(:, :), first_projector(:, :), away(:, :)
-      real(dp), allocatable :: along(:, :)
-      real(dp) :: ahead, was_ahead
-      integer :: k
+      type(quao_result_t) :: quao
+      type(error_t) :: not_divided
 
-      if (error%has_error()) return
-      allocate (seen(MAX_ARC_STEPS))
-      point = start
-      call land(family, point, error=error)
-      call measure(family, atoms, point, error)
-      if (error%has_error()) return
-      seen(1) = point
-      first_direction = ambient(family, point)
-      first_projector = lone_projector(family, point)
-      was_ahead = 0.0_dp
-      do k = 2, MAX_ARC_STEPS
-         along = ambient(family, point)
-         call turn(family, point%rotation, ARC_STEP*point%tangent)
-         call land(family, point, along, error)
-         if (error%has_error()) return
-         away = lone_projector(family, point) - first_projector
-         ahead = sum(away*first_direction)
-         if (was_ahead < 0.0_dp .and. ahead >= 0.0_dp .and. &
-             norm2(away) < 3.0_dp*ARC_STEP) then
-            curve = seen(1:k - 1)
-            return
-         end if
-         was_ahead = ahead
-         call measure(family, atoms, point, error)
-         if (error%has_error()) return
-         seen(k) = point
-      end do
-      call error%set(ERROR_VALIDATION, "the partitions that hold this wave function do "// &
-                     "not close to a curve in "//to_char(MAX_ARC_STEPS)//" steps, so the "// &
-                     "most atomic of them is not known. "//LOCALIZE_FREELY)
-   end subroutine trace_curve
+      call quasi_atomic_orbitals(judge%atoms%atomic_numbers, judge%orbitals, judge%n_lone, &
+                                 judge%atoms%mixed, judge%atoms%offset, judge%atoms%count, &
+                                 quao, not_divided)
+      if (.not. not_divided%has_error()) judge%free = quao%atomic_character
+   end subroutine measure_free
 
-   subroutine climb(family, atoms, point, curvature, error)
-      !! From a point of the curve to the maximum of the character beside it
-      type(family_t), intent(in) :: family
-      type(atomic_claims_t), intent(in) :: atoms
-      type(point_t), intent(inout) :: point
-      real(dp), intent(in) :: curvature   !! An estimate of it there, negative
-      type(error_t), intent(inout) :: error
-
-      real(dp), allocatable :: along(:, :)
-      real(dp) :: step, slope, bend
-      integer :: k
-
-      if (error%has_error()) return
-      bend = min(curvature, -1.0e-4_dp)
-      do k = 1, MAX_REFINE
-         step = -point%slope/bend
-         step = sign(min(abs(step), 0.5_dp*ARC_STEP), step)
-         if (abs(step) < 1.0e-13_dp) exit
-         slope = point%slope
-         along = ambient(family, point)
-         call turn(family, point%rotation, step*point%tangent)
-         call land(family, point, along, error)
-         call measure(family, atoms, point, error)
-         if (error%has_error()) return
-         if (abs(step) > 1.0e-6_dp) bend = min((point%slope - slope)/step, -1.0e-4_dp)
-      end do
-      if (abs(point%slope) > AT_THE_TOP) then
-         call error%set(ERROR_VALIDATION, "of the partitions that hold this wave "// &
-                        "function the most atomic could not be found: the atoms' "// &
-                        "claims on the orbitals change where it should be. "// &
-                        LOCALIZE_FREELY)
-      end if
-   end subroutine climb
-
-   subroutine take_the_most_atomic(family, atoms, space, ci, curve, settled, error)
-      !! The highest maximum on the curve, and the wave function carried there
+   subroutine take_the_most_atomic(space, ci, judge, given, is_candidate, candidates, &
+                                   settled, error)
+      !! The highest of the candidates, and the wave function carried there
       !!
-      !! Two maxima are equally high where both hold the freely localized
-      !! orbitals and differ in which of an atom's they call its bond. The one
-      !! with the fuller lone pairs is taken then.
-      type(family_t), intent(in) :: family
-      type(atomic_claims_t), intent(in) :: atoms
+      !! Several are equally high where they hold the freely localized orbitals
+      !! and differ in which of an atom's they call its bond. The orbitals are
+      !! the same ones then, and the fuller lone pairs are taken, as they are
+      !! where two partitions that do not hold them happen to be level.
       type(ormas_space_t), intent(in) :: space
       real(dp), intent(in) :: ci(:)
-      type(point_t), intent(in) :: curve(:)
+      type(judge_t), intent(in) :: judge
+      type(point_t), intent(in) :: given
+      logical, intent(in) :: is_candidate
+         !! `given` is one of them. Not where the candidates are the maxima of a
+         !! family it is somewhere on.
+      type(point_t), intent(in) :: candidates(:)
       type(settled_partition_t), intent(inout) :: settled
       type(error_t), intent(inout) :: error
 
-      type(point_t) :: point, best
-      real(dp) :: filled, best_filled, curvature
-      integer :: k, before, after, best_at
+      type(point_t) :: best
+      real(dp) :: height, filled
+      integer :: k
       logical :: tied
 
-      if (error%has_error()) return
-      best_at = 0
-      best_filled = 0.0_dp
+      settled%character_given = given%character
+      settled%character = given%character
+      settled%holds_free = given%character > judge%free - SAME
+      if (size(candidates) == 0) return
+      height = maxval(candidates%character)
+      if (is_candidate) height = max(height, given%character)
+      if (height <= 0.0_dp) return
+      filled = maxval(candidates%filled, mask=candidates%character > height - SAME)
+      if (is_candidate .and. given%character > height - SAME) filled = max(filled, given%filled)
+
+      ! The one given, where it is as good as any.
+      if (is_candidate .and. fits(given)) then
+         best = given
+      else
+         do k = 1, size(candidates)
+            if (fits(candidates(k))) exit
+         end do
+         best = candidates(k)
+      end if
       tied = .false.
-      do k = 1, size(curve)
-         before = modulo(k - 2, size(curve)) + 1
-         after = modulo(k, size(curve)) + 1
-         if (curve(k)%character < curve(before)%character .or. &
-             curve(k)%character < curve(after)%character) cycle
-         if (curve(k)%character <= 0.0_dp) cycle
-         point = curve(k)
-         curvature = (curve(after)%character + curve(before)%character &
-                      - 2.0_dp*point%character)/ARC_STEP**2
-         call climb(family, atoms, point, curvature, error)
-         if (error%has_error()) return
-         filled = lone_occupation(family, point)
-         if (best_at > 0) then
-            if (point%character < best%character - SAME) cycle
-            if (point%character < best%character + SAME) then
-               if (filled < best_filled - SAME) cycle
-               if (filled < best_filled + SAME) then
-                  ! The same maximum met from two points, or its mirror image
-                  tied = tied .or. any(abs(point%population - best%population) &
-                                       > SAME_POPULATION)
-                  cycle
-               end if
-            end if
-         end if
-         best = point
-         best_filled = filled
-         best_at = k
-         tied = .false.
+      do k = 1, size(candidates)
+         if (.not. fits(candidates(k))) cycle
+         tied = tied .or. any(abs(candidates(k)%population - best%population) > SAME_POPULATION)
       end do
-      if (best_at == 0 .or. tied) then
-         call error%set(ERROR_VALIDATION, "this wave function lies in many partitions, "// &
+      if (tied) then
+         call error%set(ERROR_VALIDATION, "this wave function lies in several partitions, "// &
                         "and two of them are the most atomic alike and give the atoms "// &
                         "different electrons, so the lone pairs are not determined. "// &
-                        LOCALIZE_FREELY)
+                        LOCALIZE_FREELY//" Orbitals converged loosely can make two of "// &
+                        "one: a tighter keywords.mcscf.orbital_convergence tells.")
          return
       end if
-
-      call carry_along(space, ci, curve, best_at, best, settled%ci, error)
-      if (error%has_error()) return
-      settled%moved = .true.
       settled%character = best%character
-      settled%rotation = best%rotation
-   end subroutine take_the_most_atomic
+      settled%holds_free = best%character > judge%free - SAME
+      if (is_candidate .and. fits(given)) return
 
-   function lone_occupation(family, point) result(occupation)
-      !! The electrons in a point's lone pairs
-      type(family_t), intent(in) :: family
-      type(point_t), intent(in) :: point
-      real(dp) :: occupation
-
-      associate (l => point%rotation(:, :family%n_lone))
-         occupation = sum(l*matmul(family%dm1, l))
-      end associate
-   end function lone_occupation
-
-   subroutine carry_along(space, ci, curve, at, last, carried, error)
-      !! The wave function at `last`, beside `curve(at)`, by way of the curve
-      !!
-      !! In as few steps as have lone pairs enough in common: every point on
-      !! the way holds the wave function, so every step is exact.
-      type(ormas_space_t), intent(in) :: space
-      real(dp), intent(in) :: ci(:)
-      type(point_t), intent(in) :: curve(:)
-      integer, intent(in) :: at
-      type(point_t), intent(in) :: last
-      real(dp), allocatable, intent(out) :: carried(:)
-      type(error_t), intent(inout) :: error
-
-      real(dp), allocatable :: here(:, :), there(:, :), moved(:)
-      integer :: k, i, step, n_steps, n
-
-      if (error%has_error()) return
-      n = space%n_active_orbitals
-      carried = ci
-      allocate (here(n, n), source=0.0_dp)
-      do i = 1, n
-         here(i, i) = 1.0_dp
-      end do
-      ! The shorter way round
-      step = 1
-      n_steps = at - 1
-      if (2*n_steps > size(curve)) then
-         step = -1
-         n_steps = size(curve) - n_steps
+      call carry_to_partition(space, best%rotation, ci, settled%ci, error)
+      if (error%has_error()) then
+         call error%add_context("a tighter keywords.mcscf.orbital_convergence may help")
+         return
       end if
-      do k = 1, n_steps + 1
-         if (k <= n_steps) then
-            there = curve(modulo(step*k, size(curve)) + 1)%rotation
-         else
-            there = last%rotation
-         end if
-         if (k <= n_steps) then
-            if (shared(here, there) > SHARED_ENOUGH) cycle
-         end if
-         call carry_to_partition(space, matmul(transpose(here), there), carried, moved, error)
-         if (error%has_error()) return
-         call move_alloc(moved, carried)
-         here = there
-      end do
+      settled%moved = .true.
+      settled%rotation = best%rotation
 
    contains
 
-      function shared(one, other) result(least)
-         !! The least any lone pair of one partition has in the other's
-         real(dp), intent(in) :: one(:, :), other(:, :)
-         real(dp) :: least
+      pure function fits(point) result(good)
+         !! As atomic as any, and as full as any of those
+         type(point_t), intent(in) :: point
+         logical :: good
 
-         real(dp), allocatable :: cross(:, :), values(:)
+         good = point%character > height - SAME .and. point%filled > filled - SAME
+      end function fits
 
-         associate (m => space%n_orbitals(1))
-            cross = matmul(transpose(one(:, :m)), other(:, :m))
-         end associate
-         cross = matmul(transpose(cross), cross)
-         call eigen(cross, values, error)
-         least = 0.0_dp
-         if (.not. error%has_error()) least = values(1)
-      end function shared
+   end subroutine take_the_most_atomic
 
-   end subroutine carry_along
+   pure function identity(n) result(unit)
+      !! The unit matrix
+      integer, intent(in) :: n
+      real(dp) :: unit(n, n)
+
+      integer :: i
+
+      unit = 0.0_dp
+      do i = 1, n
+         unit(i, i) = 1.0_dp
+      end do
+   end function identity
 
    subroutine eigen(matrix, values, error)
       !! Eigenvalues, ascending, and the vectors in place of the matrix
@@ -757,7 +798,7 @@ contains
       call pic_syev(matrix, values, jobz="V", uplo="U", info=info)
       if (info /= 0) then
          call error%set(ERROR_VALIDATION, "a matrix of the restricted wave function's "// &
-                        "lone pairs could not be diagonalized (info = "//to_char(info)//")")
+                        "partitions could not be diagonalized (info = "//to_char(info)//")")
       end if
    end subroutine eigen
 
