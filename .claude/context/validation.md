@@ -80,7 +80,7 @@ every entry's keys before it runs anything, so a misspelt key is an error
 and not a check that never happens. **The quasi-atomic orbital-pair tables
 are printed and not written to the output file**, so the seven older decks
 still pin the energy alone. The resolution of the energy of formation is written
-(`bonding_formation`), and its eight decks pin every row and every per-atom
+(`bonding_formation`), and its decks pin every row and every per-atom
 step against `tools/cpu_validation/ieda_formation_reference.py` -- PySCF's
 numbers, not this program's.
 

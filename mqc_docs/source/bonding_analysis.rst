@@ -854,6 +854,8 @@ Angstrom in Cl\ :sub:`2`, from 28.7 to 19.8 between 2.45 and 2.46 in F\ :sub:`2`
 log warns where the eigenvalue is between 1e-10 and 5e-4, which is where a
 row spreads by 0.01 millihartree or more. At a convergence of 1e-10 the spread is
 5e-4 to 8e-4 short of that length and still 0.14 at 2.455 Angstrom in F\ :sub:`2`.
+A partition that holds the free orbitals gives the free table at any length, and
+there is no warning.
 
 **A bond scan can also jump because the wave function does.** Past those lengths the
 orbital optimisation has more than one state to end in, by its starting
@@ -903,7 +905,8 @@ take the tilt up, and neither is comparable from one partition to another**:
 Such a table says as much about the partition as about the molecule. **Where the
 partition is spanned by quasi-atomic orbitals the confined table is the free one
 to the last row**, which was checked on those molecules and on F\ :sub:`2`, HF and
-HCl. Compare the two characters printed, and the equivalent atoms.
+HCl, and which `Lone pairs held to their atoms`_ makes it. Compare the two characters
+printed, and the equivalent atoms.
 
 .. _Lone pairs held to their atoms:
 
@@ -925,11 +928,13 @@ Chem. Soc.* **147**, 42262 (2025)). Lone pairs chosen by the
 energy fail the second. With ``"atomic"`` each subspace is spanned by
 quasi-atomic orbitals, those of the converged valence space, and an atom's lone
 pairs are the fullest natural orbitals of its own density block. The confined
-localization then finds the freely localized orbitals: in eleven small molecules
-``Psi-0``, the populations and the last four rows agree to 1e-6 millihartree, and
-equivalent atoms to 1e-7 electrons. The first three rows always have the same
-sum. How they divide it depends also on where each atom's precursors are taken
-from, the whole valence space or one subspace at a time.
+localization then finds the freely localized orbitals: in eleven small molecules,
+four of them in two basis sets, ``Psi-0`` and all seven rows agree to 1e-6
+millihartree in energy, kinetic and potential part, and equivalent atoms to 1e-7
+electrons. With such a partition ``restrict_localization`` changes what the
+analysis costs and not what it says. N\ :sub:`2`, CO and BF in STO-3G with one hole,
+whose confined tables are refused for the lone pairs of the energy, have one here;
+their wave functions lie 6, 12 and 25 millihartree above the energy's.
 
 .. list-table:: Interference row, one hole (CF\ :sub:`2`: two), core held, millihartree
    :header-rows: 1
@@ -987,7 +992,7 @@ from, the whole valence space or one subspace at a time.
      - -4394
    * - CF\ :sub:`2`, STO-3G
      - 2.6
-     - -3256
+     - -2698
      - -2591
      - -2592
    * - CF\ :sub:`2`, 6-31G
