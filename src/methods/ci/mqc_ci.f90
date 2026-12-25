@@ -58,10 +58,6 @@ module mqc_ci
       !! from 16 to 256 costs the same with a sequential BLAS; at this one a
       !! piece is small enough that a threaded OpenBLAS does not split it.
 
-   real(dp), parameter :: PARITY_TOLERANCE = 1.0e-12_dp
-      !! Largest part of a vector, relative to its largest element, that may
-      !! break `c(ia,ib) = +-c(ib,ia)` and be dropped as rounding.
-
    real(dp), parameter :: PAIR_TOLERANCE = 1.0e-12_dp
       !! Largest part of the folded tensor, relative to its largest element,
       !! that may break `g(pq,rs) = g(qp,sr)` and be dropped as rounding.
@@ -459,8 +455,11 @@ contains
       !! Whether a square array is its own transpose, or minus it
       !!
       !! +1 for `c(ia,ib) = c(ib,ia)`, -1 for `c(ia,ib) = -c(ib,ia)`, both to
-      !! `PARITY_TOLERANCE` of the largest element, and 0 for neither, for an
-      !! array that is not square and for one that is all zeros.
+      !! the bit, and 0 for neither, for an array that is not square and for one
+      !! that is all zeros.
+      ! No tolerance: half of a vector that is even to rounding is another
+      ! vector, and a Davidson keeps the one it handed in. `run_czt_casci`
+      ! projects first, and `ormas_exchange_parity` says what it cost here.
       real(dp), intent(in) :: ci(:, :)
       integer :: parity
 
@@ -491,9 +490,9 @@ contains
       !$omp end parallel do
 
       if (largest <= 0.0_dp) return
-      if (even_miss <= PARITY_TOLERANCE*largest) then
+      if (even_miss <= 0.0_dp) then
          parity = 1
-      else if (odd_miss <= PARITY_TOLERANCE*largest) then
+      else if (odd_miss <= 0.0_dp) then
          parity = -1
       end if
    end function exchange_parity
@@ -661,7 +660,9 @@ contains
             if (halved .and. ib >= first) then
                gathered(ib - first + 1, :) = 0.5_dp*gathered(ib - first + 1, :)
             end if
-            call pic_gemm(gathered, symmetric, contracted)
+            ! Rows of `gathered` are determinants, so it is the transpose of the
+            ! tensor that multiplies them. A Hamiltonian is its own.
+            call pic_gemm(gathered, symmetric, contracted, transb="T")
 
             if (with_anti) then
                gathered_anti = 0.0_dp
@@ -684,7 +685,7 @@ contains
                   gathered_anti(ib - first + 1, :) = 0.5_dp*gathered_anti(ib - first + 1, :)
                end if
                if (anti_kind == ANTI_FULL) then
-                  call pic_gemm(gathered_anti, antisymmetric, contracted_anti)
+                  call pic_gemm(gathered_anti, antisymmetric, contracted_anti, transb="T")
                else
                   do pair = 1, n_anti
                      contracted_anti(:, pair) = antisymmetric(pair, 1)*gathered_anti(:, pair)

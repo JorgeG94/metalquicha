@@ -46,6 +46,7 @@ module test_mqc_ormas_ci
                            penalise_spin
    use mqc_ormas_product, only: ormas_plan_t, plan_ormas_product, ormas_product, &
                                 ormas_exchange_parity, ormas_team_size
+   use mqc_ormas_response, only: ormas_response_t
    use omp_lib, only: omp_get_max_threads, omp_set_num_threads
    implicit none
    private
@@ -79,6 +80,7 @@ contains
                   new_unittest("closed_subspaces_are_inactive", test_closed), &
                   new_unittest("contained_rotation_matches_the_complete_one", &
                                test_contained_rotation), &
+                  new_unittest("an_unsolved_response_is_counted", test_unsolved_response), &
                   new_unittest("rejects_mismatched_integrals", test_refusals) &
                   ]
    end subroutine collect_mqc_ormas_ci_tests
@@ -1464,6 +1466,71 @@ contains
       call transform_restricted_ci(space, rotation, ci, turned, err)
       call check(error, err%has_error(), "a rotation out of the space was accepted")
    end subroutine test_contained_rotation
+
+   subroutine test_unsolved_response(error)
+      !! A CI response that did not converge is known not to have
+      !!
+      !! Three ways through the solve: to its tolerance; to a tolerance nothing
+      !! reaches, which ends at the limit of cycles; and about a state that is
+      !! not the lowest, where the equations are indefinite and conjugate
+      !! gradients stop at the first direction that goes down. The last used to
+      !! return no response at all and say nothing, which is the orbital
+      !! Hessian at fixed CI under another name.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ormas_space_t) :: space
+      type(ormas_response_t) :: response
+      type(error_t) :: err
+      real(dp), allocatable :: h1e(:, :), eri(:, :, :, :), dh(:, :), deri(:, :, :, :)
+      real(dp), allocatable :: energies(:), vectors(:, :), dm1(:, :), dm2(:, :, :, :)
+      real(dp), allocatable :: ddm1(:, :), ddm2(:, :, :, :)
+      integer :: p, q
+      integer, parameter :: NORB = 6
+
+      call model_integrals(NORB, h1e, eri, dominant=.true.)
+      call build_ormas_space([1, 3], NORB, 3, 3, [3, 0], [4, 3], space, err)
+      call ormas_solve(space, h1e, eri, 4, energies, vectors, err, tolerance=1.0e-11_dp)
+      call check(error,.not. err%has_error(), "the states should converge: "// &
+                 err%get_message())
+      if (allocated(error)) return
+
+      ! A one-electron perturbation that mixes everything.
+      allocate (dh(NORB, NORB), deri(NORB, NORB, NORB, NORB))
+      deri = 0.0_dp
+      do q = 1, NORB
+         do p = 1, NORB
+            dh(p, q) = 1.0_dp/real(p + q, dp)
+         end do
+      end do
+
+      call ormas_density_matrices(space, vectors(:, 1), dm1, dm2, err)
+      call response%prepare(space, h1e, eri, vectors(:, 1), dm1, err)
+      call response%respond(dh, deri, ddm1, ddm2, err)
+      call check(error,.not. err%has_error(), "the response should run")
+      if (allocated(error)) return
+      call check(error, response%unsolved, 0, "the lowest state's response is solved")
+      if (allocated(error)) return
+      call check(error, maxval(abs(ddm1)) > 1.0e-3_dp, "and is not nothing")
+      if (allocated(error)) return
+
+      call response%respond(dh, deri, ddm1, ddm2, err, tolerance=1.0e-30_dp)
+      call check(error, response%unsolved, 1, &
+                 "a response that ran out of cycles was taken for a solved one")
+      if (allocated(error)) return
+
+      deallocate (dm1, dm2)
+      call ormas_density_matrices(space, vectors(:, 4), dm1, dm2, err)
+      call response%prepare(space, h1e, eri, vectors(:, 4), dm1, err)
+      call check(error, response%unsolved, 0, "a new state starts a new count")
+      if (allocated(error)) return
+      call response%respond(dh, deri, ddm1, ddm2, err)
+      call check(error,.not. err%has_error(), "the excited state's response should run")
+      if (allocated(error)) return
+      call check(error, response%unsolved, 1, &
+                 "a response about a state with others below it was taken for a solved one")
+      call response%destroy()
+      call space%destroy()
+   end subroutine test_unsolved_response
 
    subroutine test_refusals(error)
       !! Integrals that do not span the partition are refused

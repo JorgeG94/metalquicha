@@ -37,7 +37,8 @@ module test_mqc_mcscf
                             rotation_matrix, is_redundant, run_czt_casscf, &
                             casscf_result_t, rotation_parameters, orbital_hessian, &
                             orbital_hessian_operator_t, mo_integral_blocks, &
-                            fock_from_blocks
+                            fock_from_blocks, softest_rotation, casscf_shortfall
+   use pic_lapack_interfaces, only: pic_syev
    use mqc_config_types, only: mqc_config_t
    use mqc_json_config_reader, only: read_json_config_file
    use mqc_config_adapter, only: driver_config_t, config_to_driver
@@ -100,11 +101,14 @@ contains
                   new_unittest("coupled_hessian_against_finite_differences", &
                                test_coupled_hessian), &
                   new_unittest("a_symmetric_guess_does_not_trap_the_optimiser", &
-                               test_saddle), &
+                               test_symmetric_guess), &
                   new_unittest("nitrogen_casscf_against_pyscf", test_nitrogen), &
                   new_unittest("restricted_space_optimisation", test_ormas_scf), &
                   new_unittest("open_windows_reach_the_minimum", test_open_windows), &
                   new_unittest("windows_wide_open_are_a_casscf", test_wide_windows), &
+                  new_unittest("a_slow_restricted_ci_gets_there", test_slow_ci), &
+                  new_unittest("the_lowest_curvature_is_found", test_softest_rotation), &
+                  new_unittest("a_shortfall_says_what_happened", test_shortfall), &
                   new_unittest("water_casscf_against_pyscf", test_water), &
                   new_unittest("casscf_improves_on_casci", test_variational), &
                   new_unittest("a_deck_asking_for_casscf_gets_one", test_deck_casscf), &
@@ -642,7 +646,8 @@ contains
          call run_casscf(NITROGEN_Z, NITROGEN_SYM, N2_STRETCHED, "sto-3g", 14, 2, 8, 5, 5, &
                          60, fixed_orbitals, result, err, ok, kick=KICK(start), &
                          subspaces=[1, 2], min_electrons=[1, 8], max_electrons=[2, 9])
-         call check(error, ok, "the optimisation of N2 should run")
+         call check(error, ok, "the optimisation of N2 should run: "// &
+                    err%get_message())
          if (allocated(error)) return
          call check(error, result%converged, "N2 should reach the threshold")
          if (allocated(error)) return
@@ -658,7 +663,8 @@ contains
          call run_casscf(WATER_Z, WATER_SYM, REACHED, "6-31g", 10, 1, 6, 4, 4, &
                          100, fixed_orbitals, result, err, ok, kick=KICK(start), &
                          subspaces=[1, 3], min_electrons=[3, 0], max_electrons=[4, 8])
-         call check(error, ok, "the optimisation of water should run")
+         call check(error, ok, "the optimisation of water should run: "// &
+                    err%get_message())
          if (allocated(error)) return
          call check(error, result%converged, "water should reach the threshold")
          if (allocated(error)) return
@@ -686,13 +692,216 @@ contains
       call run_casscf(NITROGEN_Z, NITROGEN_SYM, N2_STRETCHED, "sto-3g", 14, 2, 8, 5, 5, &
                       100, fixed_orbitals, result, err, ok, kick=0.4_dp, &
                       subspaces=[1, 2], min_electrons=[0, 0], max_electrons=[2, 10])
-      call check(error, ok, "the calculation should run")
+      call check(error, ok, "the calculation should run: "//err%get_message())
       if (allocated(error)) return
       call check(error, result%converged, "and reach the threshold")
       if (allocated(error)) return
       call check(error, result%energy, REFERENCE, thr=1.0e-9_dp, &
                  message="windows that exclude nothing against PySCF's CASSCF")
    end subroutine test_wide_windows
+
+   subroutine test_slow_ci(error)
+      !! A restricted CI from a start that has little of the answer in it
+      !!
+      !! What an orbital optimiser hands its CI after a long step. The solve
+      !! is not stalled, only slow, and stopping it at 200 iterations ended an
+      !! ORMAS-SCF of N2 once in twenty to fifty runs. Here its orbitals are
+      !! turned so far that it takes well over 200 every time. The starts are
+      !! generic, so that no symmetry or spin keeps either from the lowest
+      !! state, and it is one another they are held to.
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(casci_result_t) :: ci
+      type(ormas_space_t) :: space
+      type(error_t) :: err
+      real(dp), allocatable :: kappa(:, :), rotation(:, :), start(:, :), guess(:, :)
+      real(dp) :: found(2)
+      integer :: i, j, n_mo
+
+      integer, parameter :: FIRST(2) = [1, 2], LOW(2) = [1, 8], HIGH(2) = [2, 9]
+
+      call build_czt_molecule(NITROGEN_Z, NITROGEN_SYM, N2_STRETCHED, "sto-3g", mol, err)
+      call run_czt_rhf(mol, 14, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error, scf%converged, "the SCF should converge")
+      if (allocated(error)) return
+      n_mo = size(scf%orbitals, 2)
+      allocate (kappa(n_mo, n_mo), start(size(scf%orbitals, 1), n_mo))
+      kappa = 0.0_dp
+      do j = 1, n_mo
+         do i = j + 1, n_mo
+            kappa(i, j) = 5.0_dp/real(i + j, dp)
+            kappa(j, i) = -kappa(i, j)
+         end do
+      end do
+      call rotation_matrix(kappa, rotation)
+      call pic_gemm(scf%orbitals, rotation, start)
+
+      call build_ormas_space(FIRST, 8, 5, 5, LOW, HIGH, space, err)
+      allocate (guess(int(space%n_determinants), 1))
+      do j = 1, 2
+         do i = 1, size(guess, 1)
+            guess(i, 1) = sin(real(i*j, dp))
+         end do
+         call run_czt_ormas_ci(mol, start, 2, 8, 5, 5, FIRST, LOW, HIGH, ci, err, &
+                               tolerance=1.0e-11_dp, guess=guess)
+         call check(error,.not. err%has_error(), "the slow solve should end: "// &
+                    err%get_message())
+         if (allocated(error)) return
+         found(j) = ci%energy
+      end do
+      call check(error, found(1), found(2), thr=1.0e-9_dp, &
+                 more="and in the same state from either start")
+      call space%destroy()
+      call mol%destroy()
+   end subroutine test_slow_ci
+
+   subroutine test_softest_rotation(error)
+      !! The curvature that decides whether an ORMAS-SCF is at a minimum
+      !!
+      !! Water with two lone-pair holes from its Hartree-Fock orbitals. Its 56
+      !! rotations end in a cluster of soft modes, the lowest about 4e-6, for
+      !! which the one-electron diagonal is a poor preconditioner. In a
+      !! subspace of 16 vectors the solve for the lowest went 200 iterations
+      !! without arriving, and the run was lost at its last step, on orbitals
+      !! that were converged.
+      !!
+      !! The energy is asked to be under a bound and not to be a number: this
+      !! surface has several minima within 1.5e-6 hartree of each other, just
+      !! above the CASSCF, and the thread count chooses. The curvature is held
+      !! to the whole Hessian, a column at a time and diagonalised.
+      type(error_type), allocatable, intent(out) :: error
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(casscf_result_t) :: result
+      type(orbital_hessian_operator_t), target :: operator
+      type(error_t) :: err
+      real(dp), allocatable, target :: a_block(:, :, :, :), b_block(:, :, :, :)
+      real(dp), allocatable :: dense(:, :), values(:), unit(:), kappa(:, :)
+      real(dp) :: lowest, predicted
+      integer :: k, n_param, products, info
+      logical :: settled
+
+      integer, parameter :: INACTIVE = 1, ACTIVE = 6
+      integer, parameter :: FIRST(2) = [1, 3], LOW(2) = [2, 0], HIGH(2) = [4, 8]
+      real(dp), parameter :: CASSCF_ENERGY = -76.0392285_dp
+         !! Under every one of the minima; the complete space is a bound
+      real(dp), parameter :: BENT(3, 3) = reshape( &
+                             [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.43_dp, 1.11_dp, &
+                              0.0_dp, -1.43_dp, 1.11_dp], [3, 3])
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, BENT, "6-31g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error, scf%converged, "the SCF should converge")
+      if (allocated(error)) return
+      call run_czt_casscf(mol, scf%orbitals, INACTIVE, ACTIVE, 4, 4, result, err, &
+                          max_iterations=100, gradient_tol=1.0e-6_dp, subspaces=FIRST, &
+                          min_electrons=LOW, max_electrons=HIGH)
+      call check(error,.not. err%has_error(), "the optimisation should run: "// &
+                 err%get_message())
+      if (allocated(error)) return
+      call check(error, result%converged .and. .not. result%curvature_unknown, &
+                 "and end at a minimum it knows to be one")
+      if (allocated(error)) return
+      call check(error, result%energy < CASSCF_ENERGY + 2.0e-6_dp .and. &
+                 result%energy > CASSCF_ENERGY - 1.0e-7_dp, &
+                 "within two microhartree of the complete space's energy")
+      if (allocated(error)) return
+
+      ! The Hessian there, in full and by the search for its lowest mode.
+      call rotation_parameters(size(scf%orbitals, 2), INACTIVE, ACTIVE, operator%rows, &
+                               operator%cols, FIRST)
+      n_param = size(operator%rows)
+      call mo_integral_blocks(mol, result%orbitals, INACTIVE + ACTIVE, a_block, b_block)
+      call fock_from_blocks(mol, result%orbitals, INACTIVE, ACTIVE, result%dm1, result%dm2, &
+                            a_block, b_block, operator%fock)
+      operator%a_block => a_block
+      operator%b_block => b_block
+      operator%dm1 = result%dm1
+      operator%dm2 = result%dm2
+      operator%n_inactive = INACTIVE
+      operator%n_active = ACTIVE
+      allocate (operator%response)
+      associate (a => INACTIVE + 1, b => INACTIVE + ACTIVE)
+         call operator%response%prepare(result%ormas, operator%fock%inactive(a:b, a:b), &
+                                        a_block(a:b, a:b, a:b, a:b), result%ci_flat, &
+                                        result%dm1, err)
+      end associate
+      allocate (dense(n_param, n_param), values(n_param), unit(n_param))
+      do k = 1, n_param
+         unit = 0.0_dp
+         unit(k) = 1.0_dp
+         call operator%apply(unit, dense(:, k), err)
+      end do
+      dense = 0.5_dp*(dense + transpose(dense))
+      call pic_syev(dense, values, jobz="N", uplo="U", info=info)
+      call check(error, info, 0, "the Hessian should be diagonalised")
+      if (allocated(error)) return
+
+      ! Built and searched for. The two lowest modes are 3e-6 apart, and the
+      ! search that asked for one of them settled on the other.
+      do k = 1, 2
+         if (allocated(kappa)) deallocate (kappa)
+         call softest_rotation(operator, 0.2_dp, kappa, lowest, predicted, products, &
+                               settled, err, iterative=(k == 2))
+         call check(error,.not. err%has_error() .and. settled, &
+                    "the search for the lowest curvature should end")
+         if (allocated(error)) return
+         call check(error, lowest, values(1), thr=2.0e-6_dp, &
+                    more="and in the lowest eigenvalue of the Hessian")
+         if (allocated(error)) return
+         call check(error, maxval(abs(kappa)), 0.2_dp, thr=1.0e-12_dp, &
+                    more="with a rotation of the length asked for")
+         if (allocated(error)) return
+      end do
+      call operator%response%destroy()
+      call mol%destroy()
+   end subroutine test_softest_rotation
+
+   subroutine test_shortfall(error)
+      !! Each way an optimisation can end short of a minimum, by its message
+      !!
+      !! A run that ends at a saddle has a small gradient, and used to be told
+      !! that its gradient was not.
+      type(error_type), allocatable, intent(out) :: error
+      type(casscf_result_t) :: result
+      real(dp), parameter :: ASKED = 1.0e-6_dp
+
+      result%iterations = 7
+      result%gradient_norm = 3.0e-4_dp
+      call expect("did not reach", "Raise keywords.mcscf.max_macro_iter")
+      if (allocated(error)) return
+      result%stalled = .true.
+      call expect("stopped improving", "Ask for a looser")
+      if (allocated(error)) return
+
+      result%gradient_norm = 2.0e-8_dp
+      result%lowest_curvature = -0.2_dp
+      call expect("at a saddle point", "no step downhill")
+      if (allocated(error)) return
+      result%stalled = .false.
+      call expect("at a saddle point", "Raise keywords.mcscf.max_macro_iter")
+      if (allocated(error)) return
+      result%curvature_unknown = .true.
+      call expect("could not be established", "is not known")
+      if (allocated(error)) return
+
+      result%converged = .true.
+      call check(error, len(casscf_shortfall(result, ASKED)), 0, &
+                 "a converged run has nothing to explain")
+
+   contains
+
+      subroutine expect(what, advice)
+         !! Both phrases are in the message for `result` as it stands
+         character(len=*), intent(in) :: what, advice
+         character(len=:), allocatable :: said
+
+         said = casscf_shortfall(result, ASKED)
+         call check(error, index(said, what) > 0 .and. index(said, advice) > 0, &
+                    "expected '"//what//"' and '"//advice//"' in: "//said)
+      end subroutine expect
+   end subroutine test_shortfall
 
    subroutine test_nitrogen(error)
       !! N2, cc-pVDZ, CAS(6,6)
@@ -783,7 +992,7 @@ contains
 
       ! -75.011410782031 from pyscf.mcscf.CASSCF on the same active space,
       ! started from randomly rotated orbitals. Started from its own Hartree-Fock
-      ! orbitals PySCF stops at -75.009717745820 instead, which is a saddle;
+      ! orbitals PySCF stops at -75.009717745820 instead, another minimum;
       ! `a_symmetric_guess_does_not_trap_the_optimiser` is about that.
       call check(error, result%energy, -75.011410782031_dp, &
                  "water STO-3G CAS(6,5) against PySCF", thr=1.0e-9_dp)
@@ -1245,26 +1454,30 @@ contains
                               above_another_spin=.true., step=2.0e-4_dp)
    end subroutine test_coupled_hessian
 
-   subroutine test_saddle(error)
-      !! A symmetric starting guess must not decide where the optimisation stops
+   subroutine test_symmetric_guess(error)
+      !! A symmetric starting guess must not be kept to its symmetry
       !!
       !! Water is C2v and its Hartree-Fock orbitals come out symmetry adapted.
       !! Reaching the CAS(6,5) minimum in STO-3G means exchanging orbitals of
       !! different irreducible representations, and that rotation is
       !! symmetry-forbidden: its gradient is *exactly* zero at a symmetric point
       !! and stays exactly zero. So a first-order optimiser converges -- cleanly,
-      !! monotonically, to a max gradient of 1e-9 -- at a saddle 1.7 millihartree
-      !! above the answer, and reports success. Nobody asked for symmetry; it
-      !! was inherited from the guess.
+      !! monotonically, to a max gradient of 1e-9 -- 1.7 millihartree above the
+      !! answer, and reports success. Nobody asked for symmetry; it was
+      !! inherited from the guess.
       !!
-      !! **The assertion that matters needs no reference energy.** Nudging the
-      !! starting orbitals off the symmetric point cannot change where the
-      !! optimisation belongs, so the two runs have to agree. They differ by 1.7
-      !! millihartree the moment the negative curvature is not looked for, which
-      !! is a thousand times the threshold below and not a tuning question.
+      !! Where it stops, at -75.009717745820, is not a saddle but a second
+      !! minimum: every curvature is positive, 2e-3 the lowest at fixed CI and
+      !! 4e-4 with the CI relaxed. So the result does depend on the start in
+      !! general, and this optimiser ends there too from 5 of 40 randomly
+      !! rotated ones. What is asked here is less and is true: from the
+      !! symmetric orbitals, and from the same ones nudged off the symmetry, it
+      !! follows the negative curvature it meets on the way and reaches the
+      !! lower minimum both times. Ignore that curvature and the two runs differ
+      !! by 1.7 millihartree, a million times the threshold below.
       !!
       !! PySCF's own CASSCF, started from its own Hartree-Fock orbitals, stops
-      !! at the saddle too; the reference below is what it reaches from
+      !! at the higher one; the reference below is what it reaches from
       !! randomly rotated starting orbitals instead, which it does from about
       !! one start in ten.
       !!
@@ -1282,7 +1495,7 @@ contains
       logical :: ok
 
       real(dp), parameter :: REFERENCE = -75.011410782031_dp
-      real(dp), parameter :: SADDLE = -75.009717745820_dp
+      real(dp), parameter :: HIGHER_MINIMUM = -75.009717745820_dp
 
       call run_casscf(WATER_Z, WATER_SYM, WATER, "sto-3g", 10, 2, 5, 3, 3, &
                       200, casci_energy, plain, err, ok, gradient_tol=1.0e-8_dp)
@@ -1301,19 +1514,19 @@ contains
       if (allocated(error)) return
 
       call check(error, plain%energy, nudged%energy, &
-                 "where the optimisation stops must not depend on a symmetry the "// &
-                 "starting orbitals happened to have", thr=1.0e-9_dp)
+                 "a nudge off the symmetry the starting orbitals happened to have "// &
+                 "must not change where these two runs stop", thr=1.0e-9_dp)
       if (allocated(error)) return
 
-      call check(error, plain%energy < SADDLE - 1.0e-4_dp, &
-                 "and it must be below the stationary point the symmetric guess "// &
-                 "traps a first-order optimiser at")
+      call check(error, plain%energy < HIGHER_MINIMUM - 1.0e-4_dp, &
+                 "and it must be below the minimum the symmetric guess leads a "// &
+                 "first-order optimiser to")
       if (allocated(error)) return
 
       call check(error, plain%energy, REFERENCE, &
                  "water STO-3G CAS(6,5) against PySCF from rotated starting "// &
                  "orbitals", thr=1.0e-9_dp)
-   end subroutine test_saddle
+   end subroutine test_symmetric_guess
 
    ! ==========================================================================
    !  End to end: a JSON deck, through every hop, to an energy

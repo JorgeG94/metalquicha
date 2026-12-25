@@ -384,15 +384,36 @@ The methods:
   - A step cut to the trust radius keeps the direction of its softest mode. The
     shift is raised until the step fits instead (`radius`).
   - The Krylov space has to resolve the softest mode: at 40 vectors it crept.
+- **Whether it is a minimum rests on one eigenvalue, and that is hard to get.**
+  The soft modes come 3e-6 apart. A Davidson for one root in 16 vectors never
+  ended (56 rotations); in as many vectors as rotations it settled on the second
+  eigenvalue at a residual of 1.4e-6, five times in five. `softest_rotation`
+  diagonalises the Hessian up to 120 rotations and above that converges three
+  roots to 1e-5 without collapsing (83 to 211 products for 371 rotations).
+  A curvature that is not established, or rests on a CI response that did not
+  converge (`ormas_response_t%unsolved`), is never called a minimum: the run
+  ends unconverged and the message carries the energy.
+- **A curvature down to -1e-5 passes as a minimum** (`SADDLE_CURVATURE`). One
+  stationary point of two-hole water at -6.3e-6 lies 8 microhartree up.
+- **The CI inside needs more than 200 iterations now and then.** A long first
+  step can leave the last vector with an overlap of 1e-6 with the new lowest
+  state; stretched N2 took 252, and at a limit of 200 one optimisation in twenty
+  to fifty died of it. `ormas_solve` allows 600.
 - **The minimum need not have the core inactive.** Water with one hole ends with
   its out-of-plane lone pair inactive and the oxygen 1s in the lone pairs'
-  subspace, from any start, and the bonding analysis refuses that. Held out of
+  subspace, and the bonding analysis refuses that. Held out of
   the lone pairs, the core gives a stationary point 1.0e-4 hartree higher that
   is a saddle of the energy as posed (relaxed curvature -2.6e-3). Nothing in the
   input asks for it yet.
+- **The minimum found is a local one.** With one hole this optimiser ended at
+  -76.038635064087 in every run made (some 400, from several starts), but it is
+  not the only minimum: BFGS from the unrotated Hartree-Fock orbitals ends at
+  -76.037611027046, 1.0 millihartree higher, where the lowest curvature is
+  +1.3e-3.
 - **Nearly complete windows have many minima.** Water with two holes is within
-  1.5e-6 hartree of the CASSCF and different starts end between -76.0392270 and
-  -76.0392284, each converged. With one hole seven starts agree to 1e-10.
+  1.5e-6 hartree of the CASSCF, and ends between -76.0392270 and -76.0392284 by
+  the start and, through rounding, the thread count: distinct shallow minima,
+  not one badly converged.
 - **The response is solved with the CI's spin penalty where the CI needed one.**
   The state is then not the lowest root, `H - E` is not positive, and the
   conjugate gradients let the lower spins in through rounding. Triplet B2 in

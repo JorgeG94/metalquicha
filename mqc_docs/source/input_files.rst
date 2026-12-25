@@ -1913,15 +1913,19 @@ name. The optimiser alternates between the CI and the orbitals. Where the
 windows let electrons move between subspaces, its orbital step also carries how
 the CI vector follows the orbitals, since the excitations a window allows do
 nearly what those rotations do; each iteration is then dearer and there are few
-of them. A run that does not reach ``orbital_convergence`` is an error, not a
-result.
+of them. A run that does not reach ``orbital_convergence``, or reaches it where
+the orbitals cannot be shown to be at a minimum, is an error, not a result; the
+message says which. A negative curvature smaller than 1e-5 hartree per radian
+squared counts as none.
 
 The minimum is of the space as given, and an inactive orbital can change places
 with one of a nearly full subspace on the way there. Water in 6-31G with one
 lone-pair hole ends with a lone pair inactive and the oxygen core among the lone
 pairs, which the bonding analysis refuses. ``lone_pair_holes: 0``, or a CI on the
 reference orbitals, keeps the core where it was. A space whose windows exclude
-almost nothing can have several minima within a few microhartree.
+almost nothing can have several minima within a few microhartree. The minimum is
+a local one, as for any orbital optimisation: that same water has another, 1.0
+millihartree higher, that other starts lead to.
 
 Reference: Ivanic, *J. Chem. Phys.* **119**, 9364 (2003). The implementation
 here is checked against GAMESS, which has had ORMAS since that paper: for water

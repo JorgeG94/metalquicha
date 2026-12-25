@@ -60,8 +60,9 @@ module mqc_czt_casci
    ! of another spin goes as its square over the gap's.
 
    integer, parameter :: MAX_CI_ITERATIONS = 400
-      !! Of a Davidson here. Past dissociation a root can sit on one state for
-      !! a hundred of them before it finds the next.
+      !! Of a Davidson over a complete space, plain or penalised. Past
+      !! dissociation a root can sit on one state for a hundred of them before
+      !! it finds the next. A restricted space has `ormas_solve`'s own limit.
 
    type :: casci_result_t
       !! What a CASCI leaves behind
@@ -596,6 +597,8 @@ contains
          !! Roots of the loose solve
       real(dp), parameter :: LOOSE = 1.0e-3_dp
          !! Its residual norm
+      integer, parameter :: LOOSE_ITERATIONS = 200
+         !! And how long it may look, since it need not settle
       real(dp), allocatable :: penalised(:, :, :, :), start(:, :), found(:, :)
       type(error_t) :: unsettled
       real(dp) :: lift
@@ -616,6 +619,7 @@ contains
          if (error%has_error()) return
          call ormas_solve(space, h_eff, penalised, min(FOLLOWED, n_determinants), energies, &
                           start, unsettled, tolerance=LOOSE, guess=found, verbose=verbose, &
+                          max_iterations=LOOSE_ITERATIONS, &
                           energy_offset=energy_offset - lift)
          ! Most often one of the higher roots that has not settled, of a
          ! dissociated molecule's many near one energy. The solve below has to
@@ -629,7 +633,6 @@ contains
       end if
       call ormas_solve(space, h_eff, penalised, 1, energies, vectors, error, &
                        tolerance=tolerance, guess=start(:, 1:1), verbose=verbose, &
-                       max_iterations=MAX_CI_ITERATIONS, &
                        energy_offset=energy_offset - lift)
       if (error%has_error()) return
       energies = energies - lift
@@ -717,12 +720,10 @@ contains
          call ormas_starting_vectors(space, h_eff, eri_act, 1, start, error)
          call ormas_solve(space, h_eff, eri_act, roots, energies, vectors, error, &
                           tolerance=tolerance, guess=start, verbose=loud, &
-                          max_iterations=MAX_CI_ITERATIONS, &
                           energy_offset=result%core_energy)
       else
          call ormas_solve(space, h_eff, eri_act, roots, energies, vectors, error, &
                           tolerance=tolerance, guess=guess, verbose=loud, &
-                          max_iterations=MAX_CI_ITERATIONS, &
                           energy_offset=result%core_energy)
       end if
       if (error%has_error()) return
