@@ -34,6 +34,7 @@ module mqc_czt_nmr
    use mqc_czt_integrals, only: czt_molecule_t
    use mqc_czt_charges, only: ao_to_atom
    use mqc_math_utils, only: cross_product
+   use mqc_physical_constants, only: BOHR_TO_ANGSTROM
    use mqc_czt_ao, only: eval_ao_block, AO_POINT_BLOCK
    use mqc_czt_xc, only: xc_context_t, xc_grid_gga_quantities
    use mqc_czt_pcm, only: pcm_context_t
@@ -70,7 +71,7 @@ contains
 
    subroutine czt_nmr_shielding(mol, coeff, orbital_energies, n_occ, shielding, error, &
                                 diamagnetic, paramagnetic, xc, pcm, integral_direct, &
-                                stored_response)
+                                stored_response, probes, probe_shielding)
       !! Shielding tensors of every nucleus, in parts per million
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: coeff(:, :)             !! (n_ao, n_mo), canonical
@@ -98,14 +99,21 @@ contains
       logical, intent(out), optional :: stored_response
          !! Whether the field response used a coupling matrix built once;
          !! false when it recomputed the integrals, or had nothing to couple.
+      real(dp), intent(in), optional :: probes(:, :)
+         !! (3, n_probes), Bohr: points with no nucleus at which to take the
+         !! tensor as well. Given with `probe_shielding` or not at all.
+      real(dp), allocatable, intent(out), optional :: probe_shielding(:, :, :)
+         !! (3, 3, n_probes), ppm, indexed as `shielding`. The tensor a
+         !! nucleus placed at the point would have, and not its negative.
 
       real(dp), allocatable :: density(:, :), h10(:, :, :), s10(:, :, :), work(:, :, :)
       real(dp), allocatable :: vj(:, :, :), vk(:, :, :), bounds(:, :)
       real(dp), allocatable :: h1(:, :, :), s1(:, :, :), mo1(:, :, :), dm10(:, :, :)
       real(dp), allocatable :: dia(:, :, :), para(:, :, :), a11(:, :, :), a01(:, :, :)
+      real(dp), allocatable :: points(:, :)
       real(dp) :: tensor(3, 3)
       real(dp) :: trace, exchange
-      integer :: n_ao, n_mo, n_vir, x, y, iatom, i
+      integer :: n_ao, n_mo, n_vir, x, y, iatom, i, n_points
       logical :: kohn_sham
       type(timer_type) :: clock
 
@@ -230,11 +238,18 @@ contains
 
       ! ---- the two parts, nucleus by nucleus -------------------------------
       call clock%start()
-      allocate (dia(3, 3, mol%natm), para(3, 3, mol%natm))
-      do iatom = 1, mol%natm
-         call giao_one_electron(mol, GIAO_A11, a11, error, origin=mol%coords(:, iatom))
-         call giao_one_electron(mol, GIAO_A01GP, a01, error, origin=mol%coords(:, iatom))
-         call giao_one_electron(mol, GIAO_PRINVXP, work, error, origin=mol%coords(:, iatom))
+      ! A probe is a nucleus as far as these integrals go: they take the
+      ! point the moment sits at and nothing else about it.
+      n_points = mol%natm
+      if (present(probes) .and. present(probe_shielding)) n_points = mol%natm + size(probes, 2)
+      allocate (points(3, n_points))
+      points(:, :mol%natm) = mol%coords(:, :mol%natm)
+      if (n_points > mol%natm) points(:, mol%natm + 1:) = probes
+      allocate (dia(3, 3, n_points), para(3, 3, n_points))
+      do iatom = 1, n_points
+         call giao_one_electron(mol, GIAO_A11, a11, error, origin=points(:, iatom))
+         call giao_one_electron(mol, GIAO_A01GP, a01, error, origin=points(:, iatom))
+         call giao_one_electron(mol, GIAO_PRINVXP, work, error, origin=points(:, iatom))
          if (error%has_error()) return
 
          ! Diamagnetic: the nine components are a 3x3 tensor in row-major
@@ -268,9 +283,12 @@ contains
 
       dia = TO_PPM*dia
       para = TO_PPM*para
-      shielding = dia + para
-      if (present(diamagnetic)) call move_alloc(dia, diamagnetic)
-      if (present(paramagnetic)) call move_alloc(para, paramagnetic)
+      shielding = dia(:, :, :mol%natm) + para(:, :, :mol%natm)
+      if (present(probe_shielding)) then
+         probe_shielding = dia(:, :, mol%natm + 1:) + para(:, :, mol%natm + 1:)
+      end if
+      if (present(diamagnetic)) diamagnetic = dia(:, :, :mol%natm)
+      if (present(paramagnetic)) paramagnetic = para(:, :, :mol%natm)
    end subroutine czt_nmr_shielding
 
    subroutine phase_done(clock, what)
@@ -745,10 +763,17 @@ contains
       allocate (x(n), source=b(:, 1))
    end subroutine solve_small
 
-   subroutine print_shielding_report(shielding, element_symbols)
+   subroutine print_shielding_report(shielding, element_symbols, probes, probe_shielding)
       !! Isotropic shielding and anisotropy per nucleus, then the tensors
+      !!
+      !! With probes, a second table: where each is, its isotropic shielding
+      !! and the nucleus-independent chemical shift that is its negative, and
+      !! the same for the component along z, the one quoted for a ring in
+      !! the xy plane.
       real(dp), intent(in) :: shielding(:, :, :)   !! (3, 3, n_atoms), ppm
       character(len=*), intent(in) :: element_symbols(:)
+      real(dp), intent(in), optional :: probes(:, :)              !! (3, n_probes), Bohr
+      real(dp), intent(in), optional :: probe_shielding(:, :, :)  !! (3, 3, n_probes), ppm
 
       character(len=LINE_LEN) :: line
       character(len=LABEL_LEN) :: label
@@ -771,6 +796,29 @@ contains
          call logger%verbose("    "//trim(label)//", field direction by row")
          do x = 1, 3
             write (line, "(6x,3f14.4)") shielding(x, :, iatom)
+            call logger%verbose(trim(line))
+         end do
+      end do
+      call logger%info("")
+      if (.not. (present(probes) .and. present(probe_shielding))) return
+      if (size(probe_shielding, 3) == 0) return
+
+      call logger%info("  ==== shielding at the probe points, ppm ====")
+      call logger%info("")
+      call logger%info("    probe          x (A)       y (A)       z (A)     isotropic"// &
+                       "          NICS      NICS(zz)")
+      do iatom = 1, size(probe_shielding, 3)
+         call shielding_summary(probe_shielding(:, :, iatom), iso, aniso)
+         write (line, "(4x,i5,3x,3f12.5,3f14.4)") iatom, BOHR_TO_ANGSTROM*probes(:, iatom), &
+            iso, -iso, -probe_shielding(3, 3, iatom)
+         call logger%info(trim(line))
+      end do
+      call logger%verbose("")
+      do iatom = 1, size(probe_shielding, 3)
+         write (label, "(a,i0)") "probe ", iatom
+         call logger%verbose("    "//trim(label)//", field direction by row")
+         do x = 1, 3
+            write (line, "(6x,3f14.4)") probe_shielding(x, :, iatom)
             call logger%verbose(trim(line))
          end do
       end do

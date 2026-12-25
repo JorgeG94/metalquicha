@@ -3046,16 +3046,26 @@ contains
          block
             type(error_t) :: nmr_error
             real(dp), allocatable :: sigma(:, :, :), sigma_dia(:, :, :), sigma_para(:, :, :)
+            real(dp), allocatable :: probes(:, :), sigma_probe(:, :, :)
 
+            ! No points is a zero-length list, so one call serves both.
+            allocate (probes(3, 0))
+            if (allocated(settings%nmr_probes)) probes = settings%nmr_probes
             call czt_nmr_shielding(mol, scf%orbitals, scf%orbital_energies, &
                                    scf%n_occupied, sigma, nmr_error, &
                                    diamagnetic=sigma_dia, paramagnetic=sigma_para, &
-                                   xc=xc, pcm=pcm_ctx)
+                                   xc=xc, pcm=pcm_ctx, probes=probes, &
+                                   probe_shielding=sigma_probe)
             if (nmr_error%has_error()) then
                call logger%warning("  shieldings could not be computed: "// &
                                    nmr_error%get_message())
             else
-               call print_shielding_report(sigma, symbols)
+               call print_shielding_report(sigma, symbols, probes=probes, &
+                                           probe_shielding=sigma_probe)
+               if (size(probes, 2) > 0) then
+                  call move_alloc(probes, result%nmr_probes)
+                  call move_alloc(sigma_probe, result%nmr_probe_shielding)
+               end if
                call move_alloc(sigma, result%nmr_shielding)
                call move_alloc(sigma_dia, result%nmr_diamagnetic)
                call move_alloc(sigma_para, result%nmr_paramagnetic)

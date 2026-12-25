@@ -551,6 +551,10 @@ HAND_MAINTAINED = {
     # property goes end to end. The tensors are pinned against PySCF in
     # test/test_mqc_czt_nmr.f90.
     "cpu/mqc/nmr/cpu_water_6-31g_nmr.json",
+    # Shieldings at points with no nucleus: benzene's ring centre, a point
+    # one angstrom above it, and a point on a carbon. Every pinned number is
+    # PySCF's, from tools/cpu_validation/nmr_probe_reference.py.
+    "cpu/mqc/nmr/cpu_benzene_6-31g_nics.json",
     # Spin-spin couplings, all four of Ramsey's terms. The manifest pins the
     # total and each term in hertz, this program's own numbers; each term is
     # held against pyscf.prop.ssc in test/test_mqc_czt_spin_coupling.f90, by

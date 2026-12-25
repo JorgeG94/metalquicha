@@ -129,6 +129,9 @@ module mqc_cuest_iface
       logical :: nmr_shielding = .false.
          !! Nuclear magnetic shielding tensors from `properties.nmr`; the CPU
          !! backend only.
+      real(dp), allocatable :: nmr_probes(:, :)
+         !! (3, n) Bohr, from `properties.nmr.probes`: points with no nucleus
+         !! at which to take the shielding too. Unallocated when none.
       logical :: spin_spin_coupling = .false.
          !! Spin-spin couplings from `properties.spin_spin_coupling`
       logical :: spin_spin_terms(N_COUPLING_TERMS) = .true.
@@ -314,6 +317,7 @@ contains
       settings%raman = properties%raman
       settings%raman_method = properties%raman_method
       settings%nmr_shielding = properties%nmr_shielding
+      if (allocated(properties%nmr_probes)) settings%nmr_probes = properties%nmr_probes
       settings%natural_orbitals = properties%natural_orbitals
       settings%intrinsic_orbitals = properties%intrinsic_orbitals
       settings%intrinsic_exponent = properties%intrinsic_exponent

@@ -320,6 +320,10 @@ module mqc_json_output_types
          !! (3, 3, n_atoms) shielding tensors in ppm, first index the field's
          !! direction and second the nuclear moment's. Unallocated when none
          !! were computed.
+      real(dp), allocatable :: nmr_probes(:, :)
+         !! (3, n) Bohr: where the shielding was taken away from any nucleus
+      real(dp), allocatable :: nmr_probe_shielding(:, :, :)
+         !! (3, 3, n) ppm: the tensor at each of `nmr_probes`
       real(dp), allocatable :: nmr_diamagnetic(:, :, :), nmr_paramagnetic(:, :, :)
          !! The shielding's two parts, same shape and units
       real(dp), allocatable :: spin_spin_coupling(:, :)

@@ -389,6 +389,9 @@ module mqc_method_config
          !! `RAMAN_METHOD_*` constants.
       logical :: nmr_shielding = .false.
          !! `properties.nmr` asked for nuclear magnetic shielding tensors.
+      real(dp), allocatable :: nmr_probes(:, :)
+         !! (3, n) Bohr: points with no nucleus at which to take the
+         !! shielding too. Unallocated when the deck gave none.
       logical :: spin_spin_coupling = .false.
          !! `properties.spin_spin_coupling` asked for the J couplings.
       logical :: spin_spin_terms(N_COUPLING_TERMS) = .true.

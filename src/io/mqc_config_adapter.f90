@@ -480,6 +480,13 @@ contains
       driver_config%method_config%properties%raman = mqc_config%raman
       driver_config%method_config%properties%raman_method = mqc_config%raman_method
       driver_config%method_config%properties%nmr_shielding = mqc_config%nmr_shielding
+      if (allocated(mqc_config%nmr_probes)) then
+         ! In the unit the deck writes its geometry in, like the geometry.
+         driver_config%method_config%properties%nmr_probes = mqc_config%nmr_probes
+         if (.not. deck_in_bohr(mqc_config)) then
+            driver_config%method_config%properties%nmr_probes = to_bohr(mqc_config%nmr_probes)
+         end if
+      end if
       driver_config%method_config%properties%spin_spin_coupling = &
          mqc_config%spin_spin_coupling
       driver_config%method_config%properties%spin_spin_terms = mqc_config%spin_spin_terms
@@ -632,6 +639,10 @@ contains
       end if
       if (present(error)) then
          if (.not. error%has_error()) call check_efp_support(driver_config, error)
+         ! TODO(mqc): a caller that passes no `error` (the session interface,
+         ! a multi-molecule deck) skips every check in this block, so a
+         ! fragmented run there computes a property per fragment that nothing
+         ! assembles, and writes none.
          if (.not. error%has_error()) call check_property_support(driver_config, error)
          if (.not. error%has_error()) call check_raman_support(driver_config, error)
          if (.not. error%has_error()) call check_bond_order_support(driver_config, error)
@@ -1601,6 +1612,13 @@ contains
                         "and nothing sums them. Run it unfragmented.")
          return
       end if
+      if (allocated(driver_config%method_config%properties%nmr_probes)) then
+         call error%set(ERROR_VALIDATION, "properties.nmr.probes is not assembled over "// &
+                        "fragments: a point in space belongs to no fragment, and a "// &
+                        "term that does not reach it would still shield it. Run it "// &
+                        "unfragmented.")
+         return
+      end if
       if (driver_config%method_config%properties%nmr_shielding &
           .and. driver_config%calc_type == CALC_TYPE_HESSIAN) then
          call error%set(ERROR_VALIDATION, "properties.nmr is not assembled by a "// &
@@ -2117,6 +2135,15 @@ contains
       driver_config%allow_overlapping_fragments = derived_overlap
    end subroutine resolve_fragmentation_method
 
+   pure function deck_in_bohr(mqc_config) result(in_bohr)
+      !! Whether `schema.units` has the deck's lengths in Bohr; ångström otherwise
+      type(mqc_config_t), intent(in) :: mqc_config
+      logical :: in_bohr
+
+      in_bohr = .false.
+      if (allocated(mqc_config%units)) in_bohr = trim(mqc_config%units) == "bohr"
+   end function deck_in_bohr
+
    subroutine config_to_system_geometry(mqc_config, sys_geom, error, molecule_index)
       !! Convert mqc_config_t geometry to system_geometry_t
       !! For unfragmented calculations (nfrag=0), treats entire system as single unit
@@ -2131,13 +2158,7 @@ contains
       integer :: i
       logical :: use_angstrom
 
-      ! Determine units
-      use_angstrom = .true.
-      if (allocated(mqc_config%units)) then
-         if (trim(mqc_config%units) == "bohr") then
-            use_angstrom = .false.
-         end if
-      end if
+      use_angstrom = .not. deck_in_bohr(mqc_config)
 
       ! Handle multi-molecule vs single molecule mode
       if (present(molecule_index)) then

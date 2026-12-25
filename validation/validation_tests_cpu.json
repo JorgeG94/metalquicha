@@ -5408,6 +5408,101 @@
             "reference_note": "The ordinary RHF energy, which asking for shieldings must not move. What the run exercises is the shielding end to end: the gauge-including integrals from libfint, the coupled-perturbed solve for the field, and the tensors written to the JSON. The tensors are held against PySCF, element by element, in test/test_mqc_czt_nmr.f90; expected_nmr_isotropic here is this program's own isotropic values from the deck, so that what reaches the JSON cannot drift or go missing unnoticed."
         },
         {
+            "name": "RHF shieldings at points off the nuclei (NICS), benzene 6-31g (CPU)",
+            "input": "inputs/cpu/mqc/nmr/cpu_benzene_6-31g_nics.json",
+            "expected_energy": -230.623507111308,
+            "expected_output": {
+                "nmr_shielding.probes[*].probe": [
+                    1,
+                    2,
+                    3
+                ],
+                "nmr_shielding.probes[*].position_angstrom": [
+                    [
+                        0.0,
+                        0.0,
+                        0.0
+                    ],
+                    [
+                        0.0,
+                        0.0,
+                        1.0
+                    ],
+                    [
+                        1.397,
+                        0.0,
+                        0.0
+                    ]
+                ],
+                "nmr_shielding.probes[*].nics": [
+                    -8.568547,
+                    -11.960712,
+                    -74.024587
+                ],
+                "nmr_shielding.probes[*].nics_zz": [
+                    -8.449872,
+                    -28.971899,
+                    -202.465433
+                ],
+                "nmr_shielding.probes[*].tensor": [
+                    [
+                        [
+                            8.627884,
+                            0.0,
+                            0.0
+                        ],
+                        [
+                            0.0,
+                            8.627884,
+                            0.0
+                        ],
+                        [
+                            0.0,
+                            0.0,
+                            8.449872
+                        ]
+                    ],
+                    [
+                        [
+                            3.455118,
+                            0.0,
+                            0.0
+                        ],
+                        [
+                            0.0,
+                            3.455118,
+                            0.0
+                        ],
+                        [
+                            0.0,
+                            0.0,
+                            28.971899
+                        ]
+                    ],
+                    [
+                        [
+                            -39.992117,
+                            0.0,
+                            0.0
+                        ],
+                        [
+                            0.0,
+                            59.600446,
+                            0.0
+                        ],
+                        [
+                            0.0,
+                            0.0,
+                            202.465433
+                        ]
+                    ]
+                ]
+            },
+            "output_tolerance": 1e-05,
+            "type": "unfragmented",
+            "reference_note": "Every number is PySCF's, from tools/cpu_validation/nmr_probe_reference.py: pyscf.prop.nmr on this repository's 6-31G, its formulas evaluated at each point with nothing placed there. The points are the centre of the ring, one angstrom above it, and the first carbon, where the probe has to return that carbon's own tensor. The first two are benzene's NICS(0) and NICS(1); the ring lies in the xy plane, so nics_zz is the out-of-plane component."
+        },
+        {
             "name": "RHF with spin-spin couplings, all four terms, H2O 6-31g (CPU)",
             "input": "inputs/cpu/mqc/spin_spin_coupling/cpu_water_6-31g_coupling.json",
             "expected_energy": -75.984779843967,

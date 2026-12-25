@@ -1639,6 +1639,10 @@ contains
          call error%set(ERROR_VALIDATION, "keywords.dft.radial_points/angular_points "// &
                         "have no terco counterpart; terco takes a grid level. Give "// &
                         "keywords.dft.grid_level instead.")
+      else if (settings%nmr_shielding .and. allocated(settings%nmr_probes)) then
+         call error%set(ERROR_VALIDATION, "properties.nmr.probes has no terco counterpart: "// &
+                        "terco returns the shieldings of the nuclei alone. Ask for "// &
+                        "backend 'libcint', or drop the probes.")
       else if (settings%spin_spin_coupling .and. settings%spin_spin_terms_named .and. &
                (count(settings%spin_spin_terms) > 1 &
                 .or. .not. settings%spin_spin_terms(COUPLING_FC))) then

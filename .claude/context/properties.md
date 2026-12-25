@@ -222,6 +222,29 @@ which terco only refuses once that method's result is held: the driver names
 that one itself, as it does for the couplings and the Raman activities.
 2e-6 ppm from the CPU backend on water, every tensor element.
 
+## Shieldings at points with no nucleus
+
+`properties.nmr.probes` takes the shielding tensor at points in space, in
+the unit and frame of the geometry (`schema.units` can make that Bohr, and
+the probes then are too: `deck_in_bohr` in the adapter serves both); `nics`
+in the output is the negative of its isotropic part. **json-fortran reads a
+null as NaN, a logical as one or zero and a string as whatever it parses to
+when asked for a real array**, so the reader checks each entry's type. **A probe is a nucleus to the shielding code**: the
+field response is the molecule's and is solved once, and the nucleus enters
+only as the origin of the last three integrals (`GIAO_A11`, `GIAO_A01GP`,
+`GIAO_PRINVXP`), so the routine loops over atoms and then probes and a probe
+on a nucleus returns that nucleus's tensor to the last digit. The frame the
+backend works in is the deck's: nothing reorients the molecule, which the
+benzene validation case would show as a probe that missed its carbon.
+**PySCF refuses a ghost atom with no basis functions**, so the reference
+(`tools/cpu_validation/nmr_probe_reference.py`) subclasses `Mole` to answer
+`atom_coord` for an index past the last atom and lists that index in
+`shielding_nuc`; its `dia` and `para` ask the molecule for nothing else.
+Hartree-Fock only: `pyscf.prop.nmr.rks` does not run under the current
+PySCF. Probes are refused in a fragmented run, where a point belongs to no
+fragment. `nics_zz` is the zz component of the frame as written, so it is
+the out-of-plane one only for a ring in the xy plane.
+
 ## Spin-spin couplings
 
 Spin-spin couplings are `properties.spin_spin_coupling`, a separate request

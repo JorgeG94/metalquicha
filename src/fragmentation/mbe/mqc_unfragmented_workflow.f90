@@ -449,6 +449,10 @@ contains
             if (allocated(result%nmr_paramagnetic)) then
                json_data%nmr_paramagnetic = result%nmr_paramagnetic
             end if
+            if (allocated(result%nmr_probe_shielding)) then
+               json_data%nmr_probes = result%nmr_probes
+               json_data%nmr_probe_shielding = result%nmr_probe_shielding
+            end if
          end if
       end if
 
