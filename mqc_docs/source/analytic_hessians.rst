@@ -475,7 +475,8 @@ tell from the outside.
 analytic route where the table declines a method.
 
 On ``"backend": "terco"`` the analytic Hessian asked for is terco's own, for
-Hartree-Fock and Kohn-Sham, and the table above does not apply: terco says
+Hartree-Fock and Kohn-Sham and for RI-MP2 and the double hybrids over a
+closed shell with exact integrals, and the table above does not apply: terco says
 what it covers, after the SCF, and what it declines is differenced from
 gradients with its reason in the log. Infrared intensities come from terco's
 analytic dipole derivatives where it has them. See :doc:`installation`.

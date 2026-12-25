@@ -92,8 +92,14 @@ contains
                   new_unittest("deck_spelling", test_deck_spelling), &
                   new_unittest("terco_is_its_own_backend", test_distinct_kind), &
                   new_unittest("unknown_name_refused", test_unknown_name), &
-                  new_unittest("correlated_gradient_never_yields_energy", &
-                               test_correlated_gradient_refused), &
+                  new_unittest("ri_mp2_gradient_is_the_derivative_of_its_energy", &
+                               test_rimp2_gradient), &
+                  new_unittest("double_hybrid_gradient_is_the_derivative_of_its_energy", &
+                               test_double_hybrid_gradient), &
+                  new_unittest("ri_mp2_and_double_hybrid_hessians_agree_with_the_cpu_path", &
+                               test_rimp2_hessian), &
+                  new_unittest("ri_mp2_gradient_out_of_scope_refused", &
+                               test_rimp2_gradient_refused), &
                   new_unittest("ri_ccsd_gradient_matches_pyscf", test_ccsd_gradient), &
                   new_unittest("ri_ccsd_t_gradient_matches_pyscf", test_ccsd_t_gradient), &
                   new_unittest("ri_ccsd_t_gradient_at_the_default_tolerance", &
@@ -192,34 +198,223 @@ contains
       call check(error, err%has_error(), "a misspelled backend name was accepted")
    end subroutine test_unknown_name
 
-   subroutine test_correlated_gradient_refused(error)
-      !! terco has no RI-MP2 gradient, and must never answer that request
+   subroutine rimp2_settings(settings)
+      !! RI-MP2 over cc-pVDZ Hartree-Fock, the core frozen, converged for a gradient
       !!
-      !! The failure this guards against is not an exception -- it is a geometry
-      !! optimisation that receives the SCF gradient alone under an MP2 energy,
-      !! converged, plausible and missing the correlation's pull on every atom.
+      !! cc-pVDZ and not a Pople set with d functions: those are Cartesian in
+      !! this repository's files and the fitting basis is spherical, which
+      !! terco refuses together.
+      type(cuest_scf_settings_t), intent(out) :: settings
+
+      settings%basis_set = "cc-pvdz"
+      settings%aux_basis_set = "cc-pvdz-rifit"
+      settings%aux_basis_named = .true.
+      settings%run_mp2 = .true.
+      settings%corr_density_fitting = .true.
+      settings%freeze_core = .true.
+      settings%energy_tol = 1.0e-12_dp
+      settings%grad_tol = 1.0e-10_dp
+   end subroutine rimp2_settings
+
+   subroutine test_rimp2_gradient(error)
+      !! terco's RI-MP2 gradient, against its own energies and against the CPU path
+      !!
+      !! **Only runs where terco is linked.** Three checks, each of which a
+      !! gradient short of its correlation part fails. Differences of the
+      !! total energy, core frozen and not: the Hartree-Fock gradient alone is
+      !! 1e-2 from them. The Hartree-Fock gradient itself, which has to
+      !! differ from this one by far more than either is uncertain. And the
+      !! CPU backend's gradient over a fitted reference, to 1e-8.
+      !!
+      !! The CPU backend's gradient over an exact reference is not the
+      !! comparison: it fits the Z-vector operator by default, which leaves it
+      !! 3e-6 from the derivative of the energy in this basis, where terco's
+      !! is 2e-9 from it.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings, reference_only
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result, hartree_fock, cpu_result
+      integer, parameter :: OXYGEN = 2, HYDROGEN = 1
+      character(len=32) :: worst
+
+      if (.not. terco_backend_available()) return
+
+      call bent_water(fragment)
+      call rimp2_settings(settings)
+      call run_terco_scf(settings, fragment, result, want_gradient=.true.)
+      call check(error, result%has_gradient, "terco returned no RI-MP2 gradient: "// &
+                 result%error%get_message())
+      if (allocated(error)) return
+      call hold_to_differences(error, settings, fragment, result%gradient, 3, OXYGEN)
+      if (allocated(error)) return
+      call hold_to_differences(error, settings, fragment, result%gradient, 2, HYDROGEN)
+      if (allocated(error)) return
+
+      reference_only = settings
+      reference_only%run_mp2 = .false.
+      reference_only%corr_density_fitting = .false.
+      call run_terco_scf(reference_only, fragment, hartree_fock, want_gradient=.true.)
+      call check(error, hartree_fock%has_gradient, "terco returned no Hartree-Fock gradient")
+      if (allocated(error)) return
+      call check(error, maxval(abs(result%gradient - hartree_fock%gradient)) > 1.0e-3_dp, &
+                 "the RI-MP2 gradient is the Hartree-Fock one: its correlation part is missing")
+      if (allocated(error)) return
+
+      settings%freeze_core = .false.
+      call run_terco_scf(settings, fragment, result, want_gradient=.true.)
+      call check(error, result%has_gradient, "terco returned no all-electron RI-MP2 "// &
+                 "gradient: "//result%error%get_message())
+      if (allocated(error)) return
+      call hold_to_differences(error, settings, fragment, result%gradient, 3, OXYGEN)
+      if (allocated(error)) return
+
+      ! A fitted reference, where the two backends differentiate the same
+      ! energy by the same operators.
+      call rimp2_settings(settings)
+      settings%density_fitting = .true.
+      call run_terco_scf(settings, fragment, result, want_gradient=.true.)
+      call check(error, result%has_gradient, "terco returned no RI-MP2 gradient over a "// &
+                 "fitted reference: "//result%error%get_message())
+      if (allocated(error)) return
+      call run_czt_hf(settings, fragment, cpu_result, .true.)
+      call check(error, cpu_result%has_gradient, "the CPU path returned no RI-MP2 gradient "// &
+                 "over a fitted reference: "//cpu_result%error%get_message())
+      if (allocated(error)) return
+      call check(error, abs(result%energy%total() - cpu_result%energy%total()) < 1.0e-9_dp, &
+                 "the two backends' RI-MP2 energies over a fitted reference differ")
+      if (allocated(error)) return
+      write (worst, "(es12.4)") maxval(abs(result%gradient - cpu_result%gradient))
+      call check(error, maxval(abs(result%gradient - cpu_result%gradient)) < 1.0e-8_dp, &
+                 "over a fitted reference the RI-MP2 gradient is "//trim(adjustl(worst))// &
+                 " hartree/bohr from the CPU path's")
+   end subroutine test_rimp2_gradient
+
+   subroutine test_double_hybrid_gradient(error)
+      !! terco's B2PLYP gradient against differences of its own energy
+      !!
+      !! **Only runs where terco is linked, with libxc.** The core is frozen,
+      !! which the CPU backend's double-hybrid gradient refuses, so the energy
+      !! is the reference. A functional's grid leaves the differences
+      !! themselves good to about 1e-8: 1.5e-8 was measured on this component.
+      !! The B3LYP-like part alone is 1e-3 from the whole.
       type(error_type), allocatable, intent(out) :: error
       type(cuest_scf_settings_t) :: settings
       type(physical_fragment_t) :: fragment
       type(calculation_result_t) :: result
+      integer, parameter :: OXYGEN = 2
 
-      call water(fragment)
-      settings%basis_set = "6-31g"
-      settings%run_mp2 = .true.
-      settings%corr_density_fitting = .true.
-      settings%aux_basis_set = "cc-pvdz-rifit"
-      settings%aux_basis_named = .true.
+      if (.not. terco_backend_available()) return
+      if (.not. xc_available()) return
 
+      call bent_water(fragment)
+      call rimp2_settings(settings)
+      settings%run_mp2 = .false.
+      settings%functional = "b2plyp"
+      settings%grid_level = 4
       call run_terco_scf(settings, fragment, result, want_gradient=.true.)
+      call check(error, result%has_gradient, "terco returned no B2PLYP gradient: "// &
+                 result%error%get_message())
+      if (allocated(error)) return
+      call check(error, abs(result%energy%dh_pt2) > 1.0e-2_dp, &
+                 "the B2PLYP energy has no perturbative term")
+      if (allocated(error)) return
+      call hold_to_differences(error, settings, fragment, result%gradient, 3, OXYGEN, &
+                               tolerance=5.0e-8_dp)
+   end subroutine test_double_hybrid_gradient
 
-      call check(error, result%has_error, "asking terco for an RI-MP2 gradient did not "// &
-                 "set an error")
+   subroutine test_rimp2_hessian(error)
+      !! terco's analytic RI-MP2 and double-hybrid Hessians against the CPU backend's
+      !!
+      !! **Only runs where terco is linked.** RI-MP2 with the core frozen, and
+      !! B2PLYP with every electron correlated, which is the double-hybrid
+      !! Hessian the CPU backend has. Held to 1e-7 hartree/bohr^2, the bound
+      !! the Hartree-Fock Hessians are pinned at in the validation manifest;
+      !! 2e-9 and 4e-9 were measured. A Hessian terco declined and the caller
+      !! differenced would be 7e-6 away and fail. No infrared intensities come with
+      !! either: terco's dipole derivatives are the reference's, and a
+      !! correlated Hessian printed with those would be half of one method
+      !! and half of another.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+
+      if (.not. terco_backend_available()) return
+
+      call rimp2_settings(settings)
+      call check_correlated_hessian(error, settings, "RI-MP2/cc-pVDZ")
       if (allocated(error)) return
-      call check(error,.not. result%has_energy, "a refused gradient still reported an energy")
+      if (.not. xc_available()) return
+      call rimp2_settings(settings)
+      settings%run_mp2 = .false.
+      settings%functional = "b2plyp"
+      settings%grid_level = 3
+      settings%freeze_core = .false.
+      call check_correlated_hessian(error, settings, "B2PLYP/cc-pVDZ, all electrons")
+   end subroutine test_rimp2_hessian
+
+   subroutine check_correlated_hessian(error, settings, label)
+      !! One correlated Hessian, every element, and nothing beside it that is not its own
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t), intent(in) :: settings
+      character(len=*), intent(in) :: label
+
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: terco_result, cpu_result
+      character(len=32) :: worst
+
+      call bent_water(fragment)
+      call run_terco_scf(settings, fragment, terco_result, want_gradient=.true., &
+                         want_hessian=.true.)
+      call check(error, terco_result%has_hessian, "terco returned no Hessian, "//label// &
+                 ": "//terco_result%error%get_message())
       if (allocated(error)) return
-      call check(error,.not. allocated(result%gradient), &
-                 "a refused gradient request still allocated a gradient")
-   end subroutine test_correlated_gradient_refused
+      call run_czt_hf(settings, fragment, cpu_result, .true., .true.)
+      call check(error, cpu_result%has_hessian, "the CPU path returned no analytic "// &
+                 "Hessian, "//label//": "//cpu_result%error%get_message())
+      if (allocated(error)) return
+      write (worst, "(es12.4)") maxval(abs(terco_result%hessian - cpu_result%hessian))
+      call check(error, maxval(abs(terco_result%hessian - cpu_result%hessian)) < 1.0e-7_dp, &
+                 "a Hessian element is "//trim(adjustl(worst))//" hartree/bohr^2 from the "// &
+                 "CPU path's, "//label)
+      if (allocated(error)) return
+      call check(error,.not. terco_result%has_dipole_derivatives, &
+                 "the reference's dipole derivatives came back beside a correlated "// &
+                 "Hessian, "//label)
+   end subroutine check_correlated_hessian
+
+   subroutine test_rimp2_gradient_refused(error)
+      !! What the RI-MP2 gradient does not cover on terco, each before the SCF and by name
+      !!
+      !! Each of these has an RI-MP2 energy and a Hartree-Fock gradient, so a
+      !! missing check would answer with the two together: a gradient that is
+      !! converged, plausible and not the energy's. Spin-component scaling is
+      !! applied to the two parts on this side, and terco differentiates the
+      !! unscaled energy it holds.
+      type(error_type), allocatable, intent(out) :: error
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+
+      call bent_water(fragment)
+      call rimp2_settings(settings)
+      settings%pcm%enabled = .true.
+      settings%pcm%dielectric = 78.3553_dp
+      call expect_refusal(error, settings, fragment, "keywords.pcm")
+      if (allocated(error)) return
+
+      call rimp2_settings(settings)
+      settings%unrestricted = .true.
+      call expect_refusal(error, settings, fragment, "unrestricted")
+      if (allocated(error)) return
+
+      call rimp2_settings(settings)
+      settings%scs_ss = 1.0_dp/3.0_dp
+      settings%scs_os = 1.2_dp
+      call expect_refusal(error, settings, fragment, "spin-component scaling")
+      if (allocated(error)) return
+
+      call rimp2_settings(settings)
+      settings%n_frozen_core = 5
+      call expect_refusal(error, settings, fragment, "every occupied orbital frozen")
+   end subroutine test_rimp2_gradient_refused
 
    subroutine test_ccsd_gradient(error)
       !! The RI-CCSD energy and gradient against PySCF
@@ -344,7 +539,7 @@ contains
       call hold_to_differences(error, settings, fragment, result%gradient, 2, GHOST)
    end subroutine test_ccsd_t_gradient_differenced
 
-   subroutine hold_to_differences(error, settings, fragment, gradient, axis, atom)
+   subroutine hold_to_differences(error, settings, fragment, gradient, axis, atom, tolerance)
       !! One component against central differences of the total energy,
       !! extrapolated from two steps: a plain one is 3e-7 off on a stiff bond
       type(error_type), allocatable, intent(out) :: error
@@ -352,11 +547,15 @@ contains
       type(physical_fragment_t), intent(in) :: fragment
       real(dp), intent(in) :: gradient(:, :)
       integer, intent(in) :: axis, atom
+      real(dp), intent(in), optional :: tolerance
+         !! hartree/bohr; 1e-8 when absent, which the differences are good to
+         !! without a functional's grid under them
 
       type(physical_fragment_t) :: moved
       type(calculation_result_t) :: displaced
       real(dp), parameter :: STEPS(2) = [2.0e-3_dp, 4.0e-3_dp]   ! bohr
-      real(dp) :: slope(2), energies(2), derivative
+      real(dp) :: slope(2), energies(2)
+      real(dp) :: derivative, bound
       integer :: i, j
       character(len=32) :: worst
 
@@ -372,8 +571,10 @@ contains
          slope(i) = (energies(1) - energies(2))/(2.0_dp*STEPS(i))
       end do
       derivative = (4.0_dp*slope(1) - slope(2))/3.0_dp
+      bound = 1.0e-8_dp
+      if (present(tolerance)) bound = tolerance
       write (worst, "(es12.4)") abs(gradient(axis, atom) - derivative)
-      call check(error, abs(gradient(axis, atom) - derivative) < 1.0e-8_dp, &
+      call check(error, abs(gradient(axis, atom) - derivative) < bound, &
                  "the gradient is "//trim(adjustl(worst))//" hartree/bohr from the "// &
                  "derivative of the energy")
    end subroutine hold_to_differences
@@ -426,7 +627,7 @@ contains
       type(calculation_result_t) :: result
 
       call run_terco_scf(settings, fragment, result, want_gradient=.true.)
-      call check(error, result%has_error, "an RI-CCSD gradient was not refused: "//word)
+      call check(error, result%has_error, "a correlated gradient was not refused: "//word)
       if (allocated(error)) return
       call check(error,.not. result%has_energy .and. .not. allocated(result%gradient), &
                  "a refused gradient still reported an energy or a gradient: "//word)

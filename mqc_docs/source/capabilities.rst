@@ -290,10 +290,13 @@ Two GPU backends, both optional and both narrower than the CPU path:
   whole Hartree-Fock or Kohn-Sham SCF, restricted or unrestricted, on the
   device, exact or density-fitted, with RI-MP2, double hybrids, closed-shell
   RI-CCSD and RI-CCSD(T) over Hartree-Fock, and C-PCM or IEF-PCM. Analytic
-  gradients run on one rank, RI-CCSD and RI-CCSD(T) included, except through
-  RI-MP2, a double hybrid or the continuum. Hartree-Fock and Kohn-Sham
-  Hessians are terco's analytic ones, with infrared intensities and Raman
-  activities for a closed shell; shieldings and Fermi-contact couplings run
+  gradients run on one rank, RI-MP2, the double hybrids, RI-CCSD and
+  RI-CCSD(T) included for a closed shell in vacuum, and not through the
+  continuum. Hartree-Fock and Kohn-Sham Hessians are terco's analytic ones,
+  with infrared intensities and Raman activities for a closed shell; so are
+  RI-MP2 and double-hybrid Hessians over a closed-shell reference with exact
+  integrals, without intensities, and over a fitted reference they are
+  differenced from gradients. Shieldings and Fermi-contact couplings run
   there too. ``keywords.scf.gdm`` is forwarded
   to terco's own geometric direct minimisation. It takes Cartesian or spherical
   shells up to the linked build's angular momentum ceiling, and has no ECPs.
@@ -1117,14 +1120,15 @@ does not apply.
    are refused there, as is MP2 across an AFO cut. PIEDA is FMO only. See :doc:`fmo`
 10. **GPU backends**: cuEST covers Hartree-Fock and Kohn-Sham energies and
     gradients. terco covers Hartree-Fock and Kohn-Sham energies and gradients,
-    density fitting, RI-MP2 and double-hybrid energies, closed-shell RI-CCSD
+    density fitting, RI-MP2 and double-hybrid energies, with their gradients
+    and analytic Hessians for a closed shell, closed-shell RI-CCSD
     and RI-CCSD(T) energies and gradients, analytic Hartree-Fock and Kohn-Sham
     Hessians with infrared intensities and Raman activities, excited states
     (singlets, triplets, unrestricted roots, spin-flip TDA), shieldings,
     Fermi-contact couplings, the static polarizability in Cartesian shells,
     continuum solvation and Fukui indices. Exact MP2, conventional coupled
-    cluster, the MP2 and double-hybrid gradients, spin-orbit coupling of
-    excited states and ECPs are CPU only. See `Ab Initio (GPU)`_ above
+    cluster, an open-shell RI-MP2 gradient, spin-orbit
+    coupling of excited states and ECPs are CPU only. See `Ab Initio (GPU)`_ above
 
 ..
    Hidden until the feature is announced:

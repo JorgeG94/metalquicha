@@ -429,6 +429,201 @@
             "requires": "terco"
         },
         {
+            "name": "RI-MP2 gradient over a fitted reference H2O cc-pvdz/cc-pvdz-rifit frozen 1 (terco)",
+            "input": "inputs/gpu/terco/ri-mp2/grad_water_rimp2_dfref.json",
+            "expected_energy": -76.228983031265,
+            "expected_gradient": [
+                [
+                    0.0,
+                    2.32e-10,
+                    -0.016399375877
+                ],
+                [
+                    0.0,
+                    0.002484043059,
+                    0.008199688026
+                ],
+                [
+                    0.0,
+                    -0.00248404329,
+                    0.008199687852
+                ]
+            ],
+            "tolerance": 1e-08,
+            "gradient_tolerance": 1e-08,
+            "check_translation": true,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The energy and gradient of the CPU backend for the same deck with backend 'libcint'. Over a fitted reference the two backends differentiate one energy by the same operators, and terco's gradient is 3e-10 hartree/bohr from this one; the CPU backend's own is held to a numpy reference in validation_tests_cpu.json."
+        },
+        {
+            "name": "RI-MP2 gradient H2O cc-pvdz/cc-pvdz-rifit frozen 1 (terco)",
+            "input": "inputs/gpu/terco/ri-mp2/grad_water_rimp2.json",
+            "expected_energy": -76.22792243861,
+            "expected_gradient": [
+                [
+                    0.0,
+                    2.32e-10,
+                    -0.016374649806
+                ],
+                [
+                    0.0,
+                    0.002477049212,
+                    0.00818732499
+                ],
+                [
+                    0.0,
+                    -0.002477049444,
+                    0.008187324816
+                ]
+            ],
+            "tolerance": 1e-08,
+            "gradient_tolerance": 1e-08,
+            "check_translation": true,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The energy is the CPU backend's for the same deck. The gradient is terco's own, from a host build of terco 0008ba2: a regression pin. It is not the CPU backend's, which fits the Z-vector operator over an exact reference and is 3e-6 hartree/bohr from the derivative of the energy in this basis; terco's is held to the energy differenced, 2e-9, in test/test_mqc_terco_backend.f90."
+        },
+        {
+            "name": "B2PLYP gradient H2O cc-pvdz/cc-pvdz-rifit frozen 1 (terco)",
+            "input": "inputs/gpu/terco/ri-mp2/grad_water_b2plyp.json",
+            "expected_energy": -76.3526969235,
+            "expected_gradient": [
+                [
+                    0.0,
+                    2e-10,
+                    -0.0160622813
+                ],
+                [
+                    0.0,
+                    0.000871337,
+                    0.0080311407
+                ],
+                [
+                    0.0,
+                    -0.0008713372,
+                    0.0080311406
+                ]
+            ],
+            "tolerance": 1e-07,
+            "gradient_tolerance": 1e-06,
+            "check_translation": true,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "terco's own energy and gradient, from a host build of terco 0008ba2: a regression pin. The CPU backend refuses a double-hybrid gradient with a frozen core, so it has no number for this deck; its all-electron B2PLYP energy is 2e-11 from terco's. The gradient is held to the energy differenced, 1.5e-8, in test/test_mqc_terco_backend.f90. The tolerances leave room for a device's own quadrature."
+        },
+        {
+            "name": "RI-MP2 Hessian H2O cc-pvdz/cc-pvdz-rifit frozen 1 (terco)",
+            "input": "inputs/gpu/terco/hessian/water_rimp2.json",
+            "expected_energy": -76.22792243861,
+            "expected_hessian": [
+                [
+                    -0.0152400429,
+                    0.0,
+                    0.0,
+                    0.0076200215,
+                    0.0,
+                    0.0,
+                    0.0076200213,
+                    0.0,
+                    0.0
+                ],
+                [
+                    0.0,
+                    0.7465520047,
+                    -6e-10,
+                    0.0,
+                    -0.3732760024,
+                    0.2803431232,
+                    0.0,
+                    -0.3732760018,
+                    -0.2803431226
+                ],
+                [
+                    0.0,
+                    -6e-10,
+                    0.4557357806,
+                    0.0,
+                    0.2136593228,
+                    -0.2278678905,
+                    0.0,
+                    -0.2136593222,
+                    -0.2278678901
+                ],
+                [
+                    0.0076200215,
+                    0.0,
+                    0.0,
+                    -0.0029616079,
+                    0.0,
+                    0.0,
+                    -0.0046584136,
+                    0.0,
+                    0.0
+                ],
+                [
+                    0.0,
+                    -0.3732760026,
+                    0.2136593227,
+                    0.0,
+                    0.3978894357,
+                    -0.2470012232,
+                    0.0,
+                    -0.0246134333,
+                    0.0333419
+                ],
+                [
+                    0.0,
+                    0.2803431231,
+                    -0.2278678904,
+                    0.0,
+                    -0.2470012229,
+                    0.2179499607,
+                    0.0,
+                    -0.0333419001,
+                    0.0099179297
+                ],
+                [
+                    0.0076200214,
+                    0.0,
+                    0.0,
+                    -0.0046584136,
+                    0.0,
+                    0.0,
+                    -0.0029616077,
+                    0.0,
+                    0.0
+                ],
+                [
+                    0.0,
+                    -0.373276002,
+                    -0.2136593221,
+                    0.0,
+                    -0.0246134333,
+                    -0.0333419,
+                    0.0,
+                    0.3978894351,
+                    0.2470012226
+                ],
+                [
+                    0.0,
+                    -0.2803431225,
+                    -0.2278678901,
+                    0.0,
+                    0.0333419001,
+                    0.0099179297,
+                    0.0,
+                    0.2470012223,
+                    0.2179499604
+                ]
+            ],
+            "hessian_tolerance": 1e-07,
+            "tolerance": 1e-08,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The energy and Hessian of the CPU backend for the same deck with backend 'libcint', its analytic RI-MP2 Hessian. terco's analytic one is 2e-9 hartree/bohr^2 from it. No infrared intensities are pinned: terco's dipole derivatives are the reference's and are left out beside a correlated Hessian."
+        },
+        {
             "name": "TDHF RPA singlets H2O cc-pvdz (terco)",
             "input": "inputs/gpu/terco/tddft/water_hf_rpa.json",
             "expected_energy": -76.026435906898,

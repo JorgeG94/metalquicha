@@ -65,7 +65,7 @@ module mqc_terco_driver
                                trc_select_device, trc_set_gdm, &
                                trc_set_rccsd, trc_set_rccsd_convergence, trc_run_rccsd, &
                                trc_rccsd_energy, trc_rccsd_energy_parts, &
-                               trc_check_rccsd_gradient, &
+                               trc_check_rccsd_gradient, trc_check_rimp2_gradient, &
                                trc_set_tddft, trc_set_tddft_convergence, &
                                trc_set_tddft_missed_root_iterations, trc_check_tddft, &
                                trc_run_tddft, trc_tddft_nroots, trc_tddft_energies, &
@@ -262,7 +262,9 @@ contains
       end if
 
       call open_session(settings, fragment, session, error)
-      if (.not. error%has_error() .and. session%wants_gradient) then
+      ! A Hessian is the gradient's derivative, analytic or differenced, so
+      ! what has no gradient here has no Hessian either, whoever asked.
+      if (.not. error%has_error() .and. (session%wants_gradient .or. session%wants_hessian)) then
          call refuse_gradient(settings, fragment, session, error)
       end if
       if (.not. error%has_error() .and. settings%excited%enabled) then
@@ -751,16 +753,56 @@ contains
       if (session%needs_rccsd) then
          call refuse_rccsd_gradient(settings, fragment, session, error)
       else if (session%needs_rimp2) then
-         call error%set(ERROR_VALIDATION, "a gradient was asked for with RI-MP2 or a "// &
-                        "double hybrid, which the terco backend does not run here: "// &
-                        "RI-CCSD and RI-CCSD(T) are its only correlated gradients. Ask "// &
-                        "for backend 'libcint', or request an energy.")
+         call refuse_rimp2_gradient(settings, fragment, session, error)
       else if (settings%pcm%enabled) then
          call error%set(ERROR_VALIDATION, "a gradient was asked for under keywords.pcm, "// &
                         "and terco has no continuum gradient. Ask for backend 'cuest', "// &
                         "or request an energy.")
       end if
    end subroutine refuse_gradient
+
+   subroutine refuse_rimp2_gradient(settings, fragment, session, error)
+      !! What the RI-MP2 and double-hybrid gradients do not cover, before the SCF
+      !!
+      !! As `refuse_rccsd_gradient`: the deck's own words for what the deck
+      !! can change, and terco's for the rest, such as a functional it has no
+      !! response kernel for.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(terco_session_t), intent(in) :: session
+      type(error_t), intent(inout) :: error
+
+      character(len=:), allocatable :: reason, instead
+      integer(c_int) :: rc
+
+      ! What to do instead is said only where it is true: the CPU backend has
+      ! the unrestricted RI-MP2 gradient and none of the others.
+      reason = ""
+      instead = "Request an energy, or change that."
+      if (fragment%multiplicity /= 1 .or. settings%unrestricted) then
+         reason = "an open-shell or unrestricted reference"
+         if (settings%run_mp2) instead = "Ask for backend 'libcint', or request an energy."
+      else if (settings%pcm%enabled) then
+         reason = "a continuum (keywords.pcm)"
+      else if (settings%run_mp2 .and. (settings%scs_ss /= 1.0_dp .or. &
+                                       settings%scs_os /= 1.0_dp)) then
+         ! terco differentiates the energy it holds, which is the unscaled
+         ! one: the scaling is applied to the two parts on this side.
+         reason = "spin-component scaling, which terco's gradient does not carry"
+      else if (session%n_frozen >= occupied_count(session, fragment)) then
+         reason = "every occupied orbital frozen (keywords.correlation)"
+      end if
+      if (len(reason) > 0) then
+         call error%set(ERROR_VALIDATION, "the RI-MP2 and double-hybrid gradients run "// &
+                        "on terco for a closed-shell reference in vacuum, and not with "// &
+                        reason//". "//instead)
+         return
+      end if
+
+      rc = trc_check_rimp2_gradient(session%handle)
+      if (rc /= TRC_OK) call set_terco_error(session, rc, "the RI-MP2 gradient was refused", &
+                                             error)
+   end subroutine refuse_rimp2_gradient
 
    subroutine refuse_rccsd_gradient(settings, fragment, session, error)
       !! What the RI-CCSD and RI-CCSD(T) gradients do not cover, before the SCF
@@ -805,8 +847,9 @@ contains
    subroutine run_gradient(session, result, error)
       !! terco's analytic nuclear gradient of the state just converged
       !!
-      !! Of the energy terco holds: the SCF's, or the RI-CCSD or RI-CCSD(T)
-      !! total once that has run, which is the total `result%energy` carries.
+      !! Of the energy terco holds: the SCF's, or the total once RI-MP2, a
+      !! double hybrid's perturbative term, RI-CCSD or RI-CCSD(T) has run,
+      !! which is the total `result%energy` carries.
       !!
       !! `(3, n_atoms)` in hartree per bohr, in the fragment's atom order, caps
       !! included, as the CPU backend returns it. One rank: terco refuses more.
@@ -1488,7 +1531,13 @@ contains
       result%hessian = real(hessian, dp)
       result%has_hessian = .true.
 
-      if (session%wants_dipole_derivatives) call run_field_derivatives(settings, session, result)
+      if (session%wants_dipole_derivatives) then
+         call run_field_derivatives(settings, session, result)
+      else if (session%needs_rimp2 .or. session%needs_rccsd) then
+         call logger%info("  infrared intensities are left out: terco's dipole "// &
+                          "derivatives are the reference's, and this Hessian is a "// &
+                          "correlated method's.")
+      end if
    end subroutine run_hessian
 
    subroutine run_field_derivatives(settings, session, result)
