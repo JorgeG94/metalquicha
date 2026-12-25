@@ -120,7 +120,8 @@ Things worth knowing before optimising anything here, all of them measured.
   The first column is for its size: on two threads the same run of H2O2 took
   25523, a different way to the same minimum. The second is the same on one, two
   and three (`settle_vectors`, `methods.md`), except in 6-31G where the lone pairs
-  are localized first: H2CO, H2O2 and F2 vary by a tenth.
+  are localized first: over fifteen runs H2CO took 463 to 606, F2 508 to 599 and
+  H2O2 589 or 644.
 
   The transition densities went from 278 to 3325 builds to 43 to 262. The first
   CI from nothing, 40 products and up to 300 with the penalty, and the check of
