@@ -796,6 +796,10 @@ def mcscf_free_atom(symbol, basis, tables, cartesian, molecule_cartesian):
         if not mf.converged:
             raise SystemExit(f"the SCF of the free {symbol} atom did not converge")
         orbitals, optimised = mf.mo_coeff, mf.e_tot
+    elif orbitals.shape[1] == n_valence:
+        # Hydrogen in one function: nothing to optimise, and PySCF's
+        # transformation of a single integral raises.
+        optimised = valence_ci(orbitals, 0, n_valence, nelec)[0]
     else:
         n_in, n_act = n_core + filled, n_valence - filled
         electrons = tuple(n - filled for n in nelec)
@@ -1072,12 +1076,63 @@ def polar(m):
     return u @ vt
 
 
+def exact_state(mf, closed_dm, space, to_space, nelec, atom_v, neutral,
+                n_pairs=0, lone_pair_holes=None):
+    """The full valence CI over the quasi-atomic orbitals, and its `Psi0`.
+
+    Solved in `space`, where the reference determinant dominates, and carried
+    into the quasi-atomic orbitals `space @ to_space`. Returns the energy, the
+    density matrices of `Psi`, the squared norm `Psi0` keeps of it, and the
+    density matrices of `Psi0` normalised.
+    """
+    mol = mf.mol
+    n_val, natm = space.shape[1], mol.natm
+    vj, vk = scf.hf.get_jk(mol, closed_dm)
+    h_core = mf.get_hcore()
+    e_core = mol.energy_nuc() + 0.5 * np.sum(closed_dm * (2.0 * h_core + vj - 0.5 * vk))
+    h_eff = space.T @ (h_core + vj - 0.5 * vk) @ space
+    eri_space = ao2mo.restore(1, ao2mo.kernel(mol, space, compact=False), n_val)
+    if lone_pair_holes:
+        in_pairs = [bin(int(s) & ((1 << n_pairs) - 1)).count("1")
+                    for s in cistring.make_strings(range(n_val), nelec[0])]
+        held = np.add.outer(in_pairs, in_pairs)
+        e_psi, ci_mo = restricted_state(h_eff, eri_space, n_val, nelec, e_core,
+                                        held >= 2 * n_pairs - lone_pair_holes)
+    else:
+        e_psi, ci_mo = lowest_state(h_eff, eri_space, n_val, nelec, e_core)
+    ci = fci.addons.transform_ci(ci_mo, nelec, to_space)
+
+    g1, g2 = fci.direct_spin1.make_rdm12(ci, n_val, nelec)
+
+    # Psi0: strike out every determinant in which some atom is not neutral.
+    strings_a = cistring.make_strings(range(n_val), nelec[0])
+    strings_b = cistring.make_strings(range(n_val), nelec[1])
+
+    def tally(strings):
+        counts = np.zeros((len(strings), natm), dtype=int)
+        for i, s in enumerate(strings):
+            for p in range(n_val):
+                if (int(s) >> p) & 1:
+                    counts[i, atom_v[p]] += 1
+        return counts
+
+    ca, cb = tally(strings_a), tally(strings_b)
+    keep = np.all(ca[:, None, :] + cb[None, :, :] == np.array(neutral)[None, None, :], axis=2)
+    ci0 = np.where(keep, ci, 0.0)
+    recovered = np.sum(ci0 ** 2)
+    if recovered < 1e-12:
+        raise SystemExit("no determinant has the electrons where the free atoms put them")
+    ci0 /= np.sqrt(recovered)
+    g1_0, g2_0 = fci.direct_spin1.make_rdm12(ci0, n_val, nelec)
+    return e_psi, g1, g2, recovered, g1_0, g2_0
+
+
 # ---------------------------------------------------------------------------
 # one molecule, start to finish
 # ---------------------------------------------------------------------------
 
 def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False, free_atoms="uhf",
-              spin=0, atom_charges=None, lone_pair_holes=None):
+              spin=0, atom_charges=None, lone_pair_holes=None, solver=None, solved=None):
     """Everything the Fortran reports for one molecule, as a dictionary.
 
     `atoms` is a list of (symbol, (x, y, z)) in `unit`. The validation
@@ -1110,10 +1165,24 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False, free_atoms=
     one-centre lone pairs may lose at most that many electrons between them,
     and the quasi-atomic orbitals mix none of them with a bonding orbital.
     With no holes nothing of the size of the complete space is formed.
+
+    `solver` stands in for the exact CI and for the orbital optimisation where
+    neither can be done (`tools/dmrg_bonding`), and has two methods.
+    `solver.orbitals(mol, mf, core, space, rest, quasi_atomic)` returns the core
+    and the valence orbitals to analyse; `quasi_atomic` makes the quasi-atomic
+    orbitals of any valence space it tries. `solver.state(overlap, quao,
+    atom_v, neutral)` returns the energy, the density matrices, the squared
+    norm the no-sharing wave function keeps and its density matrices, as
+    `exact_state` does. The checks below are the same ones for it.
+
+    `solved` is a dictionary the free atoms are kept in, by symbol, for a
+    caller that asks for one molecule more than once.
     """
     atom_charges = [0] * len(atoms) if atom_charges is None else list(atom_charges)
     if any(q and (q != 1 or s != "H") for q, (s, _) in zip(atom_charges, atoms)):
         raise SystemExit("the only ion with a reference here is the bare proton")
+    if solver is not None and (casscf or lone_pair_holes is not None):
+        raise SystemExit("a solver optimises its own orbitals and holds no lone pair")
     if lone_pair_holes is not None and spin:
         raise SystemExit("lone pairs are set apart here for a closed shell only")
     if free_atoms not in FREE_ATOMS:
@@ -1251,6 +1320,10 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False, free_atoms=
             print(f"  full valence CASSCF, orbital gradient {gradient:.1e}")
         core_space = mc.mo_coeff[:, :n_core]
         space = mc.mo_coeff[:, n_core:n_closed + n_act]
+    if solver is not None:
+        core_space, space = solver.orbitals(
+            mol, mf, core_space, space, mo[:, n_occ:] @ vec[:, n_vvo:],
+            lambda orbitals: quasi_atomic(orbitals, mixed, ranges_val)[:2])
 
     if lone_pair_holes is None:
         quao_v, atom_v, to_space = quasi_atomic(space, mixed, ranges_val)
@@ -1279,46 +1352,14 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False, free_atoms=
     neutral = [neutral[a] - 2 * int(np.sum(whole_atoms[:closed] == a)) for a in range(natm)]
     n_el = mol.nelectron - 2 * n_core - 2 * closed
     nelec = ((n_el + spin) // 2, (n_el - spin) // 2)
-    core_dm = 2.0 * core_space @ core_space.T
-    core_dm += 2.0 * whole_space[:, :closed] @ whole_space[:, :closed].T
-    vj, vk = scf.hf.get_jk(mol, core_dm)
-    h_core = mf.get_hcore()
-    e_core = mol.energy_nuc() + 0.5 * np.sum(core_dm * (2.0 * h_core + vj - 0.5 * vk))
-    h_eff = space.T @ (h_core + vj - 0.5 * vk) @ space
-    eri_space = ao2mo.restore(1, ao2mo.kernel(mol, space, compact=False), n_val)
-    if lone_pair_holes:
-        in_pairs = [bin(int(s) & ((1 << n_pairs) - 1)).count("1")
-                    for s in cistring.make_strings(range(n_val), nelec[0])]
-        held = np.add.outer(in_pairs, in_pairs)
-        e_psi, ci_mo = restricted_state(h_eff, eri_space, n_val, nelec, e_core,
-                                        held >= 2 * n_pairs - lone_pair_holes)
+    if solver is not None:
+        e_psi, g1, g2, recovered, g1_0, g2_0 = solver.state(overlap, quao_v, atom_v, neutral)
     else:
-        e_psi, ci_mo = lowest_state(h_eff, eri_space, n_val, nelec, e_core)
-    ci = fci.addons.transform_ci(ci_mo, nelec, to_space)
-
+        closed_dm = 2.0 * core_space @ core_space.T
+        closed_dm += 2.0 * whole_space[:, :closed] @ whole_space[:, :closed].T
+        e_psi, g1, g2, recovered, g1_0, g2_0 = exact_state(
+            mf, closed_dm, space, to_space, nelec, atom_v, neutral, n_pairs, lone_pair_holes)
     kin, nuc, eri = orbital_integrals(mol, quao)
-    g1, g2 = fci.direct_spin1.make_rdm12(ci, n_val, nelec)
-
-    # Psi0: strike out every determinant in which some atom is not neutral.
-    strings_a = cistring.make_strings(range(n_val), nelec[0])
-    strings_b = cistring.make_strings(range(n_val), nelec[1])
-
-    def tally(strings):
-        counts = np.zeros((len(strings), natm), dtype=int)
-        for i, s in enumerate(strings):
-            for p in range(n_val):
-                if (int(s) >> p) & 1:
-                    counts[i, atom_v[p]] += 1
-        return counts
-
-    ca, cb = tally(strings_a), tally(strings_b)
-    keep = np.all(ca[:, None, :] + cb[None, :, :] == np.array(neutral)[None, None, :], axis=2)
-    ci0 = np.where(keep, ci, 0.0)
-    recovered = np.sum(ci0 ** 2)
-    if recovered < 1e-12:
-        raise SystemExit("no determinant has the electrons where the free atoms put them")
-    ci0 /= np.sqrt(recovered)
-    g1_0, g2_0 = fci.direct_spin1.make_rdm12(ci0, n_val, nelec)
     g1, g2 = with_closed_pairs(closed, g1, g2)
     g1_0, g2_0 = with_closed_pairs(closed, g1_0, g2_0)
 
@@ -1339,7 +1380,7 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False, free_atoms=
     promoted = np.zeros_like(intra_0)
     free = np.zeros_like(intra_0)
     free_energy = np.zeros(natm)
-    solved = {}
+    solved = {} if solved is None else solved
     cartesian = bool(mol.cart)
     for a in range(natm):
         mine = np.where(atom_of == a)[0]
