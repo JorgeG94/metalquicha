@@ -21,8 +21,8 @@ module test_mqc_fingerprint
    use mqc_method_config, only: method_config_t
    use mqc_method_types, only: METHOD_TYPE_GFN2, METHOD_TYPE_DFT, METHOD_TYPE_HF, &
                                METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD_T, &
-                               METHOD_TYPE_CCSD_T_F12
-   use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT
+                               METHOD_TYPE_CCSD_T_F12, METHOD_TYPE_MCSCF
+   use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN
    use mqc_combinatorics, only: COUNTERPOISE_NONE, COUNTERPOISE_VMFC, COUNTERPOISE_SSFC
    implicit none
    private
@@ -59,6 +59,11 @@ contains
                   new_unittest("fitted_reference_moves_it", test_fitted_reference), &
                   new_unittest("local_correlation_settings_move_it", test_local_correlation), &
                   new_unittest("f12_settings_move_it", test_f12), &
+                  new_unittest("mcscf_settings_move_it", test_mcscf), &
+                  new_unittest("an_old_mcscf_hash_is_not_met", test_mcscf_old), &
+                  new_unittest("other_settings_move_it", test_other_settings), &
+                  new_unittest("cap_scale_moves_it", test_cap_scale), &
+                  new_unittest("hessian_settings_move_it", test_hessian_settings), &
                   new_unittest("a_fixed_calculation_keeps_its_hash", test_golden_hash), &
                   new_unittest("counterpoise_scheme_moves_it", test_counterpoise_scheme), &
                   new_unittest("counterpoise_level_moves_it", test_counterpoise_level), &
@@ -467,6 +472,267 @@ contains
       b%cc%include_triples = .not. a%cc%include_triples
       call differ(error, sys, sys, a, b, "dropping the triples")
    end subroutine test_correlation
+
+   subroutine test_mcscf(error)
+      !! Each setting of `keywords.mcscf`, one at a time
+      !!
+      !! A water dimer's CAS(4,4) energies were once reused for a CAS(8,6) of
+      !! the same deck, with nothing in the output but the total to show it.
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: a, b
+      integer :: i
+      integer, parameter :: N_SETTINGS = 23
+      character(len=40) :: what
+
+      call water_dimer(sys)
+      do i = 1, N_SETTINGS
+         call casscf(a)
+         call casscf(b)
+         select case (i)
+         case (1)
+            what = "the active electrons"
+            b%mcscf%n_active_electrons = 6
+         case (2)
+            what = "the active orbitals"
+            b%mcscf%n_active_orbitals = 6
+         case (3)
+            what = "the inactive orbitals"
+            b%mcscf%n_inactive_orbitals = 2
+         case (4)
+            what = "a CASCI for a CASSCF"
+            b%mcscf%optimize_orbitals = .false.
+         case (5)
+            what = "the full valence space"
+            b%mcscf%full_valence = .true.
+         case (6)
+            what = "an AVAS space"
+            allocate (b%mcscf%avas_orbitals(1))
+            b%mcscf%avas_orbitals = "O 2p"
+         case (7)
+            what = "the AVAS orbitals"
+            allocate (a%mcscf%avas_orbitals(1), b%mcscf%avas_orbitals(1))
+            a%mcscf%avas_orbitals = "O 2p"
+            b%mcscf%avas_orbitals = "O 2s"
+         case (8)
+            what = "the AVAS threshold"
+            allocate (a%mcscf%avas_orbitals(1), b%mcscf%avas_orbitals(1))
+            a%mcscf%avas_orbitals = "O 2p"
+            b%mcscf%avas_orbitals = "O 2p"
+            b%mcscf%avas_threshold = 0.4_dp
+         case (9)
+            what = "a restricted space"
+            call restrict(b)
+         case (10)
+            what = "where a subspace starts"
+            call restrict(a)
+            call restrict(b)
+            b%mcscf%ormas_subspaces = [1, 2]
+         case (11)
+            what = "the fewest electrons of a subspace"
+            call restrict(a)
+            call restrict(b)
+            b%mcscf%ormas_min_electrons = [2, 0]
+         case (12)
+            what = "the most electrons of a subspace"
+            call restrict(a)
+            call restrict(b)
+            b%mcscf%ormas_max_electrons = [4, 2]
+         case (13)
+            what = "holes in the lone pairs"
+            b%mcscf%ormas_lone_pair_holes = 1
+         case (14)
+            what = "the lone pairs of the atoms"
+            b%mcscf%ormas_lone_pairs = [2, 0, 0]
+         case (15)
+            what = "a frozen core"
+            b%mcscf%freeze_core = .true.
+         case (16)
+            what = "the size of a frozen core"
+            a%mcscf%freeze_core = .true.
+            b%mcscf%freeze_core = .true.
+            b%mcscf%n_frozen_core = 1
+         case (17)
+            what = "the number of states"
+            b%mcscf%n_states = 2
+         case (18)
+            what = "the weights of the states"
+            a%mcscf%n_states = 2
+            b%mcscf%n_states = 2
+            a%mcscf%state_weights = [0.5_dp, 0.5_dp]
+            b%mcscf%state_weights = [0.6_dp, 0.4_dp]
+         case (19)
+            what = "the roots with a gradient"
+            b%mcscf%gradient_roots = [2]
+         case (20)
+            what = "the coupled pairs"
+            b%mcscf%nac_pairs = reshape([1, 2], [2, 1])
+         case (21)
+            what = "NEVPT2"
+            b%mcscf%use_pt2 = .true.
+         case (22)
+            what = "the iterations allowed"
+            b%mcscf%max_macro_iter = 5
+         case (23)
+            what = "the orbital convergence"
+            b%mcscf%orbital_convergence = 1.0e-4_dp
+         end select
+         call differ(error, sys, sys, a, b, "keywords.mcscf: changing "//trim(what))
+         if (allocated(error)) return
+      end do
+   end subroutine test_mcscf
+
+   subroutine test_mcscf_old(error)
+      !! A fingerprint from before the active space was hashed is never met
+      !!
+      !! A checkpoint written then carries one hash for every active space, so
+      !! it cannot say which its energies are of. This is the one this deck had.
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: config
+
+      character(len=*), parameter :: BEFORE = "f06d90b6c9f5907a"
+
+      call water_dimer(sys)
+      call casscf(config)
+      call check(error, calculation_fingerprint(sys, config, CALC_TYPE_ENERGY) /= BEFORE, &
+                 "a checkpoint that does not say its active space would be reused")
+   end subroutine test_mcscf_old
+
+   subroutine test_other_settings(error)
+      !! Settings of the other blocks that change an energy
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: a, b
+      integer :: i
+      integer, parameter :: N_SETTINGS = 14
+      character(len=40) :: what
+
+      call water_dimer(sys)
+      do i = 1, N_SETTINGS
+         call dft(a)
+         call dft(b)
+         select case (i)
+         case (1)
+            what = "an effective core potential"
+            b%ecp_set = "def2-ecp"
+         case (2)
+            what = "a relativistic Hamiltonian"
+            b%relativistic = "sfx2c1e"
+         case (3)
+            what = "the linear dependence threshold"
+            b%scf%linear_dependence = 1.0e-4_dp
+         case (4)
+            what = "the convergence metric"
+            b%scf%convergence_metric = "energy"
+         case (5)
+            what = "the grid level"
+            b%dft%grid_level = 5
+         case (6)
+            what = "the non-local grid level"
+            b%dft%nlc_grid_level = 2
+         case (7)
+            what = "the grid screening"
+            b%dft%screening_tolerance = 1.0e-8_dp
+         case (8)
+            what = "a dispersion correction"
+            b%dft%use_dispersion = .true.
+         case (9)
+            what = "the kind of dispersion"
+            a%dft%use_dispersion = .true.
+            b%dft%use_dispersion = .true.
+            b%dft%dispersion_type = "d4"
+         case (10)
+            what = "how the correlation meets a continuum"
+            a%pcm%enabled = .true.
+            b%pcm%enabled = .true.
+            b%pcm%correlation = "pte"
+         case (11)
+            what = "the tolerance of a continuum's charges"
+            a%pcm%enabled = .true.
+            b%pcm%enabled = .true.
+            b%pcm%tolerance = 1.0e-3_dp
+         case (12)
+            what = "quantum nuclei"
+            b%neo%active = .true.
+         case (13)
+            what = "which nuclei are quantum"
+            a%neo%active = .true.
+            b%neo%active = .true.
+            a%neo%quantum_indices = [2]
+            b%neo%quantum_indices = [3]
+         case (14)
+            what = "electron-proton correlation"
+            a%neo%active = .true.
+            b%neo%active = .true.
+            b%neo%epc = "17-2"
+         end select
+         call differ(error, sys, sys, a, b, "changing "//trim(what))
+         if (allocated(error)) return
+      end do
+   end subroutine test_other_settings
+
+   subroutine test_cap_scale(error)
+      !! Where a cap sits decides the energy of a fragment that has one
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: a, b
+      type(method_config_t) :: config
+
+      call water_dimer(a)
+      call water_dimer(b)
+      call dft(config)
+      b%cap_scale = 0.7_dp
+      call differ(error, a, b, config, config, "moving the caps")
+   end subroutine test_cap_scale
+
+   subroutine test_hessian_settings(error)
+      !! How a Hessian is made is part of a Hessian, and of nothing else
+      type(error_type), allocatable, intent(out) :: error
+      type(system_geometry_t) :: sys
+      type(method_config_t) :: a, b
+
+      call water_dimer(sys)
+      call dft(a)
+      call dft(b)
+      b%hessian_displacement = 2.0_dp*a%hessian_displacement
+      call check(error, calculation_fingerprint(sys, a, CALC_TYPE_HESSIAN) /= &
+                 calculation_fingerprint(sys, b, CALC_TYPE_HESSIAN), &
+                 "two displacements give two finite-difference Hessians")
+      if (allocated(error)) return
+      call check(error, calculation_fingerprint(sys, a, CALC_TYPE_ENERGY) == &
+                 calculation_fingerprint(sys, b, CALC_TYPE_ENERGY), &
+                 "an energy has no displacement")
+      if (allocated(error)) return
+      call dft(b)
+      b%hessian_response_tol = 2.0_dp*a%hessian_response_tol
+      call check(error, calculation_fingerprint(sys, a, CALC_TYPE_HESSIAN) /= &
+                 calculation_fingerprint(sys, b, CALC_TYPE_HESSIAN), &
+                 "two response tolerances give two analytic Hessians")
+      if (allocated(error)) return
+      call dft(b)
+      b%hessian_method = a%hessian_method + 1
+      call check(error, calculation_fingerprint(sys, a, CALC_TYPE_HESSIAN) /= &
+                 calculation_fingerprint(sys, b, CALC_TYPE_HESSIAN), &
+                 "a finite-difference Hessian is not the analytic one")
+   end subroutine test_hessian_settings
+
+   subroutine restrict(config)
+      !! Two of the four active orbitals short of at most one electron
+      type(method_config_t), intent(inout) :: config
+
+      config%mcscf%ormas_subspaces = [1, 3]
+      config%mcscf%ormas_min_electrons = [3, 0]
+      config%mcscf%ormas_max_electrons = [4, 1]
+   end subroutine restrict
+
+   subroutine casscf(config)
+      type(method_config_t), intent(out) :: config
+
+      config%method_type = METHOD_TYPE_MCSCF
+      config%basis_set = "6-31g"
+      config%mcscf%n_active_electrons = 4
+      config%mcscf%n_active_orbitals = 4
+   end subroutine casscf
 
    subroutine test_f12(error)
       !! The geminal and the complementary basis, and the settings F12 shares

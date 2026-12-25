@@ -201,6 +201,24 @@ owes them `stop_workers`, and a refusal has to be broadcast before they enter it
   one copy of a pair within the cutoff, and images that close round a trimer
   (`n12 + n23 = n13`). The last fails first in a small cell at level 3.
 
+## Checkpoints and the fingerprint
+
+`system.checkpoint` reuses an energy when `calculation_fingerprint` matches, and
+nothing else looks at what the energy is of.
+
+- **A setting that changes a number has to be hashed**, in `mqc_fingerprint`. None
+  of `keywords.mcscf` was: a water dimer's CAS(4,4) energies were reused for a
+  CAS(8,6), 1.2 millihartree off and marked reused. A new key goes into
+  `add_mcscf`, `add_correlation` or the block it belongs to, and into the test that
+  changes each setting alone.
+- Tag it, and hash it only where it is set, if the method had checkpoints before:
+  `a_fixed_calculation_keeps_its_hash` holds that a deck without the key keeps its
+  hash. Where an old file could not have said what it holds, hash always, so that
+  it is refused. A mismatch ends the run; nothing is overwritten.
+- Not hashed: how the SCF gets there (`second_order`, `gdm`, `level_shift`, the
+  accelerator), which backend ran, `allow_crap_scf`, and `dft.small_rho_cutoff`,
+  whose reader and type have different defaults.
+
 ## Caps or frozen orbitals (measured, small)
 
 Same fragments, HF/STO-3G, level 2, four neutral peptides of 3 to 9 fragments

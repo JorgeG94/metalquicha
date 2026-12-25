@@ -6,7 +6,8 @@ module mqc_fingerprint
    !! In, because they change the number: coordinates, elements, charge and
    !! multiplicity; the periodic cell, if there is one; the monomer partition, since a term names monomers by index;
    !! the bonds, since they decide where caps go; the method, basis, functional
-   !! and the thresholds the SCF converges to; and, when a counterpoise scheme
+   !! and the thresholds the SCF converges to; the active space of a
+   !! multiconfigurational method and what is done in it; and, when a counterpoise scheme
    !! is in use, which scheme and at what MBE level. Out: log level, output
    !! paths, rank counts, verbosity, GPU binding.
    !!
@@ -15,8 +16,11 @@ module mqc_fingerprint
    !! differently depending on how it was built.
    use pic_types, only: dp, int32, int64
    use mqc_physical_fragment, only: system_geometry_t
-   use mqc_method_config, only: method_config_t
-   use mqc_method_types, only: METHOD_TYPE_GFN1, METHOD_TYPE_GFN2, &
+   use mqc_method_config, only: method_config_t, dft_config_t, pcm_config_t
+   use mqc_calc_types, only: CALC_TYPE_HESSIAN
+   use mqc_calculation_defaults, only: DEFAULT_DISPLACEMENT, DEFAULT_RESPONSE_TOL, &
+                                       HESSIAN_METHOD_ANALYTIC
+   use mqc_method_types, only: METHOD_TYPE_GFN1, METHOD_TYPE_GFN2, METHOD_TYPE_MCSCF, &
                                METHOD_TYPE_DFT, METHOD_TYPE_MP2, METHOD_TYPE_MP2_F12, METHOD_TYPE_CCSD, &
                                METHOD_TYPE_CCSD_F12, METHOD_TYPE_CCSD_T_F12, &
                                METHOD_TYPE_CCSD_T
@@ -93,6 +97,7 @@ contains
       call add_system(h, sys_geom)
       call add_method(h, config)
       call h%int(int(calc_type))
+      if (calc_type == CALC_TYPE_HESSIAN) call add_hessian(h, config)
       if (scheme /= COUNTERPOISE_NONE) then
          call h%text("counterpoise")
          call h%int(scheme)
@@ -152,6 +157,10 @@ contains
       else
          call h%int(0)
       end if
+      if (sys%cap_scale /= 1.0_dp) then
+         call h%text("cap scale")
+         call h%real(sys%cap_scale)
+      end if
    end subroutine add_system
 
    subroutine add_method(h, config)
@@ -165,6 +174,8 @@ contains
       !! asked and no method may answer by ignoring it.
       type(hasher_t), intent(inout) :: h
       type(method_config_t), intent(in) :: config
+
+      type(pcm_config_t) :: usual_pcm
 
       call h%text("method")
       call h%int(int(config%method_type))
@@ -217,6 +228,7 @@ contains
             call h%text(trim(config%dft%grid_type))
             call h%int(config%dft%radial_points)
             call h%int(config%dft%angular_points)
+            call add_dft_extras(h, config%dft)
          end if
          ! Tagged and guarded, so an exact reference hashes as it always did.
          if (config%scf%density_fitting) then
@@ -228,10 +240,26 @@ contains
             end if
          end if
          if (runs_correlation(config)) call add_correlation(h, config)
-         ! TODO(mqc): `ecp_set`, `relativistic`, `dft%grid_level` and
-         ! `dft%use_dispersion`/`dispersion_type` are hashed nowhere, so two
-         ! decks differing only in one of them share a fingerprint and a
-         ! restart would splice their energies.
+         if (config%method_type == METHOD_TYPE_MCSCF) call add_mcscf(h, config)
+         ! Each is tagged, and hashed only where it is set, so that a deck
+         ! without them keeps its fingerprint.
+         if (len_trim(config%ecp_set) > 0) then
+            call h%text("ecp")
+            call h%text(trim(config%ecp_set))
+         end if
+         if (trim(config%relativistic) /= "none") then
+            call h%text("relativistic")
+            call h%text(trim(config%relativistic))
+         end if
+         if (config%scf%linear_dependence > 0.0_dp) then
+            call h%text("linear dependence")
+            call h%real(config%scf%linear_dependence)
+         end if
+         if (trim(config%scf%convergence_metric) /= "standard") then
+            call h%text("convergence metric")
+            call h%text(trim(config%scf%convergence_metric))
+         end if
+         if (config%neo%active) call add_neo(h, config)
          ! The continuum. Without these a checkpoint written in the gas phase
          ! would satisfy a deck that asked for solvent.
          if (config%pcm%enabled) then
@@ -241,6 +269,14 @@ contains
             call h%int(config%pcm%angular_points)
             call h%real(config%pcm%radii_scale)
             call h%real(config%pcm%zeta)
+            if (trim(config%pcm%correlation) /= "none") then
+               call h%text("pcm correlation")
+               call h%text(trim(config%pcm%correlation))
+            end if
+            if (config%pcm%tolerance /= usual_pcm%tolerance) then
+               call h%text("pcm tolerance")
+               call h%real(config%pcm%tolerance)
+            end if
          end if
       end select
 
@@ -261,10 +297,6 @@ contains
       ! as the excited-state block is, so every deck without it hashes as it
       ! did before the keyword existed.
       if (config%scf%restricted_open) call h%text("restricted_open")
-      if (config%mcscf%freeze_core) then
-         call h%text("mcscf frozen core")
-         call h%int(config%mcscf%n_frozen_core)
-      end if
       if (config%excited%enabled) then
          call h%text("excited")
          call h%int(config%excited%n_states)
@@ -274,6 +306,142 @@ contains
          call h%real(config%excited%tolerance)
       end if
    end subroutine add_method
+
+   subroutine add_hessian(h, config)
+      !! How a second derivative is made, where the deck changed it
+      type(hasher_t), intent(inout) :: h
+      type(method_config_t), intent(in) :: config
+
+      if (config%hessian_method /= HESSIAN_METHOD_ANALYTIC) then
+         call h%text("hessian method")
+         call h%int(config%hessian_method)
+      end if
+      if (config%hessian_displacement /= DEFAULT_DISPLACEMENT) then
+         call h%text("hessian displacement")
+         call h%real(config%hessian_displacement)
+      end if
+      if (config%hessian_response_tol /= DEFAULT_RESPONSE_TOL) then
+         call h%text("hessian response tolerance")
+         call h%real(config%hessian_response_tol)
+      end if
+   end subroutine add_hessian
+
+   subroutine add_dft_extras(h, dft)
+      !! The grid level, the cut-offs and the dispersion, where a deck set them
+      ! TODO(mqc): `small_rho_cutoff` is not hashed. A deck that says nothing
+      ! has zero and `dft_config_t` has 1e-7, so either value may be the one
+      ! nobody asked for, and hashing it always would refuse every stored
+      ! checkpoint. Two decks differing only in it share a fingerprint, and a
+      ! restart would mix energies a pruned grid apart.
+      type(hasher_t), intent(inout) :: h
+      type(dft_config_t), intent(in) :: dft
+
+      type(dft_config_t) :: usual
+
+      if (dft%grid_level /= usual%grid_level) then
+         call h%text("grid level")
+         call h%int(dft%grid_level)
+      end if
+      if (dft%nlc_grid_level /= usual%nlc_grid_level) then
+         call h%text("nlc grid level")
+         call h%int(dft%nlc_grid_level)
+      end if
+      if (dft%screening_tolerance /= usual%screening_tolerance) then
+         call h%text("grid screening")
+         call h%real(dft%screening_tolerance)
+      end if
+      if (dft%use_dispersion) then
+         call h%text("dispersion")
+         call h%text(trim(dft%dispersion_type))
+      end if
+   end subroutine add_dft_extras
+
+   subroutine add_neo(h, config)
+      !! Which nuclei have orbitals, in what basis, and how they correlate
+      type(hasher_t), intent(inout) :: h
+      type(method_config_t), intent(in) :: config
+
+      integer :: i
+
+      call h%text("neo")
+      call h%text(trim(config%neo%nuclear_basis))
+      call h%text(trim(config%neo%epc))
+      call add_optional_ints(h, config%neo%quantum_indices)
+      call h%flag(allocated(config%neo%quantum_symbols))
+      if (.not. allocated(config%neo%quantum_symbols)) return
+      call h%int(size(config%neo%quantum_symbols))
+      do i = 1, size(config%neo%quantum_symbols)
+         call h%text(trim(config%neo%quantum_symbols(i)))
+      end do
+   end subroutine add_neo
+
+   subroutine add_mcscf(h, config)
+      !! The active space, what is optimised in it and what is added on top
+      !!
+      !! Always tagged: no fingerprint of a multiconfigurational run from before
+      !! this block existed matches one made since.
+      ! A checkpoint written then does not say which active space it holds, so
+      ! it has to be refused rather than matched to the default one.
+      type(hasher_t), intent(inout) :: h
+      type(method_config_t), intent(in) :: config
+
+      integer :: i
+
+      associate (mcscf => config%mcscf)
+         call h%text("mcscf")
+         call h%flag(mcscf%optimize_orbitals)
+         call h%int(mcscf%n_active_electrons)
+         call h%int(mcscf%n_active_orbitals)
+         call h%int(mcscf%n_inactive_orbitals)
+         call h%flag(mcscf%full_valence)
+         call h%flag(allocated(mcscf%avas_orbitals))
+         if (allocated(mcscf%avas_orbitals)) then
+            call h%int(size(mcscf%avas_orbitals))
+            do i = 1, size(mcscf%avas_orbitals)
+               call h%text(trim(mcscf%avas_orbitals(i)))
+            end do
+            call h%real(mcscf%avas_threshold)
+         end if
+
+         call h%text("ormas")
+         call add_optional_ints(h, mcscf%ormas_subspaces)
+         call add_optional_ints(h, mcscf%ormas_min_electrons)
+         call add_optional_ints(h, mcscf%ormas_max_electrons)
+         call h%int(mcscf%ormas_lone_pair_holes)
+         call add_optional_ints(h, mcscf%ormas_lone_pairs)
+
+         call h%text("frozen core")
+         call h%flag(mcscf%freeze_core)
+         if (mcscf%freeze_core) call h%int(mcscf%n_frozen_core)
+
+         call h%text("states")
+         call h%int(mcscf%n_states)
+         call h%flag(allocated(mcscf%state_weights))
+         if (allocated(mcscf%state_weights)) call h%real_array(mcscf%state_weights)
+         call add_optional_ints(h, mcscf%gradient_roots)
+         call h%flag(allocated(mcscf%nac_pairs))
+         if (allocated(mcscf%nac_pairs)) then
+            call h%int_array(reshape(mcscf%nac_pairs, [size(mcscf%nac_pairs)]))
+         end if
+
+         call h%text("pt2")
+         call h%flag(mcscf%use_pt2)
+         if (mcscf%use_pt2) call h%text(trim(mcscf%pt2_type))
+
+         call h%int(mcscf%max_macro_iter)
+         call h%real(mcscf%orbital_convergence)
+         call h%flag(mcscf%orbital_convergence_set)
+      end associate
+   end subroutine add_mcscf
+
+   subroutine add_optional_ints(h, values)
+      !! An array that need not be there, told from one that is empty
+      type(hasher_t), intent(inout) :: h
+      integer, allocatable, intent(in) :: values(:)
+
+      call h%flag(allocated(values))
+      if (allocated(values)) call h%int_array(values)
+   end subroutine add_optional_ints
 
    function runs_correlation(config) result(correlated)
       !! Whether `keywords.correlation` reaches this calculation's energy
