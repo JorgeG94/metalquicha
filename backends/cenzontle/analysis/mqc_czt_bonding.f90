@@ -34,9 +34,14 @@ module mqc_czt_bonding
                            kinetic_bond_orders
    use mqc_czt_core_space, only: core_shells_t, projected_orbitals_t, core_trial_t, &
                                  core_departure_t, pick_core_orbitals, &
-                                 select_core_orbitals, check_core_space
+                                 select_core_orbitals, check_core_space, &
+                                 CORE_FROM_DENSITY, CORE_FROM_VALENCE_SHELL, &
+                                 CORE_FROM_ACTIVE_SPACE, CORE_UNMOVED
+   use mqc_elements, only: core_orbital_count
    use mqc_czt_confinement, only: confinement_t, measure_confinement, &
                                   check_confinement, report_confinement
+   use mqc_czt_lone_pair_space, only: atomic_claims_t, settled_partition_t, &
+                                      settle_partition
    use mqc_physical_constants, only: HARTREE_TO_KCALMOL
    use mqc_timing, only: timing_report_t
    use mqc_czt_atomic_guess, only: free_atom_energies
@@ -45,8 +50,9 @@ module mqc_czt_bonding
    use mqc_determinants, only: link_table_t, build_link_table, n_strings
    use mqc_ci_transform, only: string_rotation_matrix, transform_ci_vector, &
                                rotation_is_orthogonal, orthogonality_defect, &
-                               scatter_restricted_ci, rotation_stays_within, &
-                               transform_restricted_ci, MAX_RECTANGLE
+                               scatter_restricted_ci, gather_restricted_ci, &
+                               rotation_stays_within, transform_restricted_ci, &
+                               MAX_RECTANGLE
    use mqc_ormas_space, only: ormas_space_t
    use mqc_ormas_ci, only: ormas_density_matrices
    use mqc_czt_ieda, only: kinetic_decomposition, print_kinetic_decomposition, &
@@ -300,7 +306,7 @@ contains
          !! which matters when writing it out over the complete one will not fit.
       integer, intent(in), optional :: max_sweeps
          !! Sweep limit for the orientation; its own default when absent
-      type(valence_wavefunction_t), intent(in), optional :: valence_wavefunction
+      type(valence_wavefunction_t), intent(in), optional, target :: valence_wavefunction
          !! A converged multiconfigurational wave function to use instead of
          !! solving one, if it happens to be over the full valence space. Its
          !! suitability is checked here rather than asserted by the caller, and
@@ -407,6 +413,10 @@ contains
       real(dp), allocatable :: cumulant(:, :, :, :), cumulant_quao(:, :, :, :)
       real(dp), allocatable :: filling(:), spin_density(:, :), cumulant_orbitals(:, :)
       logical :: correlated, want_energy, adopted, starved, restrict, open_determinant
+      logical :: moved
+      type(valence_wavefunction_t), target :: adapted
+      type(valence_wavefunction_t), pointer :: converged
+         !! `valence_wavefunction`, or what `choose_partition` made of it
       type(timing_report_t) :: clk
       integer :: ci_route
       integer, allocatable :: restriction(:)
@@ -496,6 +506,7 @@ contains
                            valence_wavefunction, &
                            offers_valence_space(valence_wavefunction, dims, vvo%n_vvo, &
                                                 n_electrons, size(orbitals, 1)))
+         trial%n_frozen_default = core_orbital_count(atomic_numbers)
          call check_core_space(s_ao, started_from, analysed, core_shells, dims, trial, &
                                departure, error)
          deallocate (s_ao)
@@ -549,6 +560,9 @@ contains
          return
       end if
 
+      nullify (converged)
+      if (present(valence_wavefunction)) converged => valence_wavefunction
+
       ! An occupation-restricted partition constrains the localization, and can
       ! only do so against the orbitals it was defined over, so it travels only
       ! when those orbitals were adopted above. No rotation may then cross a
@@ -558,11 +572,13 @@ contains
       if (present(restrict_localization)) restrict = restrict_localization
       if (restrict .and. adopted .and. present(valence_wavefunction)) then
          if (valence_wavefunction%ormas%n_subspaces > 1) then
-            restriction = valence_wavefunction%ormas%first_orbital
-            if (loud) then
-               write (line, "(a,i0,a)") "    localization                confined "// &
-                  "to ", size(restriction), " occupation-restricted subspaces"
-               call logger%info(trim(line))
+            call choose_partition(valence_wavefunction, &
+                                  atomic_claims_t(atomic_numbers, mixed, val_off, val_n), &
+                                  loud, adapted, moved, restriction, error)
+            if (error%has_error()) return
+            if (moved) then
+               converged => adapted
+               valence_internal = adapted%orbitals
             end if
          end if
       end if
@@ -1033,7 +1049,7 @@ contains
                call no_sharing_analysis(mol, full_quao, quao, dims%n_core, &
                                         atomic_numbers, natm, &
                                         core_orbitals, valence_internal, &
-                                        ci_route, unpaired, error, valence_wavefunction, &
+                                        ci_route, unpaired, error, converged, &
                                         densities=valence_densities, &
                                         minimal_basis=minimal_basis, &
                                         atom_charges=atom_charges)
@@ -1041,7 +1057,7 @@ contains
                call no_sharing_analysis(mol, full_quao, quao, dims%n_core, &
                                         atomic_numbers, natm, &
                                         core_orbitals, valence_internal, &
-                                        ci_route, unpaired, error, valence_wavefunction, &
+                                        ci_route, unpaired, error, converged, &
                                         minimal_basis=minimal_basis, &
                                         atom_charges=atom_charges)
             end if
@@ -1173,7 +1189,7 @@ contains
             call no_sharing_analysis(mol, full_quao, quao, dims%n_core, &
                                      atomic_numbers, natm, &
                                      core_orbitals, valence_internal, &
-                                     ci_route, unpaired, error, valence_wavefunction, &
+                                     ci_route, unpaired, error, converged, &
                                      densities=valence_densities, &
                                      minimal_basis=minimal_basis, &
                                      atom_charges=atom_charges)
@@ -1201,7 +1217,16 @@ contains
                                    atom_charges)
          end if
          if (error%has_error()) return
-         if (loud) call print_formation_resolution(resolution, element_symbols)
+         if (loud) then
+            call print_formation_resolution(resolution, element_symbols)
+            if (resolution%available .and. departure%total > CORE_UNMOVED) then
+               write (line, "(a,es8.1,a)") "    core: ", departure%total, &
+                  " of an orbital lies outside the Hartree-Fock core. Rows that involve "// &
+                  "the core"
+               call logger%info(trim(line))
+               call logger%info("    are not comparable with those of a frozen-core table.")
+            end if
+         end if
          if (present(formation_table)) formation_table = resolution
          call clk%lap("formation resolution")
       end if
@@ -2039,6 +2064,66 @@ contains
       end if
    end subroutine adopt_valence_space
 
+   subroutine choose_partition(offered, atoms, loud, adapted, moved, restriction, error)
+      !! The subspaces the localization is confined to, and the wave function in them
+      type(valence_wavefunction_t), intent(in) :: offered   !! A restricted one
+      type(atomic_claims_t), intent(in) :: atoms
+      logical, intent(in) :: loud
+      type(valence_wavefunction_t), intent(out) :: adapted
+         !! `offered` in the orbitals of another partition, where `moved`
+      logical, intent(out) :: moved
+      integer, allocatable, intent(out) :: restriction(:)
+         !! The orbital each subspace starts at. Unallocated where the windows
+         !! exclude nothing and the localization is free.
+      type(error_t), intent(inout) :: error
+
+      type(settled_partition_t) :: settled
+      real(dp), allocatable :: flat(:)
+      character(len=160) :: line
+
+      moved = .false.
+      if (allocated(offered%ci_flat)) then
+         call settle_partition(offered%ormas, offered%ci_flat, offered%orbitals, atoms, &
+                               settled, error)
+      else if (allocated(offered%ci)) then
+         call gather_restricted_ci(offered%ormas, offered%ci, flat, error)
+         if (error%has_error()) return
+         call settle_partition(offered%ormas, flat, offered%orbitals, atoms, settled, error)
+      end if
+      if (error%has_error()) return
+      if (settled%complete) then
+         if (loud) call logger%info("    localization                free: the windows of "// &
+                                    "the occupation-restricted subspaces exclude nothing")
+         return
+      end if
+      restriction = offered%ormas%first_orbital
+      if (loud) then
+         write (line, "(a,i0,a)") "    localization                confined to ", &
+            size(restriction), " occupation-restricted subspaces"
+         call logger%info(trim(line))
+      end if
+      if (.not. settled%moved) return
+
+      moved = .true.
+      adapted%ormas = offered%ormas
+      adapted%n_inactive = offered%n_inactive
+      adapted%n_active = offered%n_active
+      adapted%n_alpha = offered%n_alpha
+      adapted%n_beta = offered%n_beta
+      adapted%energy = offered%energy
+      call move_alloc(settled%ci, adapted%ci_flat)
+      allocate (adapted%orbitals, mold=offered%orbitals)
+      call pic_gemm(offered%orbitals, settled%rotation, adapted%orbitals)
+      if (loud) then
+         call logger%info("    lone pairs                  the wave function lies in many "// &
+                          "partitions; the most atomic is used")
+         write (line, "(a,f8.5,a,f8.5,a)") "    atomic character            ", &
+            settled%character, ", and ", settled%character_given, &
+            " where the calculation left them"
+         call logger%info(trim(line))
+      end if
+   end subroutine choose_partition
+
    pure function offers_valence_space(offered, dims, n_vvo, n_electrons, n_ao) &
       result(offers)
       !! Whether a calculation's active space has the size of the valence shell
@@ -2090,8 +2175,13 @@ contains
       trial%core = pack([(i, i=1, dims%n_occupied)], is_core)
       is_full(trial%core) = .false.
       trial%also_full = pack([(i, i=1, n_mo)], is_full)
-      trial%multiconfigurational = present(offered)
+      trial%source = CORE_FROM_DENSITY
+      if (present(offered)) trial%source = CORE_FROM_ACTIVE_SPACE
       if (.not. adopted) return
+      trial%source = CORE_FROM_VALENCE_SHELL
+      if (offered%ormas%n_subspaces > 1) then
+         trial%lone_pairs_open = any(offered%ormas%min_electrons < offered%ormas%max_electrons)
+      end if
 
       trial%n_undetermined = size(trial%also_full)
       do k = 1, offered%ormas%n_subspaces
