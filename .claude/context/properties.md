@@ -556,10 +556,58 @@ Coulombic -36576, the total right and nothing flagged. What it cost to find out:
 - *AVAS had the same fault.* Its projector has the rank of the reference
   functions, so the other occupied orbitals are degenerate at zero and come
   back mixed: 0.18 of the 1s in HF, 0.42 in NaCl. Only the second was refused.
-- F2's uneven atoms (8.99 and 9.01 electrons, up to 8.97 and 9.03) were the
-  division as well. The wave function does not break the symmetry: Mulliken
-  populations of its whole density are 9 to 1e-9 where those of the two
-  inactive orbitals are 1.55 and 2.45.
+- F2's uneven atoms (8.99 and 9.01 electrons, up to 8.97 and 9.03) had two
+  causes, the division of the core and that of the lone pairs from the bond, and
+  holding the core removed only the first: 8.96 and 9.04 were still there with
+  `freeze_core` (next paragraph). The wave function breaks no symmetry: Mulliken
+  populations of its whole density are 9 to 1e-9.
+
+**The subspaces need not be a property of the wave function, and then the
+confined table is not either** (`mqc_ormas_partition`,
+`mqc_czt_lone_pair_space`). F2 with one hole and its core held read 1466 to 4978
+mEh of orbital modification at one energy, HF 330 to 510. What it cost to find out:
+
+- *It is the representation and not the state.* Runs half a hartree apart in a
+  row had one AO density (1e-9), one kinetic energy (5e-11) and one set of natural
+  occupations. Turning the orbitals at random inside each subspace moves no row
+  in the ninth decimal, so orientation, localization and string rotations are
+  sound. What differs is the span of the lone pairs: the free rotation is
+  between the one that carries the hole and the bond.
+- *Five of F2's six lone pairs are full in every determinant*, which was
+  computed: the natural occupations are 2 to 1e-16 for five orbitals, and the
+  holes are a 3 by 3 matrix with eigenvalues of both signs, a closed curve of
+  lone pairs. The atoms are alike at two points of it.
+- *Thousands of mEh are how far that is from atoms.* The mean atomic character
+  goes from 0.83 to 0.97 over the curve in STO-3G and a run stopped at 0.90, and
+  with that much of one atom's orbitals on the other the intra-atomic rows and
+  the Coulombic one move by hartrees, opposite ways.
+- *The rule is the character itself.* `settle_partition` goes round the curve
+  and takes the highest. In HF the maximum is the free localization's own value
+  to 1e-16, reached twice, with different orbitals called the bond; the fuller
+  lone pairs decide (1.97 against 1.89 electrons). **Rows four to seven are then the free
+  table's to 1e-9 and rows one to three are not**, since the precursors are
+  claimed subspace by subspace; their sum is.
+- *A null vector of the leak is not a curve.* F2 has six, and five of them turn
+  a full lone pair towards a bond orbital that can hold both holes, which costs
+  at second order. Newton steps over all six creep; `count_curves` tells them
+  apart by `<holes>` and refuses what it cannot.
+- *The wave function is carried, not solved again.* A rotation is three factors,
+  electrons into the lone pairs, a transformation inside each subspace,
+  electrons out; the first only closes holes and the last only opens them, so
+  nothing the space cuts off is missed (1e-12 against the complete space).
+- *Windows that exclude nothing* (two holes in any single-bonded diatomic) hold
+  the wave function whatever the partition, and the localization is freed.
+- **A polyatomic molecule has one partition, and it is chosen by microhartrees.**
+  Its softest rotation takes 1e-5 to 1e-3 of the norm out. The optimiser tilts
+  the lone pairs into the bonds: H2O2 1597 mEh against 364 free, CF2 with two
+  holes 8644 against 425 and fluorines of 6.88 and 7.41 valence electrons, N2
+  with one 5268 against 685. Water's 428 against 697 is the mild end of it, its
+  hydrogens 0.619 and 0.660. All of it repeats, and none of it is a fault of the
+  analysis: a CI on Hartree-Fock orbitals keeps the localized lone pairs for its
+  partition, and water's hydrogens are then equal. The warning
+  on atomic character (0.05) catches CF2 and N2 and not H2O2 (0.041).
+- *The rest is the optimiser's threshold.* F2 in 6-31G repeats to 7e-6 mEh at an
+  orbital gradient of 1e-8, 4e-6 at 1e-9 and 4e-8 at 1e-10.
 
 **A relaxed density's core does not hold two electrons per orbital.** The
 atoms table added `2*core` to each atom whatever the occupations said: NaF at
@@ -752,7 +800,8 @@ What it cost to find out:
 - With no hole the ORMAS-SCF is the CASSCF of the bonds with the lone pairs
   inactive, so PySCF checks it: water in 6-31G, CASSCF(4,4), to 3e-12.
 - One or more holes on optimised orbitals converges, but the core is then
-  seldom the inactive orbitals, and the analysis refuses it: next paragraph.
+  seldom the inactive orbitals, and the analysis refuses it unless
+  `mcscf.freeze_core` holds it.
 
 **The MAAOs need each atom's precursors**, the per-atom singular vectors
 `quasi_atomic_orbitals` used to discard after orthogonalising them; they are

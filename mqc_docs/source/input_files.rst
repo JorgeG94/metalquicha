@@ -1946,10 +1946,12 @@ bonding analysis refuses both, as it does any core that is not the Hartree-Fock
 one. ``"freeze_core": true`` keeps the core where it was, at 0.1 millihartree in
 that water; so do ``lone_pair_holes: 0`` and a CI on the reference orbitals. HF
 and F\ :sub:`2` with one hole have another freedom left, between the sigma lone
-pair and the bond, which costs no energy (the last curvature in the log is zero)
-and moves the rows of the bonding analysis from run to run; water has none. A
-space whose windows exclude almost nothing can have several minima within a few
-microhartree. The minimum is a local one, as for any orbital optimisation: that same water has another, 1.0
+pair and the bond, which costs no energy: the last curvature in the log is zero,
+and which orbital is the lone pair differs from run to run. The wave function is
+the same one, and the bonding analysis chooses among its lone pairs by a rule of
+its own (:doc:`bonding_analysis`). A space whose windows exclude almost nothing
+can have several minima within a few microhartree. The minimum is a local one, as
+for any orbital optimisation: that same water has another, 1.0
 millihartree higher, that other starts lead to.
 
 Reference: Ivanic, *J. Chem. Phys.* **119**, 9364 (2003). The implementation

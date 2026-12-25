@@ -726,6 +726,95 @@ two holes the energy is the complete space's to a microhartree and the rows are
 still up to 100 millihartree away, because the quasi-atomic orbitals are not
 the same ones. **Compare tables made with the same partition.**
 
+**A wave function can have its lone pairs in more than one place.** In a
+diatomic molecule with a single bond and one hole allowed, the holes are a pair
+in the sigma orbitals, a symmetric matrix `M`, and the condition that a lone pair
+`l` has at most one of them is `l.M l = 0`. A whole curve of orbitals `l` meets
+it, all for one wave function and one energy, and an orbital optimisation stops
+anywhere on it. The density, the kinetic energy and the freely localized table
+are then the same to every digit from run to run, and the confined one is not:
+F\ :sub:`2` in 6-31G, with its core held, gave an orbital modification between
+1466 and 4978 millihartree and atoms of 8.96 and 9.04 electrons.
+
+The analysis therefore looks for rotations between the subspaces that leave the
+wave function in its space, follows the curve they start all the way round, and
+uses **the partition whose confined quasi-atomic orbitals are the most atomic**.
+Atomic character is what quasi-atomic orbitals maximise in the first place, so
+nothing else is brought in to choose. Where two partitions are equally good the
+one with the fuller lone pairs is taken. The wave function is carried over
+exactly, and the log says so::
+
+    lone pairs                  the wave function lies in many partitions; the most atomic is used
+    atomic character             0.98270, and  0.91756 where the calculation left them
+
+.. list-table:: One hole, 6-31G, optimised orbitals, core held, millihartree
+   :header-rows: 1
+   :widths: 32 17 17 17 17
+
+   * - Row
+     - HF, confined
+     - HF, free
+     - F\ :sub:`2`, confined
+     - F\ :sub:`2`, free
+   * - Configurational promotion
+     - 225.3
+     - 206.2
+     - 18.5
+     - 36.5
+   * - Orbital modification
+     - 337.8
+     - 478.4
+     - 183.6
+     - 132.8
+   * - Antisymmetry exclusion
+     - 783.1
+     - 661.6
+     - 213.8
+     - 386.0
+   * - Coulombic interaction
+     - -363.2
+     - -363.2
+     - -104.7
+     - -181.8
+   * - Sharing, intra-atomic + Coulombic
+     - -4.2
+     - -4.2
+     - 168.1
+     - 198.9
+   * - Interference
+     - -1129.1
+     - -1129.1
+     - -485.2
+     - -578.3
+
+The freely localized orbitals of HF fit one of the partitions, so that is the
+one found, and ``Psi-0``, the populations and the last four rows are the free
+localization's. The first three have the same sum and divide it otherwise,
+because the molecule-adapted orbitals are made of what each atom claims, which
+is taken one subspace at a time. Those of F\ :sub:`2` fit none of its partitions,
+and its two tables differ as those of any confined analysis do.
+
+If the windows exclude no determinant, as with two holes in either molecule,
+every partition holds the wave function. There is nothing to confine to, and the
+localization is free. Any other freedom is refused by name, and the ways out are
+to localize freely (``restrict_localization: false``) or to close the lone pairs
+(``lone_pair_holes: 0``).
+
+The rows still follow the orbitals the optimisation left. At the default
+``orbital_convergence`` of 1e-8, F\ :sub:`2` in 6-31G repeats to 7e-6 millihartree
+over thread counts, and at 1e-10 to 4e-8.
+
+**In a larger molecule the partition is determined, by very little.** None of
+the polyatomic molecules tried has a free rotation, so the table repeats, but
+the energy gains from tilting the lone pairs towards the bonds and it pays no
+attention to the atoms. Water with one hole ends with its two hydrogens at 0.619
+and 0.660 electrons, where the free localization of the same wave function has
+them equal to 4e-5; H\ :sub:`2`\ O\ :sub:`2` in STO-3G has an orbital modification of
+1597 millihartree against 364 localized freely, and CF\ :sub:`2` with two holes
+8644 against 425. That is a difference of definition and not an accident of the
+run, and it says as much about the partition as about the molecule. Compare the
+two characters printed, and the equivalent atoms.
+
 **Tetrafluoroethylene** is what this is for: 36 valence electrons in 24
 orbitals, 18,116,083,216 determinants. With the twelve fluorine lone pairs
 closed and the six bonds correlated completely it is 853,776. Planar, C=C 1.31,
@@ -1633,8 +1722,7 @@ and two things are refused, with the energy kept:
   them with the core at no cost. F\ :sub:`2` in 6-31G printed an orbital
   modification of 1.9, 2.6, 6.0, 11.1, 16.3 and 37.2 hartree in six runs of one deck
   that agree on the energy to 1e-12, against 0.33 with the lone pairs closed.
-  Its two atoms differed as well, by up to 0.07 electron. AVAS does the same to
-  orbitals it leaves inactive. More than 0.001 of an orbital there is refused,
+  AVAS does the same to orbitals it leaves inactive. More than 0.001 of an orbital there is refused,
   and any after an optimisation over a complete valence shell that left one
   full;
 - **a core that is another space**. More than 0.035 of a core orbital outside is
@@ -2059,8 +2147,9 @@ keyword named, and the run stops:
 What only the converged wave function decides is a **warning**, and the energy
 stands: an orientation that stalls, a valence space the minimal basis cannot
 separate, occupied orbitals that mix core and valence, a correlated wave
-function that did not keep the Hartree-Fock core (`Which orbitals are core`_), a
-free atom whose orbitals do not correspond to its atom's, a molecular basis too
+function that did not keep the Hartree-Fock core (`Which orbitals are core`_),
+occupation-restricted subspaces the wave function does not determine and no rule
+here settles, a free atom whose orbitals do not correspond to its atom's, a molecular basis too
 small for the correlating shells, a decomposition that fails one of its own checks, a full
 valence CI that does not converge on a state of the multiplicity asked for, a
 singly occupied orbital that lies in the core. So is ``model.unrestricted``

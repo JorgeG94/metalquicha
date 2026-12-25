@@ -416,6 +416,10 @@ contains
                                optimised_restricted_space_is_inherited), &
                   new_unittest("core_turned_into_a_closed_lone_pair_is_refused", &
                                core_turned_into_a_closed_lone_pair_is_refused), &
+                  new_unittest("lone_pairs_the_wave_function_leaves_open_are_chosen", &
+                               lone_pairs_the_wave_function_leaves_open_are_chosen), &
+                  new_unittest("windows_that_exclude_nothing_confine_nothing", &
+                               windows_that_exclude_nothing_confine_nothing), &
                   new_unittest("core_lost_to_the_lone_pairs_is_refused", &
                                core_lost_to_the_lone_pairs_is_refused), &
                   new_unittest("core_mixed_with_an_inactive_orbital_is_refused", &
@@ -3052,6 +3056,102 @@ contains
          call err%clear()
       end do
    end subroutine core_turned_into_a_closed_lone_pair_is_refused
+
+   subroutine confined_and_free(settings, fragment, confined, free, error)
+      !! One wave function, localized inside the subspaces and over all of them
+      type(cuest_scf_settings_t), intent(inout) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(ieda_formation_t), intent(out) :: confined, free
+      type(error_type), allocatable, intent(out) :: error
+
+      type(calculation_result_t) :: result
+
+      settings%bonding_restrict_localization = .true.
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error,.not. result%has_error, result%error%get_message())
+      if (allocated(error)) return
+      confined = result%formation_resolution
+      settings%bonding_restrict_localization = .false.
+      call result%destroy()
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error,.not. result%has_error, result%error%get_message())
+      if (allocated(error)) return
+      free = result%formation_resolution
+      call check(error, confined%available .and. free%available, "no resolution was made")
+   end subroutine confined_and_free
+
+   subroutine lone_pairs_the_wave_function_leaves_open_are_chosen(error)
+      !! HF and F2 with one lone-pair hole and the core held
+      !!
+      !! The optimiser stops anywhere on a curve of partitions that hold the
+      !! one wave function. HF's freely localized orbitals fit one of them, so
+      !! everything that comes from `Psi0` has to be the free localization's.
+      !! F2's do not, but its atoms have to be alike: they came out with 8.96
+      !! and 9.04 electrons, and an orbital modification of 1.5 to 5 hartree.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: HF(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 1.733_dp], [3, 2])
+      real(dp), parameter :: F2(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 2.668_dp], [3, 2])
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(ieda_formation_t) :: confined, free
+
+      call lone_pair_settings(settings)
+      settings%basis_set = "sto-3g"
+      settings%mcscf%optimize_orbitals = .true.
+      settings%mcscf%ormas_lone_pair_holes = 1
+      settings%mcscf%freeze_core = .true.
+      call small_fragment([9, 1], HF, 0, 1, fragment)
+      call confined_and_free(settings, fragment, confined, free, error)
+      if (allocated(error)) return
+      call check(error, confined%energy_no_sharing, free%energy_no_sharing, &
+                 thr=TOL_REFERENCE, more="E(Psi0) of HF")
+      if (allocated(error)) return
+      call check(error, confined%neutral_weight, free%neutral_weight, thr=TOL_REFERENCE, &
+                 more="the norm HF keeps")
+      if (allocated(error)) return
+      ! The rows before these also depend on what each atom claims, which is
+      ! taken inside the subspaces.
+      call check(error, maxval(abs(confined%rows(:, IEDA_ROW_COULOMB:) - &
+                                   free%rows(:, IEDA_ROW_COULOMB:))), 0.0_dp, &
+                 thr=TOL_REFERENCE, more="the interatomic rows of HF")
+      if (allocated(error)) return
+
+      call small_fragment([9, 9], F2, 0, 1, fragment)
+      call confined_and_free(settings, fragment, confined, free, error)
+      if (allocated(error)) return
+      associate (steps => confined%atom_steps)
+         call check(error, maxval(abs(steps(:, :, :, 1) - steps(:, :, :, 2))), 0.0_dp, &
+                    thr=TOL_REFERENCE, more="the two atoms of F2 differ")
+      end associate
+      if (allocated(error)) return
+      call check(error, confined%rows(1, IEDA_ROW_ORBITAL) < 0.2_dp, &
+                 "F2's orbital modification is that of another partition")
+   end subroutine lone_pairs_the_wave_function_leaves_open_are_chosen
+
+   subroutine windows_that_exclude_nothing_confine_nothing(error)
+      !! HF with two holes: its two bond orbitals hold no more, so the space is
+      !! complete, no partition of it is a property of the wave function, and
+      !! the table is the free localization's to the last row
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: HF(3, 2) = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                                                 0.0_dp, 0.0_dp, 1.733_dp], [3, 2])
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(ieda_formation_t) :: confined, free
+
+      call lone_pair_settings(settings)
+      settings%basis_set = "sto-3g"
+      settings%mcscf%ormas_lone_pair_holes = 2
+      call small_fragment([9, 1], HF, 0, 1, fragment)
+      call confined_and_free(settings, fragment, confined, free, error)
+      if (allocated(error)) return
+      call check(error, maxval(abs(confined%rows - free%rows)), 0.0_dp, thr=TOL_IDENTITY, &
+                 more="a row of HF with every determinant allowed")
+   end subroutine windows_that_exclude_nothing_confine_nothing
 
    subroutine core_lost_to_the_lone_pairs_is_refused(error)
       !! The same through the bridge, where the optimiser does it

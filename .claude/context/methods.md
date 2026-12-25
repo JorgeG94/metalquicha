@@ -453,20 +453,24 @@ The methods:
   `freeze_core` leaves out every rotation of the lowest orbitals, not only those
   with the lone pairs, which core-bond and bond-lone pair rotations combine to.
   Water is then a minimum at -76.038532517672, 0.10 millihartree up.
-- **With one hole in one sigma lone pair the lone pair is not unique, and the
-  bonding analysis is then not either**, frozen core or no. HF is the plain
-  case. Four electrons in its three sigma orbitals are two holes, a singlet pair
-  of them is a symmetric matrix `M`, and at most one hole in the lone pair `l`
-  is `l.M l = 0`: no constraint on the wave function where `M` is indefinite,
-  and met by a whole cone of `l`. The lowest curvature is then zero (1e-11) at
-  the minimum. HF and F2 in 6-31G with the core frozen repeat to 1e-12 hartree
-  over runs and threads and give an orbital modification of 330 to 397 and 927
-  to 4978 millihartree. The wave function is the same one: without
-  `restrict_localization`, which ties the quasi-atomic orbitals to the subspaces,
-  both repeat to the last digit printed (478.367 and 132.771). Water, whose two
-  lone pairs have three such conditions to meet, has a lowest curvature of 4e-3
-  and a table that repeats either way. Look at the curvature before believing the
-  rows.
+- **With one hole in one sigma lone pair the lone pair is not unique**, frozen
+  core or no. HF is the plain case. Four electrons in its three sigma orbitals
+  are two holes, a singlet pair of them is a symmetric matrix `M`, and at most
+  one hole in the lone pair `l` is `l.M l = 0`: no constraint on the wave
+  function where `M` is indefinite, and met by a whole cone of `l`. The lowest
+  curvature is then zero (1e-11) at the minimum, and runs stop anywhere on the
+  cone. The wave function is the same one: its AO density repeats to 1e-9 and
+  its kinetic energy to 5e-11 hartree where the lone pair's occupation goes from
+  1.744 to 1.766. So the optimiser has nothing to fix; the bonding analysis,
+  which confines orbitals to the subspaces, chooses the lone pair itself
+  (`mqc_czt_lone_pair_space`; `properties.md`). Cl2, HCl and ClF are the same.
+  Water, whose two lone pairs have three such conditions to meet, has a lowest
+  curvature of 4e-3 and one partition, and so had 13 molecules with 23
+  partitions between them.
+- **A lowest curvature of zero is not always that.** HCN with one hole has 4e-9
+  and BF with two 9e-9 with no rotation that leaves the wave function in its
+  space: the lone pair tilts off the axis, and turning the whole about the axis
+  is free.
 - **The minimum found is a local one.** Water with one hole ended at
   -76.038635064088 in every run made, but it is not the only minimum: BFGS from
   the unrotated Hartree-Fock orbitals once ended at -76.037611027046, 1.0
