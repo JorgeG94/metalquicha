@@ -1,0 +1,46 @@
+{
+  "schema": {
+    "name": "mqc-frag",
+    "version": "1.0"
+  },
+  "molecules": [
+    {
+      "xyz": "c2f4.xyz",
+      "molecular_charge": 0,
+      "molecular_multiplicity": 1
+    }
+  ],
+  "model": {
+    "method": "casscf",
+    "basis": "sto-3g"
+  },
+  "keywords": {
+    "scf": {
+      "maxiter": 200,
+      "tolerance": 1e-11
+    },
+    "mcscf": {
+      "full_valence": true,
+      "optimize_orbitals": true,
+      "ormas": {
+        "lone_pair_holes": 3,
+        "lone_pair_partition": "atomic"
+      },
+      "freeze_core": true,
+      "checkpoint": "c2f4_sto3g_h3_atomic.orb"
+    }
+  },
+  "system": {
+    "logger": {
+      "level": "Verbose"
+    }
+  },
+  "driver": "Energy",
+  "properties": {
+    "bonding_analysis": {
+      "type": "gms_quao",
+      "adaptation_split": true,
+      "restrict_localization": true
+    }
+  }
+}

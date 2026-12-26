@@ -23,11 +23,11 @@
       "full_valence": true,
       "optimize_orbitals": true,
       "ormas": {
-        "lone_pair_holes": 3,
+        "lone_pair_holes": 4,
         "lone_pair_partition": "atomic"
       },
       "freeze_core": true,
-      "checkpoint": "c2f4_h3_atomic.orb"
+      "checkpoint": "c2f4_sto3g_h4_atomic.orb"
     }
   },
   "system": {

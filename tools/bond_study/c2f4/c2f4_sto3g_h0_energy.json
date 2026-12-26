@@ -23,10 +23,10 @@
       "full_valence": true,
       "optimize_orbitals": true,
       "ormas": {
-        "lone_pair_holes": 2
+        "lone_pair_holes": 0
       },
       "freeze_core": true,
-      "checkpoint": "c2f4_h2_energy.orb"
+      "checkpoint": "c2f4_sto3g_h0_energy.orb"
     }
   },
   "system": {

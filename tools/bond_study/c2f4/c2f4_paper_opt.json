@@ -12,7 +12,7 @@
   ],
   "model": {
     "method": "casscf",
-    "basis": "sto-3g"
+    "basis": "6-311++g(3df,3pd)"
   },
   "keywords": {
     "scf": {
@@ -23,11 +23,13 @@
       "full_valence": true,
       "optimize_orbitals": true,
       "ormas": {
-        "lone_pair_holes": 2,
-        "lone_pair_partition": "atomic"
+        "lone_pair_holes": 0
       },
-      "freeze_core": true,
-      "checkpoint": "c2f4_h2_atomic.orb"
+      "orbital_convergence": 1e-07
+    },
+    "optimization": {
+      "max_steps": 60,
+      "gradient_tolerance": 1e-05
     }
   },
   "system": {
@@ -35,12 +37,5 @@
       "level": "Verbose"
     }
   },
-  "driver": "Energy",
-  "properties": {
-    "bonding_analysis": {
-      "type": "gms_quao",
-      "adaptation_split": true,
-      "restrict_localization": true
-    }
-  }
+  "driver": "Optimize"
 }

@@ -5,14 +5,14 @@
   },
   "molecules": [
     {
-      "xyz": "c2f4.xyz",
+      "xyz": "c2f4_paper_opt.xyz",
       "molecular_charge": 0,
       "molecular_multiplicity": 1
     }
   ],
   "model": {
     "method": "casscf",
-    "basis": "sto-3g"
+    "basis": "6-311++g(3df,3pd)"
   },
   "keywords": {
     "scf": {
@@ -23,10 +23,11 @@
       "full_valence": true,
       "optimize_orbitals": true,
       "ormas": {
-        "lone_pair_holes": 0
+        "lone_pair_holes": 3,
+        "lone_pair_partition": "atomic"
       },
       "freeze_core": true,
-      "checkpoint": "c2f4_h0_energy.orb"
+      "checkpoint": "c2f4_paper_h3_atomic.orb"
     }
   },
   "system": {
