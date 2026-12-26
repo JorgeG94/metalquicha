@@ -187,6 +187,11 @@ Things worth knowing before optimising anything here, all of them measured.
     counter 64-bit; `mold=` and `source=` are safe. `allocate (y(size(x)))` is the
     form that wraps, and compiles without a word.
   - *It is first written by `tall_store` or `tall_fill`*, next note but one.
+  - *Whether a coupled step is planned at all* is `steps` in `run_czt_casscf`, which
+    asks for a rotation in `rows`. Anything that takes the last rotation away,
+    such as lone pairs held to their atoms in a minimal basis with its core held,
+    has to say so there. A run that takes no step is otherwise planned one, 44
+    vectors in place of 19, and C2F4 with four holes is refused on 512 GB.
   - *A CI solve within a run* needs nothing said about memory. One after it, when
     the plan is dropped, plans anew with `beside=` the vectors its caller holds
     (`solve_in_partition`).
