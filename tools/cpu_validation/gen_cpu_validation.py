@@ -4762,6 +4762,34 @@ MANUAL_CASES = [
         "properties": {"bonding_analysis": {"type": "gms_quao", "adaptation_split": True,
                                             "restrict_localization": True}},
     },
+    {
+        # Lone pairs held to their atoms leave its energy known to 4e-10 hartree,
+        # which is far from its last digit. Judged by rounding alone, the last steps
+        # were refused, and the run ended at a gradient of 5.6e-7.
+        "stem": "cpu_cf4_6-31g_ormas_scf_one_hole_atomic",
+        "name": "ORMAS-SCF CF4 6-31G, one hole in twelve lone pairs held to their atoms (CPU)",
+        "expected_energy": -435.537710354359,
+        "tolerance": 1e-9,
+        "reference_note": (
+            "tools/ormas_reference/ormas_scf_reference.py with this deck's own "
+            "keywords.mcscf.checkpoint file for its argument: the energy that PySCF's "
+            "integrals and selected CI over every determinant of the windows, on this "
+            "repository's basis JSON, give for the orbitals this program converged on, "
+            "their lone pairs put on their atoms to 1e-12 radian. The script does not look "
+            "for the orbitals itself. What it says of them is that its own gradient there "
+            "is 5.6e-9 at the most and that no lone pair is more than 8.0e-10 radian from "
+            "its atom's fullest natural orbitals. The deck asks for a gradient of 1e-8, at "
+            "which a step gains less than the energy is known to."),
+        "xyz": "cf4_1p35.xyz",
+        "basis": "6-31g",
+        "method": "casscf",
+        "mcscf": {
+            "full_valence": True,
+            "freeze_core": True,
+            "orbital_convergence": 1e-8,
+            "ormas": {"lone_pair_holes": 1, "lone_pair_partition": "atomic"},
+        },
+    },
 ]
 
 

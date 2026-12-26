@@ -13464,6 +13464,14 @@
                 ]
             },
             "reference_note": "tools/cpu_validation/ieda_formation_reference.py ch2o_ccpvdz --lone-pair-holes=2 --atomic --kick=0.05: the resolution rebuilt in numpy over PySCF integrals on this repository's basis JSON, on the orbitals of tools/ormas_reference/ormas_scf_reference.py, which start off the point of C2v symmetry; unrestricted Hartree-Fock free atoms. Hartree. The atoms' shares are left out: the minimum has two unlike hydrogens, and either can be either."
+        },
+        {
+            "name": "ORMAS-SCF CF4 6-31G, one hole in twelve lone pairs held to their atoms (CPU)",
+            "input": "inputs/cpu/mqc/mcscf/cpu_cf4_6-31g_ormas_scf_one_hole_atomic.json",
+            "expected_energy": -435.537710354359,
+            "type": "unfragmented",
+            "tolerance": 1e-09,
+            "reference_note": "tools/ormas_reference/ormas_scf_reference.py with this deck's own keywords.mcscf.checkpoint file for its argument: the energy that PySCF's integrals and selected CI over every determinant of the windows, on this repository's basis JSON, give for the orbitals this program converged on, their lone pairs put on their atoms to 1e-12 radian. The script does not look for the orbitals itself. What it says of them is that its own gradient there is 5.6e-9 at the most and that no lone pair is more than 8.0e-10 radian from its atom's fullest natural orbitals. The deck asks for a gradient of 1e-8, at which a step gains less than the energy is known to."
         }
     ]
 }

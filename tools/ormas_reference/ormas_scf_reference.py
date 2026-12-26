@@ -34,17 +34,20 @@ has them full, and their rotations into its bonding orbitals are variables too.
 
 Windows that exclude nothing have to give PySCF's CASSCF; that is checked first.
 
-Run from anywhere: ``python3 tools/ormas_reference/ormas_scf_reference.py``
+Run from anywhere: ``python3 tools/ormas_reference/ormas_scf_reference.py``. With a
+checkpoint file of CF4 for an argument it computes at those orbitals and minimises
+nothing (`carbon_tetrafluoride_at`).
 """
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
 import numpy as np
-from pyscf import gto, mcscf, scf
-from pyscf.fci import cistring, direct_spin1, spin_op
+from pyscf import ao2mo, gto, mcscf, scf
+from pyscf.fci import cistring, direct_spin1, selected_ci, spin_op
 from scipy.linalg import expm
 from scipy.optimize import minimize
 from scipy.sparse.linalg import LinearOperator, eigsh
@@ -129,7 +132,7 @@ class RestrictedEnergy:
         eri = np.einsum("pqrs,pi,qj,rk,sl->ijkl", self.eri, orbitals, occ, occ, occ,
                         optimize=True)
         energy, state = self.lowest(fock[active, active], eri[active, active, active, active])
-        d1, d2 = direct_spin1.make_rdm12(state, self.n_active, self.electrons)
+        d1, d2 = self.densities(state)
         self.d1 = d1
         mean = (np.einsum("nitu,tu->ni", eri[:, :core, active, active], d1)
                 - 0.5 * np.einsum("ntiu,tu->ni", eri[:, active, :core, active], d1))
@@ -139,6 +142,9 @@ class RestrictedEnergy:
                            + np.einsum("tuvw,nuvw->tn", d2, eri[:, active, active, active]))
         slope = 2.0 * (general.T - general)
         return energy + constant, np.array([slope[p, q] for p, q in self.pairs])
+
+    def densities(self, state):
+        return direct_spin1.make_rdm12(state, self.n_active, self.electrons)
 
     def antisymmetric(self, values, n):
         kappa = np.zeros((n, n))
@@ -170,6 +176,75 @@ class RestrictedEnergy:
             if abs(slope).max() < threshold:
                 return energy, abs(slope).max()
         return energy, abs(slope).max()
+
+
+class FewHoles(RestrictedEnergy):
+    """The same for a closed shell whose first subspace is nearly full, in holes.
+
+    Every active electron is a hole that is not there: with `E_pq` for electrons
+    and `H_pq` for holes, `E_pq = 2 delta_pq - H_qp`. Where the active space is
+    mostly full there are few of them, only those strings are written down that a
+    determinant may have, and the Hamiltonian over them is PySCF's selected CI's.
+    """
+
+    def __init__(self, mol, n_inactive, n_active, electrons, n_pairs, holes, frozen=0):
+        self.n_inactive, self.n_active, self.electrons = n_inactive, n_active, electrons
+        self.h = mol.intor("int1e_kin") + mol.intor("int1e_nuc")
+        self.eri, self.nuclear = mol.intor("int2e"), mol.energy_nuc()
+        self.empty = tuple(n_active - n for n in electrons)
+        first = (1 << n_pairs) - 1
+        self.strings = [np.array([s for s in cistring.make_strings(range(n_active), n)
+                                  if (int(s) & first).bit_count() <= holes])
+                        for n in self.empty]
+        counts = [np.array([(int(s) & first).bit_count() for s in chosen])
+                  for chosen in self.strings]
+        allowed = counts[0][:, None] + counts[1] <= holes
+        self.shape, self.where = allowed.shape, np.nonzero(allowed)
+        self.links = selected_ci._all_linkstr_index(self.strings, n_active, self.empty)
+        label = [-1] * n_inactive + [0] * n_pairs + [1] * (n_active - n_pairs) \
+            + [99] * (mol.nao - n_inactive - n_active)
+        self.pairs = [(p, q) for q in range(frozen, mol.nao) for p in range(q + 1, mol.nao)
+                      if label[p] != label[q]]
+        self.guess = None
+
+    def vector(self, full):
+        return selected_ci._as_SCIvector(full, self.strings)
+
+    def lowest(self, h1, eri):
+        n = self.n_active
+        mean = 2.0 * np.einsum("pqrr->pq", eri) - np.einsum("prrq->pq", eri)
+        constant = 2.0 * np.trace(h1) + np.trace(mean)
+        h1 = -(h1 + mean)
+        folded = ao2mo.restore(1, direct_spin1.absorb_h1e(h1, eri, n, self.empty, 0.5), n)
+
+        def apply(x):
+            full = np.zeros(self.shape)
+            full[self.where] = np.ravel(x)
+            image = selected_ci.contract_2e(folded, self.vector(full), n, self.empty, self.links)
+            return np.asarray(image).reshape(self.shape)[self.where]
+
+        size = len(self.where[0])
+        if self.guess is None:
+            diagonal = selected_ci.make_hdiag(h1, eri, self.strings, n, self.empty)
+            self.guess = np.full(size, 1e-3)
+            self.guess[np.argmin(np.reshape(diagonal, self.shape)[self.where])] = 1.0
+        w, v = eigsh(LinearOperator((size, size), matvec=apply, dtype=float), k=1,
+                     which="SA", v0=self.guess, tol=1e-13, ncv=30)
+        self.guess = v[:, 0]
+        full = np.zeros(self.shape)
+        full[self.where] = v[:, 0]
+        return w[0] + constant, full
+
+    def densities(self, state):
+        one = np.eye(self.n_active)
+        h1 = selected_ci.make_rdm1(self.vector(state), self.n_active, self.empty)
+        h2 = selected_ci.make_rdm2(self.vector(state), self.n_active, self.empty)
+        d1 = 2.0 * one - h1.T
+        # <E_pq E_rs>, less what is contracted: PySCF's d2 is <p+ r+ s q>.
+        d2 = (4.0 * np.einsum("pq,rs->pqrs", one, one) - 2.0 * np.einsum("pq,sr->pqrs", one, h1)
+              - 2.0 * np.einsum("rs,qp->pqrs", one, h1) + h2.transpose(1, 0, 3, 2)
+              + np.einsum("ps,qr->pqrs", one, h1) - np.einsum("qr,ps->pqrs", one, d1))
+        return d1, d2
 
 
 class AtomicLonePairs:
@@ -435,11 +510,71 @@ def fluorine_on_its_atoms(distance, promoted=False):
     return held.minimise(c)[0]
 
 
+def kept_orbitals(path, mol, atoms, basis):
+    """The orbitals of a `keywords.mcscf.checkpoint` file, over PySCF's functions.
+
+    The file has them in the order of the basis JSON, whose shells of s and p
+    together PySCF takes apart, all s first. Orbitals put in the wrong order are
+    not orthonormal.
+    """
+    from gen_cpu_validation import basis_file
+
+    lines = Path(path).read_text().split("\n")
+    at = next(i for i, line in enumerate(lines) if line.startswith("orbitals"))
+    n_ao, n_mo = (int(x) for x in lines[at].split()[1:])
+    values = np.array([float(x) for line in lines[at + 1:] for x in line.split()])
+    orbitals = values.reshape(n_mo, n_ao).T
+    shells, order, start = json.loads(basis_file(basis).read_text())["elements"], [], 0
+    for symbol, _ in atoms:
+        momenta = [m for shell in shells[str(gto.charge(symbol))]["electron_shells"]
+                   for m in shell["angular_momentum"]]
+        if max(momenta) > 1:
+            raise SystemExit("the order of functions past p is not known here")
+        offsets = np.concatenate([[0], np.cumsum([2 * m + 1 for m in momenta])])
+        for k in sorted(range(len(momenta)), key=lambda k: momenta[k]):
+            order += [start + offsets[k] + i for i in range(2 * momenta[k] + 1)]
+        start += offsets[-1]
+    orbitals = orbitals[order]
+    left = orbitals.T @ mol.intor("int1e_ovlp") @ orbitals - np.eye(n_mo)
+    if abs(left).max() > 1e-8:
+        raise SystemExit("the file's orbitals are not of this molecule and basis")
+    return orbitals
+
+
+CARBON_TETRAFLUORIDE = [("C", (0.0, 0.0, 0.0))] + [
+    ("F", tuple(0.77942286340599 * x for x in signs))
+    for signs in ((1, 1, 1), (-1, -1, 1), (1, -1, -1), (-1, 1, -1))]
+
+
+def carbon_tetrafluoride_at(path):
+    """CF4 in 6-31G, one hole in twelve lone pairs, at the orbitals a run ended on.
+
+    A minimisation is too much for a page of Python. What is computed is the energy
+    of the run's orbitals and whether they are where this script would stop: its own
+    gradient, and by how much each atom's lone pairs are from its fullest natural
+    orbitals.
+    """
+    mol = gto.M(atom=CARBON_TETRAFLUORIDE, unit="Angstrom", verbose=0,
+                basis={s: bse_to_pyscf("6-31g", s) for s in "CF"})
+    problem = FewHoles(mol, 5, 20, (16, 16), 12, 1, frozen=5)
+    held = AtomicLonePairs(problem, mol, CARBON_TETRAFLUORIDE, 12, unit="Angstrom")
+    orbitals = held.seat(kept_orbitals(path, mol, CARBON_TETRAFLUORIDE, "6-31g"))
+    energy, along = held.slope(orbitals, np.zeros(len(held.moves)))
+    print(f"   {energy:.12f}   largest gradient {abs(along).max():.1e}   "
+          f"lone pairs to turn by {held.natural(orbitals)[1]:.1e}")
+
+
 def c2(distance):
     return [("C", (0.0, 0.0, 0.0)), ("C", (0.0, 0.0, distance))]
 
 
 if __name__ == "__main__":
+    if sys.argv[1:]:
+        # The checkpoint of validation's cpu_cf4_6-31g_ormas_scf_one_hole_atomic
+        print("CF4 6-31G, one hole in twelve lone pairs held to their atoms, at the orbitals "
+              f"of {sys.argv[1]}")
+        carbon_tetrafluoride_at(sys.argv[1])
+        raise SystemExit
     print("N2 STO-3G at 1.6 A, (10,8), windows that exclude nothing")
     mf, everything = reference(N2_STRETCHED, "sto-3g", 2, 8, (5, 5), [1, 2], [0, 0], [2, 10],
                                starts=1)

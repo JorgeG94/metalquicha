@@ -1,0 +1,38 @@
+{
+    "schema": {
+        "name": "mqc-frag",
+        "version": "1.0"
+    },
+    "molecules": [
+        {
+            "xyz": "../../../sample_inputs/cf4_1p35.xyz",
+            "molecular_charge": 0,
+            "molecular_multiplicity": 1
+        }
+    ],
+    "model": {
+        "method": "casscf",
+        "basis": "6-31g"
+    },
+    "keywords": {
+        "scf": {
+            "maxiter": 200,
+            "tolerance": 1e-12
+        },
+        "mcscf": {
+            "full_valence": true,
+            "freeze_core": true,
+            "orbital_convergence": 1e-08,
+            "ormas": {
+                "lone_pair_holes": 1,
+                "lone_pair_partition": "atomic"
+            }
+        }
+    },
+    "system": {
+        "logger": {
+            "level": "Verbose"
+        }
+    },
+    "driver": "Energy"
+}
