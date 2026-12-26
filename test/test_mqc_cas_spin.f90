@@ -355,7 +355,8 @@ contains
 
    subroutine named_guess_open(error)
       !! An atom's density reaches a restricted open-shell reference as two
-      !! spins', and NH's triplet is the same from every guess
+      !! spins': NH's triplet is the same from every guess, and stretched N2's
+      !! is not
       type(error_type), allocatable, intent(out) :: error
 
       type(physical_fragment_t) :: fragment
@@ -374,6 +375,22 @@ contains
          call check(error, energy, none, thr=1.0e-8_dp, more="NH from "//guess)
          if (allocated(error)) return
       end do
+
+      ! N2's at 1.6 Angstrom is not, so there it shows that the guess arrives.
+      ! `gwh` ends 43 millihartree above `sad`.
+      deallocate (guess)
+      call diatomic(7, 7, to_bohr(1.6_dp), 3, fragment)
+      call two_configurations(fragment, 2, guess, none, error)
+      if (allocated(error)) return
+      guess = "gwh"
+      call two_configurations(fragment, 2, guess, energy, error)
+      if (allocated(error)) return
+      call check(error, energy, none, thr=1.0e-8_dp, more="gwh is what no name means")
+      if (allocated(error)) return
+      guess = "sad"
+      call two_configurations(fragment, 2, guess, energy, error)
+      if (allocated(error)) return
+      call check(error, energy < none - 0.03_dp, "sad did not lead to the lower determinant")
    end subroutine named_guess_open
 
    subroutine named_guess_refused(error)

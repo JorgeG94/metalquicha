@@ -90,6 +90,7 @@ module mqc_czt_bonding
 
    public :: run_quao_analysis
    public :: solve_in_partition   ! For the unit tests
+   public :: choose_partition     ! For the unit tests
    public :: check_quao_request
    public :: check_complete_valence_space
    public :: refuse_resolved_restriction
@@ -2118,7 +2119,7 @@ contains
    end subroutine claim_the_whole_space
 
    subroutine choose_partition(mol, core_orbitals, offered, atoms, loud, adapted, moved, &
-                               restriction, error)
+                               restriction, error, largest)
       !! The subspaces the localization is confined to, and the wave function in them
       !!
       !! None where the windows took nothing from the wave function: they exclude
@@ -2135,6 +2136,7 @@ contains
          !! The orbital each subspace starts at. Unallocated where the
          !! localization is free.
       type(error_t), intent(inout) :: error
+      integer(int64), intent(in), optional :: largest   !! As `settle_partition`
 
       type(settled_partition_t) :: settled
       real(dp), allocatable :: flat(:)
@@ -2155,7 +2157,8 @@ contains
             return
          end if
          if (error%has_error()) return
-         call settle_partition(offered%ormas, flat, offered%orbitals, atoms, settled, error)
+         call settle_partition(offered%ormas, flat, offered%orbitals, atoms, settled, error, &
+                               largest)
          if (error%has_error()) return
       end if
       if (loud) then

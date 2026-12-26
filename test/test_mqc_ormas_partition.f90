@@ -11,6 +11,9 @@ module test_mqc_ormas_partition
    use mqc_ci_transform, only: string_rotation_matrix, transform_ci_vector, &
                                scatter_restricted_ci, gather_restricted_ci
    use mqc_czt_lone_pair_space, only: atomic_claims_t, settled_partition_t, settle_partition
+   use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
+   use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
+   use mqc_czt_bonding, only: choose_partition, valence_wavefunction_t
    implicit none
    private
 
@@ -32,7 +35,9 @@ contains
                   new_unittest("mirror_image_is_refused", mirror_image_is_refused), &
                   new_unittest("a_sign_change_needs_no_complete_space", &
                                a_sign_change_needs_no_complete_space), &
-                  new_unittest("full_bond_orbital_is_refused", full_bond_orbital_is_refused) &
+                  new_unittest("full_bond_orbital_is_refused", full_bond_orbital_is_refused), &
+                  new_unittest("what_is_not_proven_is_solved_again", &
+                               what_is_not_proven_is_solved_again) &
                   ]
    end subroutine collect_mqc_ormas_partition_tests
 
@@ -475,6 +480,71 @@ contains
       call check(error, abs(dot_product(taken%ci, carried%ci)), 1.0_dp, thr=TOL, &
                  more="the two are not one wave function")
    end subroutine a_sign_change_needs_no_complete_space
+
+   subroutine what_is_not_proven_is_solved_again(error)
+      !! An image taken over without the complete space has its CI solved again in
+      !! the new partition, and is refused where that is another state
+      !!
+      !! The state and the atoms of `a_sign_change_needs_no_complete_space`, over
+      !! the orbitals of four hydrogens. It solves no Hamiltonian, so what the CI
+      !! finds in the image cannot be it. Written out over the complete space it
+      !! is proven, and nobody asks.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: H = 1.0_dp/sqrt(2.0_dp)
+      real(dp), parameter :: AT(3, 4) = reshape( &
+                             [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.5_dp, &
+                              0.3_dp, 0.0_dp, 3.9_dp, 0.0_dp, 0.8_dp, 5.6_dp], [3, 4])
+      type(ormas_space_t) :: space
+      type(atomic_claims_t) :: atoms
+      type(valence_wavefunction_t) :: offered, adapted
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: flat(:), overlap(:, :), core(:, :)
+      integer, allocatable :: restriction(:)
+      real(dp) :: lean(4, 4)
+      logical :: moved
+      integer :: k
+
+      call leaning_state(space, flat, lean, error)
+      if (allocated(error)) return
+      call build_czt_molecule([1, 1, 1, 1], ["H ", "H ", "H ", "H "], AT, "sto-3g", mol, err)
+      call run_czt_rhf(mol, 4, 200, 1.0e-10_dp, 1.0e-8_dp, .false., scf, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      allocate (overlap(4, 4), core(4, 0))
+      call mol%overlap(overlap)
+
+      allocate (atoms%atomic_numbers, source=[9, 9])
+      allocate (atoms%offset, source=[0, 2])
+      allocate (atoms%count, source=[2, 2])
+      atoms%mixed = matmul(matmul(overlap, scf%orbitals), reshape( &
+                           [0.8_dp, -0.6_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, H, H, &
+                            0.6_dp, 0.8_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, H, -H], [4, 4]))
+      offered%n_inactive = 0
+      offered%n_active = 4
+      offered%n_alpha = space%n_alpha
+      offered%n_beta = space%n_beta
+      offered%orbitals = matmul(scf%orbitals, lean)
+      offered%ci_flat = flat
+      offered%ormas = space
+      do k = 1, 2
+         if (k == 1) then
+            call choose_partition(mol, core, offered, atoms, .false., adapted, moved, &
+                                  restriction, err)
+            call check(error, moved .and. .not. err%has_error(), &
+                       "the image was to be taken: "//err%get_message())
+         else
+            call choose_partition(mol, core, offered, atoms, .false., adapted, moved, &
+                                  restriction, err, largest=23_int64)
+            call check(error, index(err%get_message(), "is another state") > 0, &
+                       "taken without its CI being solved: "//err%get_message())
+         end if
+         if (allocated(error)) return
+      end do
+      call mol%destroy()
+   end subroutine what_is_not_proven_is_solved_again
 
    subroutine full_bond_orbital_is_refused(error)
       !! An orbital of the bonds that is full in every determinant is as much a
