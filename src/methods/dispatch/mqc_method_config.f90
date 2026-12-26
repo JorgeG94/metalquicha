@@ -673,6 +673,9 @@ module mqc_method_config
       logical :: ormas_atomic_partition = .false.
          !! `keywords.mcscf.ormas.lone_pair_partition`: hold every lone pair to
          !! one atom's quasi-atomic orbitals while the orbitals are optimised
+      logical :: ormas_coupled_steps = .true.
+         !! `keywords.mcscf.ormas.coupled_steps`: false steps the orbitals at a
+         !! fixed CI vector. Read with `ormas_atomic_partition` alone.
    end type mcscf_config_t
 
    !============================================================================
@@ -981,6 +984,7 @@ contains
       this%mcscf%ormas_lone_pair_holes = -1
       if (allocated(this%mcscf%ormas_lone_pairs)) deallocate (this%mcscf%ormas_lone_pairs)
       this%mcscf%ormas_atomic_partition = .false.
+      this%mcscf%ormas_coupled_steps = .true.
       this%mcscf%full_valence = .false.
       this%mcscf%n_active_electrons = 0
       this%mcscf%n_active_orbitals = 0

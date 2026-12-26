@@ -145,9 +145,9 @@ that needs less can be given less. On 104 threads, in GB:
 | `sto3g_h3_atomic` | 288 | 148 |
 | `sto3g_h3_energy` | 330 | 331 |
 | `sto3g_h4_atomic` | 449 | 450 |
-| `paper_h2_atomic` | 212 | 72 |
-| `paper_h3_atomic` | 337 | 338 |
-| `paper_h4_atomic` | 1082 | 1082 |
+| `paper_h2_atomic` | 212 | 36 |
+| `paper_h3_atomic` | 337 | 155, see [four holes](#four-holes) |
+| `paper_h4_atomic` | 473 | 473 |
 
 Less than what it plans costs iterations and no accuracy: three molecules in 6-31G with
 two holes ended on the same energy to the last digit from the least memory up, within
@@ -169,9 +169,8 @@ nohup $MQC c2f4_sto3g_h2_atomic.json >> c2f4_sto3g_h2_atomic.log 2>&1 &
 then `h2_energy`, `h3_atomic`, `h3_energy`. If the cost is **under 10 millihartree**
 with two holes, two are enough and three are the check on it. If it is more, three are
 needed. `h4_atomic` says what the energy and the table still change by from three holes,
-and is worth its hours only if three cost more than a few millihartree. **Four holes
-cannot be followed into the paper's basis on 512 GB** (section 4), so it measures an
-error and does not choose a run.
+and is worth its hours only if three cost more than a few millihartree. Four holes can be
+followed into the paper's basis on 512 GB, for days (section 4).
 
 | Deck | CI memory at the peak | Time | |
 |---|---|---|---|
@@ -270,7 +269,7 @@ export MKL_NUM_THREADS=104       # MKL keeps to one inside the program's own thr
 nohup $MQC c2f4_paper_h0_relaxed.json >> c2f4_paper_h0_relaxed.log 2>&1 &
 ```
 
-then `h0_frozen`, `h2_atomic` and `h3_atomic`.
+then `h0_frozen`, `h2_atomic` and `h3_atomic`, and `h4_atomic` if section 2 asks for it.
 
 - `h0_relaxed`: the whole table at the level the geometry belongs to. Start with it:
   it is short, and touches all the others do but a CI with holes.
@@ -283,37 +282,76 @@ orbitals:
 
 | | `opt`, `h0_*` | `h2_atomic` | `h3_atomic` | `h4_atomic` |
 |---|---|---|---|---|
-| CI, at the least | under 1 | 71 | 337 | **1082** |
-| CI, where there is room | under 1 | 212 | 337 | |
+| CI | under 1 | 212 | 337 | 473 |
+| CI, at the least | under 1 | 36 | 154 | 473 |
+| CI, at the least with coupled steps | | 71 | 337 | 1082 |
 | beside it, AO integrals held throughout | 6 | 6 | 6 | 6 |
 | beside it, MO blocks, orbital Hessian | 2 | 4 | 4 | 4 |
-| instead of it, before every orbital step | | 175 | 205 | |
+| instead of it, before every orbital step | | 151 | 191 | 235 |
 
-**`h4_atomic` does not run on 512 GB.** It is here for a machine that has 1.1 TB, and
-is refused in its first minutes on this one. In STO-3G the only orbitals outside the
-active space are the core, so holding the core and the lone pairs leaves the energy no
-rotation to decide. Here there are 204 virtual orbitals. The orbitals and the CI vector
-are stepped together, and a step holds at least 45 CI vectors where a solve holds 18.
+### Four holes
+
+In STO-3G the only orbitals outside the active space are the core, so holding the core
+and the lone pairs leaves the energy no rotation to decide. Here there are 204 virtual
+orbitals. The orbitals and the CI vector are stepped together, and a step holds at least
+45 CI vectors: 1082 GB with four holes. **What does not fit is stepped at a fixed CI
+vector instead**, which holds 19, and the log says so in its first lines:
+
+```
+the orbitals are stepped at a fixed CI vector and not together with it: coupled steps need 1081.65 GB of the 480.00 GB there are
+```
+
+It ends in the same place, held to the same thresholds: CF4 with two holes in 6-31G on
+-435.609943480525 for -435.609943480457, after 30 macro-iterations for 28 and 635 CI
+products for 440 and 73 transition densities. No CI vector follows the orbitals there, so
+whether they are at a minimum is found by turning them a little some 15 ways and solving
+the CI at each. That is the `curvature` in the line where the gradient has vanished, and
+about half of the products. `the gradient has vanished at a saddle point` there is not a
+fault. Formaldehyde with two holes meets one in a basis with polarization functions, and
+takes three times the products to its minimum.
+
+`h4_atomic` needs 473 GB on 104 threads and 460 on 52, of the machine's 512 GiB, 550 GB.
+Beside them come the 6 GB of integrals, some 2 GB of matrices and the program, so **480 GB
+have to be free, and `free -g` should have 464 or more in `available`**: without
+`memory_gb` the plan goes by 95 per cent of that. With it, give 480 and see that the job
+has 495. On 52 threads 451 in `available` are enough, and with less it cannot be run. The
+orbital Hessian's buffers, 142 GB on 104 threads, are there between the CI
+solves, when four CI vectors are, and do not add to it.
+
+It can start from three holes, `cp c2f4_paper_h3_atomic.orb c2f4_paper_h4_atomic.orb`,
+which saves a part of the way (section 6). `"coupled_steps": false` in the `ormas` block
+asks for these steps where the others would fit, with three holes in 154 to 295 GB, and
+no gain in time to be expected.
 
 The 6 GB are one array of 27,495 by 27,495 orbital pairs. One zero-hole gradient has been
 run in this basis, at `c2f4.xyz`: it came to 8 GB in all, on two threads. **The plan does
 not count what is beside the CI.** It leaves aside the 5 per cent it does not plan on, 25
 GB, but nothing where the deck has `memory_gb`, so give that 20 to 30 less than the job
 has. The last row is the orbital Hessian at a fixed CI vector: every thread holds the
-two-electron integrals of 48 rotations while it is built, 1.5 GB, so 155 on 104 threads
-and 78 on 52. The step's vectors do not exist then, and it adds to some six CI vectors
-and not to the peak.
+two-electron integrals of 48 rotations while it is built, 1.36 GB, so 142 on 104 threads
+and 71 on 52. The step's vectors do not exist then, and it adds to four to seven CI
+vectors and not to the peak. Where that is more than there is, fewer threads build it, and
+the log says how many: `h2_atomic` with `memory_gb` 100 takes 66.
 
 **Time.** A CI product costs what it costs in STO-3G, since the determinants are the
 same, and a run that steps the orbitals takes more of them: CF4 with two holes took 239
 products in STO-3G and 440 in 6-31G, with 73 transition densities at two or three
-products' time each. So count on `700 t` for two holes, with the `t` of section 2, and
-five to seven times that for three.
+products' time each. So count on `700 t` for two holes, with the `t` of section 2, on
+five to seven times that for three and on 17 to 29 times for four, a fifth more for the
+smaller subspace of its CI solver, and three times it all if it meets a saddle:
+
+| `t` | `h2_atomic` | `h3_atomic` | `h4_atomic` |
+|---|---|---|---|
+| 3 s | 35 min | 3 to 4 h | 12 to 20 h |
+| 6 s | 1.2 h | 6 to 8 h | 1 to 1.7 days |
+| 12 s | 2.3 h | 12 to 16 h | 2 to 3.5 days |
 
 On top, the orbital Hessian's 4896 rows are diagonalised once a round, some hundred rounds
 a run: by operation count half a minute to a minute each on one MKL thread, an hour or
 two with 103 cores idle, which is why MKL is given its threads here. Expect 1 to 5 h for
-two holes and 4 to 30 for three. No run with holes has been made in this basis.
+two holes, 4 to 30 for three and half a day to four days for four. No run with holes has
+been made in this basis, and none with four in any. A killed one goes on from its `.orb`
+file (section 6).
 
 The optimisation is ten to twenty gradients and a zero-hole table one CASSCF. The one
 gradient took a quarter of an hour on two threads of a busy machine, so these are minutes
@@ -322,7 +360,7 @@ each here, and the whole of section 3 an hour or two at the most.
 ## 5. What to look at in an output
 
 - **`virial ratio of formation`**, `-V/T`, under the table. 2 for `h0_relaxed`; below
-  1.95, the geometry is not the minimum or not of this basis. For the others see
+  1.97, the geometry is not the minimum or not of this basis. For the others see
   section 3.
 - **The cost of the atomic split**, `E(ORMAS-SCF)` of an `_atomic` run less that of its
   `_energy` partner. Only STO-3G has the partners.

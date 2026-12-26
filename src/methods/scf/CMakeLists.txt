@@ -12,4 +12,5 @@ target_sources(
           mqc_ediis.f90
           mqc_orbital_rotation.f90
           mqc_settled_vectors.f90
+          mqc_lowest_curvature.f90
           mqc_scf_gdm.f90)

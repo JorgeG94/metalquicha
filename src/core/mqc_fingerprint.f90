@@ -415,6 +415,7 @@ contains
          ! Only where it is asked for, so that the checkpoints of every run
          ! that does not are still their own.
          if (mcscf%ormas_atomic_partition) call h%text("atomic lone pairs")
+         if (.not. mcscf%ormas_coupled_steps) call h%text("steps at a fixed CI vector")
 
          call h%text("frozen core")
          call h%flag(mcscf%freeze_core)

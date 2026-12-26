@@ -1409,6 +1409,9 @@ contains
       call check(error,.not. driver%method_config%mcscf%ormas_atomic_partition, &
                  "nor hold them to their atoms")
       if (allocated(error)) return
+      call check(error, driver%method_config%mcscf%ormas_coupled_steps, &
+                 "and steps are coupled unless a deck says otherwise")
+      if (allocated(error)) return
 
       ! A guess the deck names, told from the default it may spell out.
       do k = 1, 3
@@ -1460,7 +1463,7 @@ contains
       ! The partition made from the lone pairs, over the same hops.
       call write_mcscf_input("casscf", '"full_valence": true, "freeze_core": true, '// &
                              '"ormas": {"lone_pair_holes": 2, "lone_pairs": [2, 0, 1], '// &
-                             '"lone_pair_partition": "atomic"}')
+                             '"lone_pair_partition": "atomic", "coupled_steps": false}')
       call read_json_config_file(SCRATCH_FILE, config, parse_error)
       call remove_input()
       call config_to_driver(config, driver)
@@ -1472,6 +1475,9 @@ contains
          if (allocated(error)) return
          call check(error, m%options%ormas_atomic_partition, &
                     "lone_pair_partition must reach the MCSCF method")
+         if (allocated(error)) return
+         call check(error,.not. m%options%ormas_coupled_steps, &
+                    "coupled_steps must reach the MCSCF method")
          if (allocated(error)) return
          call check(error, allocated(m%options%ormas_lone_pairs), &
                     "lone_pairs must reach the MCSCF method")

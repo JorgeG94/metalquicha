@@ -2686,6 +2686,8 @@ contains
          end if
          call read_lone_pair_partition(json, config, error)
          if (error%has_error()) return
+         call read_coupled_steps(json, config, error)
+         if (error%has_error()) return
          call json%info("keywords.mcscf.ormas.lone_pairs", found=found, n_children=n_atoms)
          if (.not. found) return
          allocate (config%mcscf_ormas_lone_pairs(n_atoms))
@@ -2741,6 +2743,29 @@ contains
                         "one atom.")
       end select
    end subroutine read_lone_pair_partition
+
+   subroutine read_coupled_steps(json, config, error)
+      !! `keywords.mcscf.ormas.coupled_steps`, refused where false is no choice
+      !! there is
+      type(deck_file_t), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.mcscf.ormas.coupled_steps: false "
+
+      call optional_logical(json, "keywords.mcscf.ormas.coupled_steps", &
+                            config%mcscf_ormas_coupled_steps)
+      if (config%mcscf_ormas_coupled_steps) return
+      if (.not. config%mcscf_ormas_atomic_partition) then
+         call error%set(ERROR_VALIDATION, KEY//"needs lone_pair_partition 'atomic'. Where the "// &
+                        "energy chooses the lone pairs, rotating them into the bonding "// &
+                        "orbitals does nearly what a hole does, and orbitals stepped at a "// &
+                        "fixed CI vector creep along it for thousands of iterations.")
+      else if (config%mcscf_ormas_lone_pair_holes < 1) then
+         call error%set(ERROR_VALIDATION, KEY//"is for lone_pair_holes of one or more. "// &
+                        "Without a hole the steps are never coupled to the CI vector.")
+      end if
+   end subroutine read_coupled_steps
 
    subroutine read_mcscf_pt2(json, config, error)
       !! `keywords.mcscf.pt2`: the perturbative correction on the CAS wave function

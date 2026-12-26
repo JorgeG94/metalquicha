@@ -735,7 +735,7 @@ contains
       n = count(this%is_parameter(rows, cols))
    end function n_parameters
 
-   subroutine linearise(this, orbitals, rows, cols, gradient, error)
+   subroutine linearise(this, orbitals, rows, cols, gradient, error, flat)
       !! The constraint at some orbitals: `free`, `tangent`, `follow`, `bend`
       class(atomic_partition_t), intent(inout) :: this   !! After `seat`
       real(dp), intent(in) :: orbitals(:, :)     !! (n_ao, n_mo), as `keep` leaves them
@@ -745,6 +745,8 @@ contains
       real(dp), intent(in) :: gradient(:, :)
          !! (n_mo, n_mo), the energy's along each `kappa`
       type(error_t), intent(inout) :: error
+      logical, intent(in), optional :: flat
+         !! Leave `bend` out, which costs more than the rest
 
       real(dp), allocatable :: t(:, :), m(:, :, :), jacobian(:, :), drive(:, :), lambda(:, :)
       real(dp), allocatable :: w(:, :, :), one(:, :), two(:, :), h1(:, :), h2(:, :), half(:, :)
@@ -851,6 +853,10 @@ contains
             this%follow(j, i, l) = -drive(k, l)
          end do
       end do
+
+      if (present(flat)) then
+         if (flat) return
+      end if
 
       ! ---- the curvature of the constraint ----
       call pic_getrs(jacobian, pivots, lambda, trans="T", info=info)

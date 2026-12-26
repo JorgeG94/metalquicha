@@ -56,6 +56,7 @@ module mqc_method_mcscf
          !! See `mcscf_config_t`
       integer, allocatable :: ormas_lone_pairs(:)   !! See `mcscf_config_t`
       logical :: ormas_atomic_partition = .false.   !! See `mcscf_config_t`
+      logical :: ormas_coupled_steps = .true.       !! See `mcscf_config_t`
 
       ! State-averaging
       integer :: n_states = 1
@@ -175,6 +176,7 @@ contains
          settings%mcscf%ormas_lone_pairs = this%options%ormas_lone_pairs
       end if
       settings%mcscf%ormas_atomic_partition = this%options%ormas_atomic_partition
+      settings%mcscf%ormas_coupled_steps = this%options%ormas_coupled_steps
       settings%mcscf%freeze_core = this%options%hold_core
       settings%mcscf%n_frozen_core = this%options%n_held_core
       if (allocated(this%options%orbital_checkpoint)) then

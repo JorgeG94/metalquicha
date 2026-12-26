@@ -563,6 +563,32 @@ The methods:
     1.95 A F2's determinant there is an excited one (pi* emptied into sigma*),
     and that is why the fixed point above was met: from the lowest one, which
     `sad` finds, no run up to 2.55 A comes near it.
+  - **Steps at a fixed CI vector reach the same place, and cannot tell whether it is
+    a minimum.** `coupled_steps: false`, or 45 vectors that do not fit
+    (`run_czt_casscf`'s `apart`), takes `level_shifted_step` on the Hessian at a
+    fixed CI vector. The rotations it has too stiff by most, lone pair into bond,
+    are no parameters here, so it converges by a factor of 0.7 a step where an
+    unconstrained run creeps. Three things that mattered:
+    - *The curvature at a fixed vector lies.* CH2O with two holes in
+      6-311++G(2d,2p), and in cc-pVDZ, comes to rest on a point of its own symmetry
+      with +0.040 there and -0.0196 with the CI solved again, 1.8 mEh too high, and
+      was reported as converged. 52 runs in 6-31G had no such point, and five of six
+      in 6-311++G(2d,2p), so a table of agreement is not a proof of the route.
+      `relaxed_hessian_t` takes the second curvature from gradients at turned
+      orbitals, one CI solve each and no vector beside the solve's.
+    - *Its Davidson has to converge three modes and tightly* (`softest_curvature`).
+      Told to stop when the lowest had 2 per cent left to fall it stopped on
+      modes of the molecule's symmetry, 0.0972 for 0.0676 in CF2 and 0.0544 for
+      0.0473 in water, with a residual that looked small. Held to the whole Hessian
+      by the same differences in nine cases, up to 620 rotations, it is within
+      0.2 per cent now.
+    - *What short steps show of the CI's part of the Hessian is worth keeping*
+      (`lowering_t`): CF2 38 macro-iterations to 27, CH2O 41 to 18. Steps over
+      0.03 radian have too much third order in them: they made a Hessian too soft,
+      and a run stopped with no step downhill. The first step refused drops them.
+    A product by differences is symmetric only to the slope of the hybrids times how
+    `keep` depends on the way taken, up to 0.02 in CF2 with one hole. The projected
+    Hessian is averaged, and its eigenvalues are right.
   - That rule raises the energy, so it cannot be part of a step: the hybrids are
     turned between steps, when the gradient is a tenth of what they lack. Run
     to convergence before each turn it took three times the products (H2CO 1707

@@ -2004,15 +2004,25 @@ orbitals are optimised:
   Refused with lists of ``subspaces``, with a CASCI, with the core free, and
   with every driver but ``Energy``.
 
+``"coupled_steps": false`` beside ``"atomic"`` lone pairs with one hole or more steps
+the orbitals at a fixed CI vector, and not together with it. It holds 19 to 39 CI
+vectors where coupled steps hold 45 to 149, and is what a run does by itself where
+the 45 do not fit. The key asks for it outright; ``true``, the default, does not
+forbid it. `Steps at a fixed CI vector`_ is below.
+
 A run says how many determinants the space has and what it will hold at its peak
 before it allocates any of it: a CI solve keeps 37 vectors of that length, and an
 orbital optimisation whose windows are open four more during a solve and up to 148
-during a step, as many as half the free memory or half of ``system.memory_gb`` holds. With ``"atomic"`` lone pairs
-there is one more in both, and in a minimal basis no step. Where the machine, or
+during a step, as many as half the free memory or half of ``system.memory_gb``
+holds. With ``"atomic"`` lone pairs there is one more in both, and in a minimal
+basis no step. Where the machine, or
 ``system.memory_gb``, has less than a solve needs, the Davidson is given a
 smaller subspace, down to six vectors in place of sixteen, and takes more
 iterations. What does not fit then is refused with the two numbers. That is worked
-out once, before the first vector, and holds for the whole optimisation.
+out once, before the first vector, and holds for the whole optimisation. The plan
+is of the CI vectors, and of the buffers of the threads that build the orbital
+Hessian between two solves: where one for each thread does not fit beside the
+vectors there are then, fewer threads build it, and the log says how many.
 
 With ``optimize_orbitals`` the orbitals are optimised for the restricted space.
 Rotating one active orbital into another of a different subspace stops being
@@ -2074,6 +2084,33 @@ The fourth is there because the first three can hold at a point the lone pairs
 would leave, which no curvature of the energy shows. Between stationary points
 that pass, nothing chooses. It costs a few macro-iterations; a run that has none
 left for it is not converged, and says so.
+
+.. _Steps at a fixed CI vector:
+
+**Steps at a fixed CI vector** (``"coupled_steps": false``, or a run whose coupled
+steps do not fit) are to the same conditions, thresholds and trial of the lone
+pairs, and are told from the others only on the way:
+
+- A step sees the curvature of the energy at the CI vector there is, which is
+  higher than that of the energy with its CI solved again, by a factor of two for
+  the softest rotations. What the last steps have shown of the difference is taken
+  off it. Runs in 6-31G took about as many macro-iterations as coupled ones, up to
+  half as many CI products again, and no transition densities.
+- **The curvature that says minimum is still that with the CI solved again**, found
+  by turning the orbitals 0.01 radian and solving the CI there, for some 15
+  directions. It has to be: formaldehyde in 6-311++G(2d,2p) with two holes stops
+  first at a point 1.8 millihartree up where the curvature at a fixed CI vector is
+  +0.040 and the other -0.020. The log then says that the gradient has vanished at a
+  saddle point, and goes on. A curvature that cannot be established is an error, as
+  it is with coupled steps.
+- Under 0.01 hartree per radian squared the curvature is found again by turning
+  the orbitals both ways, which is good to some 1e-6.
+
+On 52 molecules, lengths and numbers of holes in 6-31G both routes end within 4e-8
+hartree of one another, at an ``orbital_convergence`` of 1e-6. With the lone pairs
+chosen by the energy the key is refused: a rotation of one into a bonding orbital
+has next to no curvature with the CI solved again, and steps that do not see that
+take thousands of iterations.
 
 It is not stationary in any rotation of a lone pair into a bonding orbital, of
 its own atom (but with no hole) or of another. The log gives the largest slope

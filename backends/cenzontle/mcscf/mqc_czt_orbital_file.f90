@@ -23,7 +23,9 @@ module mqc_czt_orbital_file
    public :: write_orbital_file
    public :: read_orbital_file
 
-   character(len=*), parameter :: MAGIC = "metalquicha active space orbitals, version 3"
+   character(len=*), parameter :: KIND_OF_FILE = "metalquicha active space orbitals, version "
+   character(len=*), parameter :: VERSION = "3"
+   character(len=*), parameter :: MAGIC = KIND_OF_FILE//VERSION
    character(len=*), parameter :: KEY = "keywords.mcscf.checkpoint"
    character(len=*), parameter :: LONE_PAIRS(2) = ["energy", "atomic"]
       !! What the lone pairs were told by, as `keywords.mcscf.ormas.lone_pair_partition`
@@ -142,8 +144,15 @@ contains
       read (unit, "(a)", iostat=stat) line
       if (stat /= 0 .or. trim(line) /= MAGIC) then
          close (unit)
-         call error%set(ERROR_VALIDATION, KEY//" is not a file of active space orbitals "// &
-                        "this version can read: "//path//". Name another, or move it away.")
+         if (stat == 0 .and. index(line, KIND_OF_FILE) == 1) then
+            call error%set(ERROR_VALIDATION, KEY//" is of version "// &
+                           trim(line(len(KIND_OF_FILE) + 1:))//" of its kind, and this "// &
+                           "program reads version "//VERSION//" alone: "//path//". Name "// &
+                           "another, or move it away.")
+            return
+         end if
+         call error%set(ERROR_VALIDATION, KEY//" is not a file of active space orbitals: "// &
+                        path//". Name another, or move it away.")
          return
       end if
 

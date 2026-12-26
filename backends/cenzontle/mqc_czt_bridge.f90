@@ -5944,7 +5944,8 @@ contains
                              checkpoint=settings%mcscf%checkpoint, &
                              subspaces=ormas_first, min_electrons=ormas_min, &
                              max_electrons=ormas_max, n_frozen=n_frozen, &
-                             partition=atomic_pairs)
+                             partition=atomic_pairs, &
+                             coupled_steps=settings%mcscf%ormas_coupled_steps)
          if (allocated(atomic_pairs)) call atomic_pairs%destroy()
       else if (settings%mcscf%optimize_orbitals) then
          ! `state_weights` is unallocated for a single state, which makes it

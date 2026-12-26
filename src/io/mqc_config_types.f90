@@ -367,6 +367,9 @@ module mqc_config_types
       logical :: mcscf_ormas_atomic_partition = .false.
          !! `keywords.mcscf.ormas.lone_pair_partition` is "atomic": hold every
          !! lone pair to one atom's quasi-atomic orbitals. "energy" is false.
+      logical :: mcscf_ormas_coupled_steps = .true.
+         !! `keywords.mcscf.ormas.coupled_steps`: false steps the orbitals at a
+         !! fixed CI vector, which holds fewer of them. Atomic lone pairs only.
       integer :: mcscf_n_active_electrons = 0
       integer :: mcscf_n_active_orbitals = 0
       integer :: mcscf_n_inactive_orbitals = -1

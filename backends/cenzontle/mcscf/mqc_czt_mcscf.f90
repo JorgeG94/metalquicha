@@ -45,6 +45,7 @@ module mqc_czt_mcscf
    !! by `C kappa` and the Hessian is read out of it through the gradient
    !! formula above. Nothing here can have a Hessian that disagrees with its
    !! gradient.
+   use omp_lib, only: omp_get_max_threads
    use pic_types, only: dp, int64
    use pic_blas_interfaces, only: pic_gemm, pic_dgemm_x
    use pic_io, only: to_char
@@ -56,9 +57,9 @@ module mqc_czt_mcscf
                             run_czt_ormas_ci, SPIN_TOL, report_spin_square
    use mqc_czt_orbital_file, only: write_orbital_file
    use mqc_determinants, only: link_table_t, build_link_table
-   use mqc_davidson, only: tall_store
+   use mqc_davidson, only: tall_store, tall_dot
    use mqc_ormas_memory, only: ormas_memory_t, plan_ormas_memory, keep_ormas_plan, &
-                               drop_ormas_plan
+                               drop_ormas_plan, gigabytes
    use mqc_rdm, only: active_space_rdms, spin_squared
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
    use mqc_ormas_response, only: ormas_response_t
@@ -66,11 +67,12 @@ module mqc_czt_mcscf
                                        NUDGE, MOST_NUDGED, SETTLED, CAME_BACK, &
                                        STAYED, WENT_AWAY
    use mqc_settled_vectors, only: settle_vectors
+   use mqc_lowest_curvature, only: curvature_t, lowering_t, softest_curvature
    use mqc_ormas_coupled, only: rotating_orbitals_t, coupled_step_t, coupled_newton_step, &
                                 coupled_softest_mode
    use pic_logger, only: logger => global_logger
    use pic_lapack_interfaces, only: pic_syev
-   use mqc_orbital_rotation, only: rotation_matrix, level_shifted_step, &
+   use mqc_orbital_rotation, only: rotation_matrix, rotation_hessian_t, level_shifted_step, &
                                    subspace_newton_step, &
                                    step_control_t, &
                                    MIN_CURVATURE, SADDLE_CURVATURE, MAX_ROTATION, &
@@ -97,6 +99,9 @@ module mqc_czt_mcscf
    public :: casscf_shortfall
    public :: natural_orbitals
    public :: softest_rotation   ! For the unit tests
+   public :: end_of_trial       ! For the unit tests
+   public :: STILL_GOING, CAME_HOME, TURNED_ABOUT, STAYED_THERE, LEFT_FOR_GOOD
+   public :: hessian_buffer_bytes, threads_that_fit   ! For the unit tests
    ! Public for `mqc_czt_sa_hessian`, which reuses rather than reimplements
    ! them: its orbital-orbital block is exactly `one_index_fock`, and its
    ! one-index-transformed active Hamiltonian needs the same inactive-density
@@ -178,6 +183,9 @@ module mqc_czt_mcscf
          !! not be established, so the orbitals may be at a minimum or at a
          !! saddle. Not converged; the energy and the orbitals are still those
          !! of that point.
+      logical :: apart = .false.
+         !! The orbitals of a restricted space with a window open were stepped at
+         !! a fixed CI vector and not together with it, as `coupled_steps` says
       real(dp) :: hybrids_off = 0.0_dp
          !! Largest angle, in radians, between the lone pairs held on their
          !! atoms and the fullest natural orbitals there; zero where none are
@@ -214,6 +222,9 @@ module mqc_czt_mcscf
 
    integer, parameter :: HELD_AT_REST = 1
       !! CI vectors held while the hybrids are tried, `resting_point_t`'s
+   integer, parameter :: HELD_BY_STEPS = 1
+      !! CI vectors held beside a solve where the orbitals are stepped at a fixed
+      !! CI vector: the one of the last accepted orbitals
 
    type, extends(rotating_orbitals_t) :: orbital_hessian_operator_t
       !! The orbital Hessian, applied to vectors without being built: at fixed
@@ -243,6 +254,8 @@ module mqc_czt_mcscf
          !! that of the energy under the constraint.
       integer, allocatable :: free(:)
          !! Beside them, which of `rows` each column is named after
+      integer :: most_threads = huge(1)
+         !! Threads the Hessian at a fixed CI vector may be built on
    contains
       procedure :: apply => orbital_hessian_apply
       procedure :: n_parameters => operator_n_parameters
@@ -254,6 +267,57 @@ module mqc_czt_mcscf
       procedure :: active_pairs => operator_active_pairs
    end type orbital_hessian_operator_t
 
+   type, extends(rotation_hessian_t) :: relaxed_hessian_t
+      !! The orbital Hessian of the energy whose CI is solved again, from the
+      !! gradient at orbitals turned a little either way
+      !!
+      !! Holds one CI vector and what its solves do, and no response. For lone
+      !! pairs held to their atoms. The turn at which `keep` leaves an atom's
+      !! hybrids depends on the way taken, and they have a slope, so a product is
+      !! symmetric only to that times the turn: its symmetric part is the Hessian.
+      type(czt_molecule_t), pointer :: mol => null()
+      real(dp), pointer, contiguous :: orbitals(:, :) => null()     !! At the point itself
+      real(dp), pointer, contiguous :: eri_packed(:, :) => null()   !! `mol%eris_packed`
+      real(dp), pointer, contiguous :: state(:) => null()           !! The CI vector there
+      type(orbital_hessian_operator_t), pointer :: there => null()
+         !! For what a vector's values rotate at the point
+      type(atomic_partition_t) :: partition   !! A copy, to be moved about
+      integer :: n_inactive = 0, n_active = 0, n_alpha = 0, n_beta = 0, n_frozen = 0
+      integer, allocatable :: subspaces(:), min_electrons(:), max_electrons(:)
+      logical :: penalise = .false.           !! As `solve_ci`
+      real(dp), allocatable :: guess(:, :)    !! (n_determinants, 1), the solves' vector
+      integer :: ci_products = 0              !! With the CI Hamiltonian, so far
+      logical :: unsolved = .false.           !! A CI did not converge
+      logical :: one_way = .false.
+         !! Turn the orbitals one way and not the other: half the CI solves, and
+         !! wrong by half the turn times the third derivative
+      real(dp), allocatable :: slope(:)       !! (n_param), the gradient at the point
+   contains
+      procedure :: apply => relaxed_hessian_apply
+      procedure :: gradient_at => relaxed_gradient_at
+   end type relaxed_hessian_t
+
+   real(dp), parameter :: DIFFERENCE = 0.01_dp
+      !! Radians, the length of a turn `relaxed_hessian_t` takes either way
+   real(dp), parameter :: CLEARLY_UP = 0.01_dp
+      !! A lowest curvature that turns one way are enough to be sure of the sign
+      !! of. What they miss is some thousandths.
+   real(dp), parameter :: SHORT_STEP = 0.03_dp
+      !! Largest element of a step, in radians, that says what the Hessian is
+      !! where it was taken from. Longer ones have more of the third order in
+      !! them than of what the CI vector's response is.
+   real(dp), parameter :: CI_FOR_DIFFERENCES = 1.0e-8_dp
+      !! Residual norm of the CI there. What it lacks is divided by twice the
+      !! turn.
+   integer, parameter :: COLUMN_BLOCK = 48
+      !! Columns of the orbital Hessian per `one_index_fock_many` call: enough
+      !! that its products are matrix-matrix. `hessian_buffer_bytes` is what
+      !! they take.
+   integer, parameter :: AT_THE_HESSIAN = 6, AT_THE_HESSIAN_APART = 3
+      !! CI vectors held while the orbital Hessian is built, `HELD_AT_REST` not
+      !! counted: the accepted one, the last trial's and the starting one, and
+      !! with coupled steps the response's own and its diagonal and the change
+      !! that went with the last step
    integer, parameter :: ITERATIVE_HESSIAN_ABOVE = 800
       !! Rotation count above which `run_czt_casscf` takes its Newton step
       !! iteratively instead of building and diagonalising the Hessian
@@ -284,6 +348,9 @@ module mqc_czt_mcscf
    real(dp), parameter :: GRADIENT_SHARE_OF_HYBRIDS = 0.1_dp
       !! Largest gradient element, over the turn the natural hybrids ask for,
       !! at which they are turned rather than the other orbitals moved first
+   integer, parameter :: STILL_GOING = 0, CAME_HOME = 1, TURNED_ABOUT = 2, &
+                         STAYED_THERE = 3, LEFT_FOR_GOOD = 4
+      !! What `end_of_trial` finds. The second and third are places of rest.
    real(dp), parameter :: SAME_ENERGY = 1.0e-7_dp
       !! Hartree. Hybrids that stay where they are turned to change it by
       !! 5e-6 or more on a slope, and by 2e-9 about an axis.
@@ -657,7 +724,7 @@ contains
 
       call orbital_hessian_from_blocks(this%a_block, this%b_block, this%n_inactive, &
                                        this%n_active, this%dm1, this%dm2, this%fock, &
-                                       this%rows, this%cols, hessian)
+                                       this%rows, this%cols, hessian, this%most_threads)
       if (.not. allocated(this%tangent)) return
       call move_alloc(hessian, every)
       allocate (half(size(every, 1), size(this%tangent, 2)))
@@ -711,6 +778,85 @@ contains
       ! Each parameter is one of the rotations, and others that follow it.
       pairs = pairs(:, this%free)
    end function operator_active_pairs
+
+   subroutine relaxed_hessian_apply(this, x, hx, error)
+      !! The Hessian times one vector of rotation parameters, by differences of
+      !! the gradient
+      class(relaxed_hessian_t), intent(inout) :: this
+      real(dp), intent(in) :: x(:)      !! (n_param)
+      real(dp), intent(out) :: hx(:)    !! (n_param)
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: ahead(:), behind(:)
+      real(dp) :: turn, overlap
+      integer(int64) :: i
+
+      hx = 0.0_dp
+      if (error%has_error()) return
+      turn = DIFFERENCE/max(norm2(x), tiny(1.0_dp))
+      call tall_store(this%state, this%guess(:, 1))
+      call this%gradient_at(turn*x, ahead, error)
+      if (error%has_error()) return
+      if (this%one_way) then
+         hx = (ahead - this%slope)/turn
+         return
+      end if
+      ! To first order the vector changes by as much the other way, up to the
+      ! sign its solve has left it with.
+      overlap = sign(1.0_dp, tall_dot(this%state, this%guess(:, 1)))
+      !$omp parallel do default(shared) schedule(static) private(i)
+      do i = 1_int64, size(this%state, kind=int64)
+         this%guess(i, 1) = 2.0_dp*this%state(i) - overlap*this%guess(i, 1)
+      end do
+      !$omp end parallel do
+      call this%gradient_at(-turn*x, behind, error)
+      if (error%has_error()) return
+      hx = (ahead - behind)/(2.0_dp*turn)
+   end subroutine relaxed_hessian_apply
+
+   subroutine relaxed_gradient_at(this, x, slope, error)
+      !! The energy's derivatives along the parameters, at orbitals turned by `x`
+      class(relaxed_hessian_t), intent(inout) :: this
+      real(dp), intent(in) :: x(:)                       !! (n_param), radians
+      real(dp), allocatable, intent(out) :: slope(:)     !! (n_param)
+      type(error_t), intent(inout) :: error
+
+      type(casci_result_t) :: ci
+      type(mcscf_fock_t) :: fock
+      type(link_table_t) :: none
+      real(dp), allocatable :: rotation(:, :), moved(:, :), gradient(:, :)
+      real(dp), allocatable :: a_mo(:, :, :, :), b_mo(:, :, :, :), unused(:, :, :)
+      logical :: have_guess
+      integer :: l
+
+      if (error%has_error()) return
+      call rotation_matrix(this%there%kappa_of(x), rotation)
+      allocate (moved, mold=this%orbitals)
+      call pic_gemm(this%orbitals, rotation, moved)
+      call this%partition%keep(moved, error)
+      if (error%has_error()) return
+      have_guess = .true.
+      call solve_ci(this%mol, moved, this%n_inactive, this%n_active, this%n_alpha, this%n_beta, &
+                    none, none, unused, have_guess, this%penalise, ci, error, this%subspaces, &
+                    this%min_electrons, this%max_electrons, this%guess, &
+                    eri_packed=this%eri_packed, tolerance=CI_FOR_DIFFERENCES)
+      if (error%has_error()) return
+      this%ci_products = this%ci_products + ci%sigma_products
+      this%unsolved = this%unsolved .or. .not. ci%converged
+      call mo_integral_blocks(this%mol, moved, this%n_inactive + this%n_active, a_mo, b_mo, &
+                              this%eri_packed)
+      call fock_from_blocks(this%mol, moved, this%n_inactive, this%n_active, ci%dm1, ci%dm2, &
+                            a_mo, b_mo, fock)
+      deallocate (a_mo, b_mo)
+      call orbital_gradient(fock, this%n_inactive, this%n_active, gradient, this%subspaces)
+      gradient(1:this%n_frozen, :) = 0.0_dp
+      gradient(:, 1:this%n_frozen) = 0.0_dp
+      associate (rows => this%there%rows, cols => this%there%cols)
+         call this%partition%linearise(moved, rows, cols, gradient, error, flat=.true.)
+         if (error%has_error()) return
+         slope = matmul([(gradient(rows(l), cols(l)), l=1, size(rows))], this%partition%tangent)
+      end associate
+   end subroutine relaxed_gradient_at
 
    pure function antisymmetric_matrix(flat, rows, cols, n_mo) result(kappa)
       !! Rotation parameters as the matrix `rotation_matrix` exponentiates
@@ -949,8 +1095,39 @@ contains
                                        rows, cols, hessian)
    end subroutine orbital_hessian
 
+   pure function hessian_buffer_bytes(n_mo, n_inactive, n_active) result(bytes)
+      !! What one thread of `orbital_hessian_from_blocks` allocates at its peak,
+      !! the arrays of `fock_kernel` for `COLUMN_BLOCK` columns
+      integer, intent(in) :: n_mo, n_inactive, n_active
+      real(dp) :: bytes
+
+      real(dp) :: n, o, a, set, throughout, mean_fields, integrals
+
+      n = real(n_mo, dp)
+      o = real(n_inactive + n_active, dp)
+      a = real(n_active, dp)
+      set = real(COLUMN_BLOCK, dp)
+      ! The rotations, their images and the occupations.
+      throughout = 2.0_dp*n*n*set + n*n
+      ! Two densities and two potentials for each, and `potential_kernel`'s.
+      mean_fields = 2.0_dp*set*(n*n + n*o + 6.0_dp*n*o + (n - o)*o)
+      ! Two potentials, two half-transformed Fock matrices, and `(n u|v w)`.
+      integrals = 2.0_dp*set*(n*o + n*n) + n*a**3*(set + 1.0_dp) + a**4 + n*(2.0_dp*o + a)
+      bytes = 8.0_dp*(throughout + max(mean_fields, integrals))
+   end function hessian_buffer_bytes
+
+   pure function threads_that_fit(threads, buffer, left) result(few)
+      !! How many of the threads may each hold a buffer, and one at the least
+      integer, intent(in) :: threads
+      real(dp), intent(in) :: buffer, left   !! Bytes of one, and bytes there are
+      integer :: few
+
+      few = threads
+      if (left < real(threads, dp)*buffer) few = max(1, int(left/buffer))
+   end function threads_that_fit
+
    subroutine orbital_hessian_from_blocks(a_block, b_block, n_inactive, n_active, dm1, dm2, &
-                                          fock, rows, cols, hessian)
+                                          fock, rows, cols, hessian, most_threads)
       !! `orbital_hessian`, from MO integral blocks the caller already holds
       real(dp), intent(in), contiguous :: a_block(:, :, :, :)
          !! (n_mo, n_occ, n_mo, n_occ): `(p q|r s)`, `q` and `s` occupied
@@ -961,14 +1138,11 @@ contains
       type(mcscf_fock_t), intent(in) :: fock
       integer, intent(in) :: rows(:), cols(:)     !! From `rotation_parameters`
       real(dp), allocatable, intent(out) :: hessian(:, :)
+      integer, intent(in), optional :: most_threads
+         !! Threads that may each hold `hessian_buffer_bytes`, all if absent
 
       real(dp), allocatable :: kappa_block(:, :, :), transformed(:, :, :)
-      integer :: n_mo, n_param, k, l, k0, k1, nk
-
-      integer, parameter :: COLUMN_BLOCK = 48
-         !! Columns per `one_index_fock_many` call: enough that its products
-         !! are matrix-matrix, small enough that one thread's stack of
-         !! `(n_mo, n_mo)` matrices stays a few megabytes.
+      integer :: n_mo, n_param, k, l, k0, k1, nk, threads
 
       n_mo = size(a_block, 1)
       n_param = size(rows)
@@ -978,7 +1152,9 @@ contains
       ! `one_index_fock_many` calls the BLAS from inside these threads, so this
       ! scales only with a sequential BLAS (AGENTS.md, "Performance"); a
       ! threaded one contends with the loop instead.
-      !$omp parallel do schedule(dynamic) default(shared) &
+      threads = omp_get_max_threads()
+      if (present(most_threads)) threads = max(1, min(threads, most_threads))
+      !$omp parallel do schedule(dynamic) default(shared) num_threads(threads) &
       !$omp    private(k0, k1, nk, k, l, kappa_block, transformed)
       do k0 = 1, n_param, COLUMN_BLOCK
          k1 = min(k0 + COLUMN_BLOCK - 1, n_param)
@@ -1625,7 +1801,7 @@ contains
    subroutine run_czt_casscf(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
                              result, error, max_iterations, gradient_tol, verbose, checkpoint, &
                              subspaces, min_electrons, max_electrons, n_states, weights, &
-                             iterative_hessian, n_frozen, partition)
+                             iterative_hessian, n_frozen, partition, coupled_steps)
       !! Two-step CASSCF: solve the CI, move the orbitals, repeat
       !!
       !! Each macro-iteration solves the CI problem exactly at the current
@@ -1651,7 +1827,13 @@ contains
       !! Hessian is built and diagonalised even on the iteration that looks
       !! converged.
       !!
-      !! **With lone pairs held to their atoms** it is neither: which hybrids of
+      !! **With lone pairs held to their atoms** a run whose coupled steps do not
+      !! fit in its memory steps the orbitals at a fixed CI vector instead. It
+      !! ends in more iterations on a gradient that is zero for the same reason,
+      !! and its curvature is then found with the CI solved again as well, from
+      !! gradients a little to either side (`relaxed_hessian_t`).
+      !!
+      !! With those lone pairs convergence is not of the energy alone: which hybrids of
       !! an atom they are is set by a rule and not by the energy, so no curvature
       !! says whether they would stay. `partition`'s are turned a little once all
       !! else is converged, and the state is one if they come back to it.
@@ -1661,7 +1843,7 @@ contains
       ! TODO(mqc): `max_iterations = 0` skips the loop, leaving `largest`
       ! undefined and `dm1`/`dm2` unallocated where the assignments below read
       ! all three.
-      type(czt_molecule_t), intent(in) :: mol
+      type(czt_molecule_t), intent(in), target :: mol
       real(dp), intent(in) :: orbitals(:, :)
       integer, intent(in) :: n_inactive, n_active, n_alpha, n_beta
       type(casscf_result_t), intent(out) :: result
@@ -1698,6 +1880,11 @@ contains
          !! and the counts set, the rest unset. The gradient and the curvature
          !! are then those under that constraint, at the hybrids it chooses, and
          !! the state handed out is one those hybrids come back to.
+      logical, intent(in), optional :: coupled_steps
+         !! With a `partition` whose lone pairs may have a hole: false steps the
+         !! orbitals at a fixed CI vector, for far fewer CI vectors and more
+         !! iterations. True, or absent, does that only where the vectors of
+         !! coupled steps do not fit.
       ! All of a frozen orbital's rotations or none: with those among core
       ! and lone pairs alone left out, the ones between core and bonds and
       ! between bonds and lone pairs combine to the same thing.
@@ -1705,9 +1892,14 @@ contains
       type(ormas_space_t) :: space
       type(ormas_memory_t) :: memory
       integer :: at_rest_held   !! CI vectors held to go back to, `HELD_AT_REST` or none
+      integer :: accepted_held  !! And by steps at a fixed one, `HELD_BY_STEPS` or none
+      character(len=:), allocatable :: why   !! What has the run take those
+      real(dp) :: buffer, left  !! Bytes a thread needs for the orbital Hessian, and there are
+      integer :: threads, held_then   !! That build it, and CI vectors there are then
       integer :: frozen
       logical :: restricted
-      type(casci_result_t) :: ci, trial_ci
+      type(casci_result_t), target :: ci
+      type(casci_result_t) :: trial_ci
       type(mcscf_fock_t) :: fock
       type(link_table_t) :: alpha, beta
       real(dp), allocatable, target :: a_mo(:, :, :, :), b_mo(:, :, :, :)
@@ -1717,9 +1909,21 @@ contains
       logical :: iterative
       logical :: coupled   !! Whether the Hessian carries the CI vector's response
       logical :: steps     !! Whether it is, and has a rotation to be stepped along
-      real(dp), allocatable :: current(:, :), updated(:, :)
+      logical :: apart     !! Steps at a fixed CI vector where a window is open
+      type(relaxed_hessian_t) :: relaxed
+      type(curvature_t) :: curvature
+      type(lowering_t) :: lowering
+      real(dp), allocatable :: taken(:)
+         !! The last step taken apart, over the parameters; allocated until the
+         !! gradient after it is known
+      real(dp), allocatable :: slope(:), slope_before(:), expected(:)
+         !! The gradient along the parameters now and before that step, and the
+         !! change the Hessian at the fixed CI vector said there would be
+      real(dp), allocatable, target :: current(:, :)
+      real(dp), allocatable :: updated(:, :)
       real(dp), allocatable :: dm1(:, :), dm2(:, :, :, :)
       real(dp), allocatable :: gradient(:, :), hessian(:, :), kappa(:, :), rotation(:, :)
+      real(dp), allocatable :: fixed(:, :)   !! `hessian` at the fixed CI vector
       real(dp), allocatable :: step_matrix(:, :), flat_step(:)
       real(dp), allocatable :: hybrid_turn(:, :)   !! As `asked_turn` gives it
       real(dp), allocatable :: guess(:, :, :)
@@ -1729,7 +1933,7 @@ contains
       type(coupled_step_t) :: step
       real(dp), allocatable :: soft_modes(:, :)
          !! (n_param, 3) the softest of the last coupled step's
-      real(dp), allocatable :: eri_packed(:, :)
+      real(dp), allocatable, target :: eri_packed(:, :)
       integer, allocatable :: rows(:), cols(:), held(:)
       character(len=160) :: line
       real(dp) :: tol, largest, previous, trust, scaling, lowest, predicted
@@ -1743,7 +1947,7 @@ contains
       logical :: natural   !! Those are the fullest natural orbitals there
       logical :: at_rest   !! Nothing is left to do but to try the hybrids
       logical :: trying    !! The hybrids were turned away from `rest`
-      logical :: is_back, stays_put, about_an_axis   !! What became of them
+      integer :: verdict   !! What became of them, from `end_of_trial`
       type(resting_point_t) :: rest
       real(dp) :: moved    !! How far the hybrids are from `rest`, radians
       real(dp) :: nudged   !! Largest angle the hybrids are tried with
@@ -1863,8 +2067,64 @@ contains
       ! the energy, and in a minimal basis with its core held there is no other.
       steps = coupled .and. size(rows) > 0
       if (steps .and. constrained) steps = partition%n_parameters(rows, cols) > 0
-      if (coupled) then
-         iterative = .true.
+      at_rest_held = 0
+      if (constrained) then
+         if (partition%natural_hybrids .and. partition%n_choices() > 0) then
+            at_rest_held = HELD_AT_REST
+         end if
+      end if
+      ! Before the first vector, and in force for every CI solve below, which
+      ! are not to plan again out of what this run has left free. With no
+      ! rotation to make there is no step, and the run is a series of CI solves.
+      call drop_ormas_plan()
+      apart = .false.
+      if (restricted) then
+         if (steps .and. constrained .and. present(coupled_steps)) apart = .not. coupled_steps
+         why = "keywords.mcscf.ormas.coupled_steps is false"
+         if (steps .and. .not. apart) then
+            call plan_ormas_memory(space, .true., memory, error, beside=at_rest_held)
+            if (error%has_error() .and. constrained) then
+               why = "coupled steps need "//gigabytes(memory%least)//" of the "// &
+                     gigabytes(memory%budget)//" there are"
+               call error%clear()
+               apart = .true.
+            end if
+         end if
+         if (apart .or. .not. steps) then
+            accepted_held = 0
+            if (apart .or. .not. coupled) accepted_held = HELD_BY_STEPS
+            call plan_ormas_memory(space, .false., memory, error, &
+                                   beside=at_rest_held + accepted_held)
+         end if
+         if (error%has_error()) return
+         call keep_ormas_plan(memory)
+         if (apart) then
+            coupled = .false.
+            steps = .false.
+         end if
+         ! Between two solves, when their vectors are gone, but each thread has
+         ! buffers that can be more: 1.36 GB in 6-311++G(3df,3pd) for C2F4.
+         if (steps .or. constrained) then
+            threads = min(omp_get_max_threads(), (size(rows) + COLUMN_BLOCK - 1)/COLUMN_BLOCK)
+            buffer = hessian_buffer_bytes(n_mo, n_inactive, n_active)
+            held_then = at_rest_held + merge(AT_THE_HESSIAN, AT_THE_HESSIAN_APART, steps)
+            left = memory%budget - real(held_then, dp)*memory%vector
+            hessian_operator%most_threads = threads_that_fit(threads, buffer, left)
+            if (hessian_operator%most_threads < threads) then
+               call logger%info("  the orbital Hessian is built on "// &
+                                to_char(hessian_operator%most_threads)//" of "// &
+                                to_char(threads)//" threads: each needs "//gigabytes(buffer)// &
+                                " for it beside "//to_char(held_then)//" CI vectors")
+            end if
+            if (left < buffer) then
+               call logger%warning("  even one thread's share of the orbital Hessian, "// &
+                                   gigabytes(buffer)//", does not fit in the "// &
+                                   gigabytes(memory%budget)//" there are by "//memory%source)
+            end if
+         end if
+      end if
+      if (coupled .or. apart) then
+         iterative = coupled
          if (steps) allocate (hessian_operator%response)
          ! A search for the softest modes adds fixed directions to them, which
          ! are other directions in orbitals of the other sign.
@@ -1880,23 +2140,7 @@ contains
          hessian_operator%cols = cols
       end if
 
-      ! Before the first vector, and in force for every CI solve below, which
-      ! are not to plan again out of what this run has left free. With no
-      ! rotation to make there is no coupled step, and the run is a series of CI
-      ! solves.
-      call drop_ormas_plan()
-      at_rest_held = 0
-      if (constrained) then
-         if (partition%natural_hybrids .and. partition%n_choices() > 0) then
-            at_rest_held = HELD_AT_REST
-         end if
-      end if
-      if (restricted) then
-         call plan_ormas_memory(space, steps, memory, error, beside=at_rest_held)
-         if (error%has_error()) return
-         call keep_ormas_plan(memory)
-      end if
-
+      result%apart = apart
       if (loud) then
          call logger%info("")
          if (restricted) then
@@ -1907,6 +2151,13 @@ contains
                              to_char(n_roots)//" states")
          else
             call logger%info("  complete active space SCF")
+         end if
+         if (apart) then
+            call logger%info("    the orbitals are stepped at a fixed CI vector and not together "// &
+                             "with it: "//why)
+            call logger%info("    That takes more iterations to the same place, whose "// &
+                             "curvature is found by")
+            call logger%info("    differences of the gradient, with the CI solved again")
          end if
          if (frozen > 0) then
             call logger%info("    frozen core: the lowest "//to_char(frozen)//" of "// &
@@ -2006,8 +2257,9 @@ contains
                hessian_operator%tangent = partition%tangent
                hessian_operator%bend = partition%bend
                hessian_operator%free = partition%free
-               largest = max(0.0_dp, maxval(abs(hessian_operator%gradient_along( &
-                                                [(gradient(rows(j), cols(j)), j=1, size(rows))]))))
+               slope = hessian_operator%gradient_along([(gradient(rows(j), cols(j)), &
+                                                         j=1, size(rows))])
+               largest = max(0.0_dp, maxval(abs(slope)))
             end if
 
             ! What converges is the gradient of a CI solved all the way.
@@ -2022,34 +2274,37 @@ contains
             energy = ci%energy
          end do
 
+         if (allocated(taken)) then
+            call lowering%remember(taken, expected - (slope - slope_before))
+            deallocate (taken)
+         end if
+
          ! The hybrids follow the density, by a rule of their own that may raise
          ! the energy, so between steps of it and not as part of one.
          if (natural) then
             if (trying .and. largest <= max(tol, GRADIENT_SHARE_OF_HYBRIDS*slack*hybrids_off)) then
                moved = norm2(partition%shadow(current) - partition%shadow(rest%orbitals))/ &
                        sqrt(2.0_dp)
-               is_back = hybrids_off <= SETTLED .and. moved <= CAME_BACK
-               stays_put = .not. is_back .and. hybrids_off <= min(SETTLED, STAYED*moved)
-               ! Some ask for nothing wherever they are turned to. A rotation of
-               ! the whole about an axis is of that kind and leaves the energy as
-               ! it is: F2 at 2.6 Angstrom has its bonding orbitals tilted off the
-               ! axis, to no side in particular. Another is a slope, not a place
-               ! of rest.
-               about_an_axis = stays_put .and. abs(energy - rest%energy) < SAME_ENERGY
-               if (is_back .or. about_an_axis) then
+               verdict = end_of_trial(hybrids_off, moved, energy - rest%energy, nudged)
+               if (verdict == CAME_HOME .or. verdict == TURNED_ABOUT) then
                   line = "    and they came back"
-                  if (about_an_axis) line = trim(line)//", up to a rotation"
+                  if (verdict == TURNED_ABOUT) line = trim(line)//", up to a rotation"
                   if (loud) call logger%info(trim(line))
                   trying = .false.
                   result%converged = .true.
                   exit
                end if
-               if (stays_put .or. hybrids_off > WENT_AWAY*nudged) then
+               if (verdict == STAYED_THERE .or. verdict == LEFT_FOR_GOOD) then
                   line = "    and they went on: that was no place to rest"
-                  if (stays_put) line = "    and they stayed where turned: that is no place to rest"
+                  if (verdict == STAYED_THERE) then
+                     line = "    and they stayed where turned: that is no place to rest"
+                  end if
                   if (loud) call logger%info(trim(line))
-                  if (stays_put) nudged = min(MOST_NUDGED, 5.0_dp*nudged)
-                  if (.not. stays_put) slack = 1.0_dp
+                  if (verdict == STAYED_THERE) then
+                     nudged = min(MOST_NUDGED, 5.0_dp*nudged)
+                  else
+                     slack = 1.0_dp
+                  end if
                   trying = .false.
                   call rest%destroy()
                end if
@@ -2131,11 +2386,16 @@ contains
                end if
             else if (constrained) then
                call hessian_operator%at_fixed_ci(hessian)
-               call level_shifted_step(hessian, hessian_operator%gradient_along( &
-                                       [(gradient(rows(j), cols(j)), j=1, size(rows))]), &
-                                       MAX_ROTATION, flat_step, lowest, predicted, error)
-               if (error%has_error()) return
-               kappa = hessian_operator%kappa_of(flat_step)
+               if (.not. apart .or. largest >= tol) then
+                  fixed = hessian
+                  if (apart) call lowering%lower(hessian, error)
+                  ! What the steps say of a negative curvature is a guess and not
+                  ! followed out of its way. The search at the end is for that.
+                  call level_shifted_step(hessian, slope, merge(0.0_dp, MAX_ROTATION, lowering%n > 0), &
+                                          flat_step, lowest, predicted, error)
+                  if (error%has_error()) return
+                  kappa = hessian_operator%kappa_of(flat_step)
+               end if
             else
                call iterative_newton_step(hessian_operator, gradient, MAX_ROTATION, kappa, &
                                           lowest, predicted, hessian_products, error)
@@ -2147,6 +2407,7 @@ contains
             end if
             nullify (hessian_operator%a_block, hessian_operator%b_block)
             deallocate (a_mo, b_mo)
+            if (apart .and. largest < tol) call look_for_a_way_down()
          else
             call orbital_hessian_from_blocks(a_mo, b_mo, n_inactive, n_active, dm1, dm2, &
                                              fock, rows, cols, hessian)
@@ -2164,6 +2425,9 @@ contains
                write (line, "(a,i0,a,i0,a)") "           ", ci_products, " CI products and ", &
                   density_builds, " transition densities so far"
                call logger%verbose(trim(line))
+            else if (apart) then
+               write (line, "(a,i0,a)") "           ", ci_products, " CI products so far"
+               call logger%verbose(trim(line))
             end if
          end if
          previous = energy
@@ -2177,7 +2441,7 @@ contains
          flat = .false.
          at_rest = .false.
          if (largest < tol) then
-            flat = coupled .and. curvature_known .and. .not. saddle .and. &
+            flat = (coupled .or. apart) .and. curvature_known .and. .not. saddle .and. &
                    lowest < FLAT_CURVATURE
             if (.not. saddle .and. .not. flat) then
                ! Without the lowest curvature this is a stationary point of
@@ -2210,7 +2474,7 @@ contains
          accepted = .false.
 
          ! ---- take it, backtracking until it descends ----------------------
-         both_ways = coupled .and. largest < tol
+         both_ways = (coupled .or. apart) .and. largest < tol
          do trial = 1, merge(2, 1, both_ways)*MAX_BACKTRACKS
             if (accepted .or. at_rest) exit
             scaling = maxval(abs(kappa))
@@ -2230,6 +2494,8 @@ contains
                ! the step can use.
                flat_guess(:, 1) = hessian_operator%response%moved_state( &
                                   ci_change, min(1.0_dp, trust/max(scaling, tiny(1.0_dp))))
+            end if
+            if (coupled .or. apart) then
                ci_residual = min(LOOSEST_CI, CI_SHARE_OF_STEP*sqrt(max(predicted, 0.0_dp)))
                if (largest >= tol) ci_residual = min(ci_residual, CI_SHARE_OF_GRADIENT*largest)
                ci_residual = max(CI_TOLERANCE, ci_residual)
@@ -2262,6 +2528,11 @@ contains
             if (accepted) then
                current = updated
                ci = trial_ci
+               if (apart .and. largest >= tol .and. min(scaling, trust) < SHORT_STEP) then
+                  taken = min(1.0_dp, trust/max(scaling, tiny(1.0_dp)))*flat_step
+                  slope_before = slope
+                  expected = matmul(fixed, taken)
+               end if
                energy_gain = energy - trial_energy
                energy = trial_energy
                if (coupled) then
@@ -2275,9 +2546,21 @@ contains
             if (both_ways) then
                ! Down to second order either way, and not to third.
                kappa = -kappa
-               ci_change = -ci_change
+               if (coupled) ci_change = -ci_change
                if (modulo(trial, 2) == 1) cycle
                predicted = 0.25_dp*predicted
+            end if
+            if (apart .and. .not. both_ways) then
+               if (lowering%n > 0) then
+                  ! First without what earlier steps have said.
+                  lowering%n = 0
+                  call level_shifted_step(fixed, slope, MAX_ROTATION, flat_step, lowest, &
+                                          predicted, error)
+                  if (error%has_error()) return
+                  kappa = hessian_operator%kappa_of(flat_step)
+                  cycle
+               end if
+               trust = min(trust, scaling)
             end if
             trust = 0.5_dp*trust
             if (coupled .and. allocated(step%model%modes)) then
@@ -2299,7 +2582,9 @@ contains
                               "same number of electrons, so that no choice of them is its own")
                return
             end if
-            result%converged = .not. natural .or. partition%n_choices() == 0
+            ! Not one expression: without a partition there is none to ask.
+            result%converged = .not. natural
+            if (natural) result%converged = partition%n_choices() == 0
             if (result%converged) exit
             ! The curvature is of the energy and leaves out the turns the energy
             ! does not decide. Hybrids can ask for nothing and be where the rule
@@ -2434,6 +2719,10 @@ contains
             write (line, "(a,i0,a,i0,a)") "    spent                     ", ci_products, &
                " products of the CI Hamiltonian, ", density_builds, " transition densities"
             call logger%info(trim(line))
+         else if (apart) then
+            write (line, "(a,i0,a,i0,a)") "    spent                     ", ci_products, &
+               " products of the CI Hamiltonian, ", relaxed%ci_products, " of them on the curvature"
+            call logger%info(trim(line))
          end if
          if (.not. averaged) then
             call report_spin_square(result%spin_square)
@@ -2475,6 +2764,67 @@ contains
       call beta%destroy()
 
    contains
+
+      subroutine look_for_a_way_down()
+         !! The softest rotation with the CI solved again, for a run whose steps
+         !! are taken at a fixed CI vector: `kappa`, `lowest`, `predicted` and
+         !! `curvature_known` from `hessian`, the one at that vector
+         real(dp), allocatable :: image(:)
+         integer :: before
+
+         relaxed%mol => mol
+         relaxed%orbitals => current
+         relaxed%eri_packed => eri_packed
+         relaxed%state => ci%ci_flat
+         relaxed%there => hessian_operator
+         relaxed%partition = partition
+         relaxed%n_inactive = n_inactive
+         relaxed%n_active = n_active
+         relaxed%n_alpha = n_alpha
+         relaxed%n_beta = n_beta
+         relaxed%n_frozen = frozen
+         relaxed%subspaces = subspaces
+         relaxed%min_electrons = min_electrons
+         relaxed%max_electrons = max_electrons
+         relaxed%penalise = penalise
+         relaxed%unsolved = .false.
+         before = relaxed%ci_products
+         ! The solves' vector is the run's own, and what the last trial left
+         ! behind goes, so that no more is held than beside any other solve.
+         call move_alloc(flat_guess, relaxed%guess)
+         if (allocated(trial_ci%ci_flat)) deallocate (trial_ci%ci_flat)
+
+         ! One way first, and the mode found both ways. That settles it unless it
+         ! is close to zero.
+         relaxed%slope = slope
+         relaxed%one_way = .true.
+         call softest_curvature(relaxed, hessian, curvature, error)
+         relaxed%one_way = .false.
+         if (.not. error%has_error()) then
+            allocate (image(size(curvature%mode)))
+            call relaxed%apply(curvature%mode, image, error)
+            curvature%lowest = dot_product(curvature%mode, image)
+            if (.not. curvature%settled .or. (curvature%lowest < CLEARLY_UP .and. &
+                                              curvature%lowest >= SADDLE_CURVATURE)) then
+               call softest_curvature(relaxed, hessian, curvature, error)
+            end if
+         end if
+
+         call move_alloc(relaxed%guess, flat_guess)
+         penalise = relaxed%penalise
+         ci_products = ci_products + relaxed%ci_products - before
+         if (error%has_error()) return
+         call tall_store(ci%ci_flat, flat_guess(:, 1))
+         curvature_known = curvature%settled .and. .not. relaxed%unsolved
+         lowest = curvature%lowest
+         associate (mode => curvature%mode)
+            if (sum(mode*[(real(j, dp), j=1, size(mode))]) < 0.0_dp) mode = -mode
+            kappa = hessian_operator%kappa_of(mode)
+            scaling = MAX_ROTATION/max(maxval(abs(kappa)), tiny(1.0_dp))
+            kappa = scaling*kappa
+            predicted = -0.5_dp*lowest*scaling**2*dot_product(mode, mode)
+         end associate
+      end subroutine look_for_a_way_down
 
       subroutine keep_orbitals()
          !! Write the orbitals to `checkpoint`, with how they are divided
@@ -2555,6 +2905,29 @@ contains
          next = max(MIN_ROTATION, 0.5_dp*min(trust, length))
       end if
    end function next_trust
+
+   pure function end_of_trial(asked, moved, rise, nudged) result(verdict)
+      !! What has become of lone pairs that were turned away from where they
+      !! rested, once the other orbitals have followed
+      real(dp), intent(in) :: asked    !! Largest angle they ask to be turned by now
+      real(dp), intent(in) :: moved    !! How far they are from there, radians
+      real(dp), intent(in) :: rise     !! The energy, less the one there
+      real(dp), intent(in) :: nudged   !! Largest angle they were turned by
+      integer :: verdict
+
+      verdict = STILL_GOING
+      if (asked <= SETTLED .and. moved <= CAME_BACK) then
+         verdict = CAME_HOME
+      else if (asked <= min(SETTLED, STAYED*moved)) then
+         ! Some ask for nothing wherever they are turned to. A rotation of the
+         ! whole about an axis is of that kind and leaves the energy as it is: F2
+         ! at 2.6 Angstrom has its bonding orbitals tilted off the axis, to no
+         ! side in particular. Another is a slope, not a place of rest.
+         verdict = merge(TURNED_ABOUT, STAYED_THERE, abs(rise) < SAME_ENERGY)
+      else if (asked > WENT_AWAY*nudged) then
+         verdict = LEFT_FOR_GOOD
+      end if
+   end function end_of_trial
 
    function casscf_shortfall(result, gradient_tol) result(reason)
       !! Why an orbital optimisation is not converged, as a sentence for the

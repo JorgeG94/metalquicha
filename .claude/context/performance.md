@@ -199,13 +199,27 @@ Things worth knowing before optimising anything here, all of them measured.
     solves, 18 vectors at the least in place of 45, and makes no response: that
     kept three vectors through every solve to judge a curvature of nothing. In a
     larger basis there are virtual orbitals and the steps are back: four holes in
-    C2F4 need 450 GB in STO-3G and 1082 in any other basis, on 104 threads.
+    C2F4 need 450 GB in STO-3G and 1082 in any other basis, on 104 threads, or
+    473 with steps at a fixed CI vector.
   - *The room of a coupled step is half of the memory, the deck's figure or the
     machine's.* A deck's was taken whole, so three holes in C2F4 planned 478 GB of 480
     where the same run without the key planned 337, and the integrals and the
     orbital Hessian came on top. More room buys next to nothing: 12 vectors in
     place of 64 cost H2O2, CF2 and CH2O (6-31G, two holes) 3, 8 and 9 CI products
     of 390 to 550, and the energies are the same to the last digit.
+  - *Steps at a fixed CI vector are two of the solver's subspace and seven*: 19 at
+    the least, 27.8 GB of buffers and 444 of vectors for four holes in C2F4. They
+    are taken where 45 do not fit. The seven are the solve's five, the vector of
+    the last accepted orbitals (`HELD_BY_STEPS`) and the state gone back to.
+    Counted live, 19 of 19 in CF2 and HOF with one hole, 18 in CH2O with two, which
+    took no step while its lone pairs were tried. The difference curvature uses the
+    same vectors.
+  - *The threads that build the orbital Hessian have buffers as large as a CI
+    vector*: `n^2` and `n a^3` for 48 columns, 1.36 GB each for C2F4 in
+    6-311++G(3df,3pd), 142 on 104 threads. The vectors of the step are gone by then,
+    so it is no part of the peak, but `memory_gb: 100` passed the plan of two holes
+    (71) and would have been killed there. `hessian_buffer_bytes` counts them and
+    fewer threads build it. The answer is the same on any number.
   - *A CI solve within a run* needs nothing said about memory. One after it, when
     the plan is dropped, plans anew with `beside=` the vectors its caller holds
     (`solve_in_partition`).

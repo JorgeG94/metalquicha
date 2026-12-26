@@ -7,6 +7,7 @@ module test_mqc_atomic_partition
    !! localized freely.
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
+   use pic_lapack_interfaces, only: pic_syev
    use mqc_error, only: error_t
    use mqc_memory, only: set_memory_budget
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
@@ -19,8 +20,10 @@ module test_mqc_atomic_partition
    use mqc_czt_atomic_partition, only: atomic_partition_t, open_atomic_partition
    use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, orbital_hessian_operator_t, &
                             rotation_parameters, rotation_matrix, mo_integral_blocks, &
-                            fock_from_blocks, orbital_gradient, casscf_shortfall
-   use mqc_czt_orbital_file, only: read_orbital_file
+                            fock_from_blocks, orbital_gradient, casscf_shortfall, &
+                            end_of_trial, STILL_GOING, CAME_HOME, TURNED_ABOUT, &
+                            STAYED_THERE, LEFT_FOR_GOOD
+   use mqc_czt_orbital_file, only: read_orbital_file, write_orbital_file
    use mqc_czt_quao, only: quasi_atomic_orbitals, quao_result_t
    use mqc_czt_lone_pair_space, only: settle_partition, settled_partition_t, &
                                       rests_on_convergence
@@ -77,7 +80,16 @@ contains
                   new_unittest("parameters_are_counted_as_found", &
                                parameters_are_counted_as_found), &
                   new_unittest("a_run_keeps_to_its_memory", a_run_keeps_to_its_memory), &
+                  new_unittest("steps_at_a_fixed_vector_agree", &
+                               steps_at_a_fixed_vector_agree), &
+                  new_unittest("steps_at_a_fixed_vector_leave_a_saddle", &
+                               steps_at_a_fixed_vector_leave_a_saddle), &
                   new_unittest("a_file_holds_no_tried_state", a_file_holds_no_tried_state), &
+                  new_unittest("a_trial_ends_on_three_numbers", a_trial_ends_on_three_numbers), &
+                  new_unittest("every_pair_is_nudged_by_its_own_angle", &
+                               every_pair_is_nudged_by_its_own_angle), &
+                  new_unittest("the_bridge_counts_a_files_lone_pairs", &
+                               the_bridge_counts_a_files_lone_pairs), &
                   new_unittest("spread_lone_pairs_are_refused", &
                                spread_lone_pairs_are_refused), &
                   new_unittest("the_bridge_passes_the_holes_on", &
@@ -123,7 +135,7 @@ contains
                                  this%first(2) - 1, holes > 0, err)
    end subroutine set_up
 
-   subroutine optimise(this, held, result, err, tol, cycles, checkpoint)
+   subroutine optimise(this, held, result, err, tol, cycles, checkpoint, coupled)
       !! The energy's lone pairs, or those held to their atoms
       type(case_t), intent(inout) :: this
       logical, intent(in) :: held
@@ -132,6 +144,8 @@ contains
       real(dp), intent(in), optional :: tol     !! 1e-8 if absent
       integer, intent(in), optional :: cycles   !! 100 if absent
       character(len=*), intent(in), optional :: checkpoint   !! Of the held ones
+      logical, intent(in), optional :: coupled
+         !! False: steps at a fixed CI vector, for the held ones
 
       real(dp) :: threshold
       integer :: most
@@ -147,7 +161,7 @@ contains
                                 gradient_tol=threshold, subspaces=this%first, &
                                 min_electrons=this%low, max_electrons=this%high, &
                                 n_frozen=core, partition=this%partition, &
-                                checkpoint=checkpoint)
+                                checkpoint=checkpoint, coupled_steps=coupled)
          else
             call run_czt_casscf(this%mol, this%space%orbitals, core, this%space%n_active, &
                                 this%n_pairs, this%n_pairs, result, err, max_iterations=most, &
@@ -381,11 +395,15 @@ contains
       type(settled_partition_t) :: settled
       type(error_t) :: err
       real(dp) :: population(2)
-      integer :: k, a, i
+      integer :: k, a, i, trial
 
-      do k = 1, size(DISTANCE)
+      ! Stepped with the CI vector, and then at a fixed one.
+      do trial = 1, 2*size(DISTANCE)
+         k = modulo(trial - 1, size(DISTANCE)) + 1
          call stretched_fluorine(this, DISTANCE(k), err)
-         call optimise(this, .true., held, err, tol=THRESHOLD(k))
+         call optimise(this, .true., held, err, tol=THRESHOLD(k), coupled=trial == k)
+         call check(error, held%apart .neqv. trial == k, "the other kind of step was taken")
+         if (allocated(error)) return
          call check(error,.not. err%has_error() .and. held%converged, &
                     "stretched F2 should converge: "//err%get_message())
          if (allocated(error)) return
@@ -540,38 +558,50 @@ contains
       !!
       !! In STO-3G no rotation is a parameter, so it is a series of CI solves:
       !! twice the smallest subspace of six, five beside it, and the state gone
-      !! back to after the lone pairs are tried, 18. In 6-31G it has coupled
-      !! steps: twice twelve, twenty, and the same one, 45.
+      !! back to after the lone pairs are tried, 18. In 6-31G it has steps.
+      !! Coupled ones need twice twelve, twenty, and the same one, 45. With one
+      !! byte less it takes them at a fixed CI vector and says so, and that is
+      !! refused under 19: the 18 and the vector of the last accepted orbitals.
       type(error_type), allocatable, intent(out) :: error
 
       character(len=6), parameter :: BASIS(2) = ["sto-3g", "6-31g "]
-      integer, parameter :: VECTORS(2) = [18, 45]
+      integer, parameter :: VECTORS(4) = [18, 45, 45, 19]
+      logical, parameter :: ENOUGH(4) = [.true., .true., .false., .true.]
+         !! That number is there, or eight bytes less
+      logical, parameter :: APART(4) = [.false., .false., .true., .true.]
       type(case_t) :: this
       type(casscf_result_t) :: held
       type(ormas_space_t) :: space
       type(error_t) :: err
       real(dp) :: needed, energy
-      integer :: k
+      integer :: k, j
 
       do k = 1, size(BASIS)
          call set_up(this, WATER_Z, WATER_SYM, WATER, trim(BASIS(k)), 1, err)
          call optimise(this, .true., held, err)
          energy = held%energy
+         call check(error,.not. held%apart, "steps are coupled where they fit")
+         if (allocated(error)) return
          call build_ormas_space(this%first, this%space%n_active, this%n_pairs, this%n_pairs, &
                                 this%low, this%high, space, err)
          call check(error,.not. err%has_error(), err%get_message())
          if (allocated(error)) return
-         needed = ormas_workspace_bytes(space) + &
-                  8.0_dp*real(space%n_determinants, dp)*real(VECTORS(k), dp)
+         do j = 1, size(VECTORS)
+            if ((j == 1) .neqv. (k == 1)) cycle
+            needed = ormas_workspace_bytes(space) + &
+                     8.0_dp*real(space%n_determinants, dp)*real(VECTORS(j), dp)
 
-         call set_memory_budget((needed + 8.0_dp)*1.0e-9_dp)
-         call optimise(this, .true., held, err)
-         call set_memory_budget(-1.0_dp)
-         call check(error,.not. err%has_error() .and. held%converged, &
-                    "what was counted was not enough: "//err%get_message())
-         if (allocated(error)) return
-         call check(error, held%energy, energy, thr=1.0e-10_dp, more="in little memory")
-         if (allocated(error)) return
+            call set_memory_budget((needed + merge(8.0_dp, -8.0_dp, ENOUGH(j)))*1.0e-9_dp)
+            call optimise(this, .true., held, err)
+            call set_memory_budget(-1.0_dp)
+            call check(error,.not. err%has_error() .and. held%converged, &
+                       "what was counted was not enough: "//err%get_message())
+            if (allocated(error)) return
+            call check(error, held%apart .eqv. APART(j), "the other kind of step was taken")
+            if (allocated(error)) return
+            call check(error, held%energy, energy, thr=1.0e-10_dp, more="in little memory")
+            if (allocated(error)) return
+         end do
 
          call set_memory_budget((needed - 8.0_dp)*1.0e-9_dp)
          call optimise(this, .true., held, err)
@@ -584,6 +614,94 @@ contains
          call this%mol%destroy()
       end do
    end subroutine a_run_keeps_to_its_memory
+
+   subroutine steps_at_a_fixed_vector_agree(error)
+      !! Steps coupled to the CI vector and steps at a fixed one end in one place,
+      !! with one curvature there
+      !!
+      !! Two holes in 6-31G. The curvatures come by two ways that share nothing
+      !! but the Hessian at a fixed CI vector: a response solved in the CI space,
+      !! and the gradient at orbitals turned a little. At the fixed vector it is
+      !! 0.09 in water, for 0.040.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(case_t) :: this
+      type(casscf_result_t) :: together, by_turns
+      type(error_t) :: err
+      integer :: k
+
+      do k = 1, 2
+         if (k == 1) then
+            call set_up(this, WATER_Z, WATER_SYM, WATER, "6-31g", 2, err)
+         else
+            call set_up(this, PEROXIDE_Z, PEROXIDE_SYM, PEROXIDE, "6-31g", 2, err)
+         end if
+         call optimise(this, .true., together, err)
+         call optimise(this, .true., by_turns, err, coupled=.false.)
+         call check(error,.not. err%has_error() .and. together%converged .and. &
+                    by_turns%converged, err%get_message())
+         if (allocated(error)) return
+         call check(error, by_turns%apart .and. .not. together%apart, &
+                    "the steps were to be of two kinds")
+         if (allocated(error)) return
+         call check(error, by_turns%energy, together%energy, thr=1.0e-10_dp, more="two holes")
+         if (allocated(error)) return
+         call check(error, by_turns%lowest_curvature, together%lowest_curvature, &
+                    thr=0.02_dp*together%lowest_curvature, more="the lowest curvature")
+         if (allocated(error)) return
+         call check(error, maxval(abs(natural_occupations(by_turns%dm1) - &
+                                      natural_occupations(together%dm1))), 0.0_dp, &
+                    thr=1.0e-7_dp, more="the occupations")
+         if (allocated(error)) return
+         call this%partition%destroy()
+         call this%mol%destroy()
+      end do
+   end subroutine steps_at_a_fixed_vector_agree
+
+   function natural_occupations(dm1) result(occupations)
+      !! Ascending
+      real(dp), intent(in) :: dm1(:, :)
+      real(dp) :: occupations(size(dm1, 1))
+
+      real(dp), allocatable :: vectors(:, :)
+      integer :: info
+
+      vectors = dm1
+      call pic_syev(vectors, occupations, jobz="N", uplo="U", info=info)
+      if (info /= 0) occupations = huge(1.0_dp)
+   end function natural_occupations
+
+   subroutine steps_at_a_fixed_vector_leave_a_saddle(error)
+      !! Formaldehyde with two holes has a stationary point of its own symmetry
+      !! at which the Hessian at a fixed CI vector says minimum, +0.04, and that
+      !! of the energy with its CI solved again does not
+      !!
+      !! Steps at a fixed vector keep the symmetry they start with, so they end
+      !! there, and only the second curvature gets them off. In
+      !! 6-311++G(2d,2p) it is -0.0196 and the point 1.8 millihartree up.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: Z(4) = [6, 8, 1, 1]
+      character(len=2), parameter :: SYMBOLS(4) = ["C ", "O ", "H ", "H "]
+      real(dp), parameter :: ANGSTROM(3, 4) = reshape( &
+                             [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.21_dp, &
+                              0.94_dp, 0.0_dp, -0.58_dp, -0.94_dp, 0.0_dp, -0.58_dp], [3, 4])
+      type(case_t) :: this
+      type(casscf_result_t) :: together, by_turns
+      type(error_t) :: err
+
+      call set_up(this, Z, SYMBOLS, to_bohr(ANGSTROM), "cc-pvdz", 2, err)
+      call optimise(this, .true., together, err, tol=1.0e-6_dp)
+      call optimise(this, .true., by_turns, err, tol=1.0e-6_dp, coupled=.false.)
+      call check(error,.not. err%has_error() .and. together%converged .and. &
+                 by_turns%converged, err%get_message())
+      if (allocated(error)) return
+      call check(error, by_turns%energy, together%energy, thr=2.0e-8_dp, &
+                 more="stopped on the saddle")
+      if (allocated(error)) return
+      call check(error, by_turns%lowest_curvature > 0.0_dp, "ended where there is a way down")
+      call this%mol%destroy()
+   end subroutine steps_at_a_fixed_vector_leave_a_saddle
 
    subroutine a_file_holds_no_tried_state(error)
       !! While the hybrids are tried the file of a checkpoint stays what it was
@@ -682,22 +800,167 @@ contains
                  "expected a refusal and had: "//err%get_message())
       call this%mol%destroy()
 
-   contains
-
-      subroutine mix(orbitals, i, j, angle)
-         !! Rotate two columns into one another
-         real(dp), intent(inout) :: orbitals(:, :)
-         integer, intent(in) :: i, j
-         real(dp), intent(in) :: angle
-
-         real(dp) :: first(size(orbitals, 1))
-
-         first = orbitals(:, i)
-         orbitals(:, i) = cos(angle)*first + sin(angle)*orbitals(:, j)
-         orbitals(:, j) = cos(angle)*orbitals(:, j) - sin(angle)*first
-      end subroutine mix
-
    end subroutine spread_lone_pairs_are_refused
+
+   subroutine mix(orbitals, i, j, angle)
+      !! Rotate two columns into one another
+      real(dp), intent(inout) :: orbitals(:, :)
+      integer, intent(in) :: i, j
+      real(dp), intent(in) :: angle
+
+      real(dp) :: first(size(orbitals, 1))
+
+      first = orbitals(:, i)
+      orbitals(:, i) = cos(angle)*first + sin(angle)*orbitals(:, j)
+      orbitals(:, j) = cos(angle)*orbitals(:, j) - sin(angle)*first
+   end subroutine mix
+
+   subroutine the_bridge_counts_a_files_lone_pairs(error)
+      !! The file of `spread_lone_pairs_are_refused`'s orbitals, through the
+      !! bridge
+      !!
+      !! `seat` takes them unless it was told how many each atom has, and the
+      !! bridge is who knows: the reference SCF's orbitals are its. Four lone
+      !! pairs fit on a fluorine, so the run would go on with them.
+      type(error_type), allocatable, intent(out) :: error
+
+      character(len=*), parameter :: PATH = "test_atomic_spread_scratch.orb"
+      real(dp), parameter :: EVEN = 0.7853981633974483_dp, A_HAIR = 0.0174532925199433_dp
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+      type(case_t) :: this
+      type(error_t) :: err
+      logical :: written
+      integer :: k, unit
+
+      call stretched_fluorine(this, 1.42_dp, err)
+      call this%partition%expect(this%space%orbitals, err)
+      call this%partition%seat(this%space%orbitals, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      associate (c => this%space%orbitals(:, this%space%n_inactive + 1:this%space%n_inactive + 6))
+         call mix(c, 2, 5, EVEN - A_HAIR)
+         call mix(c, 3, 6, EVEN - A_HAIR)
+         call mix(c, 1, 2, EVEN)
+         call mix(c, 1, 6, EVEN)
+      end associate
+      call write_orbital_file(PATH, this%space%orbitals, [this%space%n_inactive, &
+                                                          this%space%n_active, this%n_pairs, &
+                                                          this%n_pairs], 1, -198.0_dp, written, &
+                              reshape([(this%first(k), this%low(k), this%high(k), k=1, 2)], &
+                                      [3, 2]))
+      call check(error, written, "the file could not be written")
+      if (allocated(error)) return
+
+      fragment%n_atoms = 2
+      fragment%charge = 0
+      fragment%multiplicity = 1
+      fragment%nelec = 18
+      fragment%n_caps = 0
+      fragment%element_numbers = [9, 9]
+      fragment%coordinates = reshape([0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, &
+                                      to_bohr(1.42_dp)], [3, 2])
+      call atomic_settings(settings)
+      settings%bonding_analysis = "none"
+      settings%bonding_adaptation_split = .false.
+      settings%bonding_restrict_localization = .false.
+      settings%mcscf%ormas_lone_pair_holes = 1
+      settings%mcscf%checkpoint = PATH
+      call run_czt_mcscf(settings, fragment, result)
+      open (newunit=unit, file=PATH, status="old")
+      close (unit, status="delete")
+      call check(error, index(result%error%get_message(), "spread over several atoms") > 0, &
+                 "expected a refusal and had: "//result%error%get_message())
+      call result%destroy()
+      call this%mol%destroy()
+   end subroutine the_bridge_counts_a_files_lone_pairs
+
+   subroutine a_trial_ends_on_three_numbers(error)
+      !! Lone pairs that were turned away are back where they ask for nothing
+      !! *and* are close to where they were. Elsewhere they are at rest only if
+      !! the energy is the same, as after a turn about an axis.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: NUDGED = 0.02_dp
+      real(dp), parameter :: ASKED(6) = [1.0e-5_dp, 1.0e-5_dp, 1.0e-5_dp, 1.0e-5_dp, &
+                                         1.9e-4_dp, 5.0e-2_dp]
+      real(dp), parameter :: MOVED(6) = [1.0e-3_dp, 5.0e-3_dp, 5.0e-3_dp, 5.0e-3_dp, &
+                                         5.0e-3_dp, 5.0e-2_dp]
+      real(dp), parameter :: RISE(6) = [1.0e-6_dp, 1.0e-9_dp, 5.0e-6_dp, -5.0e-6_dp, &
+                                        0.0_dp, -1.0e-4_dp]
+      integer, parameter :: VERDICT(6) = [CAME_HOME, TURNED_ABOUT, STAYED_THERE, STAYED_THERE, &
+                                          STILL_GOING, LEFT_FOR_GOOD]
+      character(len=1) :: number
+      integer :: k
+
+      do k = 1, size(ASKED)
+         write (number, "(i0)") k
+         call check(error, end_of_trial(ASKED(k), MOVED(k), RISE(k), NUDGED), VERDICT(k), &
+                    "trial "//number)
+         if (allocated(error)) return
+      end do
+   end subroutine a_trial_ends_on_three_numbers
+
+   subroutine every_pair_is_nudged_by_its_own_angle(error)
+      !! The nudge has a part in every pair of a natural lone pair and a natural
+      !! bond, and no two parts are alike, on one atom or on two
+      !!
+      !! F2 with a density that is the same on both fluorines and not diagonal in
+      !! the orbitals there are. The same angle for every pair as they come keeps
+      !! the atoms alike, and one angle for all of an atom's is nothing for two
+      !! of the three natural pairs where those lie across it.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: LARGEST = 1.0e-3_dp
+      real(dp), parameter :: T = 1.0_dp/3.0_dp
+      real(dp), parameter :: NATURAL(3, 3) = reshape([2*T, -T, 2*T, 2*T, 2*T, -T, -T, 2*T, 2*T], &
+                                                     [3, 3])
+      real(dp), parameter :: ELECTRONS(3) = [1.90_dp, 1.95_dp, 1.99_dp]
+      type(case_t) :: this
+      type(error_t) :: err
+      real(dp) :: density(8, 8), angles(6)
+      real(dp), allocatable :: before(:, :), after(:, :), overlap(:, :), turn(:, :)
+      integer :: a, i, j
+
+      call stretched_fluorine(this, 1.42_dp, err)
+      call this%partition%seat(this%space%orbitals, err)
+      call check(error,.not. err%has_error() .and. this%space%n_active == 8, err%get_message())
+      if (allocated(error)) return
+      call check(error, all(this%partition%home == [1, 1, 1, 2, 2, 2, 1, 2]), &
+                 "three lone pairs of each fluorine, then a bond of each")
+      if (allocated(error)) return
+      density = 0.0_dp
+      do a = 0, 1
+         density(3*a + 1:3*a + 3, 3*a + 1:3*a + 3) = &
+            matmul(NATURAL*spread(ELECTRONS, 1, 3), transpose(NATURAL))
+         density(7 + a, 7 + a) = 1.0_dp
+      end do
+
+      allocate (overlap(this%mol%nao, this%mol%nao))
+      call this%mol%overlap(overlap)
+      associate (first => this%space%n_inactive + 1, last => this%space%n_inactive + 8)
+         before = this%space%orbitals(:, first:last)
+         after = this%space%orbitals
+         call this%partition%nudge_hybrids(after, density, LARGEST, err)
+         turn = matmul(transpose(before), matmul(overlap, after(:, first:last)))
+      end associate
+      ! To first order, what each bond has of each natural lone pair now.
+      do a = 0, 1
+         angles(3*a + 1:3*a + 3) = abs(matmul(turn(7 + a, 3*a + 1:3*a + 3), NATURAL))
+      end do
+      do i = 1, 6
+         call check(error, angles(i) > 0.2_dp*LARGEST .and. angles(i) < 1.01_dp*LARGEST, &
+                    "a pair was not nudged, or by too much")
+         if (allocated(error)) return
+         do j = 1, i - 1
+            call check(error, abs(angles(i) - angles(j)) > 0.03_dp*LARGEST, &
+                       "two pairs were nudged alike")
+            if (allocated(error)) return
+         end do
+      end do
+      call this%mol%destroy()
+   end subroutine every_pair_is_nudged_by_its_own_angle
 
    subroutine the_bridge_passes_the_holes_on(error)
       !! Water through the bridge with one hole and none, for which it has to

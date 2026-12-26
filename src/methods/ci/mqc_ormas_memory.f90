@@ -27,6 +27,7 @@ module mqc_ormas_memory
    public :: coupled_room
    public :: SUBSPACE_FULL, SUBSPACE_LEAST
    public :: LEAST_ROOM
+   public :: gigabytes
    public :: WATCHED
 
    integer, parameter :: SUBSPACE_FULL = 16
@@ -68,6 +69,8 @@ module mqc_ormas_memory
       real(dp) :: workspace = 0.0_dp   !! Bytes of the threads' buffers and the tables
       real(dp) :: solve = 0.0_dp       !! Bytes at the peak of a CI solve
       real(dp) :: step = 0.0_dp        !! Bytes at the peak of a coupled step, zero without
+      real(dp) :: least = 0.0_dp
+         !! Bytes without which it is refused: the peak with the fewest vectors
       real(dp) :: budget = 0.0_dp      !! Bytes the run may plan on
       character(len=:), allocatable :: source   !! Where `budget` is from
       integer :: subspace = SUBSPACE_FULL   !! Vectors the Davidson may keep
@@ -121,10 +124,14 @@ contains
          plan%step = plan%workspace + real(2*plan%room + BESIDE_ROOM + more, dp)*plan%vector
       end if
       needed = plan%solve
+      if (plan%solve <= plan%budget) then
+         needed = plan%workspace + real(2*SUBSPACE_LEAST + held, dp)*plan%vector
+      end if
       if (coupled) then
          needed = max(needed, plan%workspace + &
                       real(2*LEAST_ROOM + BESIDE_ROOM + more, dp)*plan%vector)
       end if
+      plan%least = needed
 
       if (present(loud)) then
          if (loud) call plan%report(space)

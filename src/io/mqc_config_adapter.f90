@@ -590,6 +590,8 @@ contains
       end if
       driver_config%method_config%mcscf%ormas_atomic_partition = &
          mqc_config%mcscf_ormas_atomic_partition
+      driver_config%method_config%mcscf%ormas_coupled_steps = &
+         mqc_config%mcscf_ormas_coupled_steps
       driver_config%method_config%mcscf%n_active_electrons = &
          mqc_config%mcscf_n_active_electrons
       driver_config%method_config%mcscf%n_active_orbitals = &

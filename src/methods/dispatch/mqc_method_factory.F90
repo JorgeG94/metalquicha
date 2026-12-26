@@ -419,6 +419,7 @@ contains
          m%options%ormas_lone_pairs = config%mcscf%ormas_lone_pairs
       end if
       m%options%ormas_atomic_partition = config%mcscf%ormas_atomic_partition
+      m%options%ormas_coupled_steps = config%mcscf%ormas_coupled_steps
       if (allocated(config%mcscf%ormas_subspaces)) then
          m%options%ormas_subspaces = config%mcscf%ormas_subspaces
          m%options%ormas_min_electrons = config%mcscf%ormas_min_electrons

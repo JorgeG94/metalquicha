@@ -42,6 +42,8 @@ module test_mqc_mcscf
    use mqc_czt_bonding, only: solve_in_partition, valence_wavefunction_t
    use mqc_determinants, only: link_table_t, build_link_table
    use mqc_rdm, only: active_space_rdms
+   use mqc_czt_mcscf, only: hessian_buffer_bytes, &
+                            threads_that_fit
    use mqc_czt_mcscf, only: mcscf_fock_t, generalized_fock, orbital_gradient, &
                             rotation_matrix, is_redundant, run_czt_casscf, &
                             casscf_result_t, rotation_parameters, orbital_hessian, &
@@ -140,6 +142,7 @@ contains
                   new_unittest("a_state_below_shows_in_a_rotation_alone", test_state_below), &
                   new_unittest("rounding_does_not_choose_a_mode", test_rounding), &
                   new_unittest("a_shortfall_says_what_happened", test_shortfall), &
+                  new_unittest("the_hessian_buffers_by_hand", test_hessian_buffers), &
                   new_unittest("water_casscf_against_pyscf", test_water), &
                   new_unittest("casscf_improves_on_casci", test_variational), &
                   new_unittest("a_deck_asking_for_casscf_gets_one", test_deck_casscf), &
@@ -981,6 +984,17 @@ contains
          call refused(ONE_HOLE, "1 of its orbital coefficients are not finite")
          if (allocated(error)) return
       end do
+      ! One written before a version changed says which it is.
+      open (newunit=unit, file=PATH, status="replace")
+      write (unit, "(a)") "metalquicha active space orbitals, version 2"
+      close (unit)
+      call refused(ONE_HOLE, "is of version 2 of its kind, and this program reads version 3")
+      if (allocated(error)) return
+      open (newunit=unit, file=PATH, status="replace")
+      write (unit, "(a)") "3"
+      close (unit)
+      call refused(ONE_HOLE, "is not a file of active space orbitals")
+      if (allocated(error)) return
       open (newunit=unit, file=PATH, status="old")
       close (unit, status="delete")
 
@@ -1001,6 +1015,33 @@ contains
       end subroutine refused
 
    end subroutine test_checkpoint_refusals
+
+   subroutine test_hessian_buffers(error)
+      !! What a thread that builds the orbital Hessian holds, for C2F4 in
+      !! 6-311++G(3df,3pd): 234 orbitals, 6 inactive, 24 active, 48 columns
+      !!
+      !! In doubles. Throughout, two stacks of matrices, 2 x 48 x 234^2, and one
+      !! matrix. Then two stacks of 2 x 48: potentials, 234 x 30, and
+      !! half-transformed Fock matrices, 234^2; `(n u|v w)` for each column and
+      !! once more, 49 x 234 x 24^3; the densities in rows, 24^4; two Fock blocks
+      !! 234 x 30 and one of 234 x 24.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: STACKS = 97.0_dp*234.0_dp**2
+      real(dp), parameter :: AFTER = 96.0_dp*(234.0_dp*30.0_dp + 234.0_dp**2) &
+                             + 49.0_dp*234.0_dp*24.0_dp**3 + 24.0_dp**4 &
+                             + 234.0_dp*(60.0_dp + 24.0_dp)
+
+      call check(error, hessian_buffer_bytes(234, 6, 24), 8.0_dp*(STACKS + AFTER), thr=1.0_dp)
+      if (allocated(error)) return
+
+      ! With two holes and 100 GB: what is left beside seven vectors of 1.35.
+      call check(error, threads_that_fit(104, 1.361e9_dp, 90.5e9_dp), 66)
+      if (allocated(error)) return
+      call check(error, threads_that_fit(104, 1.361e9_dp, 200.0e9_dp), 104)
+      if (allocated(error)) return
+      call check(error, threads_that_fit(104, 1.361e9_dp, -1.0e9_dp), 1, "one thread is the least")
+   end subroutine test_hessian_buffers
 
    subroutine test_small_budget(error)
       !! A run given little memory solves its CI in the smaller subspace

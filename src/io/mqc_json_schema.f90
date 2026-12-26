@@ -679,6 +679,7 @@ contains
       call allow(keys, "lone_pair_holes")
       call allow(keys, "lone_pairs")
       call allow(keys, "lone_pair_partition")
+      call allow(keys, "coupled_steps")
       call require(keys, "lone_pair_holes")
    end function ormas_lone_pair_keys
 

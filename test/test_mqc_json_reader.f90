@@ -5299,7 +5299,7 @@ contains
       character(len=*), parameter :: ATOMIC = '"ormas": {"lone_pair_holes": 1, '// &
                                      '"lone_pair_partition": "atomic"}'
 
-      do k = 1, 10
+      do k = 1, 14
          method = '"method": "casscf", "basis": "sto-3g"'
          driver = "Energy"
          mcscf = '"mcscf": {"full_valence": true, "freeze_core": true, '//ATOMIC//'}'
@@ -5340,14 +5340,35 @@ contains
             driver = "Hessian"
             mcscf = '"mcscf": {"full_valence": true, '//ATOMIC//'}'
             says = "driver 'Energy' only"
+         case (11)
+            mcscf = '"mcscf": {"full_valence": true, "freeze_core": true, '// &
+                    '"ormas": {"lone_pair_holes": 1, "lone_pair_partition": "atomic", '// &
+                    '"coupled_steps": false}}'
+         case (12)
+            mcscf = '"mcscf": {"full_valence": true, "freeze_core": true, '// &
+                    '"ormas": {"lone_pair_holes": 1, "coupled_steps": false}}'
+            says = "lone_pair_partition 'atomic'"
+         case (13)
+            mcscf = '"mcscf": {"full_valence": true, "freeze_core": true, '// &
+                    '"ormas": {"lone_pair_holes": 0, "lone_pair_partition": "atomic", '// &
+                    '"coupled_steps": false}}'
+            says = "lone_pair_holes of one or more"
+         case (14)
+            mcscf = '"mcscf": {"n_active_electrons": 6, "n_active_orbitals": 7, '// &
+                    '"ormas": {"subspaces": [1, 4], "min_electrons": [4, 0], '// &
+                    '"max_electrons": [6, 2], "coupled_steps": false}}'
+            says = "coupled_steps"
          end select
          call write_deck(method, driver, mcscf, "", two_atoms())
          call read_deck(config, parse_error)
          if (len(says) == 0) then
             call check(error,.not. parse_error%has_error(), parse_error%get_message())
             if (allocated(error)) return
-            call check(error, config%mcscf_ormas_atomic_partition .eqv. k == 3, &
+            call check(error, config%mcscf_ormas_atomic_partition .eqv. any(k == [3, 11]), &
                        "lone_pair_partition was not read as written")
+            if (allocated(error)) return
+            call check(error, config%mcscf_ormas_coupled_steps .neqv. k == 11, &
+                       "coupled_steps was not read as written")
          else
             call check(error, parse_error%has_error(), "accepted, and lacks "//says)
             if (allocated(error)) return
