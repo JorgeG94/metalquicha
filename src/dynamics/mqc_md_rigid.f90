@@ -39,6 +39,7 @@ module mqc_md_rigid
          !! zero for a single atom
    contains
       procedure :: set => bodies_set
+      procedure :: destroy => bodies_destroy
       procedure :: degrees_of_freedom => bodies_degrees_of_freedom
       procedure :: project => bodies_project
       procedure :: drift => bodies_drift
@@ -63,8 +64,8 @@ contains
       integer :: uses(size(masses))
       integer :: b, i, n, at
 
+      call this%destroy()
       n = size(sizes)
-      this%n = 0
       uses = 0
       do b = 1, n
          do i = 1, sizes(b)
@@ -78,10 +79,6 @@ contains
          return
       end if
 
-      if (allocated(this%first)) then
-         deallocate (this%first, this%atoms, this%atom_mass, this%mass, this%arms, &
-                     this%moments, this%corners)
-      end if
       allocate (this%first(n + 1), this%atoms(size(masses)), this%atom_mass(size(masses)))
       allocate (this%mass(n), this%arms(3, size(masses)), this%moments(3, n), this%corners(3, n))
       this%first(1) = 1
@@ -106,6 +103,20 @@ contains
       end do
       this%n = n
    end subroutine bodies_set
+
+   pure subroutine bodies_destroy(this)
+      !! Leave the atoms free, and release the arrays
+      class(rigid_bodies_t), intent(inout) :: this
+
+      this%n = 0
+      if (allocated(this%first)) deallocate (this%first)
+      if (allocated(this%atoms)) deallocate (this%atoms)
+      if (allocated(this%atom_mass)) deallocate (this%atom_mass)
+      if (allocated(this%mass)) deallocate (this%mass)
+      if (allocated(this%arms)) deallocate (this%arms)
+      if (allocated(this%moments)) deallocate (this%moments)
+      if (allocated(this%corners)) deallocate (this%corners)
+   end subroutine bodies_destroy
 
    subroutine find_shape(points, masses, mass, arms, moments, corners, error)
       !! One body's arms along its principal axes, and what they weigh
