@@ -5916,6 +5916,7 @@ contains
       orbital_tol = orbital_threshold(settings)
       ! `checkpoint` unallocated is an absent argument to the optimisation.
       if (allocated(settings%mcscf%checkpoint)) then
+         if (allocated(atomic_pairs)) call atomic_pairs%expect(reference, error)
          call start_from_checkpoint(settings, mol, space, n_frozen, reference, error, &
                                     ormas_first, ormas_min, ormas_max)
          if (error%has_error()) then
@@ -6351,7 +6352,8 @@ contains
          division(3, :) = most
       end if
       call read_orbital_file(settings%mcscf%checkpoint, overlap, space, n_frozen, reference, &
-                             found, error, division)
+                             found, error, division, &
+                             atomic=settings%mcscf%ormas_atomic_partition)
    end subroutine start_from_checkpoint
 
    subroutine mcscf_gradient_into(settings, mol, casscf, space, result)

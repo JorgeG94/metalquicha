@@ -20,6 +20,7 @@ module test_mqc_atomic_partition
    use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, orbital_hessian_operator_t, &
                             rotation_parameters, rotation_matrix, mo_integral_blocks, &
                             fock_from_blocks, orbital_gradient, casscf_shortfall
+   use mqc_czt_orbital_file, only: read_orbital_file
    use mqc_czt_quao, only: quasi_atomic_orbitals, quao_result_t
    use mqc_czt_lone_pair_space, only: settle_partition, settled_partition_t, &
                                       rests_on_convergence
@@ -76,6 +77,9 @@ contains
                   new_unittest("parameters_are_counted_as_found", &
                                parameters_are_counted_as_found), &
                   new_unittest("a_run_keeps_to_its_memory", a_run_keeps_to_its_memory), &
+                  new_unittest("a_file_holds_no_tried_state", a_file_holds_no_tried_state), &
+                  new_unittest("spread_lone_pairs_are_refused", &
+                               spread_lone_pairs_are_refused), &
                   new_unittest("the_bridge_passes_the_holes_on", &
                                the_bridge_passes_the_holes_on), &
                   new_unittest("equivalent_atoms_stay_equivalent", &
@@ -119,7 +123,7 @@ contains
                                  this%first(2) - 1, holes > 0, err)
    end subroutine set_up
 
-   subroutine optimise(this, held, result, err, tol, cycles)
+   subroutine optimise(this, held, result, err, tol, cycles, checkpoint)
       !! The energy's lone pairs, or those held to their atoms
       type(case_t), intent(inout) :: this
       logical, intent(in) :: held
@@ -127,6 +131,7 @@ contains
       type(error_t), intent(inout) :: err
       real(dp), intent(in), optional :: tol     !! 1e-8 if absent
       integer, intent(in), optional :: cycles   !! 100 if absent
+      character(len=*), intent(in), optional :: checkpoint   !! Of the held ones
 
       real(dp) :: threshold
       integer :: most
@@ -141,7 +146,8 @@ contains
                                 this%n_pairs, this%n_pairs, result, err, max_iterations=most, &
                                 gradient_tol=threshold, subspaces=this%first, &
                                 min_electrons=this%low, max_electrons=this%high, &
-                                n_frozen=core, partition=this%partition)
+                                n_frozen=core, partition=this%partition, &
+                                checkpoint=checkpoint)
          else
             call run_czt_casscf(this%mol, this%space%orbitals, core, this%space%n_active, &
                                 this%n_pairs, this%n_pairs, result, err, max_iterations=most, &
@@ -578,6 +584,120 @@ contains
          call this%mol%destroy()
       end do
    end subroutine a_run_keeps_to_its_memory
+
+   subroutine a_file_holds_no_tried_state(error)
+      !! While the hybrids are tried the file of a checkpoint stays what it was
+      !!
+      !! Two runs of the same water, to the end and stopped during the trial: the
+      !! second's last iterations wrote nothing, and its file has the orbitals
+      !! the first one hands out. The file says what kind of run it is from, and
+      !! a run of the other kind may start from it.
+      type(error_type), allocatable, intent(out) :: error
+
+      character(len=*), parameter :: PATH = "test_atomic_scratch.orb"
+      type(case_t) :: this
+      type(casscf_result_t) :: held, stopped
+      type(error_t) :: err
+      real(dp), allocatable :: overlap(:, :), kept(:, :)
+      character(len=80) :: line
+      integer :: unit, k, stat
+      logical :: found
+
+      call set_up(this, WATER_Z, WATER_SYM, WATER, "6-31g", 1, err)
+      call optimise(this, .true., held, err, checkpoint=PATH)
+      call check(error,.not. err%has_error() .and. held%converged, err%get_message())
+      if (allocated(error)) return
+      call check(error, held%checkpoints < held%iterations, &
+                 "a file was written of lone pairs that were being tried")
+      if (allocated(error)) return
+
+      call optimise(this, .true., stopped, err, cycles=held%iterations - 1, checkpoint=PATH)
+      call check(error, stopped%hybrids_untried, "the run was to be stopped during the trial")
+      if (allocated(error)) return
+      call check(error, stopped%checkpoints, held%checkpoints, "files written before the trial")
+      if (allocated(error)) return
+      allocate (overlap(this%mol%nao, this%mol%nao))
+      call this%mol%overlap(overlap)
+      kept = held%orbitals
+      associate (division => reshape([(this%first(k), this%low(k), this%high(k), k=1, 2)], &
+                                     [3, 2]))
+         call read_orbital_file(PATH, overlap, [1, 6, 4, 4], 1, kept, found, err, division, &
+                                atomic=.true.)
+         call check(error, found .and. .not. err%has_error(), err%get_message())
+         if (allocated(error)) return
+         call check(error, maxval(abs(kept - held%orbitals)), 0.0_dp, thr=1.0e-10_dp, &
+                    more="the file has other orbitals than the run hands out")
+         if (allocated(error)) return
+         call read_orbital_file(PATH, overlap, [1, 6, 4, 4], 1, kept, found, err, division)
+         call check(error, found .and. .not. err%has_error(), &
+                    "lone pairs the energy chooses may start from atomic ones: "// &
+                    err%get_message())
+         if (allocated(error)) return
+      end associate
+
+      open (newunit=unit, file=PATH, status="old", action="read")
+      do
+         read (unit, "(a)", iostat=stat) line
+         if (stat /= 0 .or. index(line, "lone_pairs") > 0) exit
+      end do
+      close (unit, status="delete")
+      call check(error, trim(line), "lone_pairs atomic")
+      call this%mol%destroy()
+   end subroutine a_file_holds_no_tried_state
+
+   subroutine spread_lone_pairs_are_refused(error)
+      !! Lone pairs of F2 mixed until one fluorine has the most of four of the
+      !! six are no start for atomic ones: it has three
+      !!
+      !! `a`, `b` and `c` are a lone pair of each atom. Mixed evenly but for a
+      !! hair the first atom has 0.52 of one of the two and 0.48 of the other;
+      !! mixed again with what is left whole, it has 0.71 twice, then 0.60 twice.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: EVEN = 0.7853981633974483_dp, A_HAIR = 0.0174532925199433_dp
+      type(case_t) :: this
+      type(error_t) :: err
+      integer :: per_atom(2)
+
+      call stretched_fluorine(this, 1.42_dp, err)
+      call this%partition%expect(this%space%orbitals, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      per_atom = this%partition%lone_per_atom
+      call check(error, all(per_atom == 3), "each fluorine has three lone pairs")
+      if (allocated(error)) return
+      call this%partition%seat(this%space%orbitals, err)
+      call check(error,.not. err%has_error(), "the reference's own: "//err%get_message())
+      if (allocated(error)) return
+
+      ! Seated, the first three are on the first atom.
+      associate (c => this%space%orbitals(:, this%space%n_inactive + 1:this%space%n_inactive + 6))
+         call mix(c, 2, 5, EVEN - A_HAIR)
+         call mix(c, 3, 6, EVEN - A_HAIR)
+         call mix(c, 1, 2, EVEN)
+         call mix(c, 1, 6, EVEN)
+      end associate
+      call this%partition%seat(this%space%orbitals, err)
+      call check(error, index(err%get_message(), "spread over several atoms") > 0, &
+                 "expected a refusal and had: "//err%get_message())
+      call this%mol%destroy()
+
+   contains
+
+      subroutine mix(orbitals, i, j, angle)
+         !! Rotate two columns into one another
+         real(dp), intent(inout) :: orbitals(:, :)
+         integer, intent(in) :: i, j
+         real(dp), intent(in) :: angle
+
+         real(dp) :: first(size(orbitals, 1))
+
+         first = orbitals(:, i)
+         orbitals(:, i) = cos(angle)*first + sin(angle)*orbitals(:, j)
+         orbitals(:, j) = cos(angle)*orbitals(:, j) - sin(angle)*first
+      end subroutine mix
+
+   end subroutine spread_lone_pairs_are_refused
 
    subroutine the_bridge_passes_the_holes_on(error)
       !! Water through the bridge with one hole and none, for which it has to

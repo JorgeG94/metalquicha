@@ -102,6 +102,9 @@ module mqc_czt_atomic_partition
          !! rotations of them into its bonding orbitals are parameters.
       integer, allocatable :: home(:)
          !! (n_active), the atom each active orbital is on. Allocated by `seat`.
+      integer, allocatable :: lone_per_atom(:)
+         !! (n_atoms), the lone pairs `seat` has to find on each atom, those of
+         !! the orbitals `expect` was given. Unallocated takes what there are.
       integer, allocatable :: free(:)
          !! Of the rotations handed to `linearise`, those that are parameters
       real(dp), allocatable :: tangent(:, :)
@@ -128,6 +131,7 @@ module mqc_czt_atomic_partition
       procedure :: nudge_hybrids
       procedure :: n_choices
       procedure :: shadow
+      procedure :: expect
       procedure :: seat
       procedure :: keep
       procedure :: is_parameter
@@ -179,6 +183,7 @@ contains
       if (allocated(this%atoms%offset)) deallocate (this%atoms%offset)
       if (allocated(this%atoms%count)) deallocate (this%atoms%count)
       if (allocated(this%home)) deallocate (this%home)
+      if (allocated(this%lone_per_atom)) deallocate (this%lone_per_atom)
       if (allocated(this%free)) deallocate (this%free)
       if (allocated(this%tangent)) deallocate (this%tangent)
       if (allocated(this%follow)) deallocate (this%follow)
@@ -187,6 +192,49 @@ contains
       if (allocated(this%answers)) deallocate (this%answers)
       this%n_turns = 0
    end subroutine atomic_partition_destroy
+
+   subroutine expect(this, orbitals, error)
+      !! Hold `seat` to the number of lone pairs each atom has in these orbitals
+      !!
+      !! For a run that starts from others, a file's. Lone pairs the energy chose
+      !! can be spread evenly over like atoms, and which of those has the most of
+      !! each is then rounding's choice: one atom would be given too many and
+      !! another too few, for good.
+      class(atomic_partition_t), intent(inout) :: this
+      real(dp), intent(in) :: orbitals(:, :)   !! (n_ao, n_mo)
+      type(error_t), intent(inout) :: error
+
+      type(quao_result_t) :: quao
+      integer, allocatable :: lone_home(:)
+      integer :: a
+
+      if (error%has_error()) return
+      call find_quasi_atoms(this, orbitals, quao, error)
+      if (error%has_error()) return
+      call find_homes(this, quao, lone_home)
+      this%lone_per_atom = [(count(lone_home == a), a=1, size(this%atoms%atomic_numbers))]
+   end subroutine expect
+
+   subroutine find_homes(this, quao, lone_home)
+      !! The atom that has the most of each lone pair
+      class(atomic_partition_t), intent(in) :: this
+      type(quao_result_t), intent(in) :: quao
+      integer, allocatable, intent(out) :: lone_home(:)   !! (n_lone)
+
+      real(dp) :: weight, most
+      integer :: i, a
+
+      allocate (lone_home(this%n_lone))
+      do i = 1, this%n_lone
+         most = -1.0_dp
+         do a = 1, size(this%atoms%atomic_numbers)
+            weight = sum(quao%to_valence_internal(i, :)**2, mask=quao%atom_of == a)
+            if (weight <= most) cycle
+            most = weight
+            lone_home(i) = a
+         end do
+      end do
+   end subroutine find_homes
 
    subroutine seat(this, orbitals, error)
       !! Move lone pairs that are nearly atomic onto their atoms
@@ -199,7 +247,6 @@ contains
       type(error_t), intent(inout) :: error
 
       type(quao_result_t) :: quao
-      real(dp) :: weight, most
       integer :: i, a, at, n_atoms
       integer, allocatable :: lone_home(:)
 
@@ -207,15 +254,18 @@ contains
       call find_quasi_atoms(this, orbitals, quao, error)
       if (error%has_error()) return
       n_atoms = size(this%atoms%atomic_numbers)
-      allocate (lone_home(this%n_lone))
-      do i = 1, this%n_lone
-         most = -1.0_dp
-         do a = 1, n_atoms
-            weight = sum(quao%to_valence_internal(i, :)**2, mask=quao%atom_of == a)
-            if (weight <= most) cycle
-            most = weight
-            lone_home(i) = a
-         end do
+      call find_homes(this, quao, lone_home)
+      do a = 1, n_atoms
+         if (.not. allocated(this%lone_per_atom)) exit
+         if (count(lone_home == a) == this%lone_per_atom(a)) cycle
+         call error%set(ERROR_VALIDATION, "the orbitals the lone pairs start from have "// &
+                        to_char(count(lone_home == a))//" of them on atom "//to_char(a)// &
+                        ", counted by who has the most of each, and the reference SCF's "// &
+                        "have "//to_char(this%lone_per_atom(a))//". They are spread over "// &
+                        "several atoms, and keywords.mcscf.ormas.lone_pair_partition "// &
+                        "'atomic' cannot start from them: move the file of "// &
+                        "keywords.mcscf.checkpoint away.")
+         return
       end do
       do a = 1, n_atoms
          if (count(lone_home == a) <= count(quao%atom_of == a)) cycle

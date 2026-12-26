@@ -7,7 +7,9 @@ module mqc_czt_orbital_file
    !! says that a file belongs to a run is the run's own overlap matrix: the
    !! orbitals of another geometry or basis are not orthonormal under it. Their
    !! order says which subspace each is in, so the file says how they were
-   !! divided, and a run that divides them otherwise does not take it.
+   !! divided, and a run that divides them otherwise does not take it. It also
+   !! says whether the lone pairs were held to single atoms, and a run of the
+   !! other kind takes it with a note.
    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
    use, intrinsic :: iso_c_binding, only: c_char, c_int, c_null_char
    use pic_types, only: dp
@@ -21,8 +23,11 @@ module mqc_czt_orbital_file
    public :: write_orbital_file
    public :: read_orbital_file
 
-   character(len=*), parameter :: MAGIC = "metalquicha active space orbitals, version 2"
+   character(len=*), parameter :: MAGIC = "metalquicha active space orbitals, version 3"
    character(len=*), parameter :: KEY = "keywords.mcscf.checkpoint"
+   character(len=*), parameter :: LONE_PAIRS(2) = ["energy", "atomic"]
+      !! What the lone pairs were told by, as `keywords.mcscf.ormas.lone_pair_partition`
+      !! has it. A space without any has the first.
    real(dp), parameter :: SAME_BASIS = 1.0e-8_dp
       !! Largest element of `C^T S C - 1` of orbitals that are this run's
    real(dp), parameter :: SAME_CORE = 1.0e-6_dp
@@ -42,7 +47,8 @@ module mqc_czt_orbital_file
 
 contains
 
-   subroutine write_orbital_file(path, orbitals, space, iteration, energy, written, division)
+   subroutine write_orbital_file(path, orbitals, space, iteration, energy, written, division, &
+                                 atomic)
       !! Write the orbitals, replacing the file whole or not at all
       !!
       !! A file that cannot be written is a warning: the run it was to protect
@@ -58,6 +64,9 @@ contains
          !! (3, n_subspaces) the active orbital each subspace of a restricted
          !! space starts at and the fewest and most electrons it holds. Absent
          !! is a complete space, one subspace with all of them.
+      logical, intent(in), optional :: atomic
+         !! The first subspace was held to lone pairs of single atoms; false if
+         !! absent
 
       integer, allocatable :: subspaces(:, :)
       integer :: unit, stat, i
@@ -71,6 +80,7 @@ contains
          do i = 1, size(subspaces, 2)
             if (stat == 0) write (unit, "(a,3(1x,i0))", iostat=stat) "subspace", subspaces(:, i)
          end do
+         if (stat == 0) write (unit, "(a,1x,a)", iostat=stat) "lone_pairs", told_by(atomic)
          if (stat == 0) write (unit, "(a,1x,i0)", iostat=stat) "iteration", iteration
          if (stat == 0) write (unit, "(a,1x,es25.16e3)", iostat=stat) "energy", energy
          if (stat == 0) write (unit, "(a,2(1x,i0))", iostat=stat) "orbitals", shape(orbitals)
@@ -95,7 +105,7 @@ contains
    end subroutine write_orbital_file
 
    subroutine read_orbital_file(path, overlap, space, n_frozen, orbitals, found, error, &
-                                division)
+                                division, atomic)
       !! Put the orbitals of a file in place of the reference's
       !!
       !! A file that is not there is not an error: it is the first run. One that
@@ -109,11 +119,13 @@ contains
       logical, intent(out) :: found
       type(error_t), intent(inout) :: error
       integer, intent(in), optional :: division(:, :)   !! As `write_orbital_file`
+      logical, intent(in), optional :: atomic           !! As `write_orbital_file`
 
       real(dp), allocatable :: read_in(:, :), half(:, :), across(:, :)
       integer, allocatable :: subspaces(:, :), kept_subspaces(:, :)
       character(len=len(MAGIC) + 24) :: line
       character(len=12) :: name
+      character(len=len(LONE_PAIRS)) :: kept_by
       real(dp) :: energy, miss
       integer :: unit, stat, i, iteration, n_subspaces
       integer :: kept_space(4), sizes(2)
@@ -157,6 +169,8 @@ contains
             return
          end if
       end if
+      if (stat == 0) read (unit, *, iostat=stat) name, kept_by
+      if (stat == 0 .and. .not. any(LONE_PAIRS == kept_by)) stat = 1
       if (stat == 0) read (unit, *, iostat=stat) name, iteration
       if (stat == 0) read (unit, *, iostat=stat) name, energy
       if (stat == 0) read (unit, *, iostat=stat) name, sizes
@@ -213,7 +227,22 @@ contains
       write (line, "(f22.12)") energy
       call logger%info("  starting from the orbitals of "//path//", macro-iteration "// &
                        to_char(iteration)//", energy "//trim(adjustl(line)))
+      if (kept_by /= told_by(atomic)) then
+         call logger%info("  its lone pairs were told by lone_pair_partition '"//kept_by// &
+                          "' and this run's are by '"//told_by(atomic)//"': a start like "// &
+                          "another, and the energies of the two are not of one kind")
+      end if
    end subroutine read_orbital_file
+
+   pure function told_by(atomic) result(word)
+      !! Which of `LONE_PAIRS` a run is
+      logical, intent(in), optional :: atomic
+      character(len=len(LONE_PAIRS)) :: word
+
+      word = LONE_PAIRS(1)
+      if (.not. present(atomic)) return
+      if (atomic) word = LONE_PAIRS(2)
+   end function told_by
 
    subroutine division_of(space, subspaces, division)
       !! The subspaces of a run, a complete space's one with all its electrons

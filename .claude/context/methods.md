@@ -465,7 +465,13 @@ The methods:
   basis's, which a list of what must be equal would have to name one by one. Three
   things that does not catch. Orbitals of a complete CASSCF of the same size were
   taken for an ORMAS run, whose lone pairs are whichever come first: the file has
-  where each subspace starts and another division is refused. The windows may
+  where each subspace starts and another division is refused. It has the
+  `lone_pair_partition` as well, and the other kind is taken with a note: atomic
+  hybrids are made of the valence space, whichever run left it. But lone pairs the
+  energy chose may be spread evenly over like atoms, and `seat` gives each to the
+  atom with the most of it, so a file whose count for an atom is not the reference
+  SCF's is refused (`expect`). While hybrids are tried nothing is written, since
+  the run may stop there and the file has the state it would go back to. The windows may
   differ, so that more holes can start from fewer, and that is logged, since two
   holes in water from the file of one ended 1.6e-6 hartree below a fresh start. And
   a NaN is under no threshold and over none, and `maxval` skips it: it is looked

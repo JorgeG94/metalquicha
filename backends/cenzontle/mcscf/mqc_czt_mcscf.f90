@@ -1965,7 +1965,9 @@ contains
 
       do iteration = 1, cycles
          result%iterations = iteration
-         if (present(checkpoint)) then
+         ! Not while hybrids are tried: those orbitals were turned away from the
+         ! ones the file holds, which are what the run will hand out.
+         if (present(checkpoint) .and. .not. trying) then
             call keep_orbitals()
          end if
 
@@ -2477,19 +2479,15 @@ contains
       subroutine keep_orbitals()
          !! Write the orbitals to `checkpoint`, with how they are divided
          logical :: written
+         integer, allocatable :: division(:, :)   !! Unallocated is an absent argument
 
          if (restricted) then
-            call write_orbital_file(checkpoint, current, &
-                                    [n_inactive, n_active, n_alpha, n_beta], &
-                                    result%iterations, energy, written, &
-                                    reshape([(subspaces(j), min_electrons(j), &
-                                              max_electrons(j), j=1, size(subspaces))], &
-                                            [3, size(subspaces)]))
-         else
-            call write_orbital_file(checkpoint, current, &
-                                    [n_inactive, n_active, n_alpha, n_beta], &
-                                    result%iterations, energy, written)
+            division = reshape([(subspaces(j), min_electrons(j), max_electrons(j), &
+                                 j=1, size(subspaces))], [3, size(subspaces)])
          end if
+         call write_orbital_file(checkpoint, current, [n_inactive, n_active, n_alpha, n_beta], &
+                                 result%iterations, energy, written, division, &
+                                 atomic=constrained)
          if (written) result%checkpoints = result%checkpoints + 1
       end subroutine keep_orbitals
 

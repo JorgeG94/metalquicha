@@ -1765,7 +1765,9 @@ active space, a frozen core that is not the reference's and orbitals divided int
 other ``ormas`` subspaces, or into none: only their order says which orbitals are
 the lone pairs. The windows may differ, and the log then says so: a run with two
 lone-pair holes may start from the orbitals of one with a single hole, by copying
-that run's file to its own name. A different start can lead to a different
+that run's file to its own name. So may the ``lone_pair_partition``, unless the
+file's lone pairs are so spread over several atoms that their number on each
+cannot be told. A different start can lead to a different
 minimum. It is for driver ``Energy``
 without fragments, and not for a CASCI, which has no orbitals to keep.
 
