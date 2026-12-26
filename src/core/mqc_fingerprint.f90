@@ -437,6 +437,10 @@ contains
          call h%int(mcscf%max_macro_iter)
          call h%real(mcscf%orbital_convergence)
          call h%flag(mcscf%orbital_convergence_set)
+
+         ! The guess itself is hashed for every SCF. That a deck named it is
+         ! more here: 'auto' written out is another start than none.
+         if (config%scf%guess_set) call h%text("named guess")
       end associate
    end subroutine add_mcscf
 

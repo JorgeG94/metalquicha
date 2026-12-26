@@ -109,6 +109,8 @@ module mqc_method_config
          !!
          !! 'auto' lets the backend pick: the CPU path resolves it to 'sad'
          !! and cuEST to 'gwh'. An explicit spelling wins over both.
+      logical :: guess_set = .false.
+         !! The deck named it, as `scf_numerics_t` has it
       character(len=32) :: eri_path = "rys"
          !! `keywords.scf.eri_path`: which four-centre integral path the CPU
          !! backend takes. 'rys' (the default) for every quartet; 'rotaxis'

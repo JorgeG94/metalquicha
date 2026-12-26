@@ -1127,7 +1127,11 @@ SCF Options
     than by this name alone, since the ladder needs its rungs written down; see
     :ref:`basis-set-projection`.
 
-  See :doc:`scf_guess` for what each one is for and when to reach for it.
+  See :doc:`scf_guess` for what each one is for and when to reach for it. The
+  Hartree-Fock run before a CASCI or CASSCF starts from ``gwh`` where the deck names
+  no guess, and from the one it names otherwise, ``auto`` written out included.
+  ``basis_set_projection`` is refused there, and so is a guess that cannot be built
+  for the molecule, where a Hartree-Fock run would warn and take another.
 
 - ``accelerator``: Which convergence scheme the SCF uses (default: ``diis``).
   One of ``diis``, ``ediis``, ``adiis``, ``soscf`` or ``gdm``. The energy-based pair run
@@ -2080,9 +2084,10 @@ to iterate.
 
 A stretched single bond is the hard case. F\ :sub:`2` in 6-31G needs 30 to 90
 macro-iterations beyond 2 Angstrom, and at 2.8 the default 100 are not enough.
-The Hartree-Fock determinant it starts from is made from the ``gwh`` guess
-whatever ``keywords.scf.guess`` says, and beyond 1.9 Angstrom that is not the
-lowest one: its core, which stays frozen, puts the energy 3e-6 hartree off.
+The Hartree-Fock determinant it starts from is made from the ``gwh`` guess unless
+the deck names another, and beyond 1.9 Angstrom that is not the lowest one: its
+core, which stays frozen, puts the energy 3e-6 hartree off. With
+``"scf": {"guess": "sad"}`` it is.
 
 **The minimum is a local one, and which one it is depends on the start.** An
 ORMAS-SCF has several more often than a CASSCF. That same water has another, 1.0

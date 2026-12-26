@@ -558,10 +558,11 @@ The methods:
     - From lone pairs turned by up to 0.6 radian at random, 48 of 102 runs of F2
       over 17 lengths converge, always on the lowest state, and the others end
       without a result. From the deck's own start all 17 do.
-  - **`run_czt_mcscf` starts from the `gwh` guess whatever the deck says.** From
+  - **`run_czt_mcscf` starts from the `gwh` guess where the deck names none**, not
+    from the `sad` of a Hartree-Fock run (`guess_set`; `scf.md`). From
     1.95 A F2's determinant there is an excited one (pi* emptied into sigma*),
-    and that is why the fixed point above was met: from the lowest one no run up
-    to 2.55 A comes near it.
+    and that is why the fixed point above was met: from the lowest one, which
+    `sad` finds, no run up to 2.55 A comes near it.
   - That rule raises the energy, so it cannot be part of a step: the hybrids are
     turned between steps, when the gradient is a tenth of what they lack. Run
     to convergence before each turn it took three times the products (H2CO 1707

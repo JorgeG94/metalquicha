@@ -486,7 +486,7 @@ contains
       type(system_geometry_t) :: sys
       type(method_config_t) :: a, b
       integer :: i
-      integer, parameter :: N_SETTINGS = 24
+      integer, parameter :: N_SETTINGS = 25
       character(len=40) :: what
 
       call water_dimer(sys)
@@ -583,6 +583,9 @@ contains
          case (24)
             what = "lone pairs held to their atoms"
             b%mcscf%ormas_atomic_partition = .true.
+         case (25)
+            what = "a guess named, even the default"
+            b%scf%guess_set = .true.
          end select
          call differ(error, sys, sys, a, b, "keywords.mcscf: changing "//trim(what))
          if (allocated(error)) return

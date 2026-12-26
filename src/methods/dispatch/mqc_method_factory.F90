@@ -261,6 +261,7 @@ contains
       options%unrestricted = config%scf%unrestricted
       options%restricted_open = config%scf%restricted_open
       options%guess = config%scf%guess
+      options%guess_set = config%scf%guess_set
       if (allocated(config%scf%guess_steps)) options%guess_steps = config%scf%guess_steps
       options%max_iter = config%scf%max_iter
       options%allow_crap_scf = config%scf%allow_crap_scf

@@ -38,6 +38,13 @@ Initial guess is `keywords.scf.guess`: `core`, `gwh`, `sac`, `sad`, or `auto`.
 `auto` resolves per backend - `sad` on the CPU path, `gwh` on cuEST - so the two
 can differ without either knowing what the other chose.
 
+The reference SCF of a CASCI or CASSCF is the exception: with no guess named it is
+`gwh`, which every MCSCF reference in the suite was made with, and `guess_set` tells
+that from `auto` written out, which is `sad`. A guess that cannot be built is an
+error there and not a warning (`named_guess`), since the determinant can decide the
+state. The free atoms of the bonding analysis have guesses of their own and never
+see the deck's.
+
 ## Wavefunction stability, and the second-order SCF
 
 `keywords.scf.stability` asks whether a converged SCF is a *minimum* rather than

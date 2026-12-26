@@ -1344,6 +1344,7 @@ contains
       type(driver_config_t) :: driver
       class(qc_method_t), allocatable :: method
       type(error_t) :: parse_error
+      integer :: k
 
       call write_mcscf_input("casci", '"n_active_electrons": 6, '// &
                              '"n_active_orbitals": 6, '// &
@@ -1408,6 +1409,36 @@ contains
       call check(error,.not. driver%method_config%mcscf%ormas_atomic_partition, &
                  "nor hold them to their atoms")
       if (allocated(error)) return
+
+      ! A guess the deck names, told from the default it may spell out.
+      do k = 1, 3
+         select case (k)
+         case (1)
+            call write_mcscf_input("casscf", '"full_valence": true')
+         case (2)
+            call write_mcscf_input("casscf", '"full_valence": true}, "scf": {"guess": "auto"')
+         case (3)
+            call write_mcscf_input("casscf", '"full_valence": true}, "guess": {"type": "sad"')
+         end select
+         call read_json_config_file(SCRATCH_FILE, config, parse_error)
+         call remove_input()
+         call check(error,.not. parse_error%has_error(), parse_error%get_message())
+         if (allocated(error)) return
+         call config_to_driver(config, driver)
+         allocate (method, source=create_method(driver%method_config))
+         select type (m => method)
+         type is (mcscf_method_t)
+            call check(error, m%options%guess_set .eqv. k > 1, &
+                       "whether a guess was named must reach the MCSCF method")
+            if (allocated(error)) return
+            call check(error, trim(m%options%guess) == merge("sad ", "auto", k == 3), &
+                       "the guess must reach the MCSCF method")
+         class default
+            call check(error, .false., "a CASSCF deck should build an mcscf_method_t")
+         end select
+         if (allocated(error)) return
+         deallocate (method)
+      end do
 
       ! The file the orbitals are kept in, over the same hops.
       call write_mcscf_input("casscf", '"n_active_electrons": 6, '// &

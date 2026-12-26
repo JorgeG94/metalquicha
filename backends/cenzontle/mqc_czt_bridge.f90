@@ -5369,6 +5369,10 @@ contains
          !! The partition of a restricted space, from the deck's lists or made
          !! from the lone pairs. Unallocated for a complete one.
       logical :: is_gradient_request
+      integer, allocatable :: guess_kind
+      real(dp), allocatable :: guess_total(:, :), guess_a(:, :), guess_b(:, :)
+         !! Where the reference SCF starts, all as `named_guess` leaves them.
+         !! Unallocated is an absent argument, and the SCF's own `gwh`.
       type(atomic_partition_t), allocatable :: atomic_pairs
          !! The lone pairs held to their atoms. Unallocated leaves them to the
          !! energy, and is then an absent optional argument.
@@ -5719,11 +5723,13 @@ contains
                           " while the error is large, then DIIS")
       end if
 
-      ! TODO(mqc): `keywords.scf.guess` is not passed on, without a word, and
-      ! the default here is `gwh` where the Hartree-Fock path has `sad`. F2 in
-      ! 6-31G from 1.95 Angstrom then starts from a determinant 0.05 to 0.14
-      ! hartree above the lowest, two electrons of a pi* orbital in sigma*, and
-      ! with `keywords.mcscf.freeze_core` its core stays in the energy.
+      call named_guess(settings, mol, guess_kind, guess_total, guess_a, guess_b, error)
+      if (error%has_error()) then
+         call result%error%set(ERROR_VALIDATION, error%get_message())
+         result%has_error = .true.
+         call mol%destroy()
+         return
+      end if
       ! Stored integrals when they fit, as the Hartree-Fock path chooses them.
       if (open_reference) then
          call run_czt_uhf(mol, fragment%nelec, fragment%multiplicity, settings%max_iter, &
@@ -5733,7 +5739,9 @@ contains
                           linear_dependence=settings%linear_dependence, &
                           incremental_fock=settings%incremental_fock, &
                           grad_tol=settings%grad_tol, convergence=scf_conv, &
-                          in_core=eri_fits_in_core(mol%nao), restricted_open=.true.)
+                          in_core=eri_fits_in_core(mol%nao), restricted_open=.true., &
+                          guess=guess_kind, guess_density_alpha=guess_a, &
+                          guess_density_beta=guess_b)
       else
          call run_czt_rhf(mol, fragment%nelec, settings%max_iter, settings%energy_tol, &
                           settings%density_tol, settings%verbose, scf, error, &
@@ -5742,7 +5750,8 @@ contains
                           linear_dependence=settings%linear_dependence, &
                           incremental_fock=settings%incremental_fock, &
                           grad_tol=settings%grad_tol, convergence=scf_conv, &
-                          in_core=eri_fits_in_core(mol%nao))
+                          in_core=eri_fits_in_core(mol%nao), guess=guess_kind, &
+                          guess_density=guess_total)
       end if
       if (error%has_error()) then
          call result%error%set(ERROR_VALIDATION, error%get_message())
@@ -6202,6 +6211,42 @@ contains
 
       call mol%destroy()
    end subroutine run_czt_mcscf
+
+   subroutine named_guess(settings, mol, kind, total, alpha, beta, error)
+      !! The guess a deck names for the SCF before an active space, if it does
+      !!
+      !! A guess that cannot be built is an error here and not a change to
+      !! another, which is a warning before a Hartree-Fock run: which determinant
+      !! an active space is made from can decide the state it ends in.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(czt_molecule_t), intent(in) :: mol
+      integer, allocatable, intent(out) :: kind
+         !! One of `SCF_GUESS_*`; nothing is allocated where the deck names none
+      real(dp), allocatable, intent(out) :: total(:, :), alpha(:, :), beta(:, :)
+         !! (n_ao, n_ao), the density of a guess that has one, and its spins'
+      type(error_t), intent(inout) :: error
+
+      if (error%has_error() .or. .not. settings%guess_set) return
+      allocate (kind)
+      call parse_guess_name(settings%guess, kind, error)
+      if (.not. error%has_error() .and. kind == SCF_GUESS_PROJ) then
+         call error%set(ERROR_VALIDATION, "'basis_set_projection' is not implemented for "// &
+                        "the SCF before a CASSCF or CASCI. Name core, gwh, sac, sad, sap "// &
+                        "or minao.")
+      end if
+      if (.not. error%has_error() .and. any(kind == [SCF_GUESS_SAC, SCF_GUESS_SAD, &
+                                                     SCF_GUESS_MINAO])) then
+         call build_atomic_guess(mol, kind, alpha, beta, error, &
+                                 linear_dependence=settings%linear_dependence)
+         if (.not. error%has_error()) total = alpha + beta
+      end if
+      if (error%has_error()) then
+         call error%set(ERROR_VALIDATION, "the initial guess the deck names, by "// &
+                        "keywords.scf.guess or keywords.guess.type: "//error%get_message())
+         return
+      end if
+      call logger%verbose("  initial guess of the reference SCF: "//guess_display_name(kind))
+   end subroutine named_guess
 
    subroutine mcscf_frozen_core(settings, fragment, n_inactive, want_gradient, n_frozen, error)
       !! How many core orbitals `keywords.mcscf.freeze_core` holds

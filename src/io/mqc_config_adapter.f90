@@ -632,6 +632,8 @@ contains
       if (allocated(mqc_config%guess_type)) then
          driver_config%method_config%scf%guess = mqc_config%guess_type
       end if
+      driver_config%method_config%scf%guess_set = allocated(mqc_config%scf_guess) .or. &
+                                                  allocated(mqc_config%guess_type)
       if (allocated(mqc_config%guess_steps)) then
          driver_config%method_config%scf%guess_steps = mqc_config%guess_steps
       end if

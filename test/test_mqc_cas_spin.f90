@@ -14,7 +14,7 @@ module test_mqc_cas_spin
    use mqc_error, only: error_t
    use mqc_czt_bridge, only: run_czt_mcscf
    use mqc_cuest_iface, only: cuest_scf_settings_t
-   use mqc_physical_fragment, only: physical_fragment_t
+   use mqc_physical_fragment, only: physical_fragment_t, to_bohr
    use mqc_result_types, only: calculation_result_t
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_rhf, only: rhf_result_t, run_czt_uhf
@@ -41,7 +41,10 @@ contains
                   new_unittest("near_diagonal_hamiltonian", quartet_casci), &
                   new_unittest("restricted_space_with_a_quartet_below", ormas_doublet), &
                   new_unittest("avas_on_a_triplet", avas_triplet), &
-                  new_unittest("avas_on_a_doublet", avas_doublet) &
+                  new_unittest("avas_on_a_doublet", avas_doublet), &
+                  new_unittest("a_named_guess_is_where_it_starts", named_guess_closed), &
+                  new_unittest("a_named_guess_for_an_open_shell", named_guess_open), &
+                  new_unittest("a_guess_it_has_not_is_refused", named_guess_refused) &
                   ]
    end subroutine collect_mqc_cas_spin_tests
 
@@ -285,6 +288,120 @@ contains
       if (allocated(error)) return
       call check(error, result%energy%scf, expected, thr=TOL_ENERGY, more=label)
    end subroutine avas_casscf
+
+   subroutine two_configurations(fragment, electrons, guess, energy, error)
+      !! A CASCI of a few electrons in two orbitals, which is the reference SCF's
+      !! determinant and little more; `guess` unallocated leaves it unnamed
+      type(physical_fragment_t), intent(in) :: fragment
+      integer, intent(in) :: electrons
+      character(len=:), allocatable, intent(in) :: guess
+      real(dp), intent(out) :: energy
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(calculation_result_t) :: result
+
+      call tight_settings(settings)
+      settings%mcscf%optimize_orbitals = .false.
+      settings%mcscf%n_active_electrons = electrons
+      settings%mcscf%n_active_orbitals = 2
+      settings%restricted_open = fragment%multiplicity > 1
+      if (allocated(guess)) then
+         settings%guess = guess
+         settings%guess_set = .true.
+      end if
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error,.not. result%has_error, result%error%get_message())
+      energy = result%energy%scf
+      call result%destroy()
+   end subroutine two_configurations
+
+   subroutine named_guess_closed(error)
+      !! F2 at 2.35 Angstrom, where `gwh` leads Hartree-Fock to a determinant 73
+      !! millihartree above the one `sad` finds, and two electrons in two orbitals
+      !! make up all of it but five
+      !!
+      !! A deck that names none starts from `gwh`, as it always has; one that
+      !! writes `auto` out has asked for the CPU's choice, `sad`.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: UNNAMED = -198.695530052490_dp
+         !! From the program as it was before a guess was read here
+      type(physical_fragment_t) :: fragment
+      character(len=:), allocatable :: guess
+      real(dp) :: none, energy
+
+      call diatomic(9, 9, to_bohr(2.35_dp), 1, fragment)
+      call two_configurations(fragment, 2, guess, none, error)
+      if (allocated(error)) return
+      call check(error, none, UNNAMED, thr=1.0e-9_dp, more="no guess named")
+      if (allocated(error)) return
+      guess = "gwh"
+      call two_configurations(fragment, 2, guess, energy, error)
+      if (allocated(error)) return
+      call check(error, energy, none, thr=1.0e-10_dp, more="gwh is what no name means")
+      if (allocated(error)) return
+      guess = "sad"
+      call two_configurations(fragment, 2, guess, energy, error)
+      if (allocated(error)) return
+      call check(error, energy < none - 0.004_dp, "sad did not lead to the lower determinant")
+      if (allocated(error)) return
+      none = energy
+      guess = "auto"
+      call two_configurations(fragment, 2, guess, energy, error)
+      if (allocated(error)) return
+      call check(error, energy, none, thr=1.0e-10_dp, more="auto written out is sad")
+   end subroutine named_guess_closed
+
+   subroutine named_guess_open(error)
+      !! An atom's density reaches a restricted open-shell reference as two
+      !! spins', and NH's triplet is the same from every guess
+      type(error_type), allocatable, intent(out) :: error
+
+      type(physical_fragment_t) :: fragment
+      character(len=:), allocatable :: guess
+      real(dp) :: none, energy
+      character(len=5), parameter :: NAMES(5) = ["core ", "sac  ", "sad  ", "sap  ", "minao"]
+      integer :: k
+
+      call diatomic(7, 1, 1.96_dp, 3, fragment)
+      call two_configurations(fragment, 2, guess, none, error)
+      if (allocated(error)) return
+      do k = 1, size(NAMES)
+         guess = trim(NAMES(k))
+         call two_configurations(fragment, 2, guess, energy, error)
+         if (allocated(error)) return
+         call check(error, energy, none, thr=1.0e-8_dp, more="NH from "//guess)
+         if (allocated(error)) return
+      end do
+   end subroutine named_guess_open
+
+   subroutine named_guess_refused(error)
+      !! One that is not implemented here, and one that is nowhere, by name
+      type(error_type), allocatable, intent(out) :: error
+
+      type(physical_fragment_t) :: fragment
+      type(cuest_scf_settings_t) :: settings
+      type(calculation_result_t) :: result
+      character(len=20), parameter :: NAMES(2) = ["basis_set_projection", "hueckel             "]
+      integer :: k
+
+      call diatomic(7, 7, 2.1_dp, 1, fragment)
+      do k = 1, size(NAMES)
+         call tight_settings(settings)
+         settings%mcscf%full_valence = .true.
+         settings%guess = NAMES(k)
+         settings%guess_set = .true.
+         call run_czt_mcscf(settings, fragment, result)
+         call check(error, result%has_error, "a guess it has not was let pass")
+         if (allocated(error)) return
+         call check(error, index(result%error%get_message(), trim(NAMES(k))) > 0 .and. &
+                    index(result%error%get_message(), "keywords.scf.guess") > 0, &
+                    result%error%get_message())
+         if (allocated(error)) return
+         call result%destroy()
+      end do
+   end subroutine named_guess_refused
 
    subroutine avas_triplet(error)
       !! O2 and NH, whose singly occupied orbitals AVAS has to count once

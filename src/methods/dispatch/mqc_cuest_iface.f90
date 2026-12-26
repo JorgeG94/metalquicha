@@ -229,6 +229,8 @@ module mqc_cuest_iface
          !! Initial guess: 'core', 'gwh', 'sac', 'sad', 'sap', 'basis_set_projection',
          !! or 'auto'. 'auto' lets the backend pick -- the CPU path resolves it
          !! to 'sad' and cuEST to 'gwh'; an explicit spelling wins over both.
+      logical :: guess_set = .false.
+         !! The deck named it. `run_czt_mcscf` starts from 'gwh' where it did not.
       type(guess_step_t), allocatable :: guess_steps(:)
          !! The basis ladder for 'basis_set_projection', one entry per
          !! preliminary SCF in order. The target basis is `basis_set` and is not
@@ -345,6 +347,7 @@ contains
       settings%unrestricted = options%unrestricted
       settings%restricted_open = options%restricted_open
       settings%guess = options%guess
+      settings%guess_set = options%guess_set
       if (allocated(options%guess_steps)) settings%guess_steps = options%guess_steps
       settings%max_iter = options%max_iter
       settings%allow_crap_scf = options%allow_crap_scf
