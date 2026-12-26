@@ -277,6 +277,8 @@ def print_table(result, populations, charges):
         line(name, value)
     print(f"\n     E(Psi)  {result['e_psi']:.10f}   E(Psi0) {result['e_zero']:.10f}   "
           f"free atoms {result['free_energy'].sum():.10f} hartree")
+    print(f"     T + E of formation {table[FORMATION][0] + table[FORMATION][1]:.3f} millihartree: zero "
+          "at an optimised geometry in a complete basis (virial theorem)")
     print(f"     Psi0 holds {100 * result['recovered']:.4f}% of the squared norm\n")
     print("  intra-atomic adaptation, free atom to quasi-atom of Psi0, millihartree")
     print(f"    {'atom':6s}{'step':24s}"
@@ -340,6 +342,8 @@ def print_convergence(runs, exact=None):
             print(f"    {name:30s} {part} " + "".join(f"{x:13.4f}" for x in values)
                   + f"{value:14.4f}{spread:9.4f}"
                   + (f"{exact[name][k]:13.4f}" if exact else ""), flush=True)
+    virial = [r["rows"][FORMATION][0] + r["rows"][FORMATION][1] for r in runs]
+    print(f"    {'T + E of formation':33s}" + "".join(f"{x:13.4f}" for x in virial))
     return summary
 
 

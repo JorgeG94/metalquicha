@@ -2256,6 +2256,31 @@ Which densities reach it:
      "bonding_analysis": {"type": "gms_quao", "minimal_basis": "caambs"}
    }
 
+Past an exact full valence space
+--------------------------------
+
+A full valence space grows out of reach quickly: C\ :sub:`2`\ F\ :sub:`4` is a
+CAS(36,24) of 1.8e10 determinants. ``tools/dmrg_bonding`` gives the table of
+``adaptation_split`` there from a density matrix renormalization group wave
+function, with the core and the valence space optimised for it and no lone pair
+set apart. It is a Python tool beside the program and not a keyword of the deck;
+it runs the reference implementation the validation suite is pinned to, takes a
+geometry and a list of bond dimensions, and prints every row against bond
+dimension:
+
+.. code-block:: bash
+
+   python3 tools/dmrg_bonding/dmrg_bonding.py c2f4.xyz --basis sto-3g \
+       --bond-dimensions 250,500,750,1000 --threads 4
+
+It needs PySCF and the package ``block2`` (Zhai and Chan, *J. Chem. Phys.*
+**154**, 224116 (2021); Zhai *et al.*, *J. Chem. Phys.* **159**, 234801 (2023)),
+which is GPL-3.0, is not distributed with metalquicha and is installed by the
+user. The tool's ``README.md`` has how it compares with this program's own table
+where exact CI can be done, what it refuses, and what
+C\ :sub:`2`\ F\ :sub:`4` needs. **The energy converges before the rows do**: read
+the largest change of a row between bond dimensions, not the energy's.
+
 What is refused, and when
 -------------------------
 

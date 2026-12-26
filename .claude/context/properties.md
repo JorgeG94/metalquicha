@@ -1206,6 +1206,38 @@ multiplicity names (`.claude/context/methods.md`, "CASCI and CASSCF: which
 state"); its wave function is inherited when it has the molecule's spin,
 without asking whether it is the lowest one.
 
+**A full valence space past exact CI is analysed by `tools/dmrg_bonding`**, a
+matrix product state in place of the CI, through the `solver` argument of
+`ieda_formation_reference.formation`. In the quasi-atomic orbitals with each
+atom's contiguous on the chain, `Psi0` is the state with the wrong electron
+numbers struck out at the bonds between atoms: exact for the stored state. It
+agrees with this program's own table to a few 1e-3 millihartree wherever exact CI
+can be done, open shells included. What it cost to find out:
+
+- **A truncated state loses quantum numbers and sweeping does not bring them
+  back.** Triplet CH2 taken from bond dimension 10 to 80 converged, discarded
+  nothing and was 0.21 millihartree too high, with rows 3 to 12 away; noise up to
+  1e-3 did not move it. `Chain.widen` adds a small random state with every
+  quantum number before each increase.
+- **block2's `to_block2` guesses the spin an open shell is embedded with from the
+  first block it meets**, and after the projection that is the wrong one: a
+  neutral weight of 9% for 33% in CH2, with the energy, the populations and the
+  absence of interference in `Psi0` all right. O2 was right by luck. Pass
+  `left_vacuum`, and hold `<Psi0|Psi>` to `<Psi0|Psi0>`, which catches it.
+- **The state that comes out of two-site sweeps is truncated after its last
+  optimisation**; one-site sweeps on a copy make it stationary before the
+  density matrices are taken.
+- **Neither the energy nor the discarded weight says the rows are converged, and
+  extrapolating the rows in the discarded weight is worse than taking the last
+  value.** The largest change of any row between bond dimensions is the measure.
+- **The order of the atoms decides the cost.** C2F4 as F F C C F F discards
+  1.5e-5 at bond dimension 250, as F C F F C F 1.7e-4, as C C F F F F 2.4e-3,
+  and that last state is above Hartree-Fock at 125.
+- **C2F4's rows are 0.2 from settled at bond dimension 1000 with a relaxed core and
+  0.09 with the Hartree-Fock one**, and its core is soft: relaxing it is worth 0.06
+  millihartree of energy and 280 of exclusion. Optimise the orbitals at the bond
+  dimension the table is read at. The tool's README has the sizing.
+
 **The pair arrays hold the whole pair energy in both `(A,B)` and `(B,A)`, so
 every term is deposited in full and the total is half the sum.** It is
 tempting to halve a term because the loop reaches the pair in both orders;
