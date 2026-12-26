@@ -27,6 +27,7 @@
         "lone_pair_partition": "atomic"
       },
       "freeze_core": true,
+      "max_macro_iter": 300,
       "checkpoint": "c2f4_paper_h2_atomic.orb"
     }
   },

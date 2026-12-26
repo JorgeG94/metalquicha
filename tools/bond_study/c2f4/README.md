@@ -80,8 +80,11 @@ the virial theorem open in C2F4, where it left 4 in ethane.
 on it, and an STO-3G run made before the decks had this line stands for that. The other
 rows of its table stand as well. To have the first two and the total again from another
 atom, change the line and run the deck again in the same directory: it starts from its
-`.orb` file and costs one CI, the check of its minimum and the trial of the lone pairs.
-For C and F the atoms themselves take seconds.
+`.orb` file. **That is not free.** The minimum is proved again and the lone pairs are tried
+again, which is two fifths to a half of a run with holes: HOF with two took 160 CI products
+for the first run's 401, and 383 for 779 at a fixed CI vector. With no hole it took 2
+minutes for 8.5. So decide on the atom before three or four holes. For C and F the atoms
+themselves take seconds.
 
 ## 1. Build
 
@@ -340,8 +343,21 @@ products for 440 and 73 transition densities. No CI vector follows the orbitals 
 whether they are at a minimum is found by turning them a little some 15 ways and solving
 the CI at each. That is the `curvature` in the line where the gradient has vanished, and
 about half of the products. `the gradient has vanished at a saddle point` there is not a
-fault. Formaldehyde with two holes meets one in a basis with polarization functions, and
-takes three times the products to its minimum.
+fault.
+
+**What it costs beside coupled steps** differs from molecule to molecule. In 70 pairs of
+runs on small molecules, in cc-pVDZ and 6-311++G(2d,2p), 64 took 1.1 to 2.1 times the CI
+products. Two things make it more:
+
+- A saddle on the way. Formaldehyde with two holes meets one in a basis with polarization
+  functions, and took 2.1 to 4.2 times the products and 64 to 85 macro-iterations for 33.
+- A minimum that is nearly flat, which takes many turns to tell from a saddle. CH2F2 with
+  two holes has a lowest curvature of 1.5e-3, met no saddle, and took 2994 products for
+  686, 2418 of them on the curvature.
+
+Neither can be told beforehand for C2F4. The paper's decks with holes allow 300
+macro-iterations for the usual 100. **A run that reaches the limit is not lost**: it says
+`Raise keywords.mcscf.max_macro_iter`, and the same command goes on from its `.orb` file.
 
 `h4_atomic` needs 473 GB on 104 threads and 460 on 52, of the machine's 512 GiB, 550 GB.
 Beside them come the 6 GB of integrals, some 2 GB of matrices and the program, so **480 GB
@@ -369,20 +385,23 @@ the log says how many: `h2_atomic` with `memory_gb` 100 takes 66.
 **Time.** A CI product costs what it costs in STO-3G, since the determinants are the
 same, and a run that steps the orbitals takes more of them: CF4 with two holes took 239
 products in STO-3G and 440 in 6-31G, with 73 transition densities at two or three
-products' time each. So count on `700 t` for two holes, with the `t` of section 2, on
-five to seven times that for three and on 17 to 29 times for four, a fifth more for the
-smaller subspace of its CI solver, and three times it all if it meets a saddle:
+products' time each. So count on `700 t` for two holes, with the `t` of section 2, and on
+five to seven times that for three. Four holes are stepped at a fixed CI vector: 1.4 to 2
+times CF4's 440 products and a density for each of some 60 CI solves, `800 t` to `1000 t`,
+each 17 to 29 times as long, and a fifth more for the smaller subspace of its CI solver.
+With a saddle or a flat minimum on the way it can be `2200 t`, the last column:
 
-| `t` | `h2_atomic` | `h3_atomic` | `h4_atomic` |
-|---|---|---|---|
-| 3 s | 35 min | 3 to 4 h | 12 to 20 h |
-| 6 s | 1.2 h | 6 to 8 h | 1 to 1.7 days |
-| 12 s | 2.3 h | 12 to 16 h | 2 to 3.5 days |
+| `t` | `h2_atomic` | `h3_atomic` | `h4_atomic` | `h4_atomic`, at the worst |
+|---|---|---|---|---|
+| 3 s | 35 min | 3 to 4 h | 14 to 29 h | 2.7 days |
+| 6 s | 1.2 h | 6 to 8 h | 1.1 to 2.4 days | 5.3 days |
+| 12 s | 2.3 h | 12 to 16 h | 2.3 to 4.8 days | 11 days |
 
 On top, the orbital Hessian's 4896 rows are diagonalised once a round, some hundred rounds
 a run: by operation count half a minute to a minute each on one MKL thread, an hour or
 two with 103 cores idle, which is why MKL is given its threads here. Expect 1 to 5 h for
-two holes, 4 to 30 for three and half a day to four days for four. No run with holes has
+two holes, 4 to 30 for three and half a day to five days for four, twice that if it is one
+of the hard ones. No run with holes has
 been made in this basis, and none with four in any. A killed one goes on from its `.orb`
 file (section 6).
 
@@ -409,9 +428,17 @@ four the optimisation took two hours. So these are minutes each on 104.
   modification of its two hydrogens is 552 and 108 millihartree. The four fluorines and
   the two carbons should agree to 0.01. If they do not, the total rows stand and those of
   single atoms are one of several equal choices.
-- **Warnings.** `did not reach` or `did not settle` is no result: run the deck again and
-  it goes on (section 6). `the bonding analysis could not run` is a good energy without a
-  table, and the line says why.
+- **Warnings.** `did not reach` or `did not settle` is no result: the run had its 300
+  macro-iterations. Run the deck again and it goes on (section 6).
+- **`stopped improving`** is no result either, and not a fault of the deck. A step that
+  should have lowered the energy raised it by more than the energy is uncertain by, and so
+  did shorter ones. With lone pairs on their atoms that uncertainty is 1e-10 hartree or so,
+  from the angles that hold them, and not rounding alone. **Run the same deck again**: it
+  starts from the `.orb` file with steps of any length allowed. **Do not raise
+  `orbital_convergence`**, since the table is first order in what is left of the gradient.
+  If it stops at the same place a second time, send the log.
+- `the bonding analysis could not run` is a good energy without a table, and the line says
+  why.
 - A finished run ends with the table `resolution of the energy of formation` and
   `Total processing time`.
 
