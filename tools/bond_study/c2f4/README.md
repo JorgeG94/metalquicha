@@ -12,7 +12,8 @@ In this order:
 1. [Build](#1-build).
 2. [STO-3G sizing runs](#2-sto-3g-how-many-holes), which decide how many holes are
    enough, and nothing else.
-3. [The geometry](#3-the-geometry), in the paper's basis.
+3. [The geometry](#3-the-geometry), in the paper's basis. It has been run and is in the
+   kit as `c2f4_paper_opt.xyz`, so this step can be left out.
 4. [The production runs](#4-production), in the paper's basis at that geometry.
 
 then [what to look at](#5-what-to-look-at-in-an-output), [after a kill](#6-after-a-kill)
@@ -42,9 +43,8 @@ of fixed exponents is not, at any geometry: with no hole T of formation is -2334
 millihartree at `c2f4.xyz`, the wrong sign, for an E of -675. From Hartree-Fock atoms it
 is -2351 there and -2742 at the STO-3G minimum, and at the same `c2f4.xyz`, which is no
 minimum of either, `-V/T` of formation is 1.51 in 6-31G and 1.76 in cc-pVDZ, where it is
-to be 2. The number of
-determinants does not depend on the basis, so STO-3G still says what holes cost and
-buy.
+to be 2. In the paper's basis at its own minimum it is 2.06 (section 3). The number of
+determinants does not depend on the basis, so STO-3G still says what holes cost and buy.
 
 ### The free atom
 
@@ -64,9 +64,17 @@ two holes, in millihartree:
 | `"uhf"` | 543.2, -411.0 | 1166.4, 2534.7 | -350.7, 272.0 |
 
 The check on `-V/T` in section 5 rests on it too. T + E of an atom is zero only as far as
-its basis lets it be, and in this basis the Cartesian atoms come closest: counted from
-ethane and F2, T + E of formation of C2F4 at its minimum should be 2 millihartree, and
--45 from either of the others, which is a `-V/T` of 2.06.
+its basis lets it be, and so is T + E of formation at the molecule's minimum. Measured,
+`c2f4_paper_h0_relaxed` at the geometry of section 3, in millihartree:
+
+| `free_atom` | E of formation | T | V | T + E | `-V/T` |
+|---|---|---|---|---|---|
+| `"mcscf_cartesian"` | -764.224 | 724.331 | -1488.555 | -39.9 | 2.0551 |
+| `"mcscf"` | -774.833 | 690.962 | -1465.795 | -83.9 | 2.1214 |
+| `"uhf"` | -772.896 | 685.046 | -1457.941 | -87.9 | 2.1282 |
+
+The Cartesian atoms come closest, and none gives 2: this basis leaves 40 millihartree of
+the virial theorem open in C2F4, where it left 4 in ethane.
 
 **It does not enter `E(ORMAS-SCF)`**, so the choice of holes in section 2 does not depend
 on it, and an STO-3G run made before the decks had this line stands for that. The other
@@ -218,6 +226,22 @@ memory: 13 GB with four holes.
 
 ## 3. The geometry
 
+**It is in the kit**, `c2f4_paper_opt.xyz`, from this deck on four cores: ten gradients,
+two hours, from the cc-pVDZ minimum below.
+
+| paper's basis, no hole, core relaxed | |
+|---|---|
+| C-C | 1.33076 Angstrom |
+| C-F | 1.31811 Angstrom |
+| F-C-C | 123.554 degrees |
+| E | -473.760636910086 hartree |
+| largest component of the gradient | 8.4e-7 hartree/bohr |
+
+D2h symmetry is not asked for, and was kept to 2e-9 Angstrom. **Every production deck
+reads `c2f4_paper_opt.xyz`** and refuses to start without it.
+
+To make it again, as a check of the build:
+
 ```bash
 nohup $MQC c2f4_paper_opt.json >> c2f4_paper_opt.log 2>&1 &
 ```
@@ -228,12 +252,11 @@ its core relaxed; with the core held there is no gradient. When it has finished,
 
 ```bash
 head -2 output_c2f4_paper_opt_optimized.xyz   # has to say `converged`, not `NOT CONVERGED`
-cp output_c2f4_paper_opt_optimized.xyz c2f4_paper_opt.xyz
 ```
 
-**Every production deck reads `c2f4_paper_opt.xyz`** and refuses to start without it.
-`output_c2f4_paper_opt_optimization.json` has the same as `converged`, `final_energy`
-and `final_gradient_max`, with the whole path.
+and its energy should be the one above to 1e-8 hartree and its lengths to 1e-4
+Angstrom. `output_c2f4_paper_opt_optimization.json` has the same as `converged`,
+`final_energy` and `final_gradient_max`, with the whole path.
 
 **The tolerance** is 1e-5 hartree/bohr on the largest component, for the default 4.5e-4.
 Away from a minimum `2T + V` is minus the sum of every nucleus's position times the
@@ -241,8 +264,8 @@ gradient there, so what is left of the gradient goes into the virial ratio: up t
 20 millihartree at the default and under 0.5 at 1e-5, for an energy of formation near
 -750. `orbital_convergence` is 1e-7, so that the gradient is good to that.
 
-The deck was run in cc-pVDZ, from the same start: ten gradients, to a largest component of
-5e-7. D2h symmetry is not asked for, and was kept to 4e-9 Angstrom.
+The deck was run in cc-pVDZ as well, from `c2f4.xyz`: ten gradients, to a largest
+component of 5e-7.
 
 | cc-pVDZ, no hole | C-C | C-F | F-C-C | E |
 |---|---|---|---|---|
@@ -255,12 +278,22 @@ Cartesian atoms it would be some 1.7: in cc-pVDZ those have more functions than 
 molecule by an s on every atom, which the paper's basis has less need of.)
 
 **The geometry is the minimum of the zero-hole wave function, and not of the ones with
-holes.** Those have no gradient here. So `-V/T` of formation is to be 2 in
-`c2f4_paper_h0_relaxed`, and that is the check on the geometry and the basis. Ethane in
-this basis missed `T = -E` by 4 millihartree, which would be a hundredth here. In the
-hole runs it differs from 2 by how far their own minimum is and by the
-held core (22 millihartree in T and V of ethane), which is a result to report and not a
-fault of the run.
+holes.** Those have no gradient here. **`-V/T` of formation is not 2 there in this basis,
+and that is measured and no fault of a run:**
+
+| at `c2f4_paper_opt.xyz`, Cartesian atoms | E(ORMAS-SCF) | E of formation | T | V | `-V/T` |
+|---|---|---|---|---|---|
+| `c2f4_paper_h0_relaxed` | -473.760636910086 | -764.224 | 724.331 | -1488.555 | 2.0551 |
+| `c2f4_paper_h0_frozen` | -473.760600875004 | -764.188 | 752.189 | -1516.377 | 2.0160 |
+
+The gradient is under 1e-6 and the wave function is variational, so the 40 millihartree
+by which T misses `-E` are the basis, whose exponents are fixed. For scale: the
+molecule's Hartree-Fock energy at this geometry has a `-V/T` of 2.0013, which is 600
+millihartree of T + E in 473 hartree, and the paper's carbon atom misses by 8. Ethane in
+this basis missed by 4 in its energy of formation. Holding the core moves T and V by 28
+where it moves the energy by 0.04, as it moved them by 22 in ethane. In the hole runs
+`-V/T` differs from the 2.016 of `h0_frozen` by how far their own minimum is, which is a
+result to report.
 
 ## 4. Production
 
@@ -353,15 +386,16 @@ two holes, 4 to 30 for three and half a day to four days for four. No run with h
 been made in this basis, and none with four in any. A killed one goes on from its `.orb`
 file (section 6).
 
-The optimisation is ten to twenty gradients and a zero-hole table one CASSCF. The one
-gradient took a quarter of an hour on two threads of a busy machine, so these are minutes
-each here, and the whole of section 3 an hour or two at the most.
+The optimisation is ten gradients and a zero-hole table one CASSCF. On two threads a
+table took 8.5 minutes, and 2 more from another free atom out of its `.orb` file; on
+four the optimisation took two hours. So these are minutes each on 104.
 
 ## 5. What to look at in an output
 
-- **`virial ratio of formation`**, `-V/T`, under the table. 2 for `h0_relaxed`; below
-  1.97, the geometry is not the minimum or not of this basis. For the others see
-  section 3.
+- **`virial ratio of formation`**, `-V/T`, under the table. 2.0551 for `h0_relaxed` and
+  2.0160 for `h0_frozen`, with the energies of section 3 to 1e-8 hartree: these two are
+  the check of the build and the geometry before a run with holes. They are not 2
+  because of the basis (section 3). For the runs with holes see there too.
 - **The cost of the atomic split**, `E(ORMAS-SCF)` of an `_atomic` run less that of its
   `_energy` partner. Only STO-3G has the partners.
 - **`lone pairs held: the energy still changes by up to`**: the slope that is left as a

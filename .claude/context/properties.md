@@ -591,6 +591,16 @@ Coulombic -36576, the total right and nothing flagged. What it cost to find out:
   the paper has 3801.5 and the relaxed core 3802.7. So the owner freezes only
   runs with lone-pair holes; full valence CASSCFs and zero-hole ORMAS relax it,
   and rows with the core in them do not compare across the two.
+- **`-V/T` of formation is not 2 at a minimum in the paper's basis, and how far off
+  depends on the molecule and the free atom.** C2F4 with no hole at its own
+  minimum in 6-311++G(3df,3pd) (C-C 1.33076, C-F 1.31811 Angstrom, 123.554
+  degrees, gradient 8e-7): 2.0551 from `mcscf_cartesian` atoms, 2.1214 from
+  `mcscf`, 2.1282 from `uhf`, which is T + E of formation of -39.9, -83.9 and
+  -87.9 mEh, and 2.0160 with the core held. Ethane's 4.3 was no measure of the
+  basis. An estimate of 2 mEh for C2F4, made from ethane and from F2 and CH3F
+  away from their minima, was in the run kit as a check before it was run. A
+  virial figure is a check only against the same number measured at a converged
+  minimum in the same basis.
 
 **The subspaces need not be a property of the wave function, and then the
 confined table is not either** (`mqc_ormas_partition`,
