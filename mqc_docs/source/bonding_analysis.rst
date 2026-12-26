@@ -854,8 +854,11 @@ Angstrom in Cl\ :sub:`2`, from 28.7 to 19.8 between 2.45 and 2.46 in F\ :sub:`2`
 log warns where the eigenvalue is between 1e-10 and 5e-4, which is where a
 row spreads by 0.01 millihartree or more. At a convergence of 1e-10 the spread is
 5e-4 to 8e-4 short of that length and still 0.14 at 2.455 Angstrom in F\ :sub:`2`.
-A partition that holds the free orbitals gives the free table at any length, and
-there is no warning.
+With `Lone pairs held to their atoms`_ there is no warning, for there is no second
+curve to be near: the confined orbitals are the free ones, and what the rows
+depend on is the convergence itself. F\ :sub:`2` in 6-31G with one hole has them
+within 0.012 millihartree at every ``orbital_convergence`` from 1e-5 to 1e-8,
+between 1.41 and 2.50 Angstrom, though the eigenvalue is in that range.
 
 **A bond scan can also jump because the wave function does.** Past those lengths the
 orbital optimisation has more than one state to end in, by its starting
@@ -934,7 +937,7 @@ millihartree in energy, kinetic and potential part, and equivalent atoms to 1e-7
 electrons. With such a partition ``restrict_localization`` changes what the
 analysis costs and not what it says. N\ :sub:`2`, CO and BF in STO-3G with one hole,
 whose confined tables are refused for the lone pairs of the energy, have one here;
-their wave functions lie 6, 12 and 25 millihartree above the energy's.
+their wave functions lie 6.5, 12 and 25 millihartree above the energy's.
 
 .. list-table:: Interference row, one hole (CF\ :sub:`2`: two), core held, millihartree
    :header-rows: 1
@@ -1001,8 +1004,11 @@ their wave functions lie 6, 12 and 25 millihartree above the energy's.
      - -2931
      - -2928
 
-**What it costs depends on the holes there are for the lone pairs.** A lone pair
-gives to a neighbour by leaning towards it or by an excitation, and only the
+**What it costs has to be looked at in every molecule.** With one hole it has been
+0.8 millihartree (NH\ :sub:`3`) and 25 (BF): most molecules of the table are under
+6, and CH\ :sub:`2` in 6-31G is at 10, ozone in STO-3G at 11, CO at 12 and
+CF\ :sub:`2` at 20. **It depends on the holes there are for the lone pairs.** A lone
+pair gives to a neighbour by leaning towards it or by an excitation, and only the
 second is left. One hole is one lone pair's at a time. CF\ :sub:`2` in STO-3G, six
 lone pairs on its fluorines and the carbon's left with the bonds, is 73.7
 millihartree above the energy's choice with no hole, 20.4 with one, 2.6 with
@@ -1022,7 +1028,50 @@ well: with it the two oxygens of H\ :sub:`2`\ O\ :sub:`2` hold 8.223 and 8.230
 electrons, water's hydrogens differ by 0.001, and different starts end on
 different minima. The freely localized orbital modification of HF moves by 64
 millihartree between the two rules, so it depends on this choice, which is
-stated here for that reason. :doc:`input_files` has the exact conditions.
+stated here for that reason.
+
+**Nor is it the minimum of another energy, and the rows know.** The orbitals are
+stationary for hybrids carried along rigidly as the valence space rotates, and
+the hybrids are natural orbitals where it ends. That they are carried is a choice.
+Made the natural orbitals of every valence space on the way, they give another
+energy to minimise, whose slope at the point reported here is 1 to 3
+millihartree per radian and whose minimum is close by in energy and not in the rows:
+
+.. list-table:: From hybrids carried to hybrids that follow, 6-31G, one hole, millihartree
+   :header-rows: 1
+   :widths: 28 24 24 24
+
+   * -
+     - Energy
+     - Largest change of a row
+     - Largest in its kinetic part
+   * - NH\ :sub:`3`
+     - -0.0004
+     - 1.3 (orbital modification)
+     - 3.0
+   * - H\ :sub:`2`\ O
+     - -0.0018
+     - 2.5 (exclusion)
+     - 6.7
+   * - HF
+     - -0.0056
+     - 6.7 (exclusion)
+     - 15.6
+
+So the rows of these tables mean something to a few millihartree and not beyond,
+however many digits repeat; that is also the reason to compare only tables made
+by the same rule. :doc:`input_files` has the exact conditions.
+
+**A stretched single bond is where this can fail.** The rule has places it leads
+away from: in F\ :sub:`2` from about 1.9 Angstrom, one with the bonding orbital of
+one fluorine a pi orbital, 2 to 25 millihartree too high, with 8.997 and 9.003
+electrons on the two atoms and its own exclusion and interference. Everything is
+stationary there and the curvature is positive. The hybrids are therefore turned a little
+before the run is called converged, and have to come back (the log says "lone
+pairs turned a little"). F\ :sub:`2` in 6-31G converges on the lower state at all
+the lengths tried from 1.3 to 2.6 Angstrom, in up to 93 macro-iterations; at 2.8 it
+does not in 100 and is refused, as it is in STO-3G. From 2.6 on two states are all but
+degenerate and the bonding orbitals tilt off the axis.
 
 **Tetrafluoroethylene** is what this is for: 36 valence electrons in 24
 orbitals, 18,116,083,216 determinants. With the twelve fluorine lone pairs

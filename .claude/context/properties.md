@@ -697,11 +697,14 @@ taken of one subspace at a time. What it cost to find out:
   family appears; exclusion, Coulombic and interference, never orbital
   modification. The eigenvalue goes as the square of the error in the orbitals
   until it is one: over 1e-10 the spread is 0.01 mEh or more, and past 5e-4 it is
-  under that again, which are the two ends of the warning. A partition that
-  holds the free orbitals has the free table, so it is not warned of: F2 in 6-31G
-  with atomic lone pairs has an eigenvalue of 2.7e-4, and its confined and free
-  rows are the same at every threshold from 1e-5 to 1e-10. Exclusion steps there
-  by 8 to 9 mEh in 0.005 to 0.01 A.
+  under that again, which are the two ends of the warning. Atomic lone pairs are
+  not warned of (`rests_on_convergence`): their partition is the free one by the
+  constraint and not by a family's maximum, and F2 in 6-31G, eigenvalue 2.7e-4 to
+  3.7e-4, has its rows within 0.012 mEh from 1e-5 to 1e-8 at ten lengths. Holding
+  the free orbitals is not reason enough by itself. The character is second
+  order in the orbitals, so agreeing to 1e-9 is 3e-5 in them and in the rows; and
+  the warning was right about an atomic run while one could still end on hybrids
+  that would not stay. Exclusion steps there by 8 to 9 mEh in 0.005 to 0.01 A.
 - **A stretched bond's wave function is itself one of several**, by the starting
   orbitals: F2 at 2.60 A, Cl2 at 3.65 and ClF at 2.60 end 1.5e-4 to 1.6e-4 hartree
   apart, with different rows. That is the optimiser's, and a scan can jump by it.

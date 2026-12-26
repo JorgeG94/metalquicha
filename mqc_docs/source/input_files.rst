@@ -1966,11 +1966,12 @@ orbitals are optimised:
        "ormas": {"lone_pair_holes": 1, "lone_pair_partition": "atomic"}
      }
 
-  The energy is then **not a minimum of the active space's energy**, and lies
-  above the default's: by 1 to 6 millihartree with one hole in ten small
-  molecules, by 12 in CO, 20 in CF\ :sub:`2` and 25 in BF (STO-3G), and by 93 in
-  C\ :sub:`2`\ F\ :sub:`4`, where
-  twelve lone pairs share the hole. More holes bring it down fast.
+  The energy is then **not a minimum of the active space's energy**, nor of any
+  other, and lies above the default's. By how much is particular to the molecule:
+  with one hole from 0.8 millihartree in NH\ :sub:`3` to 25 in BF, with 10 to 12 in
+  CH\ :sub:`2`, ozone and CO and 20 in CF\ :sub:`2`, and 93 in
+  C\ :sub:`2`\ F\ :sub:`4`, where twelve lone pairs share the hole. Run
+  ``"energy"`` beside it to know. More holes bring it down fast.
   `What it holds and what it does not`_ is below, and :doc:`bonding_analysis` has
   what it is for. How many lone pairs each atom has is decided as without it.
   Refused with lists of ``subspaces``, with a CASCI, with the core free, and
@@ -2009,7 +2010,7 @@ can have several minima within a few microhartree.
 
 .. _What it holds and what it does not:
 
-With ``"lone_pair_partition": "atomic"`` the result satisfies three conditions:
+With ``"lone_pair_partition": "atomic"`` the result satisfies four conditions:
 
 1. every lone pair lies in the space of its own atom's quasi-atomic orbitals,
    which are those of the final valence space;
@@ -2017,9 +2018,25 @@ With ``"lone_pair_partition": "atomic"`` the result satisfies three conditions:
    density matrix: no density is shared between a lone pair and a bonding
    orbital of one atom. With ``lone_pair_holes: 0`` every choice of them is full,
    and the energy chooses instead;
-3. the energy is stationary, and a minimum, in the rotations of the valence
-   space into the empty orbitals, each atom's lone pairs and bonding orbitals
-   following their atom.
+3. the energy is stationary, with a positive curvature, in the rotations of the
+   valence space into the empty orbitals **if each atom's lone pairs and bonding
+   orbitals are carried along rigidly**: they stay in their atom's space and as
+   close as they can to what they were;
+4. turned a little out of what the second condition asks for, by 0.02 radians and
+   every one by another angle, the lone pairs come back.
+
+These are conditions met together, and not the minimum of one energy. The second
+sets the lone pairs back to natural orbitals between the steps the third counts,
+which may raise the energy. Lone pairs that were natural orbitals all along the
+way would end 0.0004 to 0.006 millihartree lower in NH\ :sub:`3`, water and HF, but
+with rows of the energy of formation up to 7 millihartree different in energy and 16
+in kinetic energy (:doc:`bonding_analysis`). The convention in the third is a
+choice, and those are its size.
+
+The fourth is there because the first three can hold at a point the lone pairs
+would leave, which no curvature of the energy shows. Between stationary points
+that pass, nothing chooses. It costs a few macro-iterations; a run that has none
+left for it is not converged, and says so.
 
 It is not stationary in any rotation of a lone pair into a bonding orbital, of
 its own atom (but with no hole) or of another. The log gives the largest slope
@@ -2027,6 +2044,12 @@ left there, and says that this is no minimum of the active space's energy; the
 curvature it prints is of the rotations in the third condition. A minimal basis
 with the core frozen has none of those, and the second condition is all there is
 to iterate.
+
+A stretched single bond is the hard case. F\ :sub:`2` in 6-31G needs 30 to 90
+macro-iterations beyond 2 Angstrom, and at 2.8 the default 100 are not enough.
+The Hartree-Fock determinant it starts from is made from the ``gwh`` guess
+whatever ``keywords.scf.guess`` says, and beyond 1.9 Angstrom that is not the
+lowest one: its core, which stays frozen, puts the energy 3e-6 hartree off.
 
 **The minimum is a local one, and which one it is depends on the start.** An
 ORMAS-SCF has several more often than a CASSCF. That same water has another, 1.0

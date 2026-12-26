@@ -498,10 +498,47 @@ The methods:
     plane of fluorine's two sigma orbitals. The fullest natural orbitals of each atom's
     density block came out the same from six starts in seven molecules, to 2e-10
     hartree, with equivalent atoms equal to 1e-8.
+  - **That is two conditions and no functional.** `keep` carries the hybrids along
+    rigidly during a step and `turn_hybrids` resets them between steps. Letting
+    them follow the density at every valence space gives an energy with a minimum
+    of its own, only 0.0004, 0.0018 and 0.0056 mEh lower in NH3, H2O and HF (6-31G),
+    whose rows differ by up to 1.3, 2.5 and 6.7 mEh in E and 3.0, 6.7 and 15.6 in T.
+    So the rows depend on the convention at that level, and more digits of
+    convergence say nothing about it.
+  - **A fixed point of the rule can be one it leads away from, and nothing in the
+    energy says so.** Stretched F2: the bonding orbital of one fluorine a pi
+    orbital, stationary by symmetry, curvature +1, 2 to 25 mEh too high. With `f`
+    the turn asked for and the rest relaxed, the eigenvalues of `df/dangle` are
+    -0.75 to -1.05 where hybrids rest and one is +2 to +7 there. Anderson's
+    extrapolation is a quasi-Newton step and goes to either kind. So the run
+    turns all hybrids a little at convergence and has to see them return
+    (`nudge_hybrids`), and extrapolates only from turns that were followed by
+    less asked for.
+    - *The nudge has to be in natural orbitals and lopsided.* In whatever basis
+      the hybrids had, it happened to have none of the direction that grows; with
+      angles alike on both atoms it had little of the gerade one, and F2 at 2.6 A
+      passed on a state 17 microhartree up.
+    - *Asking for nothing is not having come back.* Along a valley the density
+      follows the hybrids wherever they are, so the distance is measured too
+      (`shadow`). About an axis they stay as well, at one energy: F2 at 2.6 A.
+    - *The CI has to be converged against the gap.* With another state 0.5 mEh up a
+      residual of 1e-3 of the angle asked for made the next angle wrong by twice
+      itself, and runs hung at 1e-4 (`LESS_SLACK`).
+    - *A degenerate density on the way is no error.* Only at convergence.
+    - The energy as a guide does not work: at F2's fixed point it still falls by
+      0.13 mEh as the hybrids turn by 0.1.
+    - From lone pairs turned by up to 0.6 radian at random, 48 of 102 runs of F2
+      over 17 lengths converge, always on the lowest state, and the others end
+      without a result. From the deck's own start all 17 do.
+  - **`run_czt_mcscf` starts from the `gwh` guess whatever the deck says.** From
+    1.95 A F2's determinant there is an excited one (pi* emptied into sigma*),
+    and that is why the fixed point above was met: from the lowest one no run up
+    to 2.55 A comes near it.
   - That rule raises the energy, so it cannot be part of a step: the hybrids are
     turned between steps, when the gradient is a tenth of what they lack. Run
     to convergence before each turn it took three times the products (H2CO 1707
-    for 467). Now it costs no more than the unconstrained run.
+    for 467). Now it costs no more than the unconstrained run, and trying the
+    hybrids at the end 40 to 90 per cent on top in small molecules.
   - **With no hole the density cannot choose**: every lone pair is full whatever it
     is. The energy does then, has one minimum in the six molecules tried, and
     keeps their symmetry.
@@ -513,7 +550,8 @@ The methods:
     its six fluorine pairs (carbon's has a share of 0.893 and is not counted),
     in STO-3G 73.7, 20.4, 2.6 and 0.2 millihartree with none to three holes, in
     6-31G 11.5 with two, C2F4 with twelve lone pairs and one hole 93. Few pairs
-    are no guarantee: one hole in STO-3G costs CO 12 and BF 25.
+    are no guarantee: one hole costs N2 6.5, CO 12, BF 25 and O3 11 in STO-3G, and
+    singlet CH2 10 in 6-31G.
   - The reference is `AtomicLonePairs` in `ormas_scf_reference.py`: Jacobi sweeps
     for the atoms and their response by finite differences. BFGS on the energy
     leaves a gradient of 4e-8, and with it 7e-4 millihartree in a row; the
