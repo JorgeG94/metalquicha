@@ -369,6 +369,12 @@ each here, and the whole of section 3 an hour or two at the most.
 - **`and they came back`** at the end of an optimisation with atomic lone pairs: the
   lone pairs were turned a little and settled where they had been. `that was no place to
   rest` on the way is the same test finding a false minimum and going on.
+- **The same rows for like atoms.** With lone pairs held to their atoms the minimum can
+  have less symmetry than the molecule: formaldehyde with two holes does in
+  6-311++G(2d,2p), 1.8 millihartree under the symmetric point, and the orbital
+  modification of its two hydrogens is 552 and 108 millihartree. The four fluorines and
+  the two carbons should agree to 0.01. If they do not, the total rows stand and those of
+  single atoms are one of several equal choices.
 - **Warnings.** `did not reach` or `did not settle` is no result: run the deck again and
   it goes on (section 6). `the bonding analysis could not run` is a good energy without a
   table, and the line says why.
