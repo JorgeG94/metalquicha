@@ -456,6 +456,28 @@ The methods:
   It is for runs with a hole and not a default: the energy is then not
   variational in the core, and T and V of an energy of formation move by tens of
   millihartree for hundredths in E (ethane; `properties.md`).
+- **`keywords.mcscf.checkpoint` keeps the orbitals and not the CI vector**
+  (`mqc_czt_orbital_file`), which is found again in some thirty products and
+  would be 23 GB for C2F4 with four holes. They are written on the first line of
+  the macro-iteration, before anything that can `cycle` or `exit`, and once more
+  after `canonicalize_closed`. The file has no fingerprint: orbitals that are not
+  orthonormal under the run's own overlap are another geometry's or another
+  basis's, which a list of what must be equal would have to name one by one. Three
+  things that does not catch. Orbitals of a complete CASSCF of the same size were
+  taken for an ORMAS run, whose lone pairs are whichever come first: the file has
+  where each subspace starts and another division is refused. The windows may
+  differ, so that more holes can start from fewer, and that is logged, since two
+  holes in water from the file of one ended 1.6e-6 hartree below a fresh start. And
+  a NaN is under no threshold and over none, and `maxval` skips it: it is looked
+  for first.
+  C2F4 with no hole and its core held was killed in its bonding analysis and run
+  again: same energy to the last digit printed, after one CI and its check.
+- **A state of another spin costs the search 84 vectors**, eight roots followed
+  at once (`ormas_solve_of_spin`), where a solve has 37. A large space that meets one
+  is refused by name when that does not fit.
+- **A complete space stops at 2,147,483,647 determinants**, and CAS(18,18) has
+  2,363,904,400. `cas_operator_t` and `mqc_rdm` number them in default integers;
+  the count used to wrap to a negative number on the way to the allocation.
 - **With one hole in one sigma lone pair the lone pair is not unique**, frozen
   core or no. HF is the plain case. Four electrons in its three sigma orbitals
   are two holes, a singlet pair of them is a symmetric matrix `M`, and at most

@@ -50,6 +50,7 @@ module mqc_ormas_product
    public :: ormas_exchange_parity
    public :: ormas_team_size
    public :: average_exchange
+   public :: ormas_workspace_bytes
 
    integer, parameter :: LONGEST_RUN = 256
       !! Beta strings a piece covers at most
@@ -574,6 +575,43 @@ contains
       n_threads = max(1, n_threads)
    end function ormas_team_size
 
+   function ormas_workspace_bytes(space) result(bytes)
+      !! What the excitation tables, a product and a build of the density
+      !! matrices allocate beside vectors of the space, at the most
+      !!
+      !! Most of it is `spill`, a buffer for each thread.
+      type(ormas_space_t), intent(in) :: space
+      real(dp) :: bytes
+
+      type(ormas_plan_t) :: runs
+      real(dp) :: threads, longest, columns, strings, rows, n_sym, n_pairs, entries
+      integer :: gb
+
+      call cut_runs(space, runs)
+      longest = real(maxval(runs%run_last - runs%run_first + 1), dp)
+      threads = real(ormas_team_size(space), dp)
+      columns = 0.0_dp
+      do gb = 1, space%n_beta_classes
+         columns = max(columns, real(sum(space%alpha_class_size, &
+                                         mask=space%compatible(gb, :)), dp))
+      end do
+      strings = real(space%alpha_offset(space%n_alpha_classes + 1) + &
+                     space%beta_offset(space%n_beta_classes + 1), dp)
+      associate (n => space%n_active_orbitals)
+         rows = real(max(space%n_alpha*(n - space%n_alpha + 1), &
+                         space%n_beta*(n - space%n_beta + 1)), dp)
+         n_sym = real(n*(n + 1)/2, dp)
+         n_pairs = real(n*n, dp)
+      end associate
+      ! `run_entries_t` has two reals and five integers for each entry.
+      entries = 36.0_dp*longest*rows
+      ! `link_table_t` has four integers a row, `spin_rows_t` three and two reals.
+      bytes = 44.0_dp*strings*rows + threads*(entries + max( &
+                                              (8.0_dp*longest + 4.0_dp)*columns + &
+                                              8.0_dp*(3.0_dp*longest*n_sym + n_sym**2), &
+                                              8.0_dp*(2.0_dp*n_pairs**2 + 2.0_dp*longest*n_pairs)))
+   end function ormas_workspace_bytes
+
    subroutine ormas_product(space, closure, plan, ci, sigma)
       !! `sigma = H c`, for a plan that is `usable`
       !!
@@ -1073,8 +1111,15 @@ contains
       type(ormas_space_t), intent(in) :: space
       real(dp), intent(inout) :: vector(:)
 
+      integer(int64) :: i
+
       call add_transpose(space, 1.0_dp, vector)
-      vector = 0.5_dp*vector
+      !$omp parallel do default(shared) num_threads(ormas_team_size(space)) &
+      !$omp   schedule(static) private(i)
+      do i = 1_int64, size(vector, kind=int64)
+         vector(i) = 0.5_dp*vector(i)
+      end do
+      !$omp end parallel do
    end subroutine average_exchange
 
    subroutine add_transpose(space, sign_of, vector)

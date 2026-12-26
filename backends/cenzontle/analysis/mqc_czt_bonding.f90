@@ -45,7 +45,8 @@ module mqc_czt_bonding
    use mqc_physical_constants, only: HARTREE_TO_KCALMOL
    use mqc_timing, only: timing_report_t
    use mqc_czt_atomic_guess, only: free_atom_energies
-   use mqc_czt_casci, only: active_space_integrals, run_czt_casci, casci_result_t
+   use mqc_czt_casci, only: active_space_integrals, run_czt_casci, run_czt_ormas_ci, &
+                            casci_result_t
    use mqc_rdm, only: active_space_rdms, rdm_energy, spin_squared, spin_square_of_density
    use mqc_determinants, only: link_table_t, build_link_table, n_strings
    use mqc_ci_transform, only: string_rotation_matrix, transform_ci_vector, &
@@ -54,6 +55,8 @@ module mqc_czt_bonding
                                rotation_stays_within, transform_restricted_ci, &
                                MAX_RECTANGLE
    use mqc_ormas_space, only: ormas_space_t, describes_a_cas
+   use mqc_davidson, only: tall_store
+   use mqc_ormas_memory, only: ormas_memory_t, plan_ormas_memory
    use mqc_ormas_partition, only: leaves_the_space
    use mqc_ormas_ci, only: ormas_density_matrices
    use mqc_czt_ieda, only: kinetic_decomposition, print_kinetic_decomposition, &
@@ -86,6 +89,7 @@ module mqc_czt_bonding
    private
 
    public :: run_quao_analysis
+   public :: solve_in_partition   ! For the unit tests
    public :: check_quao_request
    public :: check_complete_valence_space
    public :: refuse_resolved_restriction
@@ -146,6 +150,9 @@ module mqc_czt_bonding
    integer(int64), parameter :: MAX_COMPLETE_PRODUCT = 20000000_int64
       !! Determinants of a complete space past which that is not asked: one
       !! product with its Hamiltonian. A CAS(14,14) has 11.8 million.
+   real(dp), parameter :: RESOLVED = 1.0e-11_dp
+      !! Residual norm of a CI solved again in another partition, which is the
+      !! one the optimisation left it with
 
    integer, parameter :: NO_SHARING_CI_TRANSFORM = 0
       !! Carry a CI vector into the quasi-atomic basis rather than solving
@@ -2171,6 +2178,11 @@ contains
       call move_alloc(settled%ci, adapted%ci_flat)
       allocate (adapted%orbitals, mold=offered%orbitals)
       call pic_gemm(offered%orbitals, settled%rotation, adapted%orbitals)
+      if (settled%unproven) then
+         deallocate (flat)
+         call solve_in_partition(mol, core_orbitals, offered, adapted, loud, error)
+         if (error%has_error()) return
+      end if
       if (loud) then
          rule = "the most atomic is used"
          if (settled%holds_free) rule = "one that holds the free orbitals is used"
@@ -2235,6 +2247,93 @@ contains
       end function belongs_to_the_complete_space
 
    end subroutine choose_partition
+
+   subroutine solve_in_partition(mol, core_orbitals, offered, adapted, loud, error)
+      !! See that a wave function is what it is said to be in another partition
+      !!
+      !! The CI over the partition's orbitals is solved again from the vector
+      !! that should solve it, which is a product or two of the Hamiltonian where
+      !! it does. The energy and the density say whether it is one state. This
+      !! is for a complete space too large to write the wave function out over
+      !! and project it, `carry_to_partition`.
+      type(czt_molecule_t), intent(in) :: mol
+      real(dp), intent(in) :: core_orbitals(:, :)             !! (n_ao, n_inactive)
+      type(valence_wavefunction_t), intent(in) :: offered     !! As the calculation left it
+      type(valence_wavefunction_t), intent(inout) :: adapted
+         !! In the other partition's orbitals; its vector comes back solved
+      logical, intent(in) :: loud
+      type(error_t), intent(inout) :: error
+
+      integer, parameter :: HELD = 2
+         !! Vectors of the space held across the solve beside the starting one:
+         !! the calculation's own and the one it offered
+      real(dp), parameter :: SAME_ENERGY = 1.0e-8_dp    !! Hartree
+      real(dp), parameter :: SAME_DENSITY = 1.0e-5_dp   !! Electrons, an AO element
+      type(casci_result_t) :: again
+      type(ormas_memory_t) :: memory
+      real(dp), allocatable :: all_orbitals(:, :), start(:, :), dm1(:, :), dm2(:, :, :, :)
+      real(dp) :: moved
+      character(len=160) :: line
+      character(len=*), parameter :: LARGE = "the complete valence space is too large to "// &
+                                     "write the wave function out over"
+
+      if (error%has_error()) return
+      call ormas_density_matrices(offered%ormas, offered%ci_flat, dm1, dm2, error)
+      ! Planned anew: the optimisation and what it held are gone.
+      call plan_ormas_memory(offered%ormas, .false., memory, error, beside=HELD)
+      if (error%has_error()) then
+         call error%add_context("the lone pairs lie in several partitions, and "//LARGE// &
+                                ", so its CI had to be solved again in the most atomic one")
+         return
+      end if
+      allocate (start(size(adapted%ci_flat, kind=int64), 1))
+      call tall_store(adapted%ci_flat, start(:, 1))
+      deallocate (adapted%ci_flat)
+      allocate (all_orbitals(size(offered%orbitals, 1), offered%n_inactive + offered%n_active))
+      all_orbitals(:, :offered%n_inactive) = core_orbitals
+      all_orbitals(:, offered%n_inactive + 1:) = adapted%orbitals
+      associate (space => offered%ormas)
+         call run_czt_ormas_ci(mol, all_orbitals, offered%n_inactive, offered%n_active, &
+                               offered%n_alpha, offered%n_beta, space%first_orbital, &
+                               space%min_electrons, space%max_electrons, again, error, &
+                               verbose=.false., tolerance=RESOLVED, guess=start, &
+                               max_subspace=memory%subspace)
+      end associate
+      if (error%has_error()) return
+      moved = maxval(abs(density_of(adapted%orbitals, again%dm1) &
+                         - density_of(offered%orbitals, dm1)))
+      if (.not. again%converged .or. abs(again%energy - offered%energy) > SAME_ENERGY .or. &
+          moved > SAME_DENSITY) then
+         write (line, "(es9.2,a,es9.2)") again%energy - offered%energy, " hartree and "// &
+            "the density by ", moved
+         call error%set(ERROR_VALIDATION, "the wave function seemed to lie in several "// &
+                        "partitions, and its CI solved again in the most atomic one is "// &
+                        "another state: the energy differs by "//trim(adjustl(line))//". "// &
+                        LARGE//", so there is no other way to tell, and no table is made "// &
+                        "of a partition that may be arbitrary. A tighter "// &
+                        "keywords.mcscf.orbital_convergence may help; with "// &
+                        "keywords.mcscf.checkpoint it starts from the orbitals there are.")
+         return
+      end if
+      call move_alloc(again%ci_flat, adapted%ci_flat)
+      if (loud) then
+         write (line, "(a,i0,a,es8.1,a)") "    complete space              too large; the CI "// &
+            "was solved in the new partition instead, ", again%sigma_products, &
+            " products, energy", again%energy - offered%energy, " hartree away"
+         call logger%info(trim(line))
+      end if
+
+   contains
+
+      function density_of(orbitals, active) result(density)
+         !! The active density over the basis functions
+         real(dp), intent(in) :: orbitals(:, :), active(:, :)
+         real(dp), allocatable :: density(:, :)
+
+         density = matmul(orbitals, matmul(active, transpose(orbitals)))
+      end function density_of
+
+   end subroutine solve_in_partition
 
    pure function offers_valence_space(offered, dims, n_vvo, n_electrons, n_ao) &
       result(offers)
@@ -2662,7 +2761,7 @@ contains
             else if (allocated(offered%ci_flat)) then
                n_total = size(spread_ci, kind=int64)
                write (line, "(a,i0,a,i0,a)") "     restricted wave function written "// &
-                  "out over the complete space (", size(offered%ci_flat), " of ", &
+                  "out over the complete space (", size(offered%ci_flat, kind=int64), " of ", &
                   n_total, " determinants carried amplitude)"
                call logger%info(trim(line))
             else

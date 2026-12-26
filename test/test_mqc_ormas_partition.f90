@@ -4,7 +4,7 @@ module test_mqc_ormas_partition
    !! product of matrices of minors and an orbital outside a window is there to
    !! be seen.
    use testdrive, only: new_unittest, unittest_type, error_type, check
-   use pic_types, only: dp
+   use pic_types, only: dp, int64
    use mqc_error, only: error_t
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
    use mqc_ormas_partition, only: partition_leak, carry_to_partition
@@ -30,6 +30,8 @@ contains
                   new_unittest("both_families_lead_to_one_partition", &
                                both_families_lead_to_one_partition), &
                   new_unittest("mirror_image_is_refused", mirror_image_is_refused), &
+                  new_unittest("a_sign_change_needs_no_complete_space", &
+                               a_sign_change_needs_no_complete_space), &
                   new_unittest("full_bond_orbital_is_refused", full_bond_orbital_is_refused) &
                   ]
    end subroutine collect_mqc_ormas_partition_tests
@@ -349,23 +351,20 @@ contains
 
    end subroutine both_families_lead_to_one_partition
 
-   subroutine mirror_image_is_refused(error)
-      !! A symmetric wave function in a partition that leans to one side
+   subroutine leaning_state(space, flat, lean, error)
+      !! Three holes in four orbitals, one of them of the other spin, in a
+      !! partition whose lone pair is `(0.8, 0.6)` of the first two
       !!
-      !! Three holes in four orbitals, one of them of the other spin. Changing
-      !! the sign of the second orbital leaves the wave function alone and takes
-      !! the lone pair `(0.8, 0.6)`, which has one hole at most, to
-      !! `(0.8, -0.6)`, which has too. The one lies on the first atom and the
-      !! other on the second, and nothing says which is meant.
+      !! Changing the sign of the second orbital leaves the wave function alone
+      !! and takes that lone pair, which has one hole at most, to `(0.8, -0.6)`,
+      !! which has too.
+      type(ormas_space_t), intent(out) :: space
+      real(dp), allocatable, intent(out) :: flat(:)
+      real(dp), intent(out) :: lean(4, 4)   !! The orbitals of the partition
       type(error_type), allocatable, intent(out) :: error
 
-      type(ormas_space_t) :: space
-      type(atomic_claims_t) :: atoms
-      type(settled_partition_t) :: settled
       type(error_t) :: err
-      real(dp), allocatable :: ci(:, :), turned(:, :), alpha(:, :), beta(:, :), flat(:)
-      real(dp) :: lean(4, 4)
-      real(dp), parameter :: H = 1.0_dp/sqrt(2.0_dp)
+      real(dp), allocatable :: ci(:, :), turned(:, :), alpha(:, :), beta(:, :)
 
       allocate (ci(4, 6), source=0.0_dp)
       ! 0.64 of the first and 0.36 of the second cancel in either lone pair.
@@ -391,18 +390,6 @@ contains
       call check(error,.not. err%has_error(), err%get_message())
       if (allocated(error)) return
       call check(error, sum(flat**2), 1.0_dp, thr=TOL, more="the lone pair has two holes")
-      if (allocated(error)) return
-
-      allocate (atoms%atomic_numbers, source=[9, 9])
-      allocate (atoms%offset, source=[0, 2])
-      allocate (atoms%count, source=[2, 2])
-      atoms%mixed = reshape([H, H, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, H, H, &
-                             H, -H, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, H, -H], [4, 4])
-      call settle_partition(space, flat, lean, atoms, settled, err)
-      call check(error, err%has_error(), "one of two mirror images was used")
-      if (allocated(error)) return
-      call check(error, index(err%get_message(), "are the most atomic alike") > 0, &
-                 "refused for another reason: "//err%get_message())
 
    contains
 
@@ -418,7 +405,76 @@ contains
          ci(5 - p, OF_PAIR(q, r)) = amplitude*(-1.0_dp)**(p + q + r)
       end subroutine put
 
+   end subroutine leaning_state
+
+   subroutine mirror_image_is_refused(error)
+      !! A symmetric wave function in a partition that leans to one side
+      !!
+      !! One lone pair of `leaning_state` lies on the first atom and its image on
+      !! the second, and nothing says which is meant.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ormas_space_t) :: space
+      type(atomic_claims_t) :: atoms
+      type(settled_partition_t) :: settled
+      type(error_t) :: err
+      real(dp), allocatable :: flat(:)
+      real(dp) :: lean(4, 4)
+      real(dp), parameter :: H = 1.0_dp/sqrt(2.0_dp)
+
+      call leaning_state(space, flat, lean, error)
+      if (allocated(error)) return
+      allocate (atoms%atomic_numbers, source=[9, 9])
+      allocate (atoms%offset, source=[0, 2])
+      allocate (atoms%count, source=[2, 2])
+      atoms%mixed = reshape([H, H, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, H, H, &
+                             H, -H, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, H, -H], [4, 4])
+      call settle_partition(space, flat, lean, atoms, settled, err)
+      call check(error, err%has_error(), "one of two mirror images was used")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "are the most atomic alike") > 0, &
+                 "refused for another reason: "//err%get_message())
    end subroutine mirror_image_is_refused
+
+   subroutine a_sign_change_needs_no_complete_space(error)
+      !! The more atomic of two images, with the complete space and without
+      !!
+      !! The atoms of `mirror_image_is_refused` with their functions along the
+      !! image's orbitals. Written out over the complete space and projected, or
+      !! taken over as it is because that space is said to be too large, it is
+      !! one wave function up to its sign.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ormas_space_t) :: space
+      type(atomic_claims_t) :: atoms
+      type(settled_partition_t) :: carried, taken
+      type(error_t) :: err
+      real(dp), allocatable :: flat(:)
+      real(dp) :: lean(4, 4)
+      real(dp), parameter :: H = 1.0_dp/sqrt(2.0_dp)
+
+      call leaning_state(space, flat, lean, error)
+      if (allocated(error)) return
+      allocate (atoms%atomic_numbers, source=[9, 9])
+      allocate (atoms%offset, source=[0, 2])
+      allocate (atoms%count, source=[2, 2])
+      atoms%mixed = reshape([0.8_dp, -0.6_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, H, H, &
+                             0.6_dp, 0.8_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, H, -H], [4, 4])
+      call settle_partition(space, flat, lean, atoms, carried, err)
+      call check(error, carried%moved .and. .not. (carried%unproven .or. err%has_error()), &
+                 "the image is the more atomic one: "//err%get_message())
+      if (allocated(error)) return
+      call settle_partition(space, flat, lean, atoms, taken, err, largest=23_int64)
+      call check(error, taken%moved .and. taken%unproven .and. .not. err%has_error(), &
+                 "no way was found without the complete space's 24 determinants: "// &
+                 err%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(taken%rotation - carried%rotation)), 0.0_dp, thr=0.0_dp, &
+                 more="another partition was chosen")
+      if (allocated(error)) return
+      call check(error, abs(dot_product(taken%ci, carried%ci)), 1.0_dp, thr=TOL, &
+                 more="the two are not one wave function")
+   end subroutine a_sign_change_needs_no_complete_space
 
    subroutine full_bond_orbital_is_refused(error)
       !! An orbital of the bonds that is full in every determinant is as much a

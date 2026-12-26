@@ -31,9 +31,15 @@ module test_mqc_mcscf
                             run_czt_ormas_ci
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
    use mqc_ormas_ci, only: ormas_density_matrices
+   use mqc_czt_orbital_file, only: write_orbital_file, read_orbital_file
    use mqc_ormas_coupled, only: coupled_step_t, coupled_newton_step, coupled_softest_mode, &
                                 rotating_orbitals_t
    use mqc_ormas_response, only: ormas_response_t
+   use mqc_ormas_product, only: ormas_workspace_bytes
+   use mqc_ormas_memory, only: ormas_memory_t, plan_ormas_memory, keep_ormas_plan, &
+                               drop_ormas_plan
+   use mqc_memory, only: set_memory_budget
+   use mqc_czt_bonding, only: solve_in_partition, valence_wavefunction_t
    use mqc_determinants, only: link_table_t, build_link_table
    use mqc_rdm, only: active_space_rdms
    use mqc_czt_mcscf, only: mcscf_fock_t, generalized_fock, orbital_gradient, &
@@ -122,6 +128,10 @@ contains
                   new_unittest("open_windows_reach_the_minimum", test_open_windows), &
                   new_unittest("signs_do_not_choose_the_minimum", test_signs), &
                   new_unittest("a_frozen_core_stays_where_it_was", test_frozen_core), &
+                  new_unittest("a_stopped_run_goes_on_from_its_file", test_checkpoint), &
+                  new_unittest("a_file_of_another_kind_is_refused", test_checkpoint_refusals), &
+                  new_unittest("a_small_budget_is_kept_to", test_small_budget), &
+                  new_unittest("another_partition_is_solved_in", test_solve_in_partition), &
                   new_unittest("windows_wide_open_are_a_casscf", test_wide_windows), &
                   new_unittest("a_slow_restricted_ci_gets_there", test_slow_ci), &
                   new_unittest("the_lowest_curvature_is_found", test_softest_rotation), &
@@ -809,6 +819,365 @@ contains
                  thr=1.0e-14_dp, more="the oxygen core moved")
       call mol%destroy()
    end subroutine test_frozen_core
+
+   subroutine test_checkpoint(error)
+      !! The orbitals a run leaves in its file, and a second run from them
+      !!
+      !! Water with one lone-pair hole and its core held, stopped after two
+      !! macro-iterations and gone on from the file. The minimum is the one
+      !! `a_frozen_core_stays_where_it_was` has from an uninterrupted run and
+      !! from the reference. Orbitals of another geometry or another active
+      !! space are refused.
+      type(error_type), allocatable, intent(out) :: error
+      type(casscf_result_t) :: result, resumed
+      type(czt_molecule_t) :: mol, moved
+      type(rhf_result_t) :: scf
+      type(error_t) :: err
+      real(dp), allocatable :: start(:, :), overlap(:, :)
+      logical :: found
+      integer :: unit
+
+      integer, parameter :: LONE_AND_BONDS(3, 2) = reshape([1, 3, 4, 3, 0, 8], [3, 2])
+      character(len=*), parameter :: PATH = "test_mcscf_scratch.orb"
+      real(dp), parameter :: WATER_HELD = -76.038532517672_dp
+      real(dp), parameter :: BENT(3, 3) = reshape( &
+                             [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.43_dp, 1.11_dp, &
+                              0.0_dp, -1.43_dp, 1.11_dp], [3, 3])
+      real(dp), parameter :: WIDER(3, 3) = reshape( &
+                             [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.431_dp, 1.11_dp, &
+                              0.0_dp, -1.431_dp, 1.11_dp], [3, 3])
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, BENT, "6-31g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error, scf%converged, "the SCF of water should converge")
+      if (allocated(error)) return
+      allocate (overlap(mol%nao, mol%nao))
+      call mol%overlap(overlap)
+
+      start = scf%orbitals
+      call read_orbital_file("no_such_file.orb", overlap, [1, 6, 4, 4], 1, start, found, err, &
+                             LONE_AND_BONDS)
+      call check(error,.not. (found .or. err%has_error()), "a first run has no file")
+      if (allocated(error)) return
+
+      call run_czt_casscf(mol, scf%orbitals, 1, 6, 4, 4, result, err, max_iterations=2, &
+                          gradient_tol=1.0e-6_dp, subspaces=[1, 3], min_electrons=[3, 0], &
+                          max_electrons=[4, 8], n_frozen=1, checkpoint=PATH)
+      call check(error,.not. (err%has_error() .or. result%converged), &
+                 "two iterations were to be too few")
+      if (allocated(error)) return
+      call read_orbital_file(PATH, overlap, [1, 6, 4, 4], 1, start, found, err, &
+                             LONE_AND_BONDS)
+      call check(error, found .and. .not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(start - result%orbitals)), 0.0_dp, thr=0.0_dp, &
+                 more="the file does not give the run's orbitals back to the bit")
+      if (allocated(error)) return
+      call run_czt_casscf(mol, start, 1, 6, 4, 4, resumed, err, max_iterations=100, &
+                          gradient_tol=1.0e-6_dp, subspaces=[1, 3], min_electrons=[3, 0], &
+                          max_electrons=[4, 8], n_frozen=1)
+      call check(error,.not. err%has_error() .and. resumed%converged, err%get_message())
+      if (allocated(error)) return
+      call check(error, resumed%energy, WATER_HELD, thr=1.0e-9_dp)
+      if (allocated(error)) return
+
+      ! What a run that is killed leaves is not written at its end: one file for
+      ! each iteration begun, and one more.
+      call check(error, result%checkpoints, result%iterations + 1, &
+                 "the orbitals were not written in every macro-iteration")
+      if (allocated(error)) return
+
+      ! ---- files of something else ----
+      call read_orbital_file(PATH, overlap, [2, 5, 3, 3], 1, start, found, err, &
+                             LONE_AND_BONDS)
+      call check(error, index(err%get_message(), "another active space") > 0, err%get_message())
+      if (allocated(error)) return
+      call err%clear()
+      call build_czt_molecule(WATER_Z, WATER_SYM, WIDER, "6-31g", moved, err)
+      call moved%overlap(overlap)
+      call read_orbital_file(PATH, overlap, [1, 6, 4, 4], 1, start, found, err, &
+                             LONE_AND_BONDS)
+      call check(error, index(err%get_message(), "another geometry") > 0, err%get_message())
+      if (allocated(error)) return
+      call err%clear()
+      call moved%destroy()
+
+      ! Another core, and a file cut short.
+      call mol%overlap(overlap)
+      start(:, [1, 2]) = scf%orbitals(:, [2, 1])
+      call read_orbital_file(PATH, overlap, [1, 6, 4, 4], 1, start, found, err, &
+                             LONE_AND_BONDS)
+      call check(error, index(err%get_message(), "freeze_core") > 0, err%get_message())
+      if (allocated(error)) return
+      call err%clear()
+      call truncate_file(PATH)
+      start = scf%orbitals
+      call read_orbital_file(PATH, overlap, [1, 6, 4, 4], 1, start, found, err, &
+                             LONE_AND_BONDS)
+      call check(error, index(err%get_message(), "cut short") > 0, err%get_message())
+      if (allocated(error)) return
+      call check(error, maxval(abs(start - scf%orbitals)), 0.0_dp, thr=0.0_dp, &
+                 more="a refused file changed the orbitals")
+      open (newunit=unit, file=PATH, status="old")
+      close (unit, status="delete")
+      call mol%destroy()
+   end subroutine test_checkpoint
+
+   subroutine test_checkpoint_refusals(error)
+      !! Files whose orbitals fit and are not a start for the run
+      !!
+      !! Orthonormal orbitals over the same functions, in an active space of the
+      !! same size: divided into other subspaces, or not at all, they are
+      !! refused, and with another number of holes they are taken. One element
+      !! that is not a number is refused wherever it stands.
+      use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan, ieee_positive_inf
+      type(error_type), allocatable, intent(out) :: error
+
+      character(len=*), parameter :: PATH = "test_mcscf_refusal_scratch.orb"
+      integer, parameter :: SPACE(4) = [1, 6, 4, 4], N_AO = 13
+      integer, parameter :: ONE_HOLE(3, 2) = reshape([1, 3, 4, 3, 0, 8], [3, 2])
+      integer, parameter :: TWO_HOLES(3, 2) = reshape([1, 2, 4, 3, 0, 8], [3, 2])
+      integer, parameter :: THREE_FIRST(3, 2) = reshape([1, 5, 6, 4, 0, 6], [3, 2])
+      type(error_t) :: err
+      real(dp) :: orbitals(N_AO, N_AO), start(N_AO, N_AO), unit_overlap(N_AO, N_AO)
+      logical :: found, written
+      integer :: k, unit
+
+      unit_overlap = 0.0_dp
+      do k = 1, N_AO
+         unit_overlap(k, k) = 1.0_dp
+      end do
+      orbitals = unit_overlap(:, N_AO:1:-1)
+
+      call write_orbital_file(PATH, orbitals, SPACE, 7, -1.0_dp, written, ONE_HOLE)
+      call check(error, written, "the file could not be written")
+      if (allocated(error)) return
+      start = 0.0_dp
+      call read_orbital_file(PATH, unit_overlap, SPACE, 0, start, found, err, TWO_HOLES)
+      call check(error, found .and. .not. err%has_error() .and. &
+                 all(abs(start - orbitals) <= 0.0_dp), &
+                 "two holes were not let start from one: "//err%get_message())
+      if (allocated(error)) return
+      call refused(THREE_FIRST, "divided otherwise")
+      if (allocated(error)) return
+      call refused(what="one complete space")
+      if (allocated(error)) return
+
+      call write_orbital_file(PATH, orbitals, SPACE, 7, -1.0_dp, written)
+      call refused(ONE_HOLE, "one complete space")
+      if (allocated(error)) return
+      call read_orbital_file(PATH, unit_overlap, SPACE, 0, start, found, err)
+      call check(error,.not. err%has_error(), "a complete space's own file: "// &
+                 err%get_message())
+      if (allocated(error)) return
+
+      ! The first element, one in an active orbital and the last.
+      do k = 1, 3
+         orbitals = unit_overlap
+         if (k == 1) orbitals(1, 1) = ieee_value(1.0_dp, ieee_quiet_nan)
+         if (k == 2) orbitals(5, 4) = ieee_value(1.0_dp, ieee_quiet_nan)
+         if (k == 3) orbitals(N_AO, N_AO) = ieee_value(1.0_dp, ieee_positive_inf)
+         call write_orbital_file(PATH, orbitals, SPACE, 7, -1.0_dp, written, ONE_HOLE)
+         call refused(ONE_HOLE, "1 of its orbital coefficients are not finite")
+         if (allocated(error)) return
+      end do
+      open (newunit=unit, file=PATH, status="old")
+      close (unit, status="delete")
+
+   contains
+
+      subroutine refused(division, what)
+         !! The file is not taken, for the reason meant, and changes nothing
+         integer, intent(in), optional :: division(:, :)
+         character(len=*), intent(in) :: what
+
+         start = 0.0_dp
+         call read_orbital_file(PATH, unit_overlap, SPACE, 0, start, found, err, division)
+         call check(error, index(err%get_message(), what) > 0, "expected '"//what// &
+                    "' and had: "//err%get_message())
+         if (allocated(error)) return
+         call check(error, all(abs(start) <= 0.0_dp), "a refused file changed the orbitals")
+         call err%clear()
+      end subroutine refused
+
+   end subroutine test_checkpoint_refusals
+
+   subroutine test_small_budget(error)
+      !! A run given little memory solves its CI in the smaller subspace
+      !!
+      !! Seen by the products it takes, which are more than with the usual
+      !! sixteen vectors and exactly those of a solve told to keep six.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: FIRST(2) = [1, 3], LEAST(2) = [3, 0], MOST(2) = [4, 8]
+      integer, parameter :: HALVES(2) = [1, 4], FOUR(2) = [4, 4]
+         !! Windows that let nothing through, for which no step is coupled and
+         !! the budget reaches the CI alone. Two occupied orbitals and an empty
+         !! one in either half.
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(casci_result_t) :: of_six, of_sixteen, tight, kept
+      type(casscf_result_t) :: ample_scf, tight_scf
+      type(ormas_space_t) :: space
+      type(ormas_memory_t) :: plan
+      type(error_t) :: err
+      integer :: k
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "6-31g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      call check(error, scf%converged, "the SCF of water should converge")
+      if (allocated(error)) return
+
+      call set_memory_budget(-1.0_dp)
+      call drop_ormas_plan()
+      call solve(of_six, max_subspace=6)
+      call solve(of_sixteen, max_subspace=16)
+      call check(error, of_six%converged .and. of_six%sigma_products > of_sixteen%sigma_products, &
+                 "the subspace makes no difference here, so this can show nothing")
+      if (allocated(error)) return
+
+      call build_ormas_space(FIRST, 6, 4, 4, LEAST, MOST, space, err)
+      call budget_for_six()
+      call solve(tight)
+      call check(error, tight%sigma_products, of_six%sigma_products, &
+                 "the solver was not given the subspace that was planned")
+      if (.not. allocated(error)) then
+         call check(error, tight%energy, of_sixteen%energy, thr=1.0e-10_dp)
+      end if
+
+      ! And one within a run goes by the run's plan, whatever is free by then.
+      if (.not. allocated(error)) then
+         call plan_ormas_memory(space, .false., plan, err)
+         call keep_ormas_plan(plan)
+         call set_memory_budget(-1.0_dp)
+         call solve(kept)
+         call check(error, kept%sigma_products, of_six%sigma_products, &
+                    "a later solve made a plan of its own")
+      end if
+      call drop_ormas_plan()
+
+      if (.not. allocated(error)) then
+         call optimise(ample_scf)
+         call build_ormas_space(HALVES, 6, 4, 4, FOUR, FOUR, space, err)
+         call budget_for_six()
+         call optimise(tight_scf)
+         call check(error,.not. err%has_error() .and. tight_scf%converged, err%get_message())
+      end if
+      if (.not. allocated(error)) then
+         call check(error, tight_scf%ci_products > ample_scf%ci_products, &
+                    "the optimisation's CI was not given the subspace planned")
+      end if
+      if (.not. allocated(error)) then
+         call check(error, tight_scf%energy, ample_scf%energy, thr=1.0e-9_dp)
+      end if
+      call set_memory_budget(-1.0_dp)
+      call mol%destroy()
+
+   contains
+
+      subroutine solve(ci, max_subspace)
+         type(casci_result_t), intent(out) :: ci
+         integer, intent(in), optional :: max_subspace
+
+         call run_czt_ormas_ci(mol, scf%orbitals, 1, 6, 4, 4, FIRST, LEAST, MOST, ci, err, &
+                               tolerance=1.0e-11_dp, max_subspace=max_subspace)
+      end subroutine solve
+
+      subroutine optimise(result)
+         type(casscf_result_t), intent(out) :: result
+
+         call run_czt_casscf(mol, scf%orbitals(:, [1, 2, 3, 6, 4, 5, 7, (k, k=8, mol%nao)]), &
+                             1, 6, 4, 4, result, err, max_iterations=100, &
+                             subspaces=HALVES, min_electrons=FOUR, max_electrons=FOUR)
+      end subroutine optimise
+
+      subroutine budget_for_six()
+         !! Twice six vectors and five beside them, and not twice seven
+         call set_memory_budget(1.0e-9_dp*(ormas_workspace_bytes(space) + &
+                                           8.0_dp*18.0_dp*real(space%n_determinants, dp)))
+      end subroutine budget_for_six
+
+   end subroutine test_small_budget
+
+   subroutine test_solve_in_partition(error)
+      !! What stands for a projection on a complete space that is too large
+      !!
+      !! The wave function in its own orbitals, one of them with the other sign
+      !! and its lone pairs turned among themselves, is what it was, and its
+      !! coefficients come back in those. In orbitals that are another partition
+      !! it is refused.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(rhf_result_t) :: scf
+      type(casscf_result_t) :: result
+      type(valence_wavefunction_t) :: offered, adapted
+      type(error_t) :: err
+      real(dp), allocatable :: core(:, :)
+      real(dp) :: turned(2)
+      integer :: i
+
+      call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "6-31g", mol, err)
+      call run_czt_rhf(mol, 10, 300, 1.0e-12_dp, 1.0e-10_dp, .false., scf, err)
+      call run_czt_casscf(mol, scf%orbitals, 1, 6, 4, 4, result, err, max_iterations=100, &
+                          gradient_tol=1.0e-6_dp, subspaces=[1, 3], min_electrons=[3, 0], &
+                          max_electrons=[4, 8], n_frozen=1)
+      call check(error,.not. err%has_error() .and. result%converged, err%get_message())
+      if (allocated(error)) return
+      core = result%orbitals(:, 1:1)
+      offered%n_inactive = 1
+      offered%n_active = 6
+      offered%n_alpha = 4
+      offered%n_beta = 4
+      offered%energy = result%energy
+      offered%orbitals = result%orbitals(:, 2:7)
+      offered%ci_flat = result%ci_flat
+      offered%ormas = result%ormas
+
+      adapted = offered
+      do i = 1, size(adapted%orbitals, 1)
+         turned = adapted%orbitals(i, 1:2)
+         adapted%orbitals(i, 1) = 0.8_dp*turned(1) + 0.6_dp*turned(2)
+         adapted%orbitals(i, 2) = 0.8_dp*turned(2) - 0.6_dp*turned(1)
+      end do
+      adapted%orbitals(:, 4) = -adapted%orbitals(:, 4)
+      call solve_in_partition(mol, core, offered, adapted, .false., err)
+      call check(error,.not. err%has_error(), "the same partition was refused: "// &
+                 err%get_message())
+      if (allocated(error)) return
+      call check(error, size(adapted%ci_flat), size(offered%ci_flat))
+      if (allocated(error)) return
+
+      adapted = offered
+      do i = 1, size(adapted%orbitals, 1)
+         turned = adapted%orbitals(i, [1, 3])
+         adapted%orbitals(i, 1) = 0.96_dp*turned(1) + 0.28_dp*turned(2)
+         adapted%orbitals(i, 3) = 0.96_dp*turned(2) - 0.28_dp*turned(1)
+      end do
+      call solve_in_partition(mol, core, offered, adapted, .false., err)
+      call check(error, index(err%get_message(), "is another state") > 0, &
+                 "another partition's state was taken for this one: "//err%get_message())
+      call mol%destroy()
+   end subroutine test_solve_in_partition
+
+   subroutine truncate_file(path)
+      !! Leave the first ten lines of a file
+      character(len=*), intent(in) :: path
+
+      character(len=200) :: lines(10)
+      integer :: unit, i
+
+      open (newunit=unit, file=path, status="old", action="read")
+      do i = 1, size(lines)
+         read (unit, "(a)") lines(i)
+      end do
+      close (unit)
+      open (newunit=unit, file=path, status="replace", action="write")
+      do i = 1, size(lines)
+         write (unit, "(a)") trim(lines(i))
+      end do
+      close (unit)
+   end subroutine truncate_file
 
    subroutine test_wide_windows(error)
       !! Windows that exclude nothing give the CASSCF of the whole space

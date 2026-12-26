@@ -1409,6 +1409,23 @@ contains
                  "nor hold them to their atoms")
       if (allocated(error)) return
 
+      ! The file the orbitals are kept in, over the same hops.
+      call write_mcscf_input("casscf", '"n_active_electrons": 6, '// &
+                             '"n_active_orbitals": 6, "checkpoint": "kept.orb"')
+      call read_json_config_file(SCRATCH_FILE, config, parse_error)
+      call remove_input()
+      call config_to_driver(config, driver)
+      allocate (method, source=create_method(driver%method_config))
+      select type (m => method)
+      type is (mcscf_method_t)
+         call check(error, m%options%orbital_checkpoint, "kept.orb", &
+                    "the checkpoint must reach the MCSCF method")
+      class default
+         call check(error, .false., "a CASSCF deck should build an mcscf_method_t")
+      end select
+      if (allocated(error)) return
+      deallocate (method)
+
       ! The partition made from the lone pairs, over the same hops.
       call write_mcscf_input("casscf", '"full_valence": true, "freeze_core": true, '// &
                              '"ormas": {"lone_pair_holes": 2, "lone_pairs": [2, 0, 1], '// &

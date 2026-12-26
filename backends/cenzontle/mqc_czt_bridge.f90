@@ -105,6 +105,8 @@ module mqc_czt_bridge
    use mqc_czt_atomic_partition, only: atomic_partition_t, open_atomic_partition
    use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, casscf_shortfall, &
                             natural_orbitals
+   use mqc_czt_orbital_file, only: read_orbital_file
+   use mqc_ormas_memory, only: drop_ormas_plan
    use mqc_czt_mcscf_gradient, only: czt_mcscf_gradient
    use mqc_czt_nevpt2, only: run_czt_nevpt2, nevpt2_result_t, cas_reference_t
    use mqc_czt_sa_gradient, only: UNEQUAL_WEIGHT_TOL
@@ -5912,12 +5914,24 @@ contains
       end if
 
       orbital_tol = orbital_threshold(settings)
+      ! `checkpoint` unallocated is an absent argument to the optimisation.
+      if (allocated(settings%mcscf%checkpoint)) then
+         call start_from_checkpoint(settings, mol, space, n_frozen, reference, error, &
+                                    ormas_first, ormas_min, ormas_max)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+      end if
       if (settings%mcscf%optimize_orbitals .and. asks_for_ormas(settings)) then
          call run_czt_casscf(mol, reference, space(1), space(2), space(3), space(4), &
                              casscf, error, &
                              max_iterations=settings%mcscf%max_macro_iter, &
                              gradient_tol=orbital_tol, &
                              verbose=settings%verbose, &
+                             checkpoint=settings%mcscf%checkpoint, &
                              subspaces=ormas_first, min_electrons=ormas_min, &
                              max_electrons=ormas_max, n_frozen=n_frozen, &
                              partition=atomic_pairs)
@@ -5930,6 +5944,7 @@ contains
                              max_iterations=settings%mcscf%max_macro_iter, &
                              gradient_tol=orbital_tol, &
                              verbose=settings%verbose, &
+                             checkpoint=settings%mcscf%checkpoint, &
                              n_states=settings%mcscf%n_states, &
                              weights=settings%mcscf%state_weights, n_frozen=n_frozen)
       end if
@@ -5981,6 +5996,7 @@ contains
          ! answer on this path, so there is no reason to solve it loosely. The
          ! same threshold the CASSCF macro loop pins its own CASCI at.
          if (asks_for_ormas(settings)) then
+            call drop_ormas_plan()   ! One that failed may have left its own.
             call run_czt_ormas_ci(mol, reference, space(1), space(2), space(3), &
                                   space(4), ormas_first, ormas_min, ormas_max, &
                                   casci, error, &
@@ -6308,6 +6324,35 @@ contains
       call lowdin_orthonormalize(carried, overlap, error)
       if (.not. error%has_error()) reference = carried
    end subroutine start_from_neighbour
+
+   subroutine start_from_checkpoint(settings, mol, space, n_frozen, reference, error, &
+                                    first, least, most)
+      !! Replace the starting orbitals by those a stopped run had come to
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(czt_molecule_t), intent(in) :: mol
+      integer, intent(in) :: space(4)   !! As `write_orbital_file`
+      integer, intent(in) :: n_frozen   !! Core orbitals held
+      real(dp), intent(inout) :: reference(:, :)  !! (n_ao, n_mo)
+      type(error_t), intent(inout) :: error
+      integer, intent(in), optional :: first(:), least(:), most(:)
+         !! The orbital each subspace of a restricted space starts at, and its
+         !! electrons; absent for a complete space
+
+      real(dp), allocatable :: overlap(:, :)
+      integer, allocatable :: division(:, :)   !! Unallocated is an absent argument
+      logical :: found
+
+      allocate (overlap(mol%nao, mol%nao))
+      call mol%overlap(overlap)
+      if (present(first)) then
+         allocate (division(3, size(first)))
+         division(1, :) = first
+         division(2, :) = least
+         division(3, :) = most
+      end if
+      call read_orbital_file(settings%mcscf%checkpoint, overlap, space, n_frozen, reference, &
+                             found, error, division)
+   end subroutine start_from_checkpoint
 
    subroutine mcscf_gradient_into(settings, mol, casscf, space, result)
       !! The nuclear gradient of a converged CASSCF, onto the result

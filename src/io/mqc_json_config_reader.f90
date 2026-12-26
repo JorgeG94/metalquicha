@@ -364,7 +364,8 @@ contains
       ! whenever one is absent, since `optional_string` leaves its target alone
       ! rather than clearing it.
       call optional_string(json, "system.logger.level", config%log_level)
-      call optional_real(json, "system.memory_gb", config%memory_gb)
+      call read_memory_budget(json, config, error)
+      if (error%has_error()) return
       call optional_logical_seen(json, "system.gpu", config%gpu, config%gpu_set)
       call optional_logical(json, "system.skip_json_output", config%skip_json_output)
       call optional_logical(json, "system.unchecked_input", config%unchecked_input)
@@ -491,6 +492,7 @@ contains
                             config%mcscf_optimize_orbitals)
       call optional_logical(json, "keywords.mcscf.freeze_core", config%mcscf_freeze_core)
       call optional_int(json, "keywords.mcscf.n_frozen_core", config%mcscf_n_frozen_core)
+      call optional_string(json, "keywords.mcscf.checkpoint", config%mcscf_checkpoint)
       call read_mcscf_state_averaging(json, config, error)
       if (error%has_error()) return
       call read_mcscf_pt2(json, config, error)
@@ -738,6 +740,8 @@ contains
       call check_state_averaged_run(config, error)
       if (error%has_error()) return
       call check_atomic_partition_run(config, error)
+      if (error%has_error()) return
+      call check_orbital_checkpoint(config, error)
       if (error%has_error()) return
       call check_frozen_core_run(config, error)
       if (error%has_error()) return
@@ -1324,6 +1328,32 @@ contains
       end if
    end subroutine check_atomic_partition_run
 
+   subroutine read_memory_budget(json, config, error)
+      !! `system.memory_gb`, refused where it is no amount of memory
+      type(deck_file_t), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: PATH = "system.memory_gb"
+      real(dp), parameter :: ABSENT = -huge(1.0_dp)
+      real(dp), parameter :: MOST = 1.0e6_dp   !! A petabyte
+      character(len=24) :: number
+      real(dp) :: asked
+
+      if (error%has_error()) return
+      asked = ABSENT
+      call optional_real(json, PATH, asked)
+      if (.not. asked > ABSENT) return
+      if (asked > 0.0_dp .and. asked <= MOST) then
+         config%memory_gb = asked
+         return
+      end if
+      write (number, "(es12.4e3)") asked
+      call error%set(ERROR_VALIDATION, PATH//" is "//trim(adjustl(number))//". It is the "// &
+                     "memory each process may plan on, in gigabytes, above zero and at most "// &
+                     "1e6. Leave the key out to go by what the machine has free.")
+   end subroutine read_memory_budget
+
    subroutine check_core_count(key, count, error)
       !! Refuse a number of core orbitals that is no number of orbitals
       !!
@@ -1338,6 +1368,35 @@ contains
                      "core orbitals to freeze, or -1, or leave the key out, to have them "// &
                      "counted from the elements.")
    end subroutine check_core_count
+
+   subroutine check_orbital_checkpoint(config, error)
+      !! Refuse `keywords.mcscf.checkpoint` where there is no one set of orbitals
+      !! for the file to hold
+      type(mqc_config_t), intent(in) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.mcscf.checkpoint "
+
+      if (.not. allocated(config%mcscf_checkpoint)) return
+      if (len_trim(config%mcscf_checkpoint) == 0) then
+         call error%set(ERROR_VALIDATION, KEY//"is empty. Name the file, or leave the key out.")
+      else if (.not. config%mcscf_optimize_orbitals) then
+         call error%set(ERROR_VALIDATION, KEY//"keeps the orbitals of an optimisation, "// &
+                        "and a CASCI optimises none. Drop it, or ask for 'casscf'.")
+      else if (is_fragmented(config)) then
+         call error%set(ERROR_VALIDATION, KEY//"is one file, and a fragmented run has "// &
+                        "orbitals for every term. It is for a run without fragments; "// &
+                        "system.checkpoint keeps the energies of the terms.")
+      else if (config%calc_type /= CALC_TYPE_ENERGY) then
+         call error%set(ERROR_VALIDATION, KEY//"is for driver 'Energy', whose one geometry "// &
+                        "the orbitals belong to.")
+      else if (allocated(config%molecules)) then
+         if (size(config%molecules) > 1) then
+            call error%set(ERROR_VALIDATION, KEY//"is one file, and this deck has several "// &
+                           "molecules.")
+         end if
+      end if
+   end subroutine check_orbital_checkpoint
 
    pure function is_fragmented(config) result(fragmented)
       !! Whether the deck asks for a many-body expansion: fragments declared on

@@ -45,7 +45,7 @@ module mqc_czt_mcscf
    !! by `C kappa` and the Hessian is read out of it through the gradient
    !! formula above. Nothing here can have a Hessian that disagrees with its
    !! gradient.
-   use pic_types, only: dp
+   use pic_types, only: dp, int64
    use pic_blas_interfaces, only: pic_gemm, pic_dgemm_x
    use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
@@ -54,7 +54,11 @@ module mqc_czt_mcscf
    use mqc_czt_mp2, only: transform_block
    use mqc_czt_casci, only: run_czt_casci, casci_result_t, &
                             run_czt_ormas_ci, SPIN_TOL, report_spin_square
+   use mqc_czt_orbital_file, only: write_orbital_file
    use mqc_determinants, only: link_table_t, build_link_table
+   use mqc_davidson, only: tall_store
+   use mqc_ormas_memory, only: ormas_memory_t, plan_ormas_memory, keep_ormas_plan, &
+                               drop_ormas_plan
    use mqc_rdm, only: active_space_rdms, spin_squared
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
    use mqc_ormas_response, only: ormas_response_t
@@ -152,10 +156,13 @@ module mqc_czt_mcscf
       real(dp) :: spin_square = 0.0_dp
          !! `<S^2>` of the one state, zero under state averaging
       integer :: iterations = 0
-      integer :: n_determinants = 0
+      integer(int64) :: n_determinants = 0_int64
       integer :: ci_products = 0
          !! Products of the CI Hamiltonian a restricted space's optimisation
          !! took, those of its CI solves included; zero for a complete space
+      integer :: checkpoints = 0
+         !! Times the orbitals were written to `checkpoint`: at the start of
+         !! every macro-iteration, and once at the end
       logical :: converged = .false.
       logical :: stalled = .false.
          !! The optimisation stopped because no step downhill could be found,
@@ -1612,7 +1619,7 @@ contains
    end subroutine newton_step
 
    subroutine run_czt_casscf(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
-                             result, error, max_iterations, gradient_tol, verbose, &
+                             result, error, max_iterations, gradient_tol, verbose, checkpoint, &
                              subspaces, min_electrons, max_electrons, n_states, weights, &
                              iterative_hessian, n_frozen, partition)
       !! Two-step CASSCF: solve the CI, move the orbitals, repeat
@@ -1658,6 +1665,8 @@ contains
       integer, intent(in), optional :: max_iterations
       real(dp), intent(in), optional :: gradient_tol
       logical, intent(in), optional :: verbose
+      character(len=*), intent(in), optional :: checkpoint
+         !! File the orbitals are written to at every macro-iteration
       integer, intent(in), optional :: subspaces(:), min_electrons(:), max_electrons(:)
          !! An occupation-restricted space, as `keywords.mcscf.ormas` gives it.
          !! Absent is a complete active space. All three or none.
@@ -1690,6 +1699,7 @@ contains
       ! between bonds and lone pairs combine to the same thing.
 
       type(ormas_space_t) :: space
+      type(ormas_memory_t) :: memory
       integer :: frozen
       logical :: restricted
       type(casci_result_t) :: ci, trial_ci
@@ -1701,6 +1711,7 @@ contains
       type(orbital_hessian_operator_t), target :: hessian_operator
       logical :: iterative
       logical :: coupled   !! Whether the Hessian carries the CI vector's response
+      logical :: steps     !! Whether it is ever stepped along with that
       real(dp), allocatable :: current(:, :), updated(:, :)
       real(dp), allocatable :: dm1(:, :), dm2(:, :, :, :)
       real(dp), allocatable :: gradient(:, :), hessian(:, :), kappa(:, :), rotation(:, :)
@@ -1860,10 +1871,23 @@ contains
          hessian_operator%cols = cols
       end if
 
+      ! Before the first vector, and in force for every CI solve below, which
+      ! are not to plan again out of what this run has left free. With no
+      ! rotation to make there is no coupled step, and the run is a series of CI
+      ! solves.
+      call drop_ormas_plan()
+      if (restricted) then
+         steps = coupled .and. size(rows) > 0
+         call plan_ormas_memory(space, steps, memory, error)
+         if (error%has_error()) return
+         call keep_ormas_plan(memory)
+      end if
+
       if (loud) then
          call logger%info("")
          if (restricted) then
             call logger%info("  occupation-restricted active space SCF")
+            call memory%report(space)
          else if (averaged) then
             call logger%info("  state-averaged complete active space SCF, "// &
                              to_char(n_roots)//" states")
@@ -1927,6 +1951,9 @@ contains
 
       do iteration = 1, cycles
          result%iterations = iteration
+         if (present(checkpoint)) then
+            call keep_orbitals()
+         end if
 
          ! One AO integral pass per macro-iteration: the generalised Fock
          ! matrix and the Hessian are both read out of these blocks.
@@ -2332,8 +2359,14 @@ contains
       result%gradient_norm = largest
       result%hybrids_off = hybrids_off
       if (restricted) result%ci_products = ci_products
+      ! An error returns without this. It ends the run, and the next one starts
+      ! by dropping what this one left.
+      call drop_ormas_plan()
       result%n_determinants = ci%n_determinants
       result%orbitals = current
+      if (present(checkpoint)) then
+         call keep_orbitals()
+      end if
       ! Whichever of the two the CI actually produced. A restricted space fills
       ! the flat one and leaves the rectangle unallocated, and copying an
       ! unallocated allocatable is undefined rather than empty.
@@ -2416,6 +2449,28 @@ contains
 
       call alpha%destroy()
       call beta%destroy()
+
+   contains
+
+      subroutine keep_orbitals()
+         !! Write the orbitals to `checkpoint`, with how they are divided
+         logical :: written
+
+         if (restricted) then
+            call write_orbital_file(checkpoint, current, &
+                                    [n_inactive, n_active, n_alpha, n_beta], &
+                                    result%iterations, energy, written, &
+                                    reshape([(subspaces(j), min_electrons(j), &
+                                              max_electrons(j), j=1, size(subspaces))], &
+                                            [3, size(subspaces)]))
+         else
+            call write_orbital_file(checkpoint, current, &
+                                    [n_inactive, n_active, n_alpha, n_beta], &
+                                    result%iterations, energy, written)
+         end if
+         if (written) result%checkpoints = result%checkpoints + 1
+      end subroutine keep_orbitals
+
    end subroutine run_czt_casscf
 
    subroutine resting_point_destroy(this)
@@ -2736,8 +2791,8 @@ contains
          if (error%has_error()) return
          if (present(flat_guess)) then
             if (allocated(flat_guess)) deallocate (flat_guess)
-            allocate (flat_guess(size(ci%ci_flat), 1))
-            flat_guess(:, 1) = ci%ci_flat
+            allocate (flat_guess(size(ci%ci_flat, kind=int64), 1))
+            call tall_store(ci%ci_flat, flat_guess(:, 1))
             have_guess = .true.
          end if
          penalise = penalise .or. ci%spin_penalised

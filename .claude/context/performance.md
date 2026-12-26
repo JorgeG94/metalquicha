@@ -132,8 +132,94 @@ Things worth knowing before optimising anything here, all of them measured.
   174 of them in the last check. The first step alone used to take 2 h 20 min.
   Of that check's time, some 60 per cent is products, 20 the densities and 8 the
   one-electron overlaps.
-* **What limits an ORMAS solve now is the Davidson's memory**, 16 vectors and
-  their images and a few more: 5 GB for C2F4 with one hole, 50 GB with two.
+* **What limits an ORMAS solve now is the Davidson's memory**, and
+  `mqc_ormas_memory` counts it before the first vector is allocated: the subspace
+  and its images, and five vectors beside them. That is 37 of them with the usual
+  subspace of 16. A coupled optimisation holds four more during a solve, and
+  twice its room (12 to 64, by the free memory) and twenty during a step. Eleven
+  are what a step has in the ordinary way; the other nine are there while
+  `find_partner` looks for a degenerate state (four partners, the suspect, its
+  iteration's two and the conjugate gradients' four, less two that are free by
+  then), and are given back with the step (`forget_partners`). Checked by counting
+  the live blocks of one vector's length under H2CO with one hole held to the
+  least memory: 35 in the largest solve, for 35 planned, and 34 in the largest
+  step, which met no partner. The
+  threads' buffers and the tables come on top (`ormas_workspace_bytes`), of which
+  `spill` is the most: 256 strings by the strings of the other spin, for each
+  thread. In CF4, C2H3F and C2F4, STO-3G, one to four holes and 0.8 to 18.4
+  million determinants, the count is 0.02 to 0.03 GB under the resident set,
+  which is the program (C2F4 with one hole in a subspace of six: 3.03 and 3.06). A
+  coupled step's count is what its room allows: CF4 with two holes used 0.54 GB
+  of 0.95.
+  For C2F4 with 12 lone pairs, one vector, a solve, a solve with the smallest
+  subspace, and what 104 threads and the tables add, in GB: two holes 1.35, 50,
+  23, 10; three 7.0, 260, 120, 21; four 23.4, 866, 398, 28.
+* **A subspace of six costs almost nothing over sixteen**, so a run short of
+  memory is given fewer vectors rather than refused. CF4 with two holes (809,284
+  determinants, to 1e-11): 31 iterations with 6, 30 with 7 and 8, 29 with 10, 12
+  and 16. C2F4 with one hole: 37 with 6 and 31 with 16, to the same energy. The
+  half kept at a collapse is why; collapsed to one vector it would not be so.
+* **The analysis of a restricted wave function holds four vectors at the most**,
+  so what the solve had room for it has. That is `restrict_localization` with a
+  rotation that stays in the subspaces. Everything else goes by way of the
+  complete space, 18 billion determinants for C2F4, and is refused past
+  `MAX_RECTANGLE`.
+* **Determinant counts are 64-bit and strings are 32-bit.** A space may pass two
+  to the 31, and its closure did long before: three holes in C2F4 are 880 million
+  determinants with 2.9 billion in the closure, which nothing stores and which a
+  32-bit limit on both refused. A length taken with `size(x)` is a default
+  integer and wraps without a word; `size(x, kind=int64)`, or `mold=`, does not.
+  No BLAS call is handed a length of determinants: the `tall_*` routines call it
+  a few thousand rows at a time. Their sums, and the parity test on the addresses
+  of the four-hole space, were run on 2,927,242,164 elements that were never
+  written to (`MAP_NORESERVE`, so no memory is taken). A product there has not been.
+* **One plan a run, made before its first vector** (`keep_ormas_plan`). A second
+  one is made of what the run itself has left free by then, and at four holes that
+  refuses a CI after hours. So `run_czt_ormas_ci` and `coupled_room` go by the plan
+  in force for a space of that many determinants, without being told of it; a
+  caller that wants another makes one and passes `max_subspace`. It is in force
+  from the start of `run_czt_casscf` to its end. What new code there has to do:
+  - *A new array of a vector's length is counted*: in `BESIDE_SUBSPACE` or
+    `HELD_BY_OPTIMISER` if it is there during a CI solve, in `BESIDE_ROOM` if
+    during a coupled step, with the number in `test_mqc_ormas_memory` changed by
+    hand to match. One that is gone before either begins costs nothing.
+  - *Its length is `space%n_determinants` or `size(x, kind=int64)`* and its loop
+    counter 64-bit; `mold=` and `source=` are safe. `allocate (y(size(x)))` is the
+    form that wraps, and compiles without a word.
+  - *It is first written by `tall_store` or `tall_fill`*, next note but one.
+  - *Whether a coupled step is planned at all* is `steps` in `run_czt_casscf`, which
+    asks for a rotation in `rows`. Anything that takes the last rotation away,
+    such as lone pairs held to their atoms in a minimal basis with its core held,
+    has to say so there. A run that takes no step is otherwise planned one, 44
+    vectors in place of 19, and C2F4 with four holes is refused on 512 GB.
+  - *A CI solve within a run* needs nothing said about memory. One after it, when
+    the plan is dropped, plans anew with `beside=` the vectors its caller holds
+    (`solve_in_partition`).
+* **What is left on one thread over all determinants happens once a solve or a
+  step and not once a product**: the pseudo-random part of a first starting vector,
+  the copies of a vector at the ends of a solve, the scaling and turning round of
+  the change that goes with a step, and a few norms and copies in the analysis. The
+  diagonal was one of them, eighteen additions for each determinant, as long as a
+  product on many threads.
+* **What will not scale to a hundred threads, by reading**, none of it timed there.
+  In a product, adding up the threads' buffers reads and clears up to 16 bytes for
+  each determinant and thread, so it takes as long on any number of them: 1.5 TB a
+  product for three holes on 104, 4.9 for four. `ROW_GROUPS` is 256 pieces, which
+  on 104 threads go in three rounds where 2.5 would do. `OVERLAP_GROUPS` is 64, so
+  the one-electron overlaps of a coupled step use no more threads than that. A
+  thread's alpha strings are spread over the whole vector and their excitations
+  over more, so on two sockets half of what a product gathers is across.
+* **Who writes a long vector first decides which socket holds it.** Allocation does
+  not: the kernel places a page where it is first written. The diagonal, the
+  vector handed from one CI to the next, and the basis of a coupled step were
+  written by one thread, and lay on one socket for every thread to read.
+  `tall_store` and `tall_fill` write them with the static schedule the solver reads
+  them with. What the analysis is handed is still copied by one thread, and is
+  read a few times.
+* **What more holes cost**, counted as the pairs each piece has, against one hole
+  (0.32 Tflop for an even vector counted so, 0.305 measured): two holes 13 times
+  the multiply and 9 the gather and scatter, three 92 and 48, four 384 and 159.
+  Two holes measured 14.5 times one.
 * **Once the product was fast, the Davidson around it was a third of the
   time**: its subspace arithmetic was serial `dot_product`s and whole-vector
   BLAS calls on a sequential BLAS. It is threaded by hand over rows now, with

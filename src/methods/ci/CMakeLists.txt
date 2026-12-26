@@ -11,6 +11,7 @@ target_sources(
           mqc_nevpt_densities.f90
           mqc_ormas_space.f90
           mqc_ormas_product.f90
+          mqc_ormas_memory.f90
           mqc_ormas_ci.f90
           mqc_ormas_response.f90
           mqc_ormas_coupled.f90

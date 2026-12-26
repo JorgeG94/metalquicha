@@ -19,6 +19,7 @@ module mqc_ormas_partition
    use mqc_ci_transform, only: string_rotation_matrix, transform_ci_vector, &
                                scatter_restricted_ci, gather_restricted_ci
    use mqc_determinants, only: link_table_t, build_link_table
+   use mqc_davidson, only: tall_fill
    use mqc_ormas_space, only: ormas_space_t
    use mqc_ormas_ci, only: ormas_density_matrices
    implicit none
@@ -108,7 +109,8 @@ contains
       integer(int64) :: start, width
       integer :: ga, gb, ia
 
-      allocate (edge(size(ci)), source=0.0_dp)
+      allocate (edge(space%n_determinants))
+      call tall_fill(0.0_dp, edge)
       do ga = 1, space%n_alpha_classes
          do gb = 1, space%n_beta_classes
             if (.not. space%compatible(gb, ga)) cycle
@@ -117,10 +119,12 @@ contains
                 space%alpha_class(to, ga) + space%beta_class(to, gb) &
                 < space%max_electrons(to)) cycle
             width = space%beta_class_size(gb)
+            !$omp parallel do default(shared) schedule(static) private(ia, start)
             do ia = int(space%alpha_offset(ga)) + 1, int(space%alpha_offset(ga + 1))
                start = space%alpha_base(ia) + space%block_offset(gb, ga)
                edge(start + 1:start + width) = ci(start + 1:start + width)
             end do
+            !$omp end parallel do
          end do
       end do
    end subroutine at_the_edge

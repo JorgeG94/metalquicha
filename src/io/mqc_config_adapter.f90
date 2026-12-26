@@ -603,6 +603,9 @@ contains
          mqc_config%mcscf_optimize_orbitals
       driver_config%method_config%mcscf%freeze_core = mqc_config%mcscf_freeze_core
       driver_config%method_config%mcscf%n_frozen_core = mqc_config%mcscf_n_frozen_core
+      if (allocated(mqc_config%mcscf_checkpoint)) then
+         driver_config%method_config%mcscf%checkpoint = trim(mqc_config%mcscf_checkpoint)
+      end if
       driver_config%method_config%mcscf%max_macro_iter = mqc_config%mcscf_max_macro_iter
       driver_config%method_config%mcscf%orbital_convergence = &
          mqc_config%mcscf_orbital_convergence
