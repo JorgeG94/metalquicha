@@ -8,6 +8,7 @@ module test_mqc_atomic_partition
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
    use mqc_error, only: error_t
+   use mqc_physical_fragment, only: physical_fragment_t, to_bohr
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
    use mqc_czt_avas, only: avas_result_t, valence_select, lone_pair_partition
@@ -15,12 +16,13 @@ module test_mqc_atomic_partition
    use mqc_czt_atomic_partition, only: atomic_partition_t, open_atomic_partition
    use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, orbital_hessian_operator_t, &
                             rotation_parameters, rotation_matrix, mo_integral_blocks, &
-                            fock_from_blocks, orbital_gradient
+                            fock_from_blocks, orbital_gradient, casscf_shortfall
    use mqc_czt_quao, only: quasi_atomic_orbitals, quao_result_t
+   use mqc_czt_lone_pair_space, only: settle_partition, settled_partition_t, &
+                                      rests_on_convergence
    use mqc_czt_bridge, only: run_czt_mcscf
    use mqc_cuest_iface, only: cuest_scf_settings_t
    use mqc_ieda_formation_types, only: ieda_formation_t
-   use mqc_physical_fragment, only: physical_fragment_t
    use mqc_result_types, only: calculation_result_t
    implicit none
    private
@@ -32,6 +34,9 @@ module test_mqc_atomic_partition
    real(dp), parameter :: WATER(3, 3) = reshape( &
                           [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.43_dp, 1.11_dp, &
                            0.0_dp, -1.43_dp, 1.11_dp], [3, 3])
+
+   real(dp), parameter :: WATER_REFERENCE(0:1) = [-76.031821541276_dp, -76.036484630879_dp]
+      !! 6-31G, no hole in the lone pairs and one, `ormas_scf_reference.py`
 
    ! H2O2, whose two oxygens and two hydrogens a twofold axis exchanges.
    integer, parameter :: PEROXIDE_Z(4) = [8, 8, 1, 1]
@@ -60,6 +65,13 @@ contains
                   new_unittest("water_matches_the_reference", water_matches_the_reference), &
                   new_unittest("lone_pairs_lie_on_their_atoms", lone_pairs_lie_on_their_atoms), &
                   new_unittest("turned_lone_pairs_are_natural", turned_lone_pairs_are_natural), &
+                  new_unittest("a_swapped_pair_is_turned_back", a_swapped_pair_is_turned_back), &
+                  new_unittest("stretched_fluorine_is_stable", stretched_fluorine_is_stable), &
+                  new_unittest("lone_pairs_converge_as_asked", lone_pairs_converge_as_asked), &
+                  new_unittest("too_few_iterations_are_no_result", &
+                               too_few_iterations_are_no_result), &
+                  new_unittest("the_bridge_passes_the_holes_on", &
+                               the_bridge_passes_the_holes_on), &
                   new_unittest("equivalent_atoms_stay_equivalent", &
                                equivalent_atoms_stay_equivalent), &
                   new_unittest("derivatives_against_finite_differences", &
@@ -101,24 +113,33 @@ contains
                                  this%first(2) - 1, holes > 0, err)
    end subroutine set_up
 
-   subroutine optimise(this, held, result, err)
+   subroutine optimise(this, held, result, err, tol, cycles)
       !! The energy's lone pairs, or those held to their atoms
       type(case_t), intent(inout) :: this
       logical, intent(in) :: held
       type(casscf_result_t), intent(out) :: result
       type(error_t), intent(inout) :: err
+      real(dp), intent(in), optional :: tol     !! 1e-8 if absent
+      integer, intent(in), optional :: cycles   !! 100 if absent
 
+      real(dp) :: threshold
+      integer :: most
+
+      threshold = 1.0e-8_dp
+      if (present(tol)) threshold = tol
+      most = 100
+      if (present(cycles)) most = cycles
       associate (core => this%space%n_inactive)
          if (held) then
             call run_czt_casscf(this%mol, this%space%orbitals, core, this%space%n_active, &
-                                this%n_pairs, this%n_pairs, result, err, max_iterations=100, &
-                                gradient_tol=1.0e-8_dp, subspaces=this%first, &
+                                this%n_pairs, this%n_pairs, result, err, max_iterations=most, &
+                                gradient_tol=threshold, subspaces=this%first, &
                                 min_electrons=this%low, max_electrons=this%high, &
                                 n_frozen=core, partition=this%partition)
          else
             call run_czt_casscf(this%mol, this%space%orbitals, core, this%space%n_active, &
-                                this%n_pairs, this%n_pairs, result, err, max_iterations=100, &
-                                gradient_tol=1.0e-8_dp, subspaces=this%first, &
+                                this%n_pairs, this%n_pairs, result, err, max_iterations=most, &
+                                gradient_tol=threshold, subspaces=this%first, &
                                 min_electrons=this%low, max_electrons=this%high, &
                                 n_frozen=core)
          end if
@@ -130,7 +151,6 @@ contains
       !! where the energy does; and what holding them costs
       type(error_type), allocatable, intent(out) :: error
 
-      real(dp), parameter :: REFERENCE(0:1) = [-76.031821541276_dp, -76.036484630879_dp]
       type(case_t) :: this
       type(casscf_result_t) :: held, let_go
       type(error_t) :: err
@@ -142,19 +162,16 @@ contains
          call check(error,.not. err%has_error() .and. held%converged, &
                     "water should converge: "//err%get_message())
          if (allocated(error)) return
-         call check(error, held%energy, REFERENCE(holes), thr=1.0e-9_dp, &
+         call check(error, held%energy, WATER_REFERENCE(holes), thr=1.0e-9_dp, &
                     message="water, its lone pairs on the oxygen")
-         if (allocated(error)) return
-         call check(error, held%constrained .and. held%excluded_gradient > 1.0e-3_dp, &
-                    "the energy should not be stationary in the rotations left out")
          if (allocated(error)) return
 
          call optimise(this, .false., let_go, err)
          call check(error,.not. err%has_error() .and. let_go%converged, &
                     "water should converge without the constraint: "//err%get_message())
          if (allocated(error)) return
-         call check(error, let_go%energy < held%energy - 1.0e-3_dp .and. &
-                    .not. let_go%constrained, "let go, the energy should be lower")
+         call check(error, let_go%energy < held%energy - 1.0e-3_dp, &
+                    "let go, the energy should be lower")
          if (allocated(error)) return
          call this%mol%destroy()
       end do
@@ -239,7 +256,7 @@ contains
       type(case_t) :: this
       type(error_t) :: err
       real(dp), allocatable :: density(:, :), turn(:, :), rotation(:, :), orbitals(:, :)
-      real(dp) :: largest, again
+      real(dp) :: largest, again, gap
       integer :: i, j, n
 
       call set_up(this, [6, 9, 9], ["C ", "F ", "F "], CF2, "sto-3g", 2, err, &
@@ -261,7 +278,7 @@ contains
          end do
          density(j, j) = density(j, j) + merge(1.8_dp, 0.9_dp, j <= this%partition%n_lone)
       end do
-      call this%partition%asked_turn(density, turn, largest, err)
+      call this%partition%asked_turn(density, turn, largest, gap, err)
       call check(error, largest > 0.01_dp .and. .not. err%has_error(), &
                  "there should be something to turn")
       if (allocated(error)) return
@@ -278,10 +295,227 @@ contains
             if (allocated(error)) return
          end do
       end do
-      call this%partition%asked_turn(density, turn, again, err)
+      call this%partition%asked_turn(density, turn, again, gap, err)
       call check(error, again, 0.0_dp, thr=1.0e-12_dp, more="something is left to turn")
       call this%mol%destroy()
    end subroutine turned_lone_pairs_are_natural
+
+   subroutine a_swapped_pair_is_turned_back(error)
+      !! A lone pair and a bonding orbital that have changed places share no
+      !! density, and yet have a right angle to turn by
+      type(error_type), allocatable, intent(out) :: error
+
+      type(case_t) :: this
+      type(error_t) :: err
+      real(dp), allocatable :: density(:, :), turn(:, :), rotation(:, :), orbitals(:, :)
+      real(dp) :: largest, gap
+      integer :: i, j, n
+
+      call set_up(this, WATER_Z, WATER_SYM, WATER, "6-31g", 1, err)
+      orbitals = this%space%orbitals
+      call this%partition%seat(orbitals, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      n = this%partition%n_active
+      allocate (density(n, n), source=0.0_dp)
+      do i = 1, n
+         density(i, i) = merge(1.99_dp, 0.9_dp + 0.01_dp*real(i, dp), i <= this%partition%n_lone)
+      end do
+      ! The oxygen's second lone pair is the least full of its four orbitals.
+      j = this%partition%n_lone
+      density(j, j) = 0.8_dp
+      call this%partition%asked_turn(density, turn, largest, gap, err)
+      call check(error, norm2(turn(:, j)), 2.0_dp*atan(1.0_dp), thr=1.0e-10_dp, &
+                 more="a right angle")
+      if (allocated(error)) return
+      call rotation_matrix(turn, rotation)
+      density = matmul(transpose(rotation), matmul(density, rotation))
+      do i = this%partition%n_lone + 1, n
+         if (this%partition%home(i) /= this%partition%home(j)) cycle
+         call check(error, density(j, j) > density(i, i), "the emptier is still the lone pair")
+         if (allocated(error)) return
+      end do
+      call this%mol%destroy()
+   end subroutine a_swapped_pair_is_turned_back
+
+   subroutine stretched_fluorine(this, distance, err)
+      !! F2 in 6-31G with one hole, `distance` in Angstrom
+      type(case_t), intent(out) :: this
+      real(dp), intent(in) :: distance
+      type(error_t), intent(inout) :: err
+
+      real(dp) :: coordinates(3, 2)
+
+      coordinates = 0.0_dp
+      coordinates(3, 2) = to_bohr(distance)
+      call set_up(this, [9, 9], ["F ", "F "], coordinates, "6-31g", 1, err)
+   end subroutine stretched_fluorine
+
+   subroutine stretched_fluorine_is_stable(error)
+      !! F2 stretched has a stationary state with the bonding orbital of one
+      !! fluorine a pi orbital, 2 to 25 millihartree above the one with both
+      !! along the axis. Its curvature is positive and its hybrids are natural,
+      !! by symmetry alone: the smallest turn of them grows. The thresholds and
+      !! distances are ones at which it was reported as converged, or nothing
+      !! was. `ormas_scf_reference.py` ends on the other from both.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: DISTANCE(4) = [2.35_dp, 2.4_dp, 1.95_dp, 2.55_dp]
+      real(dp), parameter :: THRESHOLD(4) = [1.0e-6_dp, 1.0e-5_dp, 1.0e-8_dp, 1.0e-6_dp]
+      real(dp), parameter :: REFERENCE(4) = [-198.722254159081_dp, -198.721878889136_dp, &
+                                             -198.729447342596_dp, -198.721126325147_dp]
+      type(case_t) :: this
+      type(casscf_result_t) :: held
+      type(settled_partition_t) :: settled
+      type(error_t) :: err
+      real(dp) :: population(2)
+      integer :: k, a, i
+
+      do k = 1, size(DISTANCE)
+         call stretched_fluorine(this, DISTANCE(k), err)
+         call optimise(this, .true., held, err, tol=THRESHOLD(k))
+         call check(error,.not. err%has_error() .and. held%converged, &
+                    "stretched F2 should converge: "//err%get_message())
+         if (allocated(error)) return
+         call check(error, held%energy, REFERENCE(k), thr=2.0e-9_dp, &
+                    message="stretched F2, its lone pairs on the fluorines")
+         if (allocated(error)) return
+         do a = 1, 2
+            population(a) = sum([(held%dm1(i, i), i=1, size(held%dm1, 1))], &
+                                mask=this%partition%home == a)
+         end do
+         call check(error, population(1), population(2), thr=1.0e-5_dp, &
+                    more="electrons on the two fluorines")
+         if (allocated(error)) return
+
+         ! Its table is the free one, which rests on no family of partitions,
+         ! though it is near enough to a second for another to.
+         associate (core => this%space%n_inactive, n => this%space%n_active)
+            call settle_partition(held%ormas, held%ci_flat, held%orbitals(:, core + 1:core + n), &
+                                  this%partition%atoms, settled, err)
+         end associate
+         call check(error,.not. err%has_error() .and. settled%holds_free, &
+                    "atomic lone pairs should hold the free orbitals: "//err%get_message())
+         if (allocated(error)) return
+         call check(error,.not. rests_on_convergence(settled, .true.), &
+                    "warned where the table is the free one")
+         if (allocated(error)) return
+         if (k == 1) then
+            call check(error, rests_on_convergence(settled, .false.), &
+                       "holding the free orbitals is no reason to be quiet where the lone "// &
+                       "pairs were not held to them")
+            if (allocated(error)) return
+         end if
+         call this%partition%destroy()
+         call this%mol%destroy()
+      end do
+   end subroutine stretched_fluorine_is_stable
+
+   subroutine lone_pairs_converge_as_asked(error)
+      !! At every threshold the lone pairs are natural orbitals of the density
+      !! handed out to within it, asked here of the result and not of the run
+      type(error_type), allocatable, intent(out) :: error
+
+      type(case_t) :: this
+      type(casscf_result_t) :: held
+      type(error_t) :: err
+      real(dp), allocatable :: turn(:, :)
+      real(dp) :: largest, gap, tol
+      integer :: k
+
+      do k = 4, 8
+         tol = 10.0_dp**(-k)
+         call set_up(this, WATER_Z, WATER_SYM, WATER, "6-31g", 1, err)
+         call optimise(this, .true., held, err, tol=tol)
+         call check(error,.not. err%has_error() .and. held%converged, err%get_message())
+         if (allocated(error)) return
+         call this%partition%asked_turn(held%dm1, turn, largest, gap, err)
+         call check(error, largest < tol, "the lone pairs are not as natural as was asked")
+         if (allocated(error)) return
+         call check(error, held%hybrids_off, largest, thr=1.0e-12_dp, &
+                    more="what the result says of them")
+         if (allocated(error)) return
+         call check(error, held%gradient_norm < tol, "the gradient is not as was asked")
+         if (allocated(error)) return
+         call this%mol%destroy()
+      end do
+   end subroutine lone_pairs_converge_as_asked
+
+   subroutine too_few_iterations_are_no_result(error)
+      !! However few iterations F2 at 2.4 Angstrom is given, it converges on the
+      !! right state or says why it did not: the lone pairs still turning, or
+      !! settled and not yet tried
+      type(error_type), allocatable, intent(out) :: error
+
+      type(case_t) :: this
+      type(casscf_result_t) :: held
+      type(error_t) :: err
+      character(len=:), allocatable :: reason
+      logical :: untried, unsettled
+      integer :: cycles
+
+      untried = .false.
+      unsettled = .false.
+      do cycles = 3, 63, 4
+         call stretched_fluorine(this, 2.4_dp, err)
+         call optimise(this, .true., held, err, tol=1.0e-5_dp, cycles=cycles)
+         call check(error,.not. err%has_error(), err%get_message())
+         if (allocated(error)) return
+         if (held%converged) exit
+         reason = casscf_shortfall(held, 1.0e-5_dp)
+         call check(error, index(reason, "saddle") == 0 .or. held%lowest_curvature < 0.0_dp, &
+                    "a positive curvature is no saddle point: "//reason)
+         if (allocated(error)) return
+         if (held%hybrids_untried) then
+            untried = .true.
+            call check(error, index(reason, "come back") > 0, reason)
+         else if (held%hybrids_off >= 1.0e-5_dp) then
+            unsettled = .true.
+            call check(error, index(reason, "did not settle") > 0, reason)
+         end if
+         if (allocated(error)) return
+         call this%mol%destroy()
+      end do
+      call check(error, held%converged .and. untried .and. unsettled, &
+                 "both ways to fall short should have been met on the way to converging")
+      if (allocated(error)) return
+      call check(error, held%energy, -198.721878889136_dp, thr=2.0e-9_dp, message="F2 at 2.4")
+   end subroutine too_few_iterations_are_no_result
+
+   subroutine the_bridge_passes_the_holes_on(error)
+      !! Water through the bridge with one hole and none, for which it has to
+      !! say who chooses an atom's lone pairs: with none they are all full, and
+      !! made natural orbitals they cost 2.5 millihartree
+      type(error_type), allocatable, intent(out) :: error
+
+      type(cuest_scf_settings_t) :: settings
+      type(physical_fragment_t) :: fragment
+      type(calculation_result_t) :: result
+      integer :: holes
+
+      fragment%n_atoms = size(WATER_Z)
+      fragment%charge = 0
+      fragment%multiplicity = 1
+      fragment%nelec = sum(WATER_Z)
+      fragment%n_caps = 0
+      fragment%element_numbers = WATER_Z
+      fragment%coordinates = WATER
+      do holes = 0, 1
+         call atomic_settings(settings)
+         settings%bonding_analysis = "none"
+         settings%bonding_adaptation_split = .false.
+         settings%bonding_restrict_localization = .false.
+         settings%mcscf%orbital_convergence = 1.0e-7_dp
+         settings%mcscf%ormas_lone_pair_holes = holes
+         call run_czt_mcscf(settings, fragment, result)
+         call check(error,.not. result%has_error, result%error%get_message())
+         if (allocated(error)) return
+         call check(error, result%energy%scf, WATER_REFERENCE(holes), thr=1.0e-9_dp, &
+                    message="water through the bridge")
+         if (allocated(error)) return
+         call result%destroy()
+      end do
+   end subroutine the_bridge_passes_the_holes_on
 
    subroutine equivalent_atoms_stay_equivalent(error)
       !! H2O2 with one hole. Hybrids chosen by the energy put 8.2226 electrons
@@ -504,7 +738,7 @@ contains
       integer :: k
 
       call peroxide_fragment(fragment)
-      do k = 1, 3
+      do k = 1, 4
          call atomic_settings(settings)
          settings%basis_set = "sto-3g"
          select case (k)
@@ -519,6 +753,10 @@ contains
             settings%mcscf%ormas_lone_pair_holes = -1
             settings%bonding_restrict_localization = .false.
             says = "lone_pair_holes"
+         case (4)
+            ! Frozen, and not all of it, so the count is what to give.
+            settings%mcscf%n_frozen_core = 1
+            says = "n_frozen_core: 2"
          end select
          call result%destroy()
          call run_czt_mcscf(settings, fragment, result)

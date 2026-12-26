@@ -58,7 +58,9 @@ module mqc_czt_mcscf
    use mqc_rdm, only: active_space_rdms, spin_squared
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
    use mqc_ormas_response, only: ormas_response_t
-   use mqc_czt_atomic_partition, only: atomic_partition_t, excluded_gradient
+   use mqc_czt_atomic_partition, only: atomic_partition_t, excluded_gradient, LEAST_GAP, &
+                                       NUDGE, MOST_NUDGED, SETTLED, CAME_BACK, &
+                                       STAYED, WENT_AWAY
    use mqc_settled_vectors, only: settle_vectors
    use mqc_ormas_coupled, only: rotating_orbitals_t, coupled_step_t, coupled_newton_step, &
                                 coupled_softest_mode
@@ -169,12 +171,13 @@ module mqc_czt_mcscf
          !! not be established, so the orbitals may be at a minimum or at a
          !! saddle. Not converged; the energy and the orbitals are still those
          !! of that point.
-      logical :: constrained = .false.
-         !! The lone pairs were held on their atoms, so that a minimum is one
-         !! among the rotations left and `gradient_norm` is of those
-      real(dp) :: excluded_gradient = 0.0_dp
-         !! Then, the largest element of the energy's gradient along a rotation
-         !! of a lone pair into a bonding orbital that was left out. Not zero.
+      real(dp) :: hybrids_off = 0.0_dp
+         !! Largest angle, in radians, between the lone pairs held on their
+         !! atoms and the fullest natural orbitals there; zero where none are
+      logical :: hybrids_untried = .false.
+         !! They were as asked, and the iterations ended before it was known
+         !! whether the lone pairs come back there from a small turn. Not
+         !! converged.
    end type casscf_result_t
 
    type :: mcscf_fock_t
@@ -187,6 +190,16 @@ module mqc_czt_mcscf
          !! having explicitly because it is what makes a rotation redundant when
          !! two orbitals share it.
    end type mcscf_fock_t
+
+   type :: resting_point_t
+      !! A converged state, kept while its hybrids are tried
+      type(casci_result_t) :: ci
+      type(mcscf_fock_t) :: fock
+      real(dp), allocatable :: orbitals(:, :), dm1(:, :), dm2(:, :, :, :), gradient(:, :)
+      real(dp) :: energy = 0.0_dp, largest = 0.0_dp, lowest = 0.0_dp, hybrids_off = 0.0_dp
+   contains
+      procedure :: destroy => resting_point_destroy
+   end type resting_point_t
 
    real(dp), parameter :: RESPONSE_TOLERANCE_TIGHT = 1.0e-6_dp
       !! To which a CI response is solved close to convergence. Looser, the
@@ -261,9 +274,18 @@ module mqc_czt_mcscf
    real(dp), parameter :: GRADIENT_SHARE_OF_HYBRIDS = 0.1_dp
       !! Largest gradient element, over the turn the natural hybrids ask for,
       !! at which they are turned rather than the other orbitals moved first
+   real(dp), parameter :: SAME_ENERGY = 1.0e-7_dp
+      !! Hartree. Hybrids that stay where they are turned to change it by
+      !! 5e-6 or more on a slope, and by 2e-9 about an axis.
    real(dp), parameter :: HYBRIDS_OVER_CI = 100.0_dp
       !! The turn the natural hybrids ask for, over the residual norm of the CI
       !! whose density asks, above which that CI is good enough to turn them by
+   real(dp), parameter :: LESS_SLACK = 0.1_dp, LEAST_SLACK = 1.0e-3_dp
+      !! What the slack of the last three and of `CI_SHARE_OF_GRADIENT` is
+      !! multiplied by each time a turn did not halve what the hybrids ask for,
+      !! and the least it comes to. Where another state lies half a millihartree
+      !! above, a residual norm of 1e-3 of the angle asked for leaves the
+      !! density, and the next angle, wrong by twice that angle.
    real(dp), parameter :: CI_SHARE_OF_STEP = 2.0e-2_dp
       !! Its residual norm over the square root of what the step is to gain, so
       !! that what the CI lacks does not decide whether the energy fell
@@ -1618,6 +1640,11 @@ contains
       !! Hessian is built and diagonalised even on the iteration that looks
       !! converged.
       !!
+      !! **With lone pairs held to their atoms** it is neither: which hybrids of
+      !! an atom they are is set by a rule and not by the energy, so no curvature
+      !! says whether they would stay. `partition`'s are turned a little once all
+      !! else is converged, and the state is one if they come back to it.
+      !!
       !! There is no extrapolation. Against a Newton step DIIS was measured
       !! worth one iteration either way, for an extra CI solve per iteration.
       ! TODO(mqc): `max_iterations = 0` skips the loop, leaving `largest`
@@ -1656,7 +1683,8 @@ contains
       type(atomic_partition_t), intent(inout), optional :: partition
          !! Hold the first of two subspaces to orbitals of single atoms. `atoms`
          !! and the counts set, the rest unset. The gradient and the curvature
-         !! are then those under that constraint, at the hybrids it chooses.
+         !! are then those under that constraint, at the hybrids it chooses, and
+         !! the state handed out is one those hybrids come back to.
       ! All of a frozen orbital's rotations or none: with those among core
       ! and lone pairs alone left out, the ones between core and bonds and
       ! between bonds and lone pairs combine to the same thing.
@@ -1696,6 +1724,16 @@ contains
       real(dp) :: spin_wanted
       logical :: loud, have_guess, accepted, saddle, averaged, penalise
       logical :: constrained   !! To lone pairs on single atoms
+      logical :: natural   !! Those are the fullest natural orbitals there
+      logical :: at_rest   !! Nothing is left to do but to try the hybrids
+      logical :: trying    !! The hybrids were turned away from `rest`
+      logical :: is_back, stays_put, about_an_axis   !! What became of them
+      type(resting_point_t) :: rest
+      real(dp) :: moved    !! How far the hybrids are from `rest`, radians
+      real(dp) :: nudged   !! Largest angle the hybrids are tried with
+      real(dp) :: slack    !! See `LESS_SLACK`
+      real(dp) :: last_off   !! `hybrids_off` when the hybrids were turned last
+      real(dp) :: gap      !! As `asked_turn` gives it
       logical :: flat   !! See `FLAT_CURVATURE`
       logical :: both_ways   !! The step is along a mode that has no gradient
       logical :: curvature_known   !! Whether `lowest` can say this is a minimum
@@ -1857,6 +1895,13 @@ contains
       other_spin_below = .false.
       trust = MAX_ROTATION
       hybrids_off = 0.0_dp
+      gap = huge(1.0_dp)
+      nudged = NUDGE
+      slack = 1.0_dp
+      last_off = huge(1.0_dp)
+      trying = .false.
+      natural = .false.
+      if (constrained) natural = partition%natural_hybrids
 
       ! Every macro-iteration's MO blocks and every CASCI read the same AO
       ! integrals, which the MO transform needs in memory anyway: build once.
@@ -1910,9 +1955,8 @@ contains
             gradient(:, 1:frozen) = 0.0_dp
             largest = maxval(abs(gradient))
             if (constrained) then
-               hybrids_off = 0.0_dp
-               if (partition%natural_hybrids) then
-                  call partition%asked_turn(dm1, hybrid_turn, hybrids_off, error)
+               if (natural) then
+                  call partition%asked_turn(dm1, hybrid_turn, hybrids_off, gap, error)
                end if
                call partition%linearise(current, rows, cols, gradient, error)
                if (error%has_error()) return
@@ -1925,7 +1969,7 @@ contains
 
             ! What converges is the gradient of a CI solved all the way.
             if (largest >= tol .or. ci_residual <= CI_TOLERANCE) exit
-            if (hybrids_off >= max(tol, HYBRIDS_OVER_CI*ci_residual)) exit
+            if (hybrids_off >= max(tol, HYBRIDS_OVER_CI*ci_residual/slack)) exit
             ci_residual = CI_TOLERANCE
             call solve_ci(mol, current, n_inactive, n_active, n_alpha, n_beta, alpha, beta, &
                           guess, have_guess, penalise, ci, error, subspaces, min_electrons, &
@@ -1937,13 +1981,48 @@ contains
 
          ! The hybrids follow the density, by a rule of their own that may raise
          ! the energy, so between steps of it and not as part of one.
-         if (constrained) then
-            if (hybrids_off >= tol .and. &
-                largest <= max(tol, GRADIENT_SHARE_OF_HYBRIDS*hybrids_off)) then
+         if (natural) then
+            if (trying .and. largest <= max(tol, GRADIENT_SHARE_OF_HYBRIDS*slack*hybrids_off)) then
+               moved = norm2(partition%shadow(current) - partition%shadow(rest%orbitals))/ &
+                       sqrt(2.0_dp)
+               is_back = hybrids_off <= SETTLED .and. moved <= CAME_BACK
+               stays_put = .not. is_back .and. hybrids_off <= min(SETTLED, STAYED*moved)
+               ! Some ask for nothing wherever they are turned to. A rotation of
+               ! the whole about an axis is of that kind and leaves the energy as
+               ! it is: F2 at 2.6 Angstrom has its bonding orbitals tilted off the
+               ! axis, to no side in particular. Another is a slope, not a place
+               ! of rest.
+               about_an_axis = stays_put .and. abs(energy - rest%energy) < SAME_ENERGY
+               if (is_back .or. about_an_axis) then
+                  line = "    and they came back"
+                  if (about_an_axis) line = trim(line)//", up to a rotation"
+                  if (loud) call logger%info(trim(line))
+                  trying = .false.
+                  result%converged = .true.
+                  exit
+               end if
+               if (stays_put .or. hybrids_off > WENT_AWAY*nudged) then
+                  line = "    and they went on: that was no place to rest"
+                  if (stays_put) line = "    and they stayed where turned: that is no place to rest"
+                  if (loud) call logger%info(trim(line))
+                  if (stays_put) nudged = min(MOST_NUDGED, 5.0_dp*nudged)
+                  if (.not. stays_put) slack = 1.0_dp
+                  trying = .false.
+                  call rest%destroy()
+               end if
+            end if
+            if ((trying .or. hybrids_off >= tol) .and. &
+                largest <= max(tol, GRADIENT_SHARE_OF_HYBRIDS*slack*hybrids_off)) then
                deallocate (a_mo, b_mo)
                call partition%turn_hybrids(current, hybrid_turn, error)
+               if (hybrids_off > 0.5_dp*last_off .and. &
+                   (slack > LESS_SLACK .or. .not. partition%leaving)) then
+                  slack = max(LEAST_SLACK, LESS_SLACK*slack)
+               end if
+               last_off = hybrids_off
                if (error%has_error()) return
-               ci_residual = max(CI_TOLERANCE, min(LOOSEST_CI, CI_SHARE_OF_GRADIENT*hybrids_off))
+               ci_residual = max(CI_TOLERANCE, min(LOOSEST_CI, CI_SHARE_OF_GRADIENT*slack* &
+                                                   hybrids_off))
                call solve_ci(mol, current, n_inactive, n_active, n_alpha, n_beta, alpha, beta, &
                              guess, have_guess, penalise, ci, error, subspaces, min_electrons, &
                              max_electrons, flat_guess, eri_packed=eri_packed, &
@@ -2047,6 +2126,7 @@ contains
          ! minimum. C2 at 8 bohr converges on one.
          saddle = lowest < SADDLE_CURVATURE
          flat = .false.
+         at_rest = .false.
          if (largest < tol) then
             flat = coupled .and. curvature_known .and. .not. saddle .and. &
                    lowest < FLAT_CURVATURE
@@ -2054,15 +2134,17 @@ contains
                ! Without the lowest curvature this is a stationary point of
                ! unknown kind, and no step is better than another: say so and
                ! hand back what there is.
-               result%converged = curvature_known
                result%curvature_unknown = .not. curvature_known
-               exit
+               if (result%curvature_unknown) exit
+               at_rest = .true.
             end if
             ! Leaving a saddle is a fresh direction, so it gets a fresh trust
             ! radius: the old one records how the previous direction behaved and
             ! is usually small by the time a run has settled.
             trust = MAX_ROTATION
-            if (loud .and. saddle) then
+            if (at_rest) then
+               continue
+            else if (loud .and. saddle) then
                call logger%info("    the gradient has vanished at a saddle "// &
                                 "point; following the negative curvature out")
             else if (loud) then
@@ -2081,7 +2163,7 @@ contains
          ! ---- take it, backtracking until it descends ----------------------
          both_ways = coupled .and. largest < tol
          do trial = 1, merge(2, 1, both_ways)*MAX_BACKTRACKS
-            if (accepted) exit
+            if (accepted .or. at_rest) exit
             scaling = maxval(abs(kappa))
             if (scaling > trust) then
                step_matrix = kappa*(trust/scaling)
@@ -2158,9 +2240,51 @@ contains
             if (trust < MIN_ROTATION) exit
          end do
 
-         if (flat .and. .not. accepted) then
-            result%converged = .true.
-            exit
+         if (flat .and. .not. accepted) at_rest = .true.
+         if (at_rest) then
+            if (gap < LEAST_GAP) then
+               call error%set(ERROR_VALIDATION, "mcscf: an atom's density does not tell its "// &
+                              "lone pairs from its bonding orbitals: two of them hold the "// &
+                              "same number of electrons, so that no choice of them is its own")
+               return
+            end if
+            result%converged = .not. natural .or. partition%n_choices() == 0
+            if (result%converged) exit
+            ! The curvature is of the energy and leaves out the turns the energy
+            ! does not decide. Hybrids can ask for nothing and be where the rule
+            ! leads away from, by symmetry most often: a pi orbital for the
+            ! bonding one of a stretched F2's one atom. So turn them a little,
+            ! and see whether what they ask for then dies out or grows.
+            call move_alloc(dm1, rest%dm1)
+            call move_alloc(dm2, rest%dm2)
+            call move_alloc(gradient, rest%gradient)
+            rest%ci = ci
+            rest%fock = fock
+            rest%orbitals = current
+            rest%energy = energy
+            rest%largest = largest
+            rest%lowest = lowest
+            rest%hybrids_off = hybrids_off
+            trying = .true.
+            slack = min(slack, LESS_SLACK)
+            last_off = huge(1.0_dp)
+            call partition%nudge_hybrids(current, rest%dm1, nudged, error)
+            if (error%has_error()) return
+            ci_residual = LOOSEST_CI*LESS_SLACK
+            call solve_ci(mol, current, n_inactive, n_active, n_alpha, n_beta, alpha, beta, &
+                          guess, have_guess, penalise, ci, error, subspaces, min_electrons, &
+                          max_electrons, flat_guess, eri_packed=eri_packed, &
+                          tolerance=ci_residual)
+            if (error%has_error()) return
+            ci_products = ci_products + ci%sigma_products
+            energy = ci%energy
+            if (loud) then
+               write (line, "(a,i4,f20.12,a)") "    ", iteration, energy, &
+                  "   lone pairs turned a little, to see whether they come back"
+               call logger%info(trim(line))
+            end if
+            previous = energy
+            cycle
          end if
          if (.not. accepted) then
             result%stalled = .true.
@@ -2168,6 +2292,24 @@ contains
             exit
          end if
       end do
+
+      ! What is handed out is the state that was tried and not where the trial
+      ! ended.
+      if (allocated(rest%orbitals)) then
+         result%hybrids_untried = trying
+         ci = rest%ci
+         fock = rest%fock
+         call move_alloc(rest%orbitals, current)
+         call move_alloc(rest%dm1, dm1)
+         call move_alloc(rest%dm2, dm2)
+         if (allocated(gradient)) deallocate (gradient)
+         call move_alloc(rest%gradient, gradient)
+         energy = rest%energy
+         largest = rest%largest
+         result%lowest_curvature = rest%lowest
+         hybrids_off = rest%hybrids_off
+         call rest%destroy()
+      end if
 
       ! A CI that stopped short on the way is only a poorer step. The one whose
       ! energy and densities are handed out has to have converged.
@@ -2188,8 +2330,7 @@ contains
       result%active_energy = ci%active_energy
       if (averaged) result%active_energy = energy - ci%core_energy
       result%gradient_norm = largest
-      result%constrained = constrained
-      if (constrained) result%excluded_gradient = excluded_gradient(partition, rows, cols, gradient)
+      result%hybrids_off = hybrids_off
       if (restricted) result%ci_products = ci_products
       result%n_determinants = ci%n_determinants
       result%orbitals = current
@@ -2225,7 +2366,7 @@ contains
          call logger%info(trim(line))
          if (constrained) then
             write (line, "(a,es10.2,a)") "    lone pairs held: the energy still changes by up "// &
-               "to", result%excluded_gradient, " hartree per radian"
+               "to", excluded_gradient(partition, rows, cols, gradient), " hartree per radian"
             call logger%info(trim(line))
             call logger%info("    as one turns into a bonding orbital. Gradient, curvature and "// &
                              "convergence are of the")
@@ -2276,6 +2417,21 @@ contains
       call alpha%destroy()
       call beta%destroy()
    end subroutine run_czt_casscf
+
+   subroutine resting_point_destroy(this)
+      !! Give back what a tried state took
+      class(resting_point_t), intent(inout) :: this
+
+      type(casci_result_t) :: no_ci
+      type(mcscf_fock_t) :: no_fock
+
+      this%ci = no_ci
+      this%fock = no_fock
+      if (allocated(this%orbitals)) deallocate (this%orbitals)
+      if (allocated(this%dm1)) deallocate (this%dm1)
+      if (allocated(this%dm2)) deallocate (this%dm2)
+      if (allocated(this%gradient)) deallocate (this%gradient)
+   end subroutine resting_point_destroy
 
    subroutine follow_with_ci(partition, response, step, ci_change)
       !! Add to a change of the CI vector what the rotations within subspaces
@@ -2329,6 +2485,25 @@ contains
       write (asked, "(es12.2)") gradient_tol
       write (curvature, "(es12.2)") result%lowest_curvature
       write (energy, "(f24.12)") result%energy
+
+      if (result%hybrids_off >= gradient_tol .and. .not. result%stalled) then
+         write (reached, "(es12.2)") result%hybrids_off
+         reason = "the lone pairs held to their atoms did not settle in "// &
+                  to_char(result%iterations)//" macro-iterations: they stopped "// &
+                  trim(adjustl(reached))//" radians from being their atoms' fullest "// &
+                  "natural orbitals, short of the "//trim(adjustl(asked))//" asked for. "// &
+                  "Raise keywords.mcscf.max_macro_iter, or ask for a looser "// &
+                  "keywords.mcscf.orbital_convergence if that does not bring them closer."
+         return
+      end if
+      if (result%hybrids_untried) then
+         reason = "the orbitals and the lone pairs held to their atoms are stationary, at "// &
+                  "an energy of "//trim(adjustl(energy))//" hartree, but its "// &
+                  to_char(result%iterations)//" macro-iterations ended before it was known "// &
+                  "whether the lone pairs come back there when they are turned a little. "// &
+                  "Raise keywords.mcscf.max_macro_iter."
+         return
+      end if
 
       if (result%gradient_norm >= gradient_tol) then
          if (result%stalled) then

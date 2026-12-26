@@ -376,6 +376,57 @@ def water_on_its_atoms(holes):
     return held.minimise(c)[0]
 
 
+def fluorine_on_its_atoms(distance, promoted=False):
+    """F2 in 6-31G with one hole in six lone pairs held to their atoms.
+
+    Every atom starts with its two pi orbitals and its 2s for lone pairs and the
+    2p along the axis for its bond, turned out of that by 0.05 every way.
+
+    The Hartree-Fock core is kept, so the energy depends on whose core it is, by
+    3e-6 hartree. From 1.95 Angstrom the generalised Wolfsberg-Helmholz guess
+    ends on a determinant with two electrons promoted from a pi* orbital into
+    sigma*, 0.05 to 0.14 hartree above the lowest; `promoted` takes that one.
+    """
+    atoms = [("F", (0.0, 0.0, 0.0)), ("F", (0.0, 0.0, distance))]
+    mol = gto.M(atom=atoms, unit="Angstrom", verbose=0,
+                basis={"F": bse_to_pyscf("6-31g", "F")})
+    mf = scf.RHF(mol)
+    mf.conv_tol = 1e-13
+    mf.kernel()
+    if promoted:
+        kept, overlap = np.delete(mf.mo_coeff[:, :10], 7, axis=1), mol.intor("int1e_ovlp")
+
+        def most_like_the_kept(energies=None, orbitals=None):
+            share = np.sum((kept.T @ overlap @ orbitals) ** 2, axis=0)
+            occupations = np.zeros(len(share))
+            occupations[np.argsort(-share)[:9]] = 2.0
+            return occupations
+
+        mf = scf.RHF(mol)
+        mf.conv_tol, mf.max_cycle, mf.get_occ = 1e-13, 200, most_like_the_kept
+        mf.kernel(2.0 * kept @ kept.T)
+        mf.mo_coeff = mf.mo_coeff[:, np.argsort(-mf.mo_occ, kind="stable")]
+    print(f"   Hartree-Fock {mf.e_tot:.12f}")
+    problem = RestrictedEnergy(mol, 2, 8, (7, 7), [1, 7], [11, 0], [12, 3], True, frozen=2)
+    held = AtomicLonePairs(problem, mol, atoms, 6, unit="Angstrom")
+    c = mf.mo_coeff.copy()
+    inside = np.linalg.solve(held.mixed.T @ np.linalg.solve(held.overlap, held.mixed),
+                             held.mixed.T @ c[:, 9:])
+    c[:, 9:] = c[:, 9:] @ np.linalg.eigh(-c[:, 9:].T @ held.mixed @ inside)[1]
+    _, atom_of, turn = formation.quasi_atomic(c[:, 2:10], held.mixed, held.ranges)
+    pairs, bonds = [], []
+    generator = np.array([[0, 1, -1, 1], [-1, 0, 1, 1], [1, -1, 0, 1], [-1, -1, -1, 0]])
+    for a, (offset, count) in enumerate(held.ranges):
+        mine = c[:, 2:10] @ turn[:, atom_of == a]
+        # 2s, 2px, 2py and 2pz of this atom, as orthonormal orbitals of it.
+        own = mine @ held.closest(mine.T @ held.mixed[:, offset:offset + count])
+        own = own @ expm(0.05 * generator)
+        bonds.append(own[:, 3])
+        pairs += [own[:, k] for k in range(3)]
+    c[:, 2:10] = np.column_stack(pairs + bonds)
+    return held.minimise(c)[0]
+
+
 def c2(distance):
     return [("C", (0.0, 0.0, 0.0)), ("C", (0.0, 0.0, distance))]
 
@@ -420,3 +471,9 @@ if __name__ == "__main__":
         print(f"Water 6-31G, (8,6), {holes} holes in two lone pairs held to the oxygen, "
               "the core frozen")
         print(f"   reference {water_on_its_atoms(holes):.12f}")
+    for distance in (1.95, 2.35, 2.4, 2.55):
+        for promoted in (False, True):
+            print(f"F2 6-31G at {distance} A, (14,8), one hole in six lone pairs held to "
+                  "their atoms, the core frozen, from the "
+                  f"{'promoted' if promoted else 'lowest'} determinant")
+            print(f"   reference {fluorine_on_its_atoms(distance, promoted):.12f}")

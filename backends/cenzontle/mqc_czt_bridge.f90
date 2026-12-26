@@ -5717,6 +5717,11 @@ contains
                           " while the error is large, then DIIS")
       end if
 
+      ! TODO(mqc): `keywords.scf.guess` is not passed on, without a word, and
+      ! the default here is `gwh` where the Hartree-Fock path has `sad`. F2 in
+      ! 6-31G from 1.95 Angstrom then starts from a determinant 0.05 to 0.14
+      ! hartree above the lowest, two electrons of a pi* orbital in sigma*, and
+      ! with `keywords.mcscf.freeze_core` its core stays in the energy.
       ! Stored integrals when they fit, as the Hartree-Fock path chooses them.
       if (open_reference) then
          call run_czt_uhf(mol, fragment%nelec, fragment%multiplicity, settings%max_iter, &
@@ -5916,6 +5921,7 @@ contains
                              subspaces=ormas_first, min_electrons=ormas_min, &
                              max_electrons=ormas_max, n_frozen=n_frozen, &
                              partition=atomic_pairs)
+         if (allocated(atomic_pairs)) call atomic_pairs%destroy()
       else if (settings%mcscf%optimize_orbitals) then
          ! `state_weights` is unallocated for a single state, which makes it
          ! an absent optional argument.
@@ -5931,7 +5937,7 @@ contains
       if (settings%mcscf%optimize_orbitals) then
          if (.not. error%has_error() .and. .not. casscf%converged) then
             shortfall = casscf_shortfall(casscf, orbital_tol)
-            if (casscf%gradient_norm >= orbital_tol) then
+            if (max(casscf%gradient_norm, casscf%hybrids_off) >= orbital_tol) then
                shortfall = shortfall//tightened_note(settings, orbital_tol)
             end if
             call error%set(ERROR_VALIDATION, shortfall)
@@ -6239,10 +6245,13 @@ contains
       else if (.not. settings%mcscf%optimize_orbitals) then
          call error%set(ERROR_VALIDATION, KEY//"is for optimised orbitals, and a CASCI "// &
                         "optimises none.")
+      else if (.not. settings%mcscf%freeze_core) then
+         call error%set(ERROR_VALIDATION, KEY//"needs keywords.mcscf.freeze_core: true.")
       else if (n_frozen /= space(1)) then
-         call error%set(ERROR_VALIDATION, KEY//"needs the whole core frozen "// &
-                        "(keywords.mcscf.freeze_core: true): "//int_to_text(n_frozen)//" of "// &
-                        int_to_text(space(1))//" inactive orbitals are.")
+         call error%set(ERROR_VALIDATION, KEY//"needs every inactive orbital frozen, and "// &
+                        "keywords.mcscf.freeze_core freezes "//int_to_text(n_frozen)//" of "// &
+                        "the "//int_to_text(space(1))//" here. Set "// &
+                        "keywords.mcscf.n_frozen_core: "//int_to_text(space(1))//".")
       end if
       if (error%has_error()) return
 
@@ -6251,7 +6260,7 @@ contains
                              "A closed lone pair on one atom cannot lean into the bonds, and "// &
                              "no excitation makes up for it. In six small molecules it cost 3 "// &
                              "to 74 millihartree against the lone pairs the energy chooses, "// &
-                             "with one hole 1 to 20, and with two under 3. Allow a hole or "// &
+                             "with one hole 1 to 25, and with two under 3. Allow a hole or "// &
                              "two.")
       end if
       if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO .and. &

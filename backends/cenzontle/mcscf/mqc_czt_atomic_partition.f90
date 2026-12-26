@@ -13,18 +13,32 @@ module mqc_czt_atomic_partition
    !!
    !!     c_ij = M^A_ij - M^B_ij = 0       i on A, j on B, all pairs of atoms
    !!
-   !! which is the constraint the energy is minimised under. It says nothing
-   !! about rotations within an atom. Which of an atom's orbitals are its lone
-   !! pairs is decided there: where the lone pairs may lose electrons, they are
-   !! the fullest natural orbitals of the atom's block of the density matrix
-   !! (`asked_turn`) and their rotations into the atom's bonding orbitals are
-   !! no parameters of the energy. Where they may not, every choice has them
-   !! full and the energy makes it. To first order a rotation out of `V`, or
-   !! of the core with it, takes the quasi-atomic orbitals with it by the
-   !! rotations between atoms that keep `c` zero. Those are no parameters of
-   !! their own: they follow the free ones (`tangent`). To second order the
-   !! constraint adds the curvature of `-sum_ij lambda_ij c_ij`, `lambda` being
-   !! its multipliers (`bend`).
+   !! which every orbital handed out satisfies. It says nothing about rotations
+   !! within an atom. Which of an atom's orbitals are its lone pairs is decided
+   !! there: where the lone pairs may lose electrons, they are the fullest
+   !! natural orbitals of the atom's block of the density matrix (`asked_turn`)
+   !! and their rotations into the atom's bonding orbitals are no parameters of
+   !! the energy. Where they may not, every choice has them full and the energy
+   !! makes it, a minimum under the constraint.
+   !!
+   !! **With the first rule the energy is no minimum of anything.** Two conditions
+   !! are met together: the hybrids are natural orbitals, and the energy is
+   !! stationary, with a positive curvature, as the valence space rotates and
+   !! *carries them along rigidly*, each atom's the closest to what they were
+   !! (`keep`). Carried along as the natural orbitals of each new space, they
+   !! would make the energy a function of the valence space with a minimum of
+   !! its own, elsewhere: 0.0004 to 0.006 millihartree lower in NH3, H2O and HF,
+   !! with rows of the energy of formation up to 7 millihartree away.
+   !!
+   !! What the hybrids ask for can also vanish where the rule leads away from,
+   !! and nothing in the energy tells. `nudge_hybrids` and `shadow` are to try
+   !! it, and `turn_hybrids` does not stay near such a point.
+   !!
+   !! To first order a rotation out of `V`, or of the core with it, takes the
+   !! quasi-atomic orbitals with it by the rotations between atoms that keep `c`
+   !! zero. Those are no parameters of their own: they follow the free ones
+   !! (`tangent`). To second order the constraint adds the curvature of
+   !! `-sum_ij lambda_ij c_ij`, `lambda` being its multipliers (`bend`).
    use pic_types, only: dp, default_int
    use pic_blas_interfaces, only: pic_gemm
    use pic_lapack_interfaces, only: pic_syev, pic_getrf, pic_getrs
@@ -41,17 +55,39 @@ module mqc_czt_atomic_partition
    public :: atomic_partition_t
    public :: open_atomic_partition
    public :: excluded_gradient
+   public :: LEAST_GAP
+   public :: NUDGE, MOST_NUDGED, SETTLED, CAME_BACK, STAYED, WENT_AWAY
 
    real(dp), parameter :: LEAST_GAP = 1.0e-4_dp
       !! Electrons between an atom's least full lone pair and its fullest
       !! bonding orbital, under which its density does not tell them apart
+   real(dp), parameter :: NUDGE = 0.02_dp, MOST_NUDGED = 0.5_dp
+      !! Largest angle, in radians, any lone pair is turned by to try whether
+      !! the hybrids come back to where they are, the first time and at the most
+   real(dp), parameter :: SETTLED = 0.01_dp*NUDGE, CAME_BACK = 0.1_dp*NUDGE
+      !! What they ask for once they rest again, and how far that may be from
+      !! where they were
+   real(dp), parameter :: WENT_AWAY = 2.0_dp
+      !! Times the angle they were turned by: what they ask for once they left
+   real(dp), parameter :: STAYED = 0.02_dp
+      !! Times how far they are from there: what they ask for where they do not
+      !! come back at all, or too slowly to tell
    integer, parameter :: REMEMBERED = 6
       !! Turns of the hybrids the next one is told from
    real(dp), parameter :: SAME_ANSWER = 1.0e-10_dp
       !! Eigenvalue of the overlaps of what was asked for, over the largest,
       !! under which two turns said the same thing
+   real(dp), parameter :: AWAY = 4.0_dp, MOST_AWAY = 0.4_dp
+      !! Times what is asked for the lone pairs are turned when they are leaving
+      !! where they were, and times that for each turn before that they were; and
+      !! the angle in radians past which they are turned by what is asked for
    real(dp), parameter :: MOST_AHEAD = 4.0_dp
-      !! Times what is asked for a turn may be. More starts the memory again.
+      !! Times what is asked for a turn may be. More starts the memory again:
+      !! a rotation of the whole about an axis asks for nothing however far, and
+      !! what little it seems to change would be divided by.
+   real(dp), parameter :: RIGHT_ANGLE = 1.0e-10_dp
+      !! Squared cosine between a lone pair and the orbital it should be, under
+      !! which the first says nothing about the second
    real(dp), parameter :: NOT_ON_THE_ATOM = 1.0e-3_dp
       !! Squared length a lone pair keeps, projected on its atom, under which
       !! it is not that atom's
@@ -78,6 +114,10 @@ module mqc_czt_atomic_partition
          !! (size(free), size(free)), the constraint's part of the Hessian
       real(dp) :: violation = 0.0_dp
          !! Largest `c_ij` at the orbitals of the last `linearise`
+      logical :: leaving = .false.
+         !! The last turn but one was followed by one asked for further the same
+         !! way: the lone pairs are near ones the rule leads away from
+      real(dp), private :: further = 1.0_dp   !! See `AWAY`
       integer, private :: n_turns = 0
       real(dp), allocatable, private :: turns(:, :), answers(:, :)
          !! (n_active**2, REMEMBERED), the last turns `turn_hybrids` made and
@@ -85,9 +125,13 @@ module mqc_czt_atomic_partition
    contains
       procedure :: asked_turn
       procedure :: turn_hybrids
+      procedure :: nudge_hybrids
+      procedure :: n_choices
+      procedure :: shadow
       procedure :: seat
       procedure :: keep
       procedure :: linearise
+      procedure :: destroy => atomic_partition_destroy
    end type atomic_partition_t
 
 contains
@@ -123,6 +167,24 @@ contains
       call mixed_basis_overlap(mol, aambs, partition%atoms%mixed, error)
       call aambs%destroy()
    end subroutine open_atomic_partition
+
+   subroutine atomic_partition_destroy(this)
+      !! Give back what a partition took
+      class(atomic_partition_t), intent(inout) :: this
+
+      if (allocated(this%atoms%atomic_numbers)) deallocate (this%atoms%atomic_numbers)
+      if (allocated(this%atoms%mixed)) deallocate (this%atoms%mixed)
+      if (allocated(this%atoms%offset)) deallocate (this%atoms%offset)
+      if (allocated(this%atoms%count)) deallocate (this%atoms%count)
+      if (allocated(this%home)) deallocate (this%home)
+      if (allocated(this%free)) deallocate (this%free)
+      if (allocated(this%tangent)) deallocate (this%tangent)
+      if (allocated(this%follow)) deallocate (this%follow)
+      if (allocated(this%bend)) deallocate (this%bend)
+      if (allocated(this%turns)) deallocate (this%turns)
+      if (allocated(this%answers)) deallocate (this%answers)
+      this%n_turns = 0
+   end subroutine atomic_partition_destroy
 
    subroutine seat(this, orbitals, error)
       !! Move lone pairs that are nearly atomic onto their atoms
@@ -322,7 +384,7 @@ contains
       vectors = matmul(vectors, matmul(half, transpose(gram)))
    end subroutine orthonormalize
 
-   subroutine asked_turn(this, density, turn, largest, error)
+   subroutine asked_turn(this, density, turn, largest, gap, error)
       !! What would make each atom's lone pairs its fullest natural orbitals
       class(atomic_partition_t), intent(in) :: this   !! After `seat`
       real(dp), intent(in) :: density(:, :)           !! (n_active, n_active)
@@ -331,14 +393,20 @@ contains
          !! there, as `rotation_matrix` takes it. Between lone pairs and
          !! bonding orbitals of one atom, in radians.
       real(dp), intent(out) :: largest   !! Its largest element
+      real(dp), intent(out) :: gap
+         !! Least difference in electrons, over the atoms, between the emptiest
+         !! orbital it makes a lone pair and the fullest it does not. Near zero
+         !! the turn is one of several as good.
       type(error_t), intent(inout) :: error
 
       real(dp), allocatable :: block(:, :), values(:), out_of(:, :), into(:, :), along(:)
+      real(dp), allocatable :: across(:, :), new_values(:), new(:)
       integer, allocatable :: mine(:)
       real(dp) :: length
       integer :: a, i, k, m, n
 
       largest = 0.0_dp
+      gap = huge(1.0_dp)
       allocate (turn(this%n_active, this%n_active), source=0.0_dp)
       if (error%has_error()) return
       do a = 1, size(this%atoms%atomic_numbers)
@@ -351,36 +419,42 @@ contains
          allocate (values(n))
          call eigen(block, values, error)
          if (error%has_error()) return
-         if (values(m + 1) - values(m) < LEAST_GAP) then
-            call error%set(ERROR_VALIDATION, "the density on atom "//to_char(a)//" does "// &
-                           "not tell its "//to_char(m)//" lone pairs from its bonding "// &
-                           "orbitals: two of them hold the same number of electrons")
-            return
-         end if
+         gap = min(gap, values(m + 1) - values(m))
          deallocate (values)
          ! The new space against the old one by its principal angles, each of
          ! which turns one lone pair into one bonding orbital.
-         out_of = block(:m, :m)
-         out_of = matmul(out_of, transpose(out_of))
-         allocate (values(m))
+         into = block(m + 1:, :m)
+         across = block(:m, :m)
+         out_of = matmul(across, transpose(across))
+         allocate (values(m), new_values(m))
          call eigen(out_of, values, error)
+         across = matmul(transpose(across), across)
+         call eigen(across, new_values, error)
          if (error%has_error()) return
-         into = matmul(block(m + 1:, :m), transpose(block(:m, :m)))
          ! Allocated for each atom. Assigned a product of another length and left
          ! to be reallocated, gfortran 13 kept the length of the atom before.
-         allocate (along(n - m))
+         allocate (along(n - m), new(m))
          do k = 1, m
-            ! `block block^T` over the old lone pair is cos^2, and its part
-            ! among the bonding orbitals is sin cos times their direction.
-            along(:) = matmul(into, out_of(:, k))
+            ! The old lone pair `u` belongs with the new one `v = block^T u`, of
+            ! length cos, whose part among the bonding orbitals is sin times
+            ! their direction. At a right angle that is no `v`, and the one
+            ! left over among the new is: a lone pair and a bonding orbital
+            ! that have changed places ask for a turn like any other.
+            new(:) = matmul(transpose(block(:m, :m)), out_of(:, k))
+            if (values(k) > RIGHT_ANGLE) then
+               new(:) = new/norm2(new)
+            else
+               new(:) = across(:, k)*sign(1.0_dp, dot_product(across(:, k), new))
+            end if
+            along(:) = matmul(into, new)
             length = norm2(along)
             if (length <= tiny(1.0_dp)) cycle
-            along(:) = along*(atan2(length, max(values(k), 0.0_dp))/length)
+            along(:) = along*(atan2(length, sqrt(max(values(k), 0.0_dp)))/length)
             do i = 1, m
                turn(mine(m + 1:), mine(i)) = turn(mine(m + 1:), mine(i)) + along*out_of(i, k)
             end do
          end do
-         deallocate (values, along)
+         deallocate (values, new_values, along, new)
       end do
       turn = turn - transpose(turn)
       largest = maxval(abs(turn))
@@ -395,12 +469,16 @@ contains
       !! What is asked for is taken to be linear in the turns there have been,
       !! and the next one is where it would vanish (D. G. Anderson, J. ACM 12, 547
       !! (1965)).
+      !!
+      !! That finds hybrids the rule leads away from as readily as those it leads
+      !! to. Near the first, a turn is followed by one asked for further the same
+      !! way, and then the hybrids turn along what is asked for and further.
       class(atomic_partition_t), intent(inout) :: this
       real(dp), intent(inout) :: orbitals(:, :)    !! (n_ao, n_mo)
       real(dp), intent(in) :: asked(:, :)          !! From `asked_turn`
       type(error_t), intent(inout) :: error
 
-      real(dp), allocatable :: rotation(:, :), moved(:, :), flat(:), step(:), changes(:, :)
+      real(dp), allocatable :: flat(:), step(:), changes(:, :)
       real(dp), allocatable :: gram(:, :), values(:), slope(:), weights(:)
       integer :: n, k, used
 
@@ -412,6 +490,19 @@ contains
          this%n_turns = 0
       end if
       step = flat
+      if (this%n_turns > 0) then
+         associate (turned => this%turns(:, this%n_turns), before => this%answers(:, this%n_turns))
+            this%leaving = dot_product(turned, flat - before) > 0.0_dp
+         end associate
+         if (this%leaving) then
+            this%n_turns = 0
+            this%further = AWAY*this%further
+            step = flat*min(this%further, max(1.0_dp, MOST_AWAY/max(maxval(abs(flat)), &
+                                                                    tiny(1.0_dp))))
+         else
+            this%further = 1.0_dp
+         end if
+      end if
       if (this%n_turns > 0) then
          ! `answers(:, k)` was asked for before `turns(:, k)` was made.
          used = this%n_turns
@@ -445,13 +536,109 @@ contains
       this%turns(:, this%n_turns) = step
       this%answers(:, this%n_turns) = flat
 
-      call rotation_matrix(reshape(step, shape(asked)), rotation)
+      call turn_active(this, orbitals, reshape(step, shape(asked)))
+   end subroutine turn_hybrids
+
+   pure function n_choices(this) result(pairs)
+      !! Pairs of a lone pair and a bonding orbital on one atom. None, and no
+      !! hybrid can be turned.
+      class(atomic_partition_t), intent(in) :: this   !! After `seat`
+      integer :: pairs
+
+      integer :: i
+
+      pairs = 0
+      do i = 1, this%n_lone
+         pairs = pairs + count(this%home(this%n_lone + 1:) == this%home(i))
+      end do
+   end function n_choices
+
+   function shadow(this, orbitals) result(projector)
+      !! What the lone pairs look like in the free atoms' orbitals: half the
+      !! squared difference of two of these is the sum over the lone pairs of the
+      !! squared angles between them, to first order and their part of about a
+      !! hundredth outside those orbitals apart
+      class(atomic_partition_t), intent(in) :: this
+      real(dp), intent(in) :: orbitals(:, :)   !! (n_ao, n_mo)
+      real(dp), allocatable :: projector(:, :)
+
+      real(dp), allocatable :: seen(:, :)
+
+      associate (first => this%n_inactive + 1, last => this%n_inactive + this%n_lone)
+         seen = matmul(transpose(this%atoms%mixed), orbitals(:, first:last))
+      end associate
+      projector = matmul(seen, transpose(seen))
+   end function shadow
+
+   subroutine nudge_hybrids(this, orbitals, density, largest, error)
+      !! Turn every lone pair a little into every bonding orbital of its atom,
+      !! by angles that are no two the same, so that no symmetry is left
+      !!
+      !! Every natural orbital of the lone pairs, and of the bonds: as they come
+      !! they are any basis, and one can have the same angle for all and none
+      !! for the combination that would leave.
+      class(atomic_partition_t), intent(inout) :: this   !! After `seat`
+      real(dp), intent(inout) :: orbitals(:, :)          !! (n_ao, n_mo)
+      real(dp), intent(in) :: density(:, :)              !! (n_active, n_active)
+      real(dp), intent(in) :: largest                    !! Of the angles, radians
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: turn(:, :), pairs(:, :), bonds(:, :), values(:), angles(:, :)
+      integer, allocatable :: lone(:), bond(:)
+      real(dp) :: angle
+      integer :: a, i, j, k
+
+      allocate (turn(this%n_active, this%n_active), source=0.0_dp)
+      k = 0
+      if (error%has_error()) return
+      do a = 1, size(this%atoms%atomic_numbers)
+         lone = pack([(i, i=1, this%n_lone)], this%home(:this%n_lone) == a)
+         bond = pack([(i, i=this%n_lone + 1, this%n_active)], this%home(this%n_lone + 1:) == a)
+         if (size(lone) == 0 .or. size(bond) == 0) cycle
+         pairs = density(lone, lone)
+         bonds = density(bond, bond)
+         allocate (values(size(lone)))
+         call eigen(pairs, values, error)
+         deallocate (values)
+         allocate (values(size(bond)), angles(size(bond), size(lone)))
+         call eigen(bonds, values, error)
+         if (error%has_error()) return
+         do j = 1, size(lone)
+            do i = 1, size(bond)
+               k = k + 1
+               ! Multiples of the root of two modulo one, which never repeat and
+               ! differ by 0.17 or more one, two, three and four apart: equal
+               ! atoms turned alike would keep what makes them equal.
+               angle = (0.25_dp + 0.75_dp*modulo(sqrt(2.0_dp)*real(k, dp), 1.0_dp))*largest
+               if (modulo(k, 3) == 2) angle = -angle
+               angles(i, j) = angle
+            end do
+         end do
+         turn(bond, lone) = matmul(bonds, matmul(angles, transpose(pairs)))
+         deallocate (values, angles)
+      end do
+      turn = turn - transpose(turn)
+      call turn_active(this, orbitals, turn)
+      this%n_turns = 0
+      this%further = 1.0_dp
+   end subroutine nudge_hybrids
+
+   subroutine turn_active(this, orbitals, turn)
+      !! Rotate the active orbitals among themselves
+      class(atomic_partition_t), intent(in) :: this
+      real(dp), intent(inout) :: orbitals(:, :)   !! (n_ao, n_mo)
+      real(dp), intent(in) :: turn(:, :)
+         !! (n_active, n_active), as `rotation_matrix` takes it
+
+      real(dp), allocatable :: rotation(:, :), moved(:, :)
+
+      call rotation_matrix(turn, rotation)
       associate (first => this%n_inactive + 1, last => this%n_inactive + this%n_active)
          allocate (moved(size(orbitals, 1), this%n_active))
          call pic_gemm(orbitals(:, first:last), rotation, moved)
          orbitals(:, first:last) = moved
       end associate
-   end subroutine turn_hybrids
+   end subroutine turn_active
 
    pure function excluded_gradient(this, rows, cols, gradient) result(largest)
       !! Largest slope of the energy along a rotation between a lone pair and a
