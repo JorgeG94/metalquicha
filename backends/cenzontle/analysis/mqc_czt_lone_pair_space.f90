@@ -48,6 +48,7 @@ module mqc_czt_lone_pair_space
    public :: atomic_claims_t
    public :: settled_partition_t
    public :: settle_partition
+   public :: rests_on_convergence
 
    real(dp), parameter :: NO_LEAK = 1.0e-12_dp
       !! Squared norm per radian squared under which a rotation is said to leave
@@ -85,6 +86,12 @@ module mqc_czt_lone_pair_space
       !! small, and orbitals converged to 1e-6 hold the point apart by 1e-5.
    real(dp), parameter :: SAME_PARTITION = 1.0e-4_dp
       !! Distance of two projectors on the lone pairs under which they are one
+
+   real(dp), parameter :: FAINT_LOW = 1.0e-10_dp, FAINT_HIGH = 5.0e-4_dp
+      !! Between these the fourth eigenvalue of a normalised pair of holes makes
+      !! the rows depend on how the orbitals were converged. F2 and Cl2 in STO-3G
+      !! from five starts at 1e-8: 0.01 to 0.4 millihartree between them, and
+      !! under 0.01 on either side of it.
 
    character(len=*), parameter :: LOCALIZE_FREELY = "Localize over the complete "// &
                                   "valence space with properties.bonding_analysis."// &
@@ -223,6 +230,27 @@ contains
       call take_the_most_atomic(space, ci, judge, given,.not. is_family, candidates, &
                                 settled, error)
    end subroutine settle_partition
+
+   pure function rests_on_convergence(settled, atomic_lone_pairs) result(rests)
+      !! Whether the rows of a chosen partition move with the convergence of the
+      !! orbitals by more than that itself, for its nearness to a second family
+      type(settled_partition_t), intent(in) :: settled
+      logical, intent(in) :: atomic_lone_pairs
+         !! The orbitals were optimised with every lone pair held to one atom
+      logical :: rests
+
+      rests = settled%faint > FAINT_LOW .and. settled%faint < FAINT_HIGH
+      ! What moves the rows is which partition of a family is the most atomic.
+      ! Held to their atoms, the orbitals given are the freely localized ones to
+      ! first order: the constraint says so, and nothing is left to choose. The
+      ! character alone does not tell. It is second order in the orbitals, so
+      ! one that agrees to 1e-9 leaves them, and the rows, 3e-5 apart. Nor would
+      ! the constraint be enough if the state could be one the hybrids leave;
+      ! `run_czt_casscf` tries that before it calls them converged. F2 in 6-31G
+      ! from 1.41 to 2.50 Angstrom: 0.012 millihartree at the most between
+      ! thresholds of 1e-5 and 1e-8, confined or free.
+      if (atomic_lone_pairs .and. settled%holds_free) rests = .false.
+   end function rests_on_convergence
 
    subroutine open_planes(space, ci, planes, is_family, error)
       !! Whether a wave function is a singlet pair of holes, and its matrix

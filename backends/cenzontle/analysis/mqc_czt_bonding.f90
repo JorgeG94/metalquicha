@@ -41,7 +41,7 @@ module mqc_czt_bonding
    use mqc_czt_confinement, only: confinement_t, measure_confinement, &
                                   check_confinement, report_confinement
    use mqc_czt_lone_pair_space, only: atomic_claims_t, settled_partition_t, &
-                                      settle_partition
+                                      settle_partition, rests_on_convergence
    use mqc_physical_constants, only: HARTREE_TO_KCALMOL
    use mqc_timing, only: timing_report_t
    use mqc_czt_atomic_guess, only: free_atom_energies
@@ -143,11 +143,6 @@ module mqc_czt_bonding
       !! 1e-6 (water with three holes), 4.7e-7 at 1e-8. The least met of a state
       !! the windows did take something from is 7.8e-4 (HF at 3.4 Angstrom). The
       !! energy missed is of the order of its square.
-   real(dp), parameter :: FAINT_LOW = 1.0e-10_dp, FAINT_HIGH = 5.0e-4_dp
-      !! Between these the fourth eigenvalue of a normalised pair of holes makes
-      !! the rows depend on how the orbitals were converged. F2 and Cl2 in STO-3G
-      !! from five starts at 1e-8: 0.01 to 0.4 millihartree between them, and
-      !! under 0.01 on either side of it.
    integer(int64), parameter :: MAX_COMPLETE_PRODUCT = 20000000_int64
       !! Determinants of a complete space past which that is not asked: one
       !! product with its Hamiltonian. A CAS(14,14) has 11.8 million.
@@ -190,6 +185,8 @@ module mqc_czt_bonding
          !! What the calculation reported for it. The transformed vector has to
          !! reproduce this against the quasi-atomic Hamiltonian, which is what
          !! makes accepting the offer safe.
+      logical :: atomic_lone_pairs = .false.
+         !! The orbitals were optimised with every lone pair held to one atom
    end type valence_wavefunction_t
 
 contains
@@ -2184,10 +2181,7 @@ contains
             " where the calculation left them"
          call logger%info(trim(line))
       end if
-      ! A partition that holds the free orbitals gives the free table, which knows
-      ! of no family.
-      if (settled%faint > FAINT_LOW .and. settled%faint < FAINT_HIGH .and. &
-          .not. settled%holds_free) then
+      if (rests_on_convergence(settled, offered%atomic_lone_pairs)) then
          write (line, "(a,es8.1)") "  the fourth eigenvalue of this bond's pair of "// &
             "holes is only ", settled%faint
          call logger%warning(trim(line)//". The bond is near the length where a second "// &

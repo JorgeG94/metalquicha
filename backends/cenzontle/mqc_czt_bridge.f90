@@ -6068,6 +6068,7 @@ contains
             end if
             converged%orbitals = casscf%orbitals(:, space(1) + 1:space(1) + space(2))
             converged%energy = casscf%energy
+            converged%atomic_lone_pairs = settings%mcscf%ormas_atomic_partition
          else
             call natural_orbitals(reference, space(1), space(2), casci%dm1, &
                                   natural, occupations, analysis_error)
