@@ -30,9 +30,10 @@ module mqc_molecular_dynamics
    use mqc_md_integrator, only: md_state_t, md_propagator_t, md_draw_velocities, &
                                 md_first_half, md_second_half, md_temperature, &
                                 md_conserved_energy, md_pressure, md_prepare, &
-                                target_temperature
+                                md_state_freedom, target_temperature
    use mqc_md_output, only: md_summary_t, open_md_trajectory, write_md_frame, &
                             write_md_json, md_output_path, AU_TIME_TO_FS
+   use mqc_method_types, only: METHOD_TYPE_EFP2
    use mqc_md_restart, only: write_md_restart, read_md_restart, md_reference_t
    use mqc_periodic_images, only: check_single_copies
    use mqc_physical_constants, only: AMU_TO_AU, HARTREE_TO_KCALMOL, BAR_TO_AU, &
@@ -51,6 +52,9 @@ module mqc_molecular_dynamics
    real(dp), parameter :: HYDROGEN_TIMESTEP_FS = 1.0_dp
       !! Above this an X-H stretch, with a period near 9 fs, is sampled too
       !! coarsely to conserve energy.
+   real(dp), parameter :: RIGID_TIMESTEP_FS = 2.0_dp
+      !! The same for a rigid molecule, whose fastest motion is the rocking of a
+      !! hydrogen-bonded water, with a period near 40 fs.
    real(dp), parameter :: RESTART_ENERGY_TOLERANCE = 1.0e-6_dp
       !! Hartree. A restart whose energy is reproduced to this is on the same
       !! potential.
@@ -98,7 +102,7 @@ contains
       ! returned on its own would leave them waiting.
       if (rank == 0) then
          call check_settings(config, sys_geom, error)
-         if (.not. error%has_error()) call prepare_state(config%aimd, sys_geom, state, run, error)
+         if (.not. error%has_error()) call prepare_state(config, sys_geom, state, run, error)
       end if
       refused = 0_int32
       if (rank == 0 .and. error%has_error()) refused = 1_int32
@@ -111,7 +115,8 @@ contains
          ! that a trajectory continued is on the surface it left.
          engine%sys_geom%coordinates = run%reference%coordinates
          engine%sys_geom%cell = run%reference%cell
-         call engine%freeze_terms(config%aimd%freeze_terms, error)
+         ! Rigid fragments interact all at once, and there is no list of terms.
+         if (state%bodies%n == 0) call engine%freeze_terms(config%aimd%freeze_terms, error)
          if (.not. error%has_error()) call propagate(engine, state, run, error)
          call engine%stop_workers()
          sys_geom%coordinates = state%coordinates
@@ -164,6 +169,7 @@ contains
          else if (md%refresh_terms < 0) then
             call error%set(ERROR_VALIDATION, "keywords.aimd.refresh_terms cannot be negative.")
          else if (md%refresh_terms > 0 .and. (config%nlevel <= 0 .or. .not. md%freeze_terms &
+                                              .or. moves_rigidly(config) &
                                               .or. config%allow_overlapping_fragments)) then
             call error%set(ERROR_VALIDATION, "keywords.aimd.refresh_terms chooses a frozen list "// &
                            "of fragments again, and this run has none.")
@@ -245,14 +251,25 @@ contains
       end do
    end function atomic_masses
 
-   subroutine prepare_state(md, sys_geom, state, run, error)
+   pure function moves_rigidly(config) result(rigid)
+      !! Whether the method's fragments have a fixed shape
+      type(driver_config_t), intent(in) :: config
+      logical :: rigid
+
+      rigid = config%method_config%method_type == METHOD_TYPE_EFP2
+   end function moves_rigidly
+
+   subroutine prepare_state(config, sys_geom, state, run, error)
       !! The trajectory at its first step here: drawn, or read back
-      type(aimd_keywords_t), intent(in) :: md
+      type(driver_config_t), intent(in) :: config
       type(system_geometry_t), intent(in) :: sys_geom
       type(md_state_t), intent(inout) :: state
       type(trajectory_t), intent(inout) :: run
       type(error_t), intent(inout) :: error
 
+      type(aimd_keywords_t) :: md
+
+      md = config%aimd
       state%cell = sys_geom%cell
       allocate (state%masses, source=atomic_masses(sys_geom)*AMU_TO_AU)
       allocate (state%gradient(3, sys_geom%total_atoms), source=0.0_dp)
@@ -260,6 +277,10 @@ contains
       if (allocated(md%restart)) then
          call read_md_restart(md%restart, sys_geom%element_numbers, state, run%reference, &
                               run%saved_conserved, error)
+         if (error%has_error()) return
+         ! The shapes of the first step, and not of the last one, so that a run
+         ! continued has the same ones to the bit.
+         if (moves_rigidly(config)) call take_shapes(sys_geom, state, run%reference%coordinates, error)
          if (error%has_error()) return
          if (state%step >= md%nsteps) then
             call error%set(ERROR_VALIDATION, "keywords.aimd.restart is already at step "// &
@@ -272,6 +293,8 @@ contains
          allocate (state%coordinates, source=sys_geom%coordinates)
          run%reference%coordinates = sys_geom%coordinates
          run%reference%cell = sys_geom%cell
+         if (moves_rigidly(config)) call take_shapes(sys_geom, state, sys_geom%coordinates, error)
+         if (error%has_error()) return
          call state%random%seed(md%seed)
          call md_draw_velocities(state, md%initial_temperature)
       end if
@@ -285,6 +308,22 @@ contains
          summary%barostat = md_barostat_to_string(md%barostat)
       end associate
    end subroutine prepare_state
+
+   subroutine take_shapes(sys_geom, state, coordinates, error)
+      !! Make every fragment a rigid body, of the shape it has at `coordinates`
+      type(system_geometry_t), intent(in) :: sys_geom
+      type(md_state_t), intent(inout) :: state
+      real(dp), intent(in) :: coordinates(:, :)   !! (3, n_atoms), Bohr
+      type(error_t), intent(inout) :: error
+
+      if (.not. (allocated(sys_geom%fragment_sizes) .and. allocated(sys_geom%fragment_atoms))) then
+         call error%set(ERROR_VALIDATION, "dynamics of rigid fragments needs "// &
+                        "molecules[0].fragments, which says what they are.")
+         return
+      end if
+      call state%bodies%set(sys_geom%fragment_sizes, sys_geom%fragment_atoms, state%masses, &
+                            coordinates, error)
+   end subroutine take_shapes
 
    pure function ensemble_name(md) result(name)
       !! What is held constant. Said of Berendsen's too, which sample neither.
@@ -677,7 +716,13 @@ contains
       character(len=LINE_LEN) :: line
 
       call logger%info(" ")
-      call logger%info("Born-Oppenheimer molecular dynamics")
+      if (state%bodies%n > 0) then
+         call logger%info("Molecular dynamics of rigid fragments")
+         call logger%info("  "//to_char(state%bodies%n)//" fragments, "// &
+                          to_char(md_state_freedom(state))//" degrees of freedom")
+      else
+         call logger%info("Born-Oppenheimer molecular dynamics")
+      end if
       write (line, "(a,f8.3,a,i0)") "  Timestep:", md%dt, " fs, to step ", md%nsteps
       call logger%info(trim(line))
       if (allocated(md%restart)) then
@@ -731,7 +776,12 @@ contains
                              "short to integrate.")
       end if
 
-      if (md%dt > HYDROGEN_TIMESTEP_FS .and. any(element_numbers == 1)) then
+      if (state%bodies%n > 0) then
+         if (md%dt > RIGID_TIMESTEP_FS) then
+            call logger%warning("  A timestep above 2 fs is long for rigid molecules. "// &
+                                "Watch the conserved energy.")
+         end if
+      else if (md%dt > HYDROGEN_TIMESTEP_FS .and. any(element_numbers == 1)) then
          call logger%warning("  A timestep above 1 fs is too long for bonds to hydrogen. "// &
                              "Watch the conserved energy.")
       end if

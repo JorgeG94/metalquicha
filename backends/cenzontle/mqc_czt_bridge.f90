@@ -467,17 +467,17 @@ contains
          !! (3, n_atoms) the same spread over the deck's atoms; see
          !! `spread_over_atoms` for what that array is and is not
 
-      type(efp_fragment_t), allocatable :: frags(:)
+      type(efp_fragment_t), allocatable :: frags(:), as_read(:)
       real(dp), allocatable :: shifts(:, :), own(:, :)
       real(dp), allocatable :: by_term(:, :, :), by_term_turned(:, :, :)
       real(dp), allocatable :: spread_gradient(:, :), placed(:, :)
       type(rigid_gradient_t) :: rigid
       real(dp) :: rot(3, 3)
-      integer :: n, k, a, natom, i
+      integer :: n, k, a, natom, i, earlier
 
       terms = 0.0_dp
       n = size(potentials)
-      allocate (frags(n), shifts(3, n))
+      allocate (frags(n), as_read(n), shifts(3, n))
 
       do k = 1, n
          if (len_trim(potentials(k)) == 0) then
@@ -486,8 +486,15 @@ contains
                            "fragment needs one.")
             return
          end if
-         call read_efp_potential(trim(potentials(k)), frags(k), error)
-         if (error%has_error()) return
+         ! A liquid names one file for every molecule. Read once and turned from
+         ! there: `frags(k)` is overwritten below.
+         earlier = findloc(potentials(1:k - 1) == potentials(k), .true., dim=1)
+         if (earlier == 0) then
+            call read_efp_potential(trim(potentials(k)), as_read(k), error)
+            if (error%has_error()) return
+            earlier = k
+         end if
+         frags(k) = as_read(earlier)
 
          natom = fragment_sizes(k)
          allocate (own(3, natom))
@@ -539,7 +546,7 @@ contains
       do k = 1, n
          call frags(k)%destroy()
       end do
-      deallocate (frags, shifts)
+      deallocate (frags, as_read, shifts)
 
    contains
 

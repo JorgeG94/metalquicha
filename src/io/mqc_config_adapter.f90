@@ -2013,14 +2013,14 @@ contains
 
       if (driver_config%method_config%method_type /= METHOD_TYPE_EFP2) return
       select case (driver_config%calc_type)
-      case (CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_MAKEFP)
+      case (CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_DYNAMICS, CALC_TYPE_MAKEFP)
          ! MakeFP builds a potential and never asks what the method is.
       case default
          call error%set(ERROR_VALIDATION, "driver '"// &
                         calc_type_to_string(driver_config%calc_type)// &
                         "' is not available for EFP (method 'efp2'), which computes "// &
                         "the interaction energy of rigid fragments and its "// &
-                        "gradient. Use driver 'Energy' or 'Gradient'.")
+                        "gradient. Use driver 'Energy', 'Gradient' or 'Dynamics'.")
       end select
    end subroutine check_efp_support
 
