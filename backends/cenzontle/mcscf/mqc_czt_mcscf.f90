@@ -212,6 +212,9 @@ module mqc_czt_mcscf
       !! To which a CI response is solved close to convergence. Looser, the
       !! products of a small space do not resolve a curvature of 1e-5.
 
+   integer, parameter :: HELD_AT_REST = 1
+      !! CI vectors held while the hybrids are tried, `resting_point_t`'s
+
    type, extends(rotating_orbitals_t) :: orbital_hessian_operator_t
       !! The orbital Hessian, applied to vectors without being built: at fixed
       !! CI, or with `response` that of the energy the CI is solved again for
@@ -788,7 +791,8 @@ contains
       n_param = operator%n_parameters()
       if (n_param == 0) then
          allocate (kappa(n_mo, n_mo), source=0.0_dp)
-         if (present(ci_change)) allocate (ci_change(size(operator%response%vector)), source=0.0_dp)
+         if (present(ci_change)) allocate (ci_change(size(operator%response%vector, kind=int64)), &
+                                           source=0.0_dp)
          settled = .true.
          return
       end if
@@ -1700,6 +1704,7 @@ contains
 
       type(ormas_space_t) :: space
       type(ormas_memory_t) :: memory
+      integer :: at_rest_held   !! CI vectors held to go back to, `HELD_AT_REST` or none
       integer :: frozen
       logical :: restricted
       type(casci_result_t) :: ci, trial_ci
@@ -1711,7 +1716,7 @@ contains
       type(orbital_hessian_operator_t), target :: hessian_operator
       logical :: iterative
       logical :: coupled   !! Whether the Hessian carries the CI vector's response
-      logical :: steps     !! Whether it is ever stepped along with that
+      logical :: steps     !! Whether it is, and has a rotation to be stepped along
       real(dp), allocatable :: current(:, :), updated(:, :)
       real(dp), allocatable :: dm1(:, :), dm2(:, :, :, :)
       real(dp), allocatable :: gradient(:, :), hessian(:, :), kappa(:, :), rotation(:, :)
@@ -1720,7 +1725,7 @@ contains
       real(dp), allocatable :: guess(:, :, :)
       real(dp), allocatable :: flat_guess(:, :)
       real(dp), allocatable :: ci_change(:)
-         !! First-order change of the CI vector along `kappa`, if `coupled`
+         !! First-order change of the CI vector along `kappa`, if `steps`
       type(coupled_step_t) :: step
       real(dp), allocatable :: soft_modes(:, :)
          !! (n_param, 3) the softest of the last coupled step's
@@ -1854,9 +1859,13 @@ contains
       ! response creeps along them for thousands of iterations.
       coupled = .false.
       if (restricted) coupled = any(space%min_electrons < space%max_electrons)
+      ! Lone pairs on their atoms leave no rotation within the active space to
+      ! the energy, and in a minimal basis with its core held there is no other.
+      steps = coupled .and. size(rows) > 0
+      if (steps .and. constrained) steps = partition%n_parameters(rows, cols) > 0
       if (coupled) then
          iterative = .true.
-         allocate (hessian_operator%response)
+         if (steps) allocate (hessian_operator%response)
          ! A search for the softest modes adds fixed directions to them, which
          ! are other directions in orbitals of the other sign.
          associate (moving => current(:, frozen + 1:))
@@ -1876,9 +1885,14 @@ contains
       ! rotation to make there is no coupled step, and the run is a series of CI
       ! solves.
       call drop_ormas_plan()
+      at_rest_held = 0
+      if (constrained) then
+         if (partition%natural_hybrids .and. partition%n_choices() > 0) then
+            at_rest_held = HELD_AT_REST
+         end if
+      end if
       if (restricted) then
-         steps = coupled .and. size(rows) > 0
-         call plan_ormas_memory(space, steps, memory, error)
+         call plan_ormas_memory(space, steps, memory, error, beside=at_rest_held)
          if (error%has_error()) return
          call keep_ormas_plan(memory)
       end if
@@ -2079,7 +2093,7 @@ contains
             hessian_operator%fock = fock
             hessian_operator%dm1 = dm1
             hessian_operator%dm2 = dm2
-            if (coupled) then
+            if (steps) then
                other_spin_below = other_spin_below .or. penalise
                associate (first => n_inactive + 1, last => n_inactive + n_active)
                   call hessian_operator%response%prepare(space, fock%inactive(first:last, first:last), &
@@ -2089,7 +2103,13 @@ contains
                                                          spin_penalty=other_spin_below)
                end associate
             end if
-            if (coupled .and. largest < tol) then
+            if (coupled .and. .not. steps) then
+               ! Nothing for the energy to be stationary or curved in, so
+               ! nothing is made of the CI vector to judge it by.
+               allocate (kappa(n_mo, n_mo), source=0.0_dp)
+               lowest = 0.0_dp
+               predicted = 0.0_dp
+            else if (coupled .and. largest < tol) then
                if (allocated(step%model%modes)) then
                   soft_modes = step%model%modes(:, 1:min(hessian_operator%n_parameters(), 3))
                end if
@@ -2118,7 +2138,7 @@ contains
                call iterative_newton_step(hessian_operator, gradient, MAX_ROTATION, kappa, &
                                           lowest, predicted, hessian_products, error)
             end if
-            if (coupled) then
+            if (steps) then
                other_spin_below = hessian_operator%response%penalised
                ci_products = ci_products + hessian_operator%response%products
                density_builds = density_builds + hessian_operator%response%density_builds
@@ -2287,7 +2307,7 @@ contains
             call move_alloc(dm1, rest%dm1)
             call move_alloc(dm2, rest%dm2)
             call move_alloc(gradient, rest%gradient)
-            rest%ci = ci
+            call move_state(ci, rest%ci)
             rest%fock = fock
             rest%orbitals = current
             rest%energy = energy
@@ -2326,7 +2346,7 @@ contains
       ! ended.
       if (allocated(rest%orbitals)) then
          result%hybrids_untried = trying
-         ci = rest%ci
+         call move_state(rest%ci, ci)
          fock = rest%fock
          call move_alloc(rest%orbitals, current)
          call move_alloc(rest%dm1, dm1)
@@ -2490,6 +2510,18 @@ contains
       if (allocated(this%gradient)) deallocate (this%gradient)
    end subroutine resting_point_destroy
 
+   subroutine move_state(from, to)
+      !! A CI in another variable, its vector moved and not copied
+      type(casci_result_t), intent(inout) :: from
+      type(casci_result_t), intent(inout) :: to
+
+      real(dp), allocatable :: vector(:)
+
+      call move_alloc(from%ci_flat, vector)
+      to = from
+      call move_alloc(vector, to%ci_flat)
+   end subroutine move_state
+
    subroutine follow_with_ci(partition, response, step, ci_change)
       !! Add to a change of the CI vector what the rotations within subspaces
       !! that go with a step make of it
@@ -2502,7 +2534,7 @@ contains
       integer :: k
 
       allocate (kappa(partition%n_active, partition%n_active), source=0.0_dp)
-      allocate (image(size(ci_change)))
+      allocate (image(size(ci_change, kind=int64)))
       do k = 1, size(step)
          kappa = kappa + step(k)*partition%follow(:, :, k)
       end do

@@ -143,7 +143,11 @@ Things worth knowing before optimising anything here, all of them measured.
   then), and are given back with the step (`forget_partners`). Checked by counting
   the live blocks of one vector's length under H2CO with one hole held to the
   least memory: 35 in the largest solve, for 35 planned, and 34 in the largest
-  step, which met no partner. The
+  step, which met no partner. A run that holds its lone pairs to their atoms
+  keeps one more through both, the state it goes back to once their hybrids are
+  tried (`resting_point_t`, handed to the plan as `beside`): counted live under
+  H2CO in 6-31G, 42 in the largest solve for 42 planned, and 34 in the largest step
+  for 45. The
   threads' buffers and the tables come on top (`ormas_workspace_bytes`), of which
   `spill` is the most: 256 strings by the strings of the other spin, for each
   thread. In CF4, C2H3F and C2F4, STO-3G, one to four holes and 0.8 to 18.4
@@ -188,10 +192,14 @@ Things worth knowing before optimising anything here, all of them measured.
     form that wraps, and compiles without a word.
   - *It is first written by `tall_store` or `tall_fill`*, next note but one.
   - *Whether a coupled step is planned at all* is `steps` in `run_czt_casscf`, which
-    asks for a rotation in `rows`. Anything that takes the last rotation away,
-    such as lone pairs held to their atoms in a minimal basis with its core held,
-    has to say so there. A run that takes no step is otherwise planned one, 44
-    vectors in place of 19, and C2F4 with four holes is refused on 512 GB.
+    asks for a rotation in `rows` that the energy decides
+    (`atomic_partition_t%n_parameters`, by the test `linearise` finds its parameters
+    with). Lone pairs held to their atoms leave only those out of the active space,
+    and in a minimal basis with its core held none. Such a run is a series of CI
+    solves, 18 vectors at the least in place of 45, and makes no response: that
+    kept three vectors through every solve to judge a curvature of nothing. In a
+    larger basis there are virtual orbitals and the steps are back: four holes in
+    C2F4 need 450 GB in STO-3G and 1082 in any other basis, on 104 threads.
   - *A CI solve within a run* needs nothing said about memory. One after it, when
     the plan is dropped, plans anew with `beside=` the vectors its caller holds
     (`solve_in_partition`).

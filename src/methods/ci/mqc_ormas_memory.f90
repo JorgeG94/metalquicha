@@ -92,20 +92,22 @@ contains
       type(error_t), intent(inout) :: error
       logical, intent(in), optional :: loud   !! Say what was found, at `info` level
       integer, intent(in), optional :: beside
-         !! Vectors of the space the caller holds across the solve, none if
-         !! absent. Those of a coupled optimisation are counted already.
+         !! Vectors of the space the caller holds across a solve, and across a
+         !! coupled step, none if absent. Those that every coupled optimisation
+         !! holds are counted already.
 
       real(dp) :: needed
-      integer :: held
+      integer :: held, more
 
       if (error%has_error()) return
+      more = 0
+      if (present(beside)) more = beside
       plan%determinants = space%n_determinants
       plan%vector = 8.0_dp*real(space%n_determinants, dp)
       plan%workspace = ormas_workspace_bytes(space)
       plan%budget = memory_budget(huge(1.0_dp), SHARE)
       plan%source = memory_budget_source()
-      held = BESIDE_SUBSPACE
-      if (present(beside)) held = held + beside
+      held = BESIDE_SUBSPACE + more
       if (coupled) held = held + HELD_BY_OPTIMISER
 
       do
@@ -114,13 +116,13 @@ contains
          plan%subspace = plan%subspace - 1
       end do
       if (coupled) then
-         plan%room = room_to_plan(space)
-         plan%step = plan%workspace + real(2*plan%room + BESIDE_ROOM, dp)*plan%vector
+         plan%room = room_to_plan(space, more)
+         plan%step = plan%workspace + real(2*plan%room + BESIDE_ROOM + more, dp)*plan%vector
       end if
       needed = plan%solve
       if (coupled) then
          needed = max(needed, plan%workspace + &
-                      real(2*LEAST_ROOM + BESIDE_ROOM, dp)*plan%vector)
+                      real(2*LEAST_ROOM + BESIDE_ROOM + more, dp)*plan%vector)
       end if
 
       if (present(loud)) then
@@ -201,19 +203,20 @@ contains
 
       call plan_in_force(space, plan, found)
       room = plan%room
-      if (room == 0) room = room_to_plan(space)
+      if (room == 0) room = room_to_plan(space, 0)
    end function coupled_room
 
-   function room_to_plan(space) result(room)
+   function room_to_plan(space, beside) result(room)
       !! The same by what is free now, at least `LEAST_ROOM`
       type(ormas_space_t), intent(in) :: space
+      integer, intent(in) :: beside   !! As `plan_ormas_memory`
       integer :: room
 
       real(dp) :: vector, free
 
       vector = 8.0_dp*real(max(1_int64, space%n_determinants), dp)
       free = memory_budget(ROOM_BLIND, ROOM_SHARE) - ormas_workspace_bytes(space) &
-             - real(BESIDE_ROOM, dp)*vector
+             - real(BESIDE_ROOM + beside, dp)*vector
       room = int(max(real(LEAST_ROOM, dp), min(real(MOST_ROOM, dp), free/(2.0_dp*vector))))
    end function room_to_plan
 

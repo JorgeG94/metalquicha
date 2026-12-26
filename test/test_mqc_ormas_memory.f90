@@ -242,6 +242,28 @@ contains
                     more="a solve beside three vectors")
       end if
 
+      ! Lone pairs held to their atoms keep the state they are tried from, one
+      ! vector, through the solves and the steps of the trial.
+      if (.not. allocated(error)) then
+         call budget_of(ONE_THREAD + 81.0_dp*VECTOR + 8.0_dp)
+         call plan_ormas_memory(space, .true., plan, err, beside=1)
+         call check(error, plan%room, 30, "the room of a step beside a vector")
+      end if
+      if (.not. allocated(error)) then
+         call check(error, plan%solve, ONE_THREAD + 42.0_dp*VECTOR, thr=0.5_dp, &
+                    more="a solve within an optimisation, beside a vector")
+      end if
+      if (.not. allocated(error)) then
+         call check(error, plan%step, ONE_THREAD + 81.0_dp*VECTOR, thr=0.5_dp, &
+                    more="a coupled step beside a vector")
+      end if
+      if (.not. allocated(error)) then
+         call budget_of(ONE_THREAD + 45.0_dp*VECTOR - 8.0_dp)
+         call plan_ormas_memory(space, .true., plan, err, beside=1)
+         call check(error, err%has_error(), "a step beside a vector that does not fit was let begin")
+         call err%clear()
+      end if
+
       ! The least a coupled run is let begin with is a step's: 24 and 20.
       if (.not. allocated(error)) then
          call budget_of(ONE_THREAD + 44.0_dp*VECTOR + 8.0_dp)

@@ -8,6 +8,9 @@ module test_mqc_atomic_partition
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
    use mqc_error, only: error_t
+   use mqc_memory, only: set_memory_budget
+   use mqc_ormas_space, only: ormas_space_t, build_ormas_space
+   use mqc_ormas_product, only: ormas_workspace_bytes
    use mqc_physical_fragment, only: physical_fragment_t, to_bohr
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
@@ -70,6 +73,9 @@ contains
                   new_unittest("lone_pairs_converge_as_asked", lone_pairs_converge_as_asked), &
                   new_unittest("too_few_iterations_are_no_result", &
                                too_few_iterations_are_no_result), &
+                  new_unittest("parameters_are_counted_as_found", &
+                               parameters_are_counted_as_found), &
+                  new_unittest("a_run_keeps_to_its_memory", a_run_keeps_to_its_memory), &
                   new_unittest("the_bridge_passes_the_holes_on", &
                                the_bridge_passes_the_holes_on), &
                   new_unittest("equivalent_atoms_stay_equivalent", &
@@ -481,6 +487,97 @@ contains
       if (allocated(error)) return
       call check(error, held%energy, -198.721878889136_dp, thr=2.0e-9_dp, message="F2 at 2.4")
    end subroutine too_few_iterations_are_no_result
+
+   subroutine parameters_are_counted_as_found(error)
+      !! How many rotations the energy decides, which is asked before the first
+      !! CI and says whether a run is to have coupled steps, against what
+      !! `linearise` makes of them
+      !!
+      !! With a hole, those out of the active space: none in STO-3G, though there
+      !! are rotations between lone pairs and bonds, and six to each of 6-31G's
+      !! six virtual orbitals. Without one, oxygen's two lone pairs by its own
+      !! two bonding orbitals as well.
+      type(error_type), allocatable, intent(out) :: error
+
+      character(len=6), parameter :: BASIS(4) = ["sto-3g", "sto-3g", "6-31g ", "6-31g "]
+      integer, parameter :: HOLES(4) = [1, 0, 1, 0], EXPECTED(4) = [0, 4, 36, 40]
+      type(case_t) :: this
+      type(error_t) :: err
+      real(dp), allocatable :: gradient(:, :)
+      integer, allocatable :: rows(:), cols(:)
+      integer :: k
+
+      do k = 1, size(HOLES)
+         call set_up(this, WATER_Z, WATER_SYM, WATER, trim(BASIS(k)), HOLES(k), err)
+         call this%partition%seat(this%space%orbitals, err)
+         associate (n_mo => size(this%space%orbitals, 2))
+            call rotation_parameters(n_mo, 1, 6, rows, cols, this%first, [-1, -1], n_frozen=1)
+            allocate (gradient(n_mo, n_mo), source=0.0_dp)
+         end associate
+         call this%partition%linearise(this%space%orbitals, rows, cols, gradient, err)
+         call check(error,.not. err%has_error(), err%get_message())
+         if (allocated(error)) return
+         call check(error, size(rows) >= 8, "rotations between lone pairs and bonds are left out")
+         if (allocated(error)) return
+         call check(error, this%partition%n_parameters(rows, cols), EXPECTED(k), &
+                    "parameters counted beforehand")
+         if (allocated(error)) return
+         call check(error, size(this%partition%free), EXPECTED(k), "parameters found")
+         if (allocated(error)) return
+         deallocate (gradient)
+         call this%mol%destroy()
+      end do
+   end subroutine parameters_are_counted_as_found
+
+   subroutine a_run_keeps_to_its_memory(error)
+      !! What a run is let begin with is what its plan counts, to a vector
+      !!
+      !! In STO-3G no rotation is a parameter, so it is a series of CI solves:
+      !! twice the smallest subspace of six, five beside it, and the state gone
+      !! back to after the lone pairs are tried, 18. In 6-31G it has coupled
+      !! steps: twice twelve, twenty, and the same one, 45.
+      type(error_type), allocatable, intent(out) :: error
+
+      character(len=6), parameter :: BASIS(2) = ["sto-3g", "6-31g "]
+      integer, parameter :: VECTORS(2) = [18, 45]
+      type(case_t) :: this
+      type(casscf_result_t) :: held
+      type(ormas_space_t) :: space
+      type(error_t) :: err
+      real(dp) :: needed, energy
+      integer :: k
+
+      do k = 1, size(BASIS)
+         call set_up(this, WATER_Z, WATER_SYM, WATER, trim(BASIS(k)), 1, err)
+         call optimise(this, .true., held, err)
+         energy = held%energy
+         call build_ormas_space(this%first, this%space%n_active, this%n_pairs, this%n_pairs, &
+                                this%low, this%high, space, err)
+         call check(error,.not. err%has_error(), err%get_message())
+         if (allocated(error)) return
+         needed = ormas_workspace_bytes(space) + &
+                  8.0_dp*real(space%n_determinants, dp)*real(VECTORS(k), dp)
+
+         call set_memory_budget((needed + 8.0_dp)*1.0e-9_dp)
+         call optimise(this, .true., held, err)
+         call set_memory_budget(-1.0_dp)
+         call check(error,.not. err%has_error() .and. held%converged, &
+                    "what was counted was not enough: "//err%get_message())
+         if (allocated(error)) return
+         call check(error, held%energy, energy, thr=1.0e-10_dp, more="in little memory")
+         if (allocated(error)) return
+
+         call set_memory_budget((needed - 8.0_dp)*1.0e-9_dp)
+         call optimise(this, .true., held, err)
+         call set_memory_budget(-1.0_dp)
+         call check(error, index(err%get_message(), "needs at least") > 0, &
+                    "a run was let begin with less than its plan: "//err%get_message())
+         if (allocated(error)) return
+         call err%clear()
+         call space%destroy()
+         call this%mol%destroy()
+      end do
+   end subroutine a_run_keeps_to_its_memory
 
    subroutine the_bridge_passes_the_holes_on(error)
       !! Water through the bridge with one hole and none, for which it has to

@@ -130,6 +130,8 @@ module mqc_czt_atomic_partition
       procedure :: shadow
       procedure :: seat
       procedure :: keep
+      procedure :: is_parameter
+      procedure :: n_parameters
       procedure :: linearise
       procedure :: destroy => atomic_partition_destroy
    end type atomic_partition_t
@@ -657,6 +659,32 @@ contains
       end do
    end function excluded_gradient
 
+   elemental function is_parameter(this, p, q) result(free)
+      !! Whether the energy decides a rotation of two orbitals: any with one
+      !! outside the active space, and within it one among an atom's own where
+      !! its lone pairs are not told by the density
+      class(atomic_partition_t), intent(in) :: this   !! After `seat`
+      integer, intent(in) :: p, q   !! Counted over all the orbitals
+      logical :: free
+
+      integer :: i, j
+
+      i = p - this%n_inactive
+      j = q - this%n_inactive
+      free = min(i, j) < 1 .or. max(i, j) > this%n_active
+      if (free) return
+      free = this%home(i) == this%home(j) .and. .not. this%natural_hybrids
+   end function is_parameter
+
+   pure function n_parameters(this, rows, cols) result(n)
+      !! Parameters `linearise` will find among some rotations
+      class(atomic_partition_t), intent(in) :: this   !! After `seat`
+      integer, intent(in) :: rows(:), cols(:)
+      integer :: n
+
+      n = count(this%is_parameter(rows, cols))
+   end function n_parameters
+
    subroutine linearise(this, orbitals, rows, cols, gradient, error)
       !! The constraint at some orbitals: `free`, `tangent`, `follow`, `bend`
       class(atomic_partition_t), intent(inout) :: this   !! After `seat`
@@ -718,15 +746,12 @@ contains
       slaved = 0
       n_free = 0
       do k = 1, size(rows)
-         i = rows(k) - this%n_inactive
-         j = cols(k) - this%n_inactive
-         if (min(i, j) >= 1 .and. max(i, j) <= this%n_active) then
-            if (this%home(i) /= this%home(j)) then
-               slaved(k) = findloc(left == max(i, j) + this%n_inactive .and. &
-                                   right == min(i, j) + this%n_inactive, .true., 1)
-               cycle
-            end if
-            if (this%natural_hybrids) cycle
+         if (.not. this%is_parameter(rows(k), cols(k))) then
+            i = rows(k)
+            j = cols(k)
+            ! Not found, and zero, for two on one atom, which nothing moves.
+            slaved(k) = findloc(left == max(i, j) .and. right == min(i, j), .true., 1)
+            cycle
          end if
          n_free = n_free + 1
          column(k) = n_free
