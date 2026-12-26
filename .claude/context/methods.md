@@ -641,6 +641,10 @@ The methods:
   the lower first step need not lead to the lower minimum.
   A restricted open-shell reference is given signs only, so a degenerate pair in it
   still comes as the diagonaliser left it.
+- **Near the end a step gains less than the energy resolves**, and one refused for
+  that stops the run. 64 units in the last place may be noise (`energy_noise`):
+  C2F4 in cc-pVDZ lost a step worth 28 of them. A small gain is no excuse for a
+  rise by more than that, though: `goes_down` asks for both.
 - **Nearly complete windows have many minima.** Water with two holes is within
   1.5e-6 hartree of the CASSCF, and ends between -76.0392270 and -76.0392284 by
   the start: distinct shallow minima, not one badly converged.

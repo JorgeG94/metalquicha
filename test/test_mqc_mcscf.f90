@@ -42,7 +42,7 @@ module test_mqc_mcscf
    use mqc_czt_bonding, only: solve_in_partition, valence_wavefunction_t
    use mqc_determinants, only: link_table_t, build_link_table
    use mqc_rdm, only: active_space_rdms
-   use mqc_czt_mcscf, only: hessian_buffer_bytes, &
+   use mqc_czt_mcscf, only: energy_noise, goes_down, next_trust, hessian_buffer_bytes, &
                             threads_that_fit
    use mqc_czt_mcscf, only: mcscf_fock_t, generalized_fock, orbital_gradient, &
                             rotation_matrix, is_redundant, run_czt_casscf, &
@@ -142,6 +142,7 @@ contains
                   new_unittest("a_state_below_shows_in_a_rotation_alone", test_state_below), &
                   new_unittest("rounding_does_not_choose_a_mode", test_rounding), &
                   new_unittest("a_shortfall_says_what_happened", test_shortfall), &
+                  new_unittest("a_step_lost_in_rounding_is_taken", test_lost_in_rounding), &
                   new_unittest("the_hessian_buffers_by_hand", test_hessian_buffers), &
                   new_unittest("water_casscf_against_pyscf", test_water), &
                   new_unittest("casscf_improves_on_casci", test_variational), &
@@ -1015,6 +1016,44 @@ contains
       end subroutine refused
 
    end subroutine test_checkpoint_refusals
+
+   subroutine test_lost_in_rounding(error)
+      !! A step is taken where the energy fell, and where rounding alone says that
+      !! it did not
+      !!
+      !! C2F4 in cc-pVDZ, -474 hartree: a step to gain 28 units in the last place
+      !! was lost in as many. 64 may be noise. What rose by more did rise, though
+      !! the step was to gain next to nothing.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: ENERGY = -473.608170123_dp
+      real(dp), parameter :: GAIN(7) = [28.0_dp, 70.0_dp, 1.0_dp, 300.0_dp, 1.0e6_dp, 0.0_dp, 0.0_dp]
+      real(dp), parameter :: RISE(7) = [28.0_dp, 60.0_dp, 80.0_dp, 10.0_dp, -1.0_dp, 0.0_dp, 200.0_dp]
+      logical, parameter :: TAKEN(7) = [.true., .true., .false., .false., .true., .true., .false.]
+      character(len=1) :: number
+      real(dp) :: unit
+      integer :: k
+
+      unit = spacing(ENERGY)
+      call check(error, energy_noise(ENERGY), 64.0_dp*unit, thr=0.0_dp, more="of a large energy")
+      if (allocated(error)) return
+      call check(error, energy_noise(-1.0_dp), 1.0e-12_dp, thr=0.0_dp, more="of a small one")
+      if (allocated(error)) return
+      do k = 1, size(GAIN)
+         write (number, "(i0)") k
+         call check(error, goes_down(ENERGY, ENERGY + RISE(k)*unit, GAIN(k)*unit) .eqv. TAKEN(k), &
+                    "step "//number//" was judged the other way")
+         if (allocated(error)) return
+      end do
+
+      ! A gain under the noise says nothing of the model, and the region grows as
+      ! after a good step. One above it that did not come shrinks it.
+      call check(error, next_trust(0.05_dp, 0.05_dp, -30.0_dp*unit, 40.0_dp*unit, &
+                                   energy_noise(ENERGY)), 0.1_dp, thr=1.0e-15_dp)
+      if (allocated(error)) return
+      call check(error, next_trust(0.05_dp, 0.05_dp, 1.0e-6_dp, 1.0e-5_dp, &
+                                   energy_noise(ENERGY)), 0.025_dp, thr=1.0e-15_dp)
+   end subroutine test_lost_in_rounding
 
    subroutine test_hessian_buffers(error)
       !! What a thread that builds the orbital Hessian holds, for C2F4 in

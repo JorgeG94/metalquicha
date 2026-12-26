@@ -99,6 +99,9 @@ module mqc_czt_mcscf
    public :: casscf_shortfall
    public :: natural_orbitals
    public :: softest_rotation   ! For the unit tests
+   public :: energy_noise       ! For the unit tests
+   public :: goes_down          ! For the unit tests
+   public :: next_trust         ! For the unit tests
    public :: end_of_trial       ! For the unit tests
    public :: STILL_GOING, CAME_HOME, TURNED_ABOUT, STAYED_THERE, LEFT_FOR_GOOD
    public :: hessian_buffer_bytes, threads_that_fit   ! For the unit tests
@@ -172,7 +175,7 @@ module mqc_czt_mcscf
       logical :: stalled = .false.
          !! The optimisation stopped because no step downhill could be found,
          !! rather than because it ran out of iterations -- so more iterations
-         !! will not help. A step worth less than `ENERGY_RESOLUTION` is taken
+         !! will not help. A step whose gain rounding hides (`goes_down`) is taken
          !! untested, so this means the surface defeated the quadratic model
          !! and not that the gradient outran what the energy can resolve.
       real(dp) :: lowest_curvature = 0.0_dp
@@ -329,6 +332,11 @@ module mqc_czt_mcscf
    real(dp), parameter :: LOOSEST_TOLERANCE = 0.1_dp, TIGHTEST_TOLERANCE = 0.01_dp
       !! `step_control_t%tolerance` of a coupled step, far from convergence and
       !! close to it. The square root of the largest gradient element between.
+   real(dp), parameter :: NOISE_UNITS = 64.0_dp
+      !! Units in the last place of an energy that rounding may change
+   real(dp), parameter :: LOST_IN_NOISE = 4.0_dp
+      !! Times that: a gain that may not be seen, since both energies have it and
+      !! a larger basis more of it
    real(dp), parameter :: FLAT_CURVATURE = -3.0e-7_dp
       !! A curvature below this and above `SADDLE_CURVATURE` passes for a
       !! minimum's, but not before a coupled optimisation has looked for lower
@@ -1937,7 +1945,7 @@ contains
       integer, allocatable :: rows(:), cols(:), held(:)
       character(len=160) :: line
       real(dp) :: tol, largest, previous, trust, scaling, lowest, predicted
-      real(dp) :: energy, trial_energy, energy_gain, resolution
+      real(dp) :: energy, trial_energy, energy_gain
       real(dp) :: ci_residual   !! Residual norm the last CI was asked for
       real(dp) :: hybrids_off   !! What the lone pairs lack of being natural, radians
       integer :: cycles, iteration, n_ao, n_mo, trial, n_roots, j
@@ -2516,13 +2524,7 @@ contains
             trial_energy = trial_ci%energy
             if (averaged) trial_energy = weighted_sum(trial_ci%energies, weights)
 
-            ! `ENERGY_RESOLUTION` is about fifteen units in the last place of a
-            ! molecule's energy, and too few for a large one. Gallium's, near
-            ! 1900 hartree, has units ten times as large. C2F4's in cc-pVDZ,
-            ! -474, refused a step worth 28 of its units on rounding, and the
-            ! run stopped at a gradient of 3e-7.
-            resolution = max(ENERGY_RESOLUTION, 64.0_dp*spacing(energy))
-            accepted = trial_energy < energy .or. predicted < resolution
+            accepted = goes_down(energy, trial_energy, predicted)
             if (both_ways) accepted = trial_energy < energy
             if (flat) accepted = energy - trial_energy > 0.1_dp*predicted
             if (accepted) then
@@ -2536,7 +2538,7 @@ contains
                energy_gain = energy - trial_energy
                energy = trial_energy
                if (coupled) then
-                  trust = next_trust(trust, scaling, energy_gain, predicted)
+                  trust = next_trust(trust, scaling, energy_gain, predicted, energy_noise(energy))
                else
                   trust = min(MAX_ROTATION, trust*TRUST_GROWTH)
                end if
@@ -2890,16 +2892,46 @@ contains
       ci_change = ci_change - image
    end subroutine follow_with_ci
 
-   pure function next_trust(trust, length, gained, predicted) result(next)
+   pure function energy_noise(energy) result(noise)
+      !! What rounding may change in a molecule's energy, in hartree
+      !!
+      !! `ENERGY_RESOLUTION` is about fifteen units in the last place of a small
+      !! molecule's, and too few for a large one. Gallium's, near 1900 hartree,
+      !! has units ten times as large. C2F4's in cc-pVDZ, -474, refused a step
+      !! worth 28 of its units on rounding, and the run stopped at a gradient of
+      !! 3e-7.
+      real(dp), intent(in) :: energy
+      real(dp) :: noise
+
+      noise = max(ENERGY_RESOLUTION, NOISE_UNITS*spacing(energy))
+   end function energy_noise
+
+   pure function goes_down(energy, trial, predicted) result(down)
+      !! Whether a step is taken: the energy fell, or the step was to gain so
+      !! little that rounding decides and the energy is the same but for that
+      !!
+      !! An energy that rose by more than rounding is never taken, however little
+      !! the step was to gain.
+      real(dp), intent(in) :: energy, trial   !! Before the step and after it
+      real(dp), intent(in) :: predicted       !! What it was to gain, positive
+      logical :: down
+
+      associate (noise => energy_noise(energy))
+         down = trial < energy .or. (predicted < LOST_IN_NOISE*noise .and. trial - energy <= noise)
+      end associate
+   end function goes_down
+
+   pure function next_trust(trust, length, gained, predicted, noise) result(next)
       !! The trust radius after a step that went down, by how well the model
       !! foresaw it
       real(dp), intent(in) :: trust       !! What the step was held to, radians
       real(dp), intent(in) :: length      !! Its largest element
       real(dp), intent(in) :: gained, predicted   !! Hartree, both positive downhill
+      real(dp), intent(in) :: noise       !! As `energy_noise`: less says nothing
       real(dp) :: next
 
       next = trust
-      if (predicted < ENERGY_RESOLUTION .or. gained > 0.75_dp*predicted) then
+      if (predicted < noise .or. gained > 0.75_dp*predicted) then
          next = min(MAX_ROTATION, 2.0_dp*trust)
       else if (gained < 0.25_dp*predicted) then
          next = max(MIN_ROTATION, 0.5_dp*min(trust, length))
