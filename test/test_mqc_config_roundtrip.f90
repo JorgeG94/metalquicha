@@ -24,7 +24,7 @@ module test_mqc_config_roundtrip
                                  check_adaptation_split_support, &
                                  check_bonding_analysis_support
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, &
-                             CALC_TYPE_OPTIMIZE, CALC_TYPE_INTERACTION_ENERGY, &
+                             CALC_TYPE_DYNAMICS, CALC_TYPE_OPTIMIZE, CALC_TYPE_INTERACTION_ENERGY, &
                              CALC_TYPE_CONFORMERS, calc_type_to_string
    use mqc_method_types, only: METHOD_TYPE_HF, METHOD_TYPE_GFN2, METHOD_TYPE_EFP2
    use mqc_method_base, only: qc_method_t
@@ -941,6 +941,10 @@ contains
       driver%calc_type = CALC_TYPE_GRADIENT
       call check_efp_support(driver, err)
       call check(error,.not. err%has_error(), "an EFP gradient must be allowed")
+      if (allocated(error)) return
+      driver%calc_type = CALC_TYPE_DYNAMICS
+      call check_efp_support(driver, err)
+      call check(error,.not. err%has_error(), "EFP dynamics must be allowed")
       if (allocated(error)) return
 
       do k = 1, size(REFUSED)

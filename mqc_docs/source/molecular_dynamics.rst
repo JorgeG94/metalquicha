@@ -369,6 +369,34 @@ with the list, and chosen again with it.
 Fragments are bonded groups fixed by the deck. A proton that moves from one to
 another is not reassigned.
 
+..
+   Hidden until effective fragments are announced:
+
+   Effective fragments
+   -------------------
+
+   With ``"method": "efp2"`` every fragment moves as a rigid body, in the shape it
+   has in the deck. Name the potentials as for an energy:
+
+   .. code-block:: json
+
+      "molecules": [{
+        "xyz": "cluster.xyz",
+        "fragments": [[0, 1, 2], [3, 4, 5]],
+        "uniform_system": true,
+        "fragment_potentials": "water.efp"
+      }],
+      "model": {"method": "efp2"}
+
+   There are no bonds to stretch, so the timestep can be 1 to 2 fs. The temperature
+   is measured over six degrees of freedom a molecule and three a single atom, less
+   three for the centre of mass. Every thermostat works; ``andersen`` redraws a whole
+   molecule at a time. A periodic cell, and so a barostat, is refused.
+
+   Every atom has to be in one fragment. A molecule of two atoms, or with its atoms on
+   one line, is refused, because its potential has an orientation about the axis that
+   the atoms do not show.
+
 Limits
 ------
 

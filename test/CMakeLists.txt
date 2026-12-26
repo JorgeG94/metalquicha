@@ -961,6 +961,7 @@ addtest(mqc_acknowledgements)
 addtest(mqc_optimizer_types)
 # The integrator on springs, and its files. No quantum chemistry.
 addtest(mqc_molecular_dynamics)
+addtest(mqc_md_rigid)
 # Conical intersection search on a two-state model with a known answer. The pure
 # functions run on any build; the searches themselves need DL-FIND.
 addtest(mqc_conical_intersection)
@@ -1095,6 +1096,28 @@ if(MQC_ENABLE_CZT
                        PROPERTIES FIXTURES_SETUP md_restart)
   set_tests_properties(${project_name}/mqc_dynamics_continue
                        PROPERTIES FIXTURES_REQUIRED md_restart)
+
+  # Two effective fragments, moving as rigid bodies: on one rank and two, and
+  # stopped and continued. The first pins the conserved energy too, which began
+  # at -0.00099446: a force or torque that is not the energy's would move it.
+  set(md_efp
+      "2 fragments, 9 degrees of freedom.* 50\\.00 +-0\\.0065602[0-9] +390\\.5[0-9] +-0\\.0009950[0-9].*Total processing time"
+  )
+  mqc_add_mpi_run(mqc_dynamics_efp_one_rank 1 w2_md_efp_nve "${md_efp}")
+  mqc_add_mpi_run(mqc_dynamics_efp_mpi 2 w2_md_efp_nve "${md_efp}")
+  set(md_efp_continued
+      " 20\\.00 +-0\\.0062964[0-9] +572\\.9[0-9] +0\\.0004277[0-9].*Total processing time"
+  )
+  mqc_add_mpi_run(mqc_dynamics_efp_stop 1 w2_md_efp_first
+                  "Dynamics stopped at step 10.*Total processing time")
+  mqc_add_mpi_run(mqc_dynamics_efp_continue 1 w2_md_efp_resumed
+                  "${md_efp_continued}")
+  mqc_add_mpi_run(mqc_dynamics_efp_whole 1 w2_md_efp_whole
+                  "${md_efp_continued}")
+  set_tests_properties(${project_name}/mqc_dynamics_efp_stop
+                       PROPERTIES FIXTURES_SETUP md_efp_restart)
+  set_tests_properties(${project_name}/mqc_dynamics_efp_continue
+                       PROPERTIES FIXTURES_REQUIRED md_efp_restart)
 
   # The same for a periodic cell that changes size, whose fragments are chosen
   # again on the way: on one rank and two under stochastic cell rescaling, then

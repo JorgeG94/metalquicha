@@ -267,8 +267,8 @@ is GAMESS. The work is threaded with OpenMP throughout.
      The potential has multipoles, polarizabilities, dispersion, exchange-repulsion
      and charge transfer. An EFP run evaluates the EFP2 interaction energy of a
      system made entirely of such fragments, and its gradient with respect to
-     shifting and turning each one. A mixed quantum/EFP system is not
-     supported. EFMO uses both on the fly; see the makefp page and the efmo page.
+     shifting and turning each one. Dynamics moves the fragments as rigid bodies,
+     in vacuum. A mixed quantum/EFP system is not supported. EFMO uses both on the fly; see the makefp page and the efmo page.
 
 Basis sets come from the Basis Set Exchange data shipped in ``basis_sets/``, and
 whether a set is Cartesian or spherical is taken from the file rather than assumed.
