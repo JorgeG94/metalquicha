@@ -789,7 +789,9 @@ def run_validation_tests(manifest_file: str = "validation_tests.json",
         print(f"MPI mode: enabled (nprocs={nprocs} for fragmented, np=1 for unfragmented)")
     print()
 
-    for i, test in enumerate(tests, 1):
+    def run_case(i: int, test: Dict) -> None:
+        """Run one case and compare what it wrote."""
+        nonlocal passed, failed
         test_name = test["name"]
         input_file = test["input"]
         test_type = test.get("type", "unfragmented")
@@ -816,7 +818,7 @@ def run_validation_tests(manifest_file: str = "validation_tests.json",
                 errors.append((test_name, f"Timed out after {timeout} s"))
             else:
                 errors.append((test_name, "Calculation failed"))
-            continue
+            return
 
         # Read output JSON
         output_file = get_output_filename(input_file)
@@ -827,12 +829,12 @@ def run_validation_tests(manifest_file: str = "validation_tests.json",
             print(f"  {Colors.RED}✗ FAILED{Colors.RESET} - Output file not found: {output_file}\n")
             failed += 1
             errors.append((test_name, f"Output file not found: {output_file}"))
-            continue
+            return
         except json.JSONDecodeError as e:
             print(f"  {Colors.RED}✗ FAILED{Colors.RESET} - Invalid JSON: {e}\n")
             failed += 1
             errors.append((test_name, f"Invalid JSON: {e}"))
-            continue
+            return
 
         # Validate energy
         if test_type == "multi_molecule":
@@ -883,7 +885,7 @@ def run_validation_tests(manifest_file: str = "validation_tests.json",
                 print(f"  {Colors.RED}✗ FAILED{Colors.RESET} - Could not extract energy from JSON\n")
                 failed += 1
                 errors.append((test_name, "Could not extract energy"))
-                continue
+                return
 
             diff = abs(calculated - expected)
             test_passed = True
@@ -1385,6 +1387,19 @@ def run_validation_tests(manifest_file: str = "validation_tests.json",
                 print()
                 failed += 1
                 errors.append((test_name, "; ".join(failure_reasons)))
+
+    for i, test in enumerate(tests, 1):
+        # One case is not to take the others with it. A run that is killed, or
+        # finds no memory for part of its work, can leave an output that is cut
+        # short or lacks what every other output has.
+        try:
+            run_case(i, test)
+        except Exception as e:
+            reason = f"Could not be compared: {type(e).__name__}: {e}"
+            print(f"  {Colors.RED}✗ FAILED{Colors.RESET} - {reason}")
+            print(f"  See validation_logs/{Path(test['input']).stem}.log for details\n")
+            failed += 1
+            errors.append((test["name"], reason))
 
     return passed, failed, errors
 
