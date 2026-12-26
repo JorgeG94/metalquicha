@@ -42,7 +42,8 @@ module mqc_ormas_response
    use mqc_ormas_product, only: ormas_plan_t, plan_ormas_product, ormas_product, &
                                 average_exchange, ormas_exchange_parity, ormas_one_electron, &
                                 ormas_one_electron_overlaps
-   use mqc_davidson, only: tall_dot, tall_fill, tall_store
+   use mqc_davidson, only: tall_dot, tall_fill, tall_largest, tall_normalize, &
+                           tall_store
    implicit none
    private
 
@@ -127,6 +128,7 @@ module mqc_ormas_response
       procedure :: rotated_overlaps => response_rotated_overlaps
       procedure :: project => project_states
       procedure :: find_partner
+      procedure :: forget_partners
       procedure :: penalise => response_penalise
       procedure :: destroy => response_destroy
    end type ormas_response_t
@@ -161,7 +163,7 @@ contains
       this%eri = eri
       if (this%split%reduced) then
          this%space = this%split%open
-         if (allocated(this%split%sign)) this%vector = this%split%sign*ci
+         if (allocated(this%split%sign)) call change_signs(this%split%sign, this%vector)
       else
          this%space = space
       end if
@@ -264,17 +266,17 @@ contains
          if (error%has_error()) return
          call solve_response(this, right, tol, shift, solved)
       end if
-      length = sqrt(dot_product(right, right))
+      length = sqrt(tall_dot(right, right))
       do while (this%n_partners < MAX_PARTNERS)
          if (solved .and. (this%no_more_partners .or. &
-                           sqrt(dot_product(shift, shift)) <= TOO_LONG*length)) exit
+                           sqrt(tall_dot(shift, shift)) <= TOO_LONG*length)) exit
          call this%find_partner(right, shift, found)
          if (.not. found) exit
          call solve_response(this, right, tol, shift, solved)
       end do
       coupling = 0.0_dp
       do k = 1, this%n_partners
-         coupling = max(coupling, abs(dot_product(this%partners(:, k), right)))
+         coupling = max(coupling, abs(tall_dot(this%partners(:, k), right)))
       end do
       if (.not. solved .or. coupling > PARTNER_COUPLING) this%unsolved = this%unsolved + 1
 
@@ -325,7 +327,7 @@ contains
       length = sqrt(tall_dot(image, image))
       call project_out(this%vector, image)
       call project_out(this%vector, image)
-      if (sqrt(tall_dot(image, image)) <= ROUNDING*length) image = 0.0_dp
+      if (sqrt(tall_dot(image, image)) <= ROUNDING*length) call tall_fill(0.0_dp, image)
    end subroutine response_perturb
 
    subroutine response_multiply(this, vector, image)
@@ -357,7 +359,7 @@ contains
       real(dp), allocatable :: open1(:, :), open2(:, :, :, :)
 
       if (error%has_error()) return
-      if (maxval(abs(shift)) > 0.0_dp) then
+      if (tall_largest(shift) > 0.0_dp) then
          call ormas_transition_densities(this%space, this%vector, shift, open1, open2, error)
          this%density_builds = this%density_builds + 1
          if (error%has_error()) return
@@ -378,10 +380,12 @@ contains
       real(dp), intent(in) :: scale
       real(dp), allocatable :: moved(:)
 
-      moved = this%vector + scale*shift
+      allocate (moved, mold=this%vector)
+      call tall_store(this%vector, moved)
+      call add_multiple(scale, shift, moved)
       if (this%even) call average_exchange(this%space, moved)
-      moved = moved/sqrt(tall_dot(moved, moved))
-      if (allocated(this%split%sign)) moved = this%split%sign*moved
+      call tall_normalize(sqrt(tall_dot(moved, moved)), moved)
+      if (allocated(this%split%sign)) call change_signs(this%split%sign, moved)
    end function response_moved_state
 
    subroutine response_rotated_state(this, kappa, image)
@@ -473,16 +477,37 @@ contains
       real(dp), intent(in) :: unit(:)
       real(dp), intent(inout) :: vector(:)
 
-      real(dp) :: overlap
+      call add_multiple(-tall_dot(unit, vector), unit, vector)
+   end subroutine project_out
+
+   subroutine add_multiple(factor, x, y)
+      !! `y = y + factor x` over the determinants, threaded
+      real(dp), intent(in) :: factor
+      real(dp), intent(in) :: x(:)
+      real(dp), intent(inout) :: y(:)
+
       integer(int64) :: i
 
-      overlap = tall_dot(unit, vector)
       !$omp parallel do default(shared) schedule(static) private(i)
-      do i = 1_int64, size(vector, kind=int64)
-         vector(i) = vector(i) - overlap*unit(i)
+      do i = 1_int64, size(y, kind=int64)
+         y(i) = y(i) + factor*x(i)
       end do
       !$omp end parallel do
-   end subroutine project_out
+   end subroutine add_multiple
+
+   subroutine change_signs(sign_of, vector)
+      !! A vector times the signs of `closed_split_t`, threaded
+      real(dp), intent(in) :: sign_of(:)
+      real(dp), intent(inout) :: vector(:)
+
+      integer(int64) :: i
+
+      !$omp parallel do default(shared) schedule(static) private(i)
+      do i = 1_int64, size(vector, kind=int64)
+         vector(i) = sign_of(i)*vector(i)
+      end do
+      !$omp end parallel do
+   end subroutine change_signs
 
    subroutine project_states(this, vector)
       !! Take the state and its partners out of a vector
@@ -515,25 +540,26 @@ contains
       found = .false.
       this%no_more_partners = .true.
       if (this%n_partners >= MAX_PARTNERS) return
-      vector = start
+      allocate (vector, mold=start)
+      call tall_store(start, vector)
       call project_states(this, vector)
-      if (maxval(abs(vector)) <= 0.0_dp) vector = right
+      if (tall_largest(vector) <= 0.0_dp) call tall_store(right, vector)
       call project_states(this, vector)
-      length = sqrt(dot_product(vector, vector))
+      length = sqrt(tall_dot(vector, vector))
       if (length <= 0.0_dp) return
-      vector = vector/length
-      allocate (image(size(vector, kind=int64)))
+      call tall_normalize(length, vector)
+      allocate (image, mold=vector)
       do step = 1, PARTNER_STEPS
          call solve_response(this, vector, DEFAULT_TOLERANCE, image, solved, PARTNER_SHIFT)
          if (.not. solved) return
-         vector = image
+         call tall_store(image, vector)
          call project_states(this, vector)
-         vector = vector/sqrt(dot_product(vector, vector))
+         call tall_normalize(sqrt(tall_dot(vector, vector)), vector)
          call ormas_product(this%space, this%closure, this%plan, vector, image)
          this%products = this%products + 1
-         excess = dot_product(vector, image)
-         image = image - excess*vector
-         if (sqrt(dot_product(image, image)) <= PARTNER_RESIDUAL) exit
+         excess = tall_dot(vector, image)
+         call add_multiple(-excess, vector, image)
+         if (sqrt(tall_dot(image, image)) <= PARTNER_RESIDUAL) exit
       end do
       found = step <= PARTNER_STEPS .and. abs(excess - this%energy) < DEGENERATE
       if (.not. found) return
@@ -542,8 +568,17 @@ contains
          allocate (this%partners(size(vector, kind=int64), MAX_PARTNERS))
       end if
       this%n_partners = this%n_partners + 1
-      this%partners(:, this%n_partners) = vector
+      call tall_store(vector, this%partners(:, this%n_partners))
    end subroutine find_partner
+
+   subroutine forget_partners(this)
+      !! Give back the partners, which are four vectors, when a step is done
+      class(ormas_response_t), intent(inout) :: this
+
+      if (allocated(this%partners)) deallocate (this%partners)
+      this%n_partners = 0
+      this%no_more_partners = .false.
+   end subroutine forget_partners
 
    subroutine solve_response(this, right, tolerance, solution, solved, shift)
       !! `(H - E) x = right` over what is orthogonal to the state and to its
@@ -558,44 +593,50 @@ contains
 
       real(dp), allocatable :: residual(:), scaled(:), direction(:), image(:)
       real(dp) :: stop_at, work, previous, curvature, step, level
+      integer(int64) :: i
       integer :: cycle_count
 
-      solution = 0.0_dp
-      solved = maxval(abs(right)) <= 0.0_dp
+      call tall_fill(0.0_dp, solution)
+      solved = tall_largest(right) <= 0.0_dp
       if (solved) return
-      stop_at = tolerance*sqrt(dot_product(right, right))
+      stop_at = tolerance*sqrt(tall_dot(right, right))
 
       level = this%energy
       if (present(shift)) level = level - shift
-      residual = right
+      allocate (residual, scaled, direction, image, mold=right)
+      call tall_store(right, residual)
       if (this%n_partners > 0) call project_states(this, residual)
-      allocate (scaled, direction, image, mold=right)
-      direction = 0.0_dp
+      call tall_fill(0.0_dp, direction)
       previous = 1.0_dp
       do cycle_count = 1, MAX_CYCLES
-         scaled = residual/max(this%diagonal, DIAGONAL_FLOOR)
+         !$omp parallel do default(shared) schedule(static) private(i)
+         do i = 1_int64, size(scaled, kind=int64)
+            scaled(i) = residual(i)/max(this%diagonal(i), DIAGONAL_FLOOR)
+         end do
+         !$omp end parallel do
          call project_states(this, scaled)
-         work = dot_product(residual, scaled)
-         if (cycle_count == 1) then
-            direction = scaled
-         else
-            direction = scaled + (work/previous)*direction
-         end if
+         work = tall_dot(residual, scaled)
+         ! From nothing on the first cycle, whatever `previous` is then.
+         !$omp parallel do default(shared) schedule(static) private(i)
+         do i = 1_int64, size(direction, kind=int64)
+            direction(i) = scaled(i) + (work/previous)*direction(i)
+         end do
+         !$omp end parallel do
          previous = work
 
          call ormas_product(this%space, this%closure, this%plan, direction, image)
          this%products = this%products + 1
-         image = image - level*direction
+         call add_multiple(-level, direction, image)
          call project_states(this, image)
-         curvature = dot_product(direction, image)
+         curvature = tall_dot(direction, image)
          ! Not positive only where a state lies below this one: of its own spin,
          ! or of another without the penalty, since the diagonal the residual is
          ! divided by mixes spins. What is solved so far is what there is.
          if (curvature <= 0.0_dp) exit
          step = work/curvature
-         solution = solution + step*direction
-         residual = residual - step*image
-         solved = sqrt(dot_product(residual, residual)) <= stop_at
+         call add_multiple(step, direction, solution)
+         call add_multiple(-step, image, residual)
+         solved = sqrt(tall_dot(residual, residual)) <= stop_at
          if (solved) exit
       end do
    end subroutine solve_response
@@ -641,6 +682,7 @@ contains
       !! Give back everything the response holds
       class(ormas_response_t), intent(inout) :: this
 
+      call this%forget_partners()
       call this%split%destroy()
       call this%space%destroy()
       call this%closure%destroy()
@@ -650,7 +692,6 @@ contains
       if (allocated(this%h1e)) deallocate (this%h1e)
       if (allocated(this%eri)) deallocate (this%eri)
       if (allocated(this%vector)) deallocate (this%vector)
-      if (allocated(this%partners)) deallocate (this%partners)
       if (allocated(this%diagonal)) deallocate (this%diagonal)
       if (allocated(this%dm1)) deallocate (this%dm1)
       this%n_orbitals = 0
@@ -659,8 +700,6 @@ contains
       this%products = 0
       this%density_builds = 0
       this%unsolved = 0
-      this%n_partners = 0
-      this%no_more_partners = .false.
       this%penalised = .false.
    end subroutine response_destroy
 

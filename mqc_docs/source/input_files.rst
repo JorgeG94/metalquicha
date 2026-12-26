@@ -1970,11 +1970,12 @@ energy jump with it.
 
 A run says how many determinants the space has and what it will hold at its peak
 before it allocates any of it: a CI solve keeps 37 vectors of that length, and an
-orbital optimisation whose windows are open four more during a solve and up to 139
+orbital optimisation whose windows are open four more during a solve and up to 148
 during a step, as many as half the free memory holds. Where the machine, or
 ``system.memory_gb``, has less than a solve needs, the Davidson is given a
 smaller subspace, down to six vectors in place of sixteen, and takes more
-iterations. What does not fit then is refused with the two numbers.
+iterations. What does not fit then is refused with the two numbers. That is worked
+out once, before the first vector, and holds for the whole optimisation.
 
 With ``optimize_orbitals`` the orbitals are optimised for the restricted space.
 Rotating one active orbital into another of a different subspace stops being

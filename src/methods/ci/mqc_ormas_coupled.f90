@@ -38,7 +38,8 @@ module mqc_ormas_coupled
    use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_ormas_memory, only: coupled_room
-   use mqc_davidson, only: tall_combine, tall_dot, tall_fill, tall_normalize, &
+   use mqc_davidson, only: tall_combine, tall_dot, tall_fill, &
+                           tall_largest, tall_normalize, &
                            tall_overlap, tall_remove, tall_rotate, tall_store
    use mqc_ormas_product, only: average_exchange
    use mqc_ormas_response, only: ormas_response_t
@@ -256,6 +257,7 @@ contains
          if (.not. sound) exit
       end do
       call ci_change(basis, ci, step%rotation, step%ci_change)
+      call ci%forget_partners()
    end subroutine coupled_newton_step
 
    subroutine model_energy(basis, fixed, gradient, model, error)
@@ -434,6 +436,7 @@ contains
       step%settled = step%settled .and. sound .and. .not. splits(orbitals, ci, n_param, error)
       step%predicted = -0.5_dp*step%lowest
       call ci_change(basis, ci, step%rotation, step%ci_change)
+      call ci%forget_partners()
    end subroutine coupled_softest_mode
 
    subroutine open_basis(basis, ci, n_param)
@@ -664,7 +667,7 @@ contains
          unit = 0.0_dp
          unit(k) = 1.0_dp
          call family_change(basis, ci, unit, undone)
-         if (maxval(abs(undone)) <= ALREADY_SPANNED) cycle
+         if (tall_largest(undone) <= ALREADY_SPANNED) cycle
          basis%squares(k) = tall_dot(undone, undone)
          call ci%multiply(undone, image)
          call ci%rotated_overlaps(image, across)

@@ -5,7 +5,9 @@ module test_mqc_ormas_memory
    use mqc_error, only: error_t
    use mqc_memory, only: set_memory_budget
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
+   use mqc_ormas_product, only: ormas_workspace_bytes
    use mqc_ormas_memory, only: ormas_memory_t, plan_ormas_memory, coupled_room, &
+                               keep_ormas_plan, drop_ormas_plan, plan_in_force, &
                                SUBSPACE_FULL, SUBSPACE_LEAST, LEAST_ROOM
    use omp_lib, only: omp_get_max_threads, omp_set_num_threads
    implicit none
@@ -21,7 +23,9 @@ contains
       testsuite = [ &
                   new_unittest("a_budget_decides_the_subspace", test_budget), &
                   new_unittest("what_does_not_fit_is_refused", test_refused), &
-                  new_unittest("every_thread_has_a_buffer", test_threads) &
+                  new_unittest("every_thread_has_a_buffer", test_threads), &
+                  new_unittest("bytes_of_a_small_space_by_hand", test_by_hand), &
+                  new_unittest("a_plan_holds_until_it_is_dropped", test_kept_plan) &
                   ]
    end subroutine collect_mqc_ormas_memory_tests
 
@@ -97,7 +101,7 @@ contains
                  index(err%get_message(), "system.memory_gb") > 0, err%get_message())
       if (allocated(error)) return
 
-      ! A coupled step holds more: 35 vectors at the least, 820 GB.
+      ! A coupled step holds more: 44 vectors at the least, 1030 GB.
       call err%clear()
       call set_memory_budget(500.0_dp)
       call plan_ormas_memory(space, .true., plan, err)
@@ -150,6 +154,153 @@ contains
                  "two threads' buffers")
       call space%destroy()
    end subroutine test_threads
+
+   subroutine ten_in_ten(space, error)
+      !! Ten electrons in ten orbitals, one subspace: 252 strings of either
+      !! spin, 63504 determinants
+      type(ormas_space_t), intent(out) :: space
+      type(error_type), allocatable, intent(out) :: error
+
+      type(error_t) :: err
+
+      call build_ormas_space([1], 10, 5, 5, [10], [10], space, err)
+      call check(error,.not. err%has_error(), err%get_message())
+   end subroutine ten_in_ten
+
+   subroutine test_by_hand(error)
+      !! Every byte of a space small enough to count
+      !!
+      !! A string of five electrons in ten orbitals has 5 x (5 + 1) = 30
+      !! excitations, and all 252 beta strings are one run.
+      !!
+      !! - Tables: 44 bytes a row for 504 strings of 30 rows, 665280.
+      !! - For each thread, the entries of a run: 36 x 252 x 30, 272160.
+      !! - For each thread, `spill`: 252 reals and an integer for each of 252
+      !!   alpha strings, 2020 x 252, 509040.
+      !! - For each thread, three blocks of a run by 55 orbital pairs and one of
+      !!   the pairs squared: 8 x (3 x 252 x 55 + 55 x 55), 356840.
+      !!
+      !! A vector is 8 x 63504 = 508032. A solve holds twice the subspace, five
+      !! beside it and four of the optimiser's. A step holds twice its room and
+      !! twenty: the state twice, a starting vector, the response's two, three
+      !! residuals waiting and one in work, the suspected partner, four partners,
+      !! and six to look for one with.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: ONE_THREAD = 665280.0_dp + 272160.0_dp + 509040.0_dp + 356840.0_dp
+      real(dp), parameter :: TWO_THREADS = 665280.0_dp &
+                             + 2.0_dp*(272160.0_dp + 509040.0_dp + 356840.0_dp)
+      real(dp), parameter :: VECTOR = 508032.0_dp
+      type(ormas_space_t) :: space
+      type(ormas_memory_t) :: plan
+      type(error_t) :: err
+      integer :: threads
+
+      call ten_in_ten(space, error)
+      if (allocated(error)) return
+      threads = omp_get_max_threads()
+      call omp_set_num_threads(2)
+      call check(error, ormas_workspace_bytes(space), TWO_THREADS, thr=0.5_dp, &
+                 more="the workspace of two threads")
+      call omp_set_num_threads(1)
+      if (.not. allocated(error)) then
+         call check(error, ormas_workspace_bytes(space), ONE_THREAD, thr=0.5_dp, &
+                    more="the workspace of one thread")
+      end if
+
+      ! Room for sixty vectors and their share of the rest: a room of thirty.
+      if (.not. allocated(error)) then
+         call budget_of(ONE_THREAD + 80.0_dp*VECTOR + 8.0_dp)
+         call plan_ormas_memory(space, .true., plan, err)
+         call check(error,.not. err%has_error(), err%get_message())
+      end if
+      if (.not. allocated(error)) call check(error, plan%room, 30, "the room of a step")
+      if (.not. allocated(error)) then
+         call check(error, plan%subspace, SUBSPACE_FULL, "the subspace fits")
+      end if
+      if (.not. allocated(error)) then
+         call check(error, plan%solve, ONE_THREAD + (2.0_dp*16.0_dp + 9.0_dp)*VECTOR, &
+                    thr=0.5_dp, more="a solve within an optimisation")
+      end if
+      if (.not. allocated(error)) then
+         call check(error, plan%step, ONE_THREAD + (2.0_dp*30.0_dp + 20.0_dp)*VECTOR, &
+                    thr=0.5_dp, more="a coupled step")
+      end if
+      if (.not. allocated(error)) then
+         call check(error, plan%peak(), plan%step, thr=0.0_dp, more="the larger of the two")
+      end if
+
+      ! A solve alone, and one of a caller that holds three vectors.
+      if (.not. allocated(error)) then
+         call plan_ormas_memory(space, .false., plan, err)
+         call check(error, plan%peak(), ONE_THREAD + 37.0_dp*VECTOR, thr=0.5_dp, &
+                    more="a solve alone")
+      end if
+      if (.not. allocated(error)) then
+         call plan_ormas_memory(space, .false., plan, err, beside=3)
+         call check(error, plan%peak(), ONE_THREAD + 40.0_dp*VECTOR, thr=0.5_dp, &
+                    more="a solve beside three vectors")
+      end if
+
+      ! The least a coupled run is let begin with is a step's: 24 and 20.
+      if (.not. allocated(error)) then
+         call budget_of(ONE_THREAD + 44.0_dp*VECTOR + 8.0_dp)
+         call plan_ormas_memory(space, .true., plan, err)
+         call check(error,.not. err%has_error(), "44 vectors are enough: "//err%get_message())
+      end if
+      if (.not. allocated(error)) call check(error, plan%room, LEAST_ROOM, "the least room")
+      if (.not. allocated(error)) then
+         call budget_of(ONE_THREAD + 44.0_dp*VECTOR - 8.0_dp)
+         call plan_ormas_memory(space, .true., plan, err)
+         call check(error, err%has_error(), "a step that does not fit was let begin")
+      end if
+      call omp_set_num_threads(threads)
+      call set_memory_budget(-1.0_dp)
+   end subroutine test_by_hand
+
+   subroutine budget_of(bytes)
+      !! `system.memory_gb` for so many bytes
+      real(dp), intent(in) :: bytes
+
+      call set_memory_budget(bytes*1.0e-9_dp)
+   end subroutine budget_of
+
+   subroutine test_kept_plan(error)
+      !! A plan in force is what a later solve gets, whatever is free by then
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ormas_space_t) :: space, other
+      type(ormas_memory_t) :: plan, later
+      type(error_t) :: err
+      logical :: found
+
+      call ten_in_ten(space, error)
+      if (allocated(error)) return
+      call build_ormas_space([1], 10, 5, 4, [9], [9], other, err)
+      call drop_ormas_plan()
+      call plan_in_force(space, later, found)
+      call check(error,.not. found, "there is no plan yet")
+      if (allocated(error)) return
+
+      call budget_of(ormas_workspace_bytes(space) + 50.0_dp*8.0_dp*63504.0_dp + 8.0_dp)
+      call plan_ormas_memory(space, .true., plan, err)
+      call keep_ormas_plan(plan)
+      call budget_of(1.0e12_dp)
+      call plan_in_force(space, later, found)
+      call check(error, found .and. later%subspace == plan%subspace, "the plan was not kept")
+      if (.not. allocated(error)) then
+         call check(error, coupled_room(space), 15, "a step made its own room")
+      end if
+      if (.not. allocated(error)) then
+         call plan_in_force(other, later, found)
+         call check(error,.not. found, "another space was given the plan")
+      end if
+      call drop_ormas_plan()
+      if (.not. allocated(error)) then
+         call check(error, coupled_room(space) > 15, "a dropped plan is still in force")
+      end if
+      call set_memory_budget(-1.0_dp)
+   end subroutine test_kept_plan
 
 end module test_mqc_ormas_memory
 

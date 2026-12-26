@@ -40,7 +40,7 @@ module mqc_czt_casci
    use mqc_ormas_ci, only: ormas_solve, ormas_density_matrices, ormas_diagonal, &
                            penalise_spin
    use mqc_ormas_product, only: average_exchange
-   use mqc_ormas_memory, only: ormas_memory_t, plan_ormas_memory, WATCHED
+   use mqc_ormas_memory, only: ormas_memory_t, plan_ormas_memory, plan_in_force, WATCHED
    use mqc_memory, only: memory_budget
    use mqc_davidson, only: davidson_lowest, davidson_lowest_of_spin, davidson_result_t, &
                            starting_vectors, flat_starting_vectors, tall_store, &
@@ -706,7 +706,8 @@ contains
          !! first, for a caller that has seen `spin_penalised` come back set
       integer, intent(in), optional :: max_subspace
          !! One root: vectors the Davidson may keep, from a caller that has
-         !! planned its memory. Absent, it is planned here.
+         !! planned its memory anew. Absent, the plan in force is gone by, and
+         !! where there is none it is made here.
 
       real(dp), allocatable :: h_eff(:, :), eri_act(:, :, :, :)
       real(dp), allocatable :: energies(:), vectors(:, :), start(:, :)
@@ -717,7 +718,7 @@ contains
       real(dp) :: spin_wanted
       integer :: roots, i
       integer, allocatable :: subspace   !! Unallocated is an absent argument
-      logical :: loud, watch, penalised
+      logical :: loud, watch, penalised, planned
 
       if (error%has_error()) return
       roots = 1
@@ -739,7 +740,8 @@ contains
          if (present(max_subspace)) then
             subspace = max_subspace
          else
-            call plan_ormas_memory(space, .false., memory, error, loud)
+            call plan_in_force(space, memory, planned)
+            if (.not. planned) call plan_ormas_memory(space, .false., memory, error, loud)
             if (error%has_error()) return
             subspace = memory%subspace
          end if

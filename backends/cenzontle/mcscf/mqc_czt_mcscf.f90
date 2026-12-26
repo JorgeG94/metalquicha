@@ -57,7 +57,8 @@ module mqc_czt_mcscf
    use mqc_czt_orbital_file, only: write_orbital_file
    use mqc_determinants, only: link_table_t, build_link_table
    use mqc_davidson, only: tall_store
-   use mqc_ormas_memory, only: ormas_memory_t, plan_ormas_memory
+   use mqc_ormas_memory, only: ormas_memory_t, plan_ormas_memory, keep_ormas_plan, &
+                               drop_ormas_plan
    use mqc_rdm, only: active_space_rdms, spin_squared
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
    use mqc_ormas_response, only: ormas_response_t
@@ -1734,8 +1735,11 @@ contains
          hessian_operator%cols = cols
       end if
 
-      ! Before the first vector. With no rotation to make there is no coupled
-      ! step, and the run is a series of CI solves.
+      ! Before the first vector, and in force for every CI solve below, which
+      ! are not to plan again out of what this run has left free. With no
+      ! rotation to make there is no coupled step, and the run is a series of CI
+      ! solves.
+      call drop_ormas_plan()
       if (restricted) then
          steps = coupled .and. size(rows) > 0
          call plan_ormas_memory(space, steps, memory, error)
@@ -1743,6 +1747,7 @@ contains
       end if
 
       if (loud) then
+         call keep_ormas_plan(memory)
          call logger%info("")
          if (restricted) then
             call logger%info("  occupation-restricted active space SCF")
@@ -1775,8 +1780,7 @@ contains
       if (restricted) then
          call solve_ci(mol, current, n_inactive, n_active, n_alpha, n_beta, alpha, beta, &
                        guess, have_guess, penalise, ci, error, subspaces, min_electrons, &
-                       max_electrons, flat_guess, eri_packed=eri_packed, &
-                       max_subspace=memory%subspace)
+                       max_electrons, flat_guess, eri_packed=eri_packed)
       else
          call solve_ci(mol, current, n_inactive, n_active, n_alpha, n_beta, alpha, beta, &
                        guess, have_guess, penalise, ci, error, n_roots=n_roots, &
@@ -1829,8 +1833,7 @@ contains
             ci_residual = CI_TOLERANCE
             call solve_ci(mol, current, n_inactive, n_active, n_alpha, n_beta, alpha, beta, &
                           guess, have_guess, penalise, ci, error, subspaces, min_electrons, &
-                          max_electrons, flat_guess, eri_packed=eri_packed, &
-                          max_subspace=memory%subspace)
+                          max_electrons, flat_guess, eri_packed=eri_packed)
             if (error%has_error()) return
             ci_products = ci_products + ci%sigma_products
             energy = ci%energy
@@ -1971,8 +1974,7 @@ contains
                call solve_ci(mol, updated, n_inactive, n_active, n_alpha, n_beta, &
                              alpha, beta, guess, have_guess, penalise, trial_ci, error, &
                              subspaces, min_electrons, max_electrons, flat_guess, &
-                             eri_packed=eri_packed, tolerance=ci_residual, &
-                             max_subspace=memory%subspace)
+                             eri_packed=eri_packed, tolerance=ci_residual)
                ci_products = ci_products + trial_ci%sigma_products
             else
                call solve_ci(mol, updated, n_inactive, n_active, n_alpha, n_beta, &
@@ -2055,6 +2057,9 @@ contains
       if (restricted) result%ci_products = ci_products
       result%n_determinants = ci%n_determinants
       result%orbitals = current
+      ! An error returns without this. It ends the run, and the next one starts
+      ! by dropping what this one left.
+      call drop_ormas_plan()
       if (present(checkpoint)) then
          call write_orbital_file(checkpoint, current, &
                                  [n_inactive, n_active, n_alpha, n_beta], result%iterations, &
@@ -2348,7 +2353,7 @@ contains
    subroutine solve_ci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, &
                        alpha, beta, guess, have_guess, penalise, ci, error, &
                        subspaces, min_electrons, max_electrons, flat_guess, n_roots, &
-                       eri_packed, tolerance, max_subspace)
+                       eri_packed, tolerance)
       !! One CASCI, started from the previous vector when there is one
       !!
       !! After the first couple of macro-iterations the orbitals barely move, so
@@ -2378,7 +2383,6 @@ contains
       real(dp), intent(in), optional :: tolerance
          !! Residual norm of a restricted CI that has a guess, `CI_TOLERANCE` if
          !! absent. Every other solve goes to that.
-      integer, intent(in), optional :: max_subspace   !! As `run_czt_ormas_ci`
 
       real(dp) :: wanted
 
@@ -2391,13 +2395,11 @@ contains
             call run_czt_ormas_ci(mol, orbitals, n_inactive, n_active, n_alpha, &
                                   n_beta, subspaces, min_electrons, max_electrons, &
                                   ci, error, tolerance=wanted, guess=flat_guess, &
-                                  eri_packed=eri_packed, spin_penalty=penalise, &
-                                  max_subspace=max_subspace)
+                                  eri_packed=eri_packed, spin_penalty=penalise)
          else
             call run_czt_ormas_ci(mol, orbitals, n_inactive, n_active, n_alpha, &
                                   n_beta, subspaces, min_electrons, max_electrons, &
-                                  ci, error, tolerance=CI_TOLERANCE, eri_packed=eri_packed, &
-                                  max_subspace=max_subspace)
+                                  ci, error, tolerance=CI_TOLERANCE, eri_packed=eri_packed)
          end if
          if (error%has_error()) return
          if (present(flat_guess)) then

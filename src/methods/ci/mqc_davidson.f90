@@ -39,7 +39,7 @@ module mqc_davidson
    public :: tall_combine, tall_dot, tall_overlap, tall_remove, tall_rotate
    ! And what writes a long vector first, which decides the memory it lies in:
    ! on two sockets, one written on one thread is read by half of them across.
-   public :: tall_fill, tall_normalize, tall_store
+   public :: tall_fill, tall_largest, tall_normalize, tall_store
    public :: group_rows   ! For the unit tests, past what a default integer counts
 
    real(dp), parameter :: DEFAULT_TOLERANCE = 1.0e-10_dp
@@ -1100,6 +1100,21 @@ contains
       end do
       !$omp end parallel do
    end subroutine tall_normalize
+
+   function tall_largest(v) result(largest)
+      !! The largest modulus of a vector's elements, threaded
+      real(dp), intent(in) :: v(:)
+      real(dp) :: largest
+
+      integer(int64) :: i
+
+      largest = 0.0_dp
+      !$omp parallel do default(shared) schedule(static) private(i) reduction(max: largest)
+      do i = 1_int64, size(v, kind=int64)
+         largest = max(largest, abs(v(i)))
+      end do
+      !$omp end parallel do
+   end function tall_largest
 
    function tall_norm(v) result(norm)
       !! The Euclidean length of the first column of `v`, from `tall_dot`

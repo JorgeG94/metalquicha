@@ -105,6 +105,7 @@ module mqc_czt_bridge
    use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, casscf_shortfall, &
                             natural_orbitals
    use mqc_czt_orbital_file, only: read_orbital_file
+   use mqc_ormas_memory, only: drop_ormas_plan
    use mqc_czt_mcscf_gradient, only: czt_mcscf_gradient
    use mqc_czt_nevpt2, only: run_czt_nevpt2, nevpt2_result_t, cas_reference_t
    use mqc_czt_sa_gradient, only: UNEQUAL_WEIGHT_TOL
@@ -5972,6 +5973,7 @@ contains
          ! same threshold the CASSCF macro loop pins its own CASCI at.
          if (asks_for_ormas(settings)) then
             call run_czt_ormas_ci(mol, reference, space(1), space(2), space(3), &
+            call drop_ormas_plan()   ! One that failed may have left its own.
                                   space(4), ormas_first, ormas_min, ormas_max, &
                                   casci, error, &
                                   verbose=settings%verbose, tolerance=CI_TOLERANCE)

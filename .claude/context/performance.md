@@ -136,7 +136,14 @@ Things worth knowing before optimising anything here, all of them measured.
   `mqc_ormas_memory` counts it before the first vector is allocated: the subspace
   and its images, and five vectors beside them. That is 37 of them with the usual
   subspace of 16. A coupled optimisation holds four more during a solve, and
-  twice its room (12 to 64, by the free memory) and eleven during a step. The
+  twice its room (12 to 64, by the free memory) and twenty during a step. Eleven
+  are what a step has in the ordinary way; the other nine are there while
+  `find_partner` looks for a degenerate state (four partners, the suspect, its
+  iteration's two and the conjugate gradients' four, less two that are free by
+  then), and are given back with the step (`forget_partners`). Checked by counting
+  the live blocks of one vector's length under H2CO with one hole held to the
+  least memory: 35 in the largest solve, for 35 planned, and 34 in the largest
+  step, which met no partner. The
   threads' buffers and the tables come on top (`ormas_workspace_bytes`), of which
   `spill` is the most: 256 strings by the strings of the other spin, for each
   thread. In CF4, C2H3F and C2F4, STO-3G, one to four holes and 0.8 to 18.4
@@ -166,9 +173,27 @@ Things worth knowing before optimising anything here, all of them measured.
   a few thousand rows at a time. Their sums, and the parity test on the addresses
   of the four-hole space, were run on 2,927,242,164 elements that were never
   written to (`MAP_NORESERVE`, so no memory is taken). A product there has not been.
-* **What is left on one thread over all determinants happens once a solve and
-  not once a product**: the pseudo-random part of a first starting vector, the
-  copies of a vector at the ends of a solve, and a few norms in the analysis. The
+* **One plan a run, made before its first vector** (`keep_ormas_plan`). A second
+  one is made of what the run itself has left free by then, and at four holes that
+  refuses a CI after hours. So `run_czt_ormas_ci` and `coupled_room` go by the plan
+  in force for a space of that many determinants, without being told of it; a
+  caller that wants another makes one and passes `max_subspace`. It is in force
+  from the start of `run_czt_casscf` to its end. What new code there has to do:
+  - *A new array of a vector's length is counted*: in `BESIDE_SUBSPACE` or
+    `HELD_BY_OPTIMISER` if it is there during a CI solve, in `BESIDE_ROOM` if
+    during a coupled step, with the number in `test_mqc_ormas_memory` changed by
+    hand to match. One that is gone before either begins costs nothing.
+  - *Its length is `space%n_determinants` or `size(x, kind=int64)`* and its loop
+    counter 64-bit; `mold=` and `source=` are safe. `allocate (y(size(x)))` is the
+    form that wraps, and compiles without a word.
+  - *It is first written by `tall_store` or `tall_fill`*, next note but one.
+  - *A CI solve within a run* needs nothing said about memory. One after it, when
+    the plan is dropped, plans anew with `beside=` the vectors its caller holds
+    (`solve_in_partition`).
+* **What is left on one thread over all determinants happens once a solve or a
+  step and not once a product**: the pseudo-random part of a first starting vector,
+  the copies of a vector at the ends of a solve, the scaling and turning round of
+  the change that goes with a step, and a few norms and copies in the analysis. The
   diagonal was one of them, eighteen additions for each determinant, as long as a
   product on many threads.
 * **What will not scale to a hundred threads, by reading**, none of it timed there.
