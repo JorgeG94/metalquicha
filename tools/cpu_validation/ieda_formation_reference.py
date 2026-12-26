@@ -128,6 +128,15 @@ CASES = {
     "nh2f_631g": ([("N", (0.0, 0.0, 0.0)), ("F", (0.0, 0.0, 1.43)),
                    ("H", (0.80, -0.45, -0.35)),
                    ("H", (-0.80, -0.45, -0.35))], "6-31g", "Angstrom"),
+    # With two holes held to the oxygen its point of C2v symmetry is a saddle, and
+    # the minimum has one hydrogen unlike the other: `--lone-pair-holes=2 --atomic
+    # --kick=0.05`. Hours. Angstrom.
+    "ch2o_ccpvdz": ([("C", (0.0, 0.0, 0.0)), ("O", (0.0, 0.0, 1.21)),
+                     ("H", (0.94, 0.0, -0.58)), ("H", (-0.94, 0.0, -0.58))],
+                    "cc-pvdz", "Angstrom"),
+    # Its F-C stretched by a tenth: `--lone-pair-holes=1 --atomic`. Hours.
+    "fcn_631g": ([("F", (0.0, 0.0, -1.3882)), ("C", (0.0, 0.0, 0.0)),
+                  ("N", (0.0, 0.0, 1.159))], "6-31g", "Angstrom"),
     "methane_sto3g": ([("C", (0.0, 0.0, 0.0))]
                       + [("H", p) for p in tetrahedral(2.05)], "sto-3g"),
     # The fluorine 2s lies below the potassium 3p: a core counted from the
@@ -394,7 +403,8 @@ def lone_pairs_first(mol, space, n_occ, mixed, ranges):
     return space[:, pairs + rest], len(pairs)
 
 
-def atomic_lone_pairs(mol, atoms, unit, orbitals, n_core, n_val, n_pairs, holes, verbose):
+def atomic_lone_pairs(mol, atoms, unit, orbitals, n_core, n_val, n_pairs, holes, verbose,
+                      kick=0.0):
     """The core and the valence space, optimised with every lone pair on one atom."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ormas_reference"))
     from ormas_scf_reference import AtomicLonePairs, RestrictedEnergy
@@ -405,7 +415,7 @@ def atomic_lone_pairs(mol, atoms, unit, orbitals, n_core, n_val, n_pairs, holes,
         [2 * n_pairs - holes, 2 * (half - n_pairs)],
         [2 * n_pairs, 2 * (half - n_pairs) + holes], False, frozen=n_core)
     _, found = AtomicLonePairs(problem, mol, atoms, n_pairs, unit).minimise(
-        orbitals, verbose=verbose)
+        orbitals, verbose=verbose, kick=kick)
     return found[:, :n_core], found[:, n_core:n_core + n_val]
 
 
@@ -1094,7 +1104,8 @@ def polar(m):
 # ---------------------------------------------------------------------------
 
 def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False, free_atoms="uhf",
-              spin=0, atom_charges=None, lone_pair_holes=None, atomic_pairs=False):
+              spin=0, atom_charges=None, lone_pair_holes=None, atomic_pairs=False,
+              kick=0.0):
     """Everything the Fortran reports for one molecule, as a dictionary.
 
     `atoms` is a list of (symbol, (x, y, z)) in `unit`. The validation
@@ -1131,7 +1142,8 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False, free_atoms=
     `atomic_pairs` optimises the orbitals of that wave function with every lone
     pair held to one atom and the core frozen, the deck's
     `mcscf.ormas.lone_pair_partition: "atomic"`, by
-    `tools/ormas_reference/ormas_scf_reference.py`.
+    `tools/ormas_reference/ormas_scf_reference.py`. `kick` is that one's, for a
+    molecule whose minimum has less symmetry than its atoms.
     """
     atom_charges = [0] * len(atoms) if atom_charges is None else list(atom_charges)
     if any(q and (q != 1 or s != "H") for q, (s, _) in zip(atom_charges, atoms)):
@@ -1211,7 +1223,7 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False, free_atoms=
                              "and by an optimisation of their own")
         core_space, space = atomic_lone_pairs(
             mol, atoms, unit, np.hstack([core_space, space, mo[:, n_occ:] @ vec[:, n_vvo:]]),
-            n_core, n_val, n_pairs, lone_pair_holes, verbose)
+            n_core, n_val, n_pairs, lone_pair_holes, verbose, kick)
     # Lone pairs with no hole allowed are a closed shell: inactive to an
     # orbital optimisation and part of the mean field of the CI, and put back
     # into the density matrices after it.
@@ -1611,8 +1623,9 @@ def main():
     kinds = [a.split("=")[1] for a in args if a.startswith("--free-atoms=")] or ["uhf"]
     holes = [int(a.split("=")[1]) for a in args if a.startswith("--lone-pair-holes=")]
     holes = holes[0] if holes else None
+    kicks = [float(a.split("=")[1]) for a in args if a.startswith("--kick=")]
     names = [a for a in args if not a.startswith("--")] \
-        or [n for n in CASES if not n.startswith("ethane")]
+        or [n for n in CASES if not n.startswith(("ethane", "ch2o", "fcn"))]
     for name in names:
         atoms, basis, *unit = CASES[name]
         print(f"== {name}: {basis}{', full valence CASSCF' if casscf else ''}, "
@@ -1620,7 +1633,8 @@ def main():
         spin, atom_charges = OPEN_SHELLS.get(name, (0, None))
         formation(atoms, basis, unit=unit[0] if unit else "Bohr", casscf=casscf,
                   free_atoms=kinds[0], spin=spin, atom_charges=atom_charges,
-                  lone_pair_holes=holes, atomic_pairs="--atomic" in args)
+                  lone_pair_holes=holes, atomic_pairs="--atomic" in args,
+                  kick=kicks[0] if kicks else 0.0)
         print()
 
 

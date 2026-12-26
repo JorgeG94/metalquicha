@@ -68,12 +68,12 @@ module mqc_czt_mcscf
                                        STAYED, WENT_AWAY
    use mqc_czt_quao, only: REFINE_ANGLE_TOL
    use mqc_settled_vectors, only: settle_vectors
-   use mqc_lowest_curvature, only: curvature_t, lowering_t, softest_curvature
+   use mqc_lowest_curvature, only: curvature_t, lowering_t, turned_hessian_t, softest_by_turns
    use mqc_ormas_coupled, only: rotating_orbitals_t, coupled_step_t, coupled_newton_step, &
                                 coupled_softest_mode
    use pic_logger, only: logger => global_logger
    use pic_lapack_interfaces, only: pic_syev
-   use mqc_orbital_rotation, only: rotation_matrix, rotation_hessian_t, level_shifted_step, &
+   use mqc_orbital_rotation, only: rotation_matrix, level_shifted_step, &
                                    subspace_newton_step, &
                                    step_control_t, &
                                    MIN_CURVATURE, SADDLE_CURVATURE, MAX_ROTATION, &
@@ -179,11 +179,18 @@ module mqc_czt_mcscf
          !! will not help. A step whose gain is lost in `energy_noise` is taken
          !! untested, so this means the surface defeated the quadratic model
          !! and not that the gradient outran what the energy can resolve.
+      real(dp) :: energy_known_to = 0.0_dp
+         !! `energy_noise` the last step was judged by, in hartree
       logical :: lone_pairs_held = .false.
          !! A `partition` was in force
+      integer :: hessian_threads = 0
+         !! Threads the orbital Hessian of a restricted space could be built on in
+         !! the memory there was, zero where none was built or none counted
       real(dp) :: lowest_curvature = 0.0_dp
          !! Smallest curvature found by the last iteration, in hartree per
          !! radian squared; an upper bound where the Hessian is not built
+      integer :: saddles = 0
+         !! Times the gradient vanished at a saddle that was then to be left
       logical :: curvature_unknown = .false.
          !! The gradient reached the threshold and the lowest curvature could
          !! not be established, so the orbitals may be at a minimum or at a
@@ -273,7 +280,7 @@ module mqc_czt_mcscf
       procedure :: active_pairs => operator_active_pairs
    end type orbital_hessian_operator_t
 
-   type, extends(rotation_hessian_t) :: relaxed_hessian_t
+   type, extends(turned_hessian_t) :: relaxed_hessian_t
       !! The orbital Hessian of the energy whose CI is solved again, from the
       !! gradient at orbitals turned a little either way
       !!
@@ -293,10 +300,6 @@ module mqc_czt_mcscf
       logical :: penalise = .false.           !! As `solve_ci`
       real(dp), allocatable :: guess(:, :)    !! (n_determinants, 1), the solves' vector
       integer :: ci_products = 0              !! With the CI Hamiltonian, so far
-      logical :: unsolved = .false.           !! A CI did not converge
-      logical :: one_way = .false.
-         !! Turn the orbitals one way and not the other: half the CI solves, and
-         !! wrong by half the turn times the third derivative
       real(dp), allocatable :: slope(:)       !! (n_param), the gradient at the point
    contains
       procedure :: apply => relaxed_hessian_apply
@@ -305,13 +308,6 @@ module mqc_czt_mcscf
 
    real(dp), parameter :: DIFFERENCE = 0.01_dp
       !! Radians, the length of a turn `relaxed_hessian_t` takes either way
-   real(dp), parameter :: CLEARLY_UP = 0.01_dp
-      !! A lowest curvature that turns one way are enough to be sure of the sign
-      !! of. What they miss is some thousandths.
-   real(dp), parameter :: SHORT_STEP = 0.03_dp
-      !! Largest element of a step, in radians, that says what the Hessian is
-      !! where it was taken from. Longer ones have more of the third order in
-      !! them than of what the CI vector's response is.
    real(dp), parameter :: CI_FOR_DIFFERENCES = 1.0e-8_dp
       !! Residual norm of the CI there. What it lacks is divided by twice the
       !! turn.
@@ -1927,6 +1923,7 @@ contains
       real(dp), allocatable :: taken(:)
          !! The last step taken apart, over the parameters; allocated until the
          !! gradient after it is known
+      real(dp) :: taken_longest   !! Its largest element as a rotation, radians
       real(dp), allocatable :: slope(:), slope_before(:), expected(:)
          !! The gradient along the parameters now and before that step, and the
          !! change the Hessian at the fixed CI vector said there would be
@@ -2122,6 +2119,7 @@ contains
             held_then = at_rest_held + merge(AT_THE_HESSIAN, AT_THE_HESSIAN_APART, steps)
             left = memory%budget - real(held_then, dp)*memory%vector
             hessian_operator%most_threads = threads_that_fit(threads, buffer, left)
+            result%hessian_threads = hessian_operator%most_threads
             if (hessian_operator%most_threads < threads) then
                call logger%info("  the orbital Hessian is built on "// &
                                 to_char(hessian_operator%most_threads)//" of "// &
@@ -2288,7 +2286,7 @@ contains
          end do
 
          if (allocated(taken)) then
-            call lowering%remember(taken, expected - (slope - slope_before))
+            call lowering%remember(taken, expected - (slope - slope_before), taken_longest)
             deallocate (taken)
          end if
 
@@ -2468,6 +2466,7 @@ contains
             ! radius: the old one records how the previous direction behaved and
             ! is usually small by the time a run has settled.
             trust = MAX_ROTATION
+            if (saddle) result%saddles = result%saddles + 1
             if (at_rest) then
                continue
             else if (loud .and. saddle) then
@@ -2487,6 +2486,7 @@ contains
          accepted = .false.
          noise = energy_noise(energy)
          if (constrained) noise = energy_noise(energy, held_slope(partition, rows, cols, gradient))
+         result%energy_known_to = noise
 
          ! ---- take it, backtracking until it descends ----------------------
          both_ways = (coupled .or. apart) .and. largest < tol
@@ -2537,7 +2537,8 @@ contains
             if (accepted) then
                current = updated
                ci = trial_ci
-               if (apart .and. largest >= tol .and. min(scaling, trust) < SHORT_STEP) then
+               if (apart .and. largest >= tol) then
+                  taken_longest = min(scaling, trust)
                   taken = min(1.0_dp, trust/max(scaling, tiny(1.0_dp)))*flat_step
                   slope_before = slope
                   expected = matmul(fixed, taken)
@@ -2562,8 +2563,7 @@ contains
             if (apart .and. .not. both_ways) then
                if (lowering%n > 0) then
                   ! First without what earlier steps have said.
-                  lowering%n = 0
-                  call level_shifted_step(fixed, slope, MAX_ROTATION, flat_step, lowest, &
+                  call lowering%step_anew(fixed, slope, MAX_ROTATION, flat_step, lowest, &
                                           predicted, error)
                   if (error%has_error()) return
                   kappa = hessian_operator%kappa_of(flat_step)
@@ -2778,7 +2778,6 @@ contains
          !! The softest rotation with the CI solved again, for a run whose steps
          !! are taken at a fixed CI vector: `kappa`, `lowest`, `predicted` and
          !! `curvature_known` from `hessian`, the one at that vector
-         real(dp), allocatable :: image(:)
          integer :: before
 
          relaxed%mol => mol
@@ -2796,35 +2795,20 @@ contains
          relaxed%min_electrons = min_electrons
          relaxed%max_electrons = max_electrons
          relaxed%penalise = penalise
-         relaxed%unsolved = .false.
          before = relaxed%ci_products
          ! The solves' vector is the run's own, and what the last trial left
          ! behind goes, so that no more is held than beside any other solve.
          call move_alloc(flat_guess, relaxed%guess)
          if (allocated(trial_ci%ci_flat)) deallocate (trial_ci%ci_flat)
 
-         ! One way first, and the mode found both ways. That settles it unless it
-         ! is close to zero.
          relaxed%slope = slope
-         relaxed%one_way = .true.
-         call softest_curvature(relaxed, hessian, curvature, error)
-         relaxed%one_way = .false.
-         if (.not. error%has_error()) then
-            allocate (image(size(curvature%mode)))
-            call relaxed%apply(curvature%mode, image, error)
-            curvature%lowest = dot_product(curvature%mode, image)
-            if (.not. curvature%settled .or. (curvature%lowest < CLEARLY_UP .and. &
-                                              curvature%lowest >= SADDLE_CURVATURE)) then
-               call softest_curvature(relaxed, hessian, curvature, error)
-            end if
-         end if
+         call softest_by_turns(relaxed, hessian, curvature, curvature_known, error)
 
          call move_alloc(relaxed%guess, flat_guess)
          penalise = relaxed%penalise
          ci_products = ci_products + relaxed%ci_products - before
          if (error%has_error()) return
          call tall_store(ci%ci_flat, flat_guess(:, 1))
-         curvature_known = curvature%settled .and. .not. relaxed%unsolved
          lowest = curvature%lowest
          associate (mode => curvature%mode)
             if (sum(mode*[(real(j, dp), j=1, size(mode))]) < 0.0_dp) mode = -mode

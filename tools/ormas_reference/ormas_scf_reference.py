@@ -286,14 +286,22 @@ class AtomicLonePairs:
                            for g, (p, q) in zip(partial, self.problem.pairs))
         return energy, total
 
-    def minimise(self, orbitals, threshold=1e-9, verbose=True):
+    def minimise(self, orbitals, threshold=1e-9, verbose=True, kick=0.0):
         """The energy and the orbitals, from a reference with its lone pairs in front.
 
         BFGS on the energy goes to the minimum, and has no digits left near it.
         The gradient has, and the rows of a table are first order in it, so from
         there on its zero is looked for with one Hessian, by differences.
+
+        `kick` turns the start by up to that many radians along every variable, at
+        random. Without it a symmetric start ends on the symmetric point, which
+        may be a saddle and is then refused.
         """
-        orbitals, hessian = self.seat(orbitals), None
+        x = kick * (2.0 * np.random.default_rng(0).random(len(self.moves)) - 1.0)
+        turn = np.zeros((orbitals.shape[1],) * 2)
+        for (p, q), value in zip(self.moves, x):
+            turn[p, q], turn[q, p] = value, -value
+        orbitals, hessian = self.seat(orbitals @ expm(turn)), None
         if not self.holes:
             self.moves += [(self.first + p, self.first + q) for q in range(self.n_pairs)
                            for p in range(self.n_pairs, len(self.home))

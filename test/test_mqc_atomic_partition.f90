@@ -10,6 +10,7 @@ module test_mqc_atomic_partition
    use pic_lapack_interfaces, only: pic_syev
    use mqc_error, only: error_t
    use mqc_memory, only: set_memory_budget
+   use omp_lib, only: omp_get_max_threads, omp_set_num_threads
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
    use mqc_ormas_product, only: ormas_workspace_bytes
    use mqc_physical_fragment, only: physical_fragment_t, to_bohr
@@ -21,7 +22,7 @@ module test_mqc_atomic_partition
    use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, orbital_hessian_operator_t, &
                             rotation_parameters, rotation_matrix, mo_integral_blocks, &
                             fock_from_blocks, orbital_gradient, casscf_shortfall, &
-                            end_of_trial, STILL_GOING, CAME_HOME, TURNED_ABOUT, &
+                            hessian_buffer_bytes, end_of_trial, STILL_GOING, CAME_HOME, TURNED_ABOUT, &
                             STAYED_THERE, LEFT_FOR_GOOD
    use mqc_czt_orbital_file, only: read_orbital_file, write_orbital_file
    use mqc_czt_quao, only: quasi_atomic_orbitals, quao_result_t
@@ -80,10 +81,14 @@ contains
                   new_unittest("parameters_are_counted_as_found", &
                                parameters_are_counted_as_found), &
                   new_unittest("a_run_keeps_to_its_memory", a_run_keeps_to_its_memory), &
+                  new_unittest("a_hessian_has_the_threads_that_fit", &
+                               a_hessian_has_the_threads_that_fit), &
                   new_unittest("steps_at_a_fixed_vector_agree", &
                                steps_at_a_fixed_vector_agree), &
                   new_unittest("steps_at_a_fixed_vector_leave_a_saddle", &
                                steps_at_a_fixed_vector_leave_a_saddle), &
+                  new_unittest("a_step_lost_in_the_angles_ends_no_run", &
+                               a_step_lost_in_the_angles_ends_no_run), &
                   new_unittest("a_file_holds_no_tried_state", a_file_holds_no_tried_state), &
                   new_unittest("a_trial_ends_on_three_numbers", a_trial_ends_on_three_numbers), &
                   new_unittest("every_pair_is_nudged_by_its_own_angle", &
@@ -615,6 +620,37 @@ contains
       end do
    end subroutine a_run_keeps_to_its_memory
 
+   subroutine a_hessian_has_the_threads_that_fit(error)
+      !! In memory for one thread's share of the orbital Hessian and a half, one
+      !! thread builds it, and the run ends where it did
+      type(error_type), allocatable, intent(out) :: error
+
+      type(case_t) :: this
+      type(casscf_result_t) :: at_ease, held
+      type(error_t) :: err
+      real(dp) :: buffer
+      integer :: threads
+
+      threads = omp_get_max_threads()
+      call set_up(this, PEROXIDE_Z, PEROXIDE_SYM, PEROXIDE, "6-31g", 1, err)
+      call omp_set_num_threads(2)
+      call optimise(this, .true., at_ease, err)
+      buffer = hessian_buffer_bytes(size(this%space%orbitals, 2), this%space%n_inactive, &
+                                    this%space%n_active)
+      call set_memory_budget(1.5_dp*buffer*1.0e-9_dp)
+      call optimise(this, .true., held, err)
+      call set_memory_budget(-1.0_dp)
+      call omp_set_num_threads(threads)
+      call check(error,.not. err%has_error() .and. held%converged, err%get_message())
+      if (allocated(error)) return
+      call check(error, at_ease%hessian_threads, 2, "both threads where there is memory")
+      if (allocated(error)) return
+      call check(error, held%hessian_threads, 1, "one where there is for no more")
+      if (allocated(error)) return
+      call check(error, held%energy, at_ease%energy, thr=1.0e-10_dp, more="on one thread")
+      call this%mol%destroy()
+   end subroutine a_hessian_has_the_threads_that_fit
+
    subroutine steps_at_a_fixed_vector_agree(error)
       !! Steps coupled to the CI vector and steps at a fixed one end in one place,
       !! with one curvature there
@@ -700,8 +736,45 @@ contains
                  more="stopped on the saddle")
       if (allocated(error)) return
       call check(error, by_turns%lowest_curvature > 0.0_dp, "ended where there is a way down")
+      if (allocated(error)) return
+      ! The first step off it goes up either way. Tried one way alone, the run is
+      ! back at the saddle before it leaves.
+      call check(error, by_turns%saddles, 1, "the saddle was not left the first time")
       call this%mol%destroy()
    end subroutine steps_at_a_fixed_vector_leave_a_saddle
+
+   subroutine a_step_lost_in_the_angles_ends_no_run(error)
+      !! FCN with its F-C stretched by a tenth and one hole, to a gradient of 1e-9
+      !!
+      !! Its last steps gain less than the energy is uncertain by, since the angles
+      !! that hold its lone pairs are found to 1e-10 radian and no better: a few
+      !! 1e-11 hartree, where 64 units in the last place are 2e-12. Whether one was
+      !! then refused was a matter of the last bits. One run of this molecule ended
+      !! so, at 3.5e-7, and others did not, so what steps are judged by is looked
+      !! at too.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: Z(3) = [9, 6, 7]
+      character(len=2), parameter :: SYMBOLS(3) = ["F ", "C ", "N "]
+      real(dp), parameter :: ANGSTROM(3, 3) = reshape( &
+                             [0.0_dp, 0.0_dp, -1.3882_dp, 0.0_dp, 0.0_dp, 0.0_dp, &
+                              0.0_dp, 0.0_dp, 1.159_dp], [3, 3])
+      real(dp), parameter :: REFERENCE = -191.771892528495_dp   !! `ormas_scf_reference.py`
+      type(case_t) :: this
+      type(casscf_result_t) :: held
+      type(error_t) :: err
+
+      call set_up(this, Z, SYMBOLS, to_bohr(ANGSTROM), "6-31g", 1, err)
+      call optimise(this, .true., held, err, tol=1.0e-9_dp, coupled=.false.)
+      call check(error,.not. err%has_error() .and. held%converged, &
+                 err%get_message()//casscf_shortfall(held, 1.0e-9_dp))
+      if (allocated(error)) return
+      call check(error, held%energy_known_to > 1.0e-11_dp .and. &
+                 held%energy_known_to < 1.0e-9_dp, "steps were judged by another uncertainty")
+      if (allocated(error)) return
+      call check(error, held%energy, REFERENCE, thr=1.0e-9_dp, more="FCN with one hole")
+      call this%mol%destroy()
+   end subroutine a_step_lost_in_the_angles_ends_no_run
 
    subroutine a_file_holds_no_tried_state(error)
       !! While the hybrids are tried the file of a checkpoint stays what it was

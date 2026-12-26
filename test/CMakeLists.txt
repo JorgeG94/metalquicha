@@ -949,6 +949,7 @@ addtest(mqc_diis)
 # no SCF, no integrals, so it runs on every build.
 addtest(mqc_scf_gdm)
 addtest(mqc_fock_projector)
+addtest(mqc_lowest_curvature)
 addtest(mqc_aambs)
 addtest(mqc_determinants)
 addtest(mqc_ci)

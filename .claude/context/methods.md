@@ -480,7 +480,11 @@ The methods:
   again: same energy to the last digit printed, after one CI and its check.
 - **A state of another spin costs the search 84 vectors**, eight roots followed
   at once (`ormas_solve_of_spin`), where a solve has 37. A large space that meets one
-  is refused by name when that does not fit.
+  is refused by name when that does not fit. With a guess there is no such search, and
+  the solve is given the caller's guess and no copy of it: the plan does not count
+  one, and it was 23 GB of C2F4's 39 to spare with four holes. Counted from live
+  allocations, FCN in 6-31G with the penalty on and the least memory its plan allows
+  holds the 19 vectors that are planned, and held 20.
 - **A complete space stops at 2,147,483,647 determinants**, and CAS(18,18) has
   2,363,904,400. `cas_operator_t` and `mqc_rdm` number them in default integers;
   the count used to wrap to a negative number on the way to the allocation.
@@ -580,8 +584,12 @@ The methods:
       Told to stop when the lowest had 2 per cent left to fall it stopped on
       modes of the molecule's symmetry, 0.0972 for 0.0676 in CF2 and 0.0544 for
       0.0473 in water, with a residual that looked small. Held to the whole Hessian
-      by the same differences in nine cases, up to 620 rotations, it is within
-      0.2 per cent now.
+      by the same differences in nine cases, up to 620 rotations, it was within
+      0.2 per cent. **That is no promise for the value, only for its sign**: where
+      two modes lie close it can end on the upper one, 0.0455 for 0.0442 in NH2F
+      with two holes in cc-pVDZ. Turns one way end early on a mode they find going
+      down, so their own value has to be well above zero as well before the one both
+      ways is believed (`softest_by_turns`).
     - *What short steps show of the CI's part of the Hessian is worth keeping*
       (`lowering_t`): CF2 38 macro-iterations to 27, CH2O 41 to 18. Steps over
       0.03 radian have too much third order in them: they made a Hessian too soft,
@@ -654,6 +662,9 @@ The methods:
     to 1e-7. So the noise is `REFINE_ANGLE_TOL` times the sum of those slopes
     (`held_slope`) where that is more, 4e-11 to 4e-10. What a late step's energy
     missed the model by was at most 0.17 of it over those 18.
+    Whether one run ends so is a matter of its last bits: FCN and NF3 do or do not by
+    the SCF threshold. CF4 in 6-31G by coupled steps did at all three tried, so that
+    is the validation case.
 - **Nearly complete windows have many minima.** Water with two holes is within
   1.5e-6 hartree of the CASSCF, and ends between -76.0392270 and -76.0392284 by
   the start: distinct shallow minima, not one badly converged.

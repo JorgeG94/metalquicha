@@ -4712,6 +4712,56 @@ MANUAL_CASES = [
             "freeze_core": True,
         },
     },
+    {
+        # Steps at a fixed CI vector keep the symmetry they start with and come to
+        # rest on a saddle of it, 0.79 millihartree up. What the
+        # two hydrogens hold apart from one another is not pinned: which of them is
+        # which is one of two equal choices.
+        "stem": "cpu_ch2o_cc-pvdz_quao_formation_ormas2_atomic_apart",
+        "name": "Energy of formation resolved CH2O cc-pvdz ORMAS, at most 2 lone-pair holes "
+                "in lone pairs held to their atoms, steps at a fixed CI vector (CPU)",
+        "expected_energy": -114.009647057105,
+        "tolerance": 1e-9,
+        "output_tolerance": 1e-6,
+        "expected_output": {
+            "bonding_formation.energy": -114.0096470571,
+            "bonding_formation.energy_no_sharing": -109.7741477858,
+            "bonding_formation.s2": 0.0,
+            "bonding_formation.neutral_weight": 0.1336535788,
+            "bonding_formation.energy_of_formation.energy": -0.5323797547,
+            "bonding_formation.energy_of_formation.kinetic": 0.497711722,
+            "bonding_formation.energy_of_formation.potential": -1.0300914767,
+            "bonding_formation.rows[*].energy": [0.571797263, 1.621439684, 3.1973246012, -1.6874420317,
+                1.0456399977, -0.5750574056, -4.7060818634],
+            "bonding_formation.rows[*].kinetic": [-0.4700786878, 2.8938017796, 6.4850606493, 0.0,
+                0.5766128434, 0.0, -8.9876848624],
+            "bonding_formation.rows[*].potential": [1.0418759508, -1.2723620956, -3.287736048, -1.6874420317,
+                0.4690271543, -0.5750574056, 4.281602999],
+            "bonding_formation.atoms[*].free_atom": [-37.6865444373, -74.7921660583, -0.4992784034,
+                -0.4992784034],
+        },
+        "reference_note": (
+            "tools/cpu_validation/ieda_formation_reference.py ch2o_ccpvdz "
+            "--lone-pair-holes=2 --atomic --kick=0.05: the resolution rebuilt in numpy "
+            "over PySCF integrals on this repository's basis JSON, on the orbitals of "
+            "tools/ormas_reference/ormas_scf_reference.py, which start off the point of "
+            "C2v symmetry; unrestricted Hartree-Fock free atoms. Hartree. The atoms' "
+            "shares are left out: the minimum has two unlike hydrogens, and either can "
+            "be either."),
+        "xyz": "ch2o_c2v.xyz",
+        "basis": "cc-pvdz",
+        "method": "casscf",
+        "mcscf": {
+            "full_valence": True,
+            "freeze_core": True,
+            "orbital_convergence": 1e-9,
+            "max_macro_iter": 200,
+            "ormas": {"lone_pair_holes": 2, "lone_pair_partition": "atomic",
+                      "coupled_steps": False},
+        },
+        "properties": {"bonding_analysis": {"type": "gms_quao", "adaptation_split": True,
+                                            "restrict_localization": True}},
+    },
 ]
 
 
@@ -4737,6 +4787,8 @@ def manual_entries(written, dry_run):
                 "system": {"logger": {"level": "Verbose"}},
                 "driver": "Energy",
             }
+            if "properties" in case:
+                d["properties"] = case["properties"]
             _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
         entry = {
             "name": case["name"],
@@ -4744,7 +4796,7 @@ def manual_entries(written, dry_run):
             "expected_energy": case["expected_energy"],
             "type": "unfragmented",
         }
-        for key in ("tolerance", "reference_note"):
+        for key in ("tolerance", "output_tolerance", "expected_output", "reference_note"):
             if key in case:
                 entry[key] = case[key]
         entries.append(entry)

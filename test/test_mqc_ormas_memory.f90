@@ -248,6 +248,12 @@ contains
          call check(error, plan%peak(), ONE_THREAD + 37.0_dp*VECTOR, thr=0.5_dp, &
                     more="a solve alone")
       end if
+      ! What it could do with is told apart from what it takes: a subspace of six
+      ! and the five beside it.
+      if (.not. allocated(error)) then
+         call check(error, plan%least, ONE_THREAD + 17.0_dp*VECTOR, thr=0.5_dp, &
+                    more="the least a solve can have")
+      end if
       if (.not. allocated(error)) then
          call plan_ormas_memory(space, .false., plan, err, beside=3)
          call check(error, plan%peak(), ONE_THREAD + 40.0_dp*VECTOR, thr=0.5_dp, &
@@ -281,6 +287,10 @@ contains
          call budget_of(ONE_THREAD + 44.0_dp*VECTOR + 8.0_dp)
          call plan_ormas_memory(space, .true., plan, err)
          call check(error,.not. err%has_error(), "44 vectors are enough: "//err%get_message())
+      end if
+      if (.not. allocated(error)) then
+         call check(error, plan%least, ONE_THREAD + 44.0_dp*VECTOR, thr=0.5_dp, &
+                    more="the least a coupled run can have")
       end if
       if (.not. allocated(error)) call check(error, plan%room, LEAST_ROOM, "the least room")
       if (.not. allocated(error)) then

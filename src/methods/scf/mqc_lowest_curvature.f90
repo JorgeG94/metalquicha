@@ -10,14 +10,16 @@ module mqc_lowest_curvature
    use pic_io, only: to_char
    use pic_lapack_interfaces, only: pic_syev, pic_syevd
    use mqc_error, only: error_t, ERROR_VALIDATION
-   use mqc_orbital_rotation, only: rotation_hessian_t, SADDLE_CURVATURE
+   use mqc_orbital_rotation, only: rotation_hessian_t, level_shifted_step, SADDLE_CURVATURE
    use mqc_settled_vectors, only: generic_direction
    implicit none
    private
 
    public :: curvature_t
    public :: lowering_t
+   public :: turned_hessian_t
    public :: softest_curvature
+   public :: softest_by_turns
 
    integer, parameter :: GIVEN_UP_AT = 80
       !! Products with the Hessian before the search is given up
@@ -42,15 +44,36 @@ module mqc_lowest_curvature
    type :: curvature_t
       !! What the search found
       real(dp) :: lowest = 0.0_dp
-         !! The lowest curvature if `settled`, a bound from above otherwise
+         !! The lowest curvature if `settled`, a bound from above otherwise. Its
+         !! sign is what the search is for: beside another mode that lies close,
+         !! a positive one can be some per cent too high.
       real(dp), allocatable :: mode(:)   !! (n_param), normalised
       logical :: settled = .false.
-         !! Whether `lowest` is the lowest, or below `SADDLE_CURVATURE` for certain
+         !! Whether nothing lower was in sight when the search ended, or `lowest`
+         !! is below `SADDLE_CURVATURE` for certain
       integer :: products = 0            !! With the Hessian
    end type curvature_t
 
+   type, abstract, extends(rotation_hessian_t) :: turned_hessian_t
+      !! A Hessian whose products are differences of the gradient at orbitals
+      !! turned a little
+      logical :: one_way = .false.
+         !! Turn them one way and not the other: half the cost, and wrong by half
+         !! the turn times the third derivative
+      logical :: unsolved = .false.
+         !! A gradient that was asked for is not the energy's
+   end type turned_hessian_t
+
+   real(dp), parameter :: CLEARLY_UP = 0.01_dp
+      !! A lowest curvature that turns one way are enough to be sure of the sign
+      !! of. What they miss is some thousandths.
+
    integer, parameter :: REMEMBERED = 12
       !! Steps a `lowering_t` goes by
+   real(dp), parameter :: SHORT_STEP = 0.03_dp
+      !! Largest element of a step, in radians, that says what the Hessian is
+      !! where it was taken from. Longer ones have more of the third order in
+      !! them than of what the CI vector's response is.
    real(dp), parameter :: SAID_ALREADY = 1.0e-3_dp
       !! Eigenvalue of what the steps say of one another, over the largest, under
       !! which a combination of them says nothing
@@ -67,22 +90,25 @@ module mqc_lowest_curvature
    contains
       procedure :: remember => lowering_remember
       procedure :: lower => lowering_lower
+      procedure :: step_anew => lowering_step_anew
    end type lowering_t
 
 contains
 
-   subroutine lowering_remember(this, step, less)
-      !! One more step, in place of the oldest where there are enough
+   subroutine lowering_remember(this, step, less, longest)
+      !! One more step, in place of the oldest where there are enough, unless it
+      !! was too long to say anything
       class(lowering_t), intent(inout) :: this
       real(dp), intent(in) :: step(:)   !! (n_param)
       real(dp), intent(in) :: less(:)
          !! (n_param), what the Hessian at hand makes of it less what the gradient
          !! did change by
+      real(dp), intent(in) :: longest   !! Largest element of the rotation, radians
 
       real(dp) :: length
 
       length = norm2(step)
-      if (length <= tiny(1.0_dp)) return
+      if (length <= tiny(1.0_dp) .or. longest >= SHORT_STEP) return
       if (.not. allocated(this%steps)) then
          allocate (this%steps(size(step), REMEMBERED), this%less(size(step), REMEMBERED))
          this%n = 0
@@ -124,6 +150,59 @@ contains
       end do
       call pic_gemm(along, along, hessian, transb="T", alpha=-1.0_dp, beta=1.0_dp)
    end subroutine lowering_lower
+
+   subroutine lowering_step_anew(this, hessian, gradient, escape, step, lowest, predicted, error)
+      !! The step on the Hessian at hand alone, once one on the lowered was refused
+      !!
+      !! What the steps had said is forgotten. Kept, it would have the next step
+      !! refused as well, or shape it again after this one.
+      class(lowering_t), intent(inout) :: this
+      real(dp), intent(in) :: hessian(:, :)   !! (n_param, n_param), not lowered
+      real(dp), intent(in) :: gradient(:)     !! (n_param)
+      real(dp), intent(in) :: escape
+      real(dp), allocatable, intent(out) :: step(:)
+      real(dp), intent(out) :: lowest, predicted   !! These four as `level_shifted_step`
+      type(error_t), intent(inout) :: error
+
+      this%n = 0
+      call level_shifted_step(hessian, gradient, escape, step, lowest, predicted, error)
+   end subroutine lowering_step_anew
+
+   subroutine softest_by_turns(hessian, near, found, known, error)
+      !! `softest_curvature` where turning the orbitals one way is half the cost
+      !!
+      !! One way first, and the mode found both ways. That settles it unless one
+      !! of the two values is close to zero or on the other side of it: the search
+      !! one way ends early on a mode that it finds going down, and has not seen
+      !! the others then.
+      class(turned_hessian_t), intent(inout) :: hessian
+      real(dp), intent(in) :: near(:, :)       !! As `softest_curvature`
+      type(curvature_t), intent(out) :: found
+      logical, intent(out) :: known
+         !! Whether the sign of `found%lowest` can be relied on
+      type(error_t), intent(inout) :: error
+
+      real(dp), allocatable :: image(:)
+      real(dp) :: one_way
+
+      known = .false.
+      if (error%has_error()) return
+      hessian%unsolved = .false.
+      hessian%one_way = .true.
+      call softest_curvature(hessian, near, found, error)
+      hessian%one_way = .false.
+      if (error%has_error()) return
+      one_way = found%lowest
+      allocate (image(size(found%mode)))
+      call hessian%apply(found%mode, image, error)
+      if (error%has_error()) return
+      found%lowest = dot_product(found%mode, image)
+      if (.not. found%settled .or. (min(one_way, found%lowest) < CLEARLY_UP .and. &
+                                    found%lowest >= SADDLE_CURVATURE)) then
+         call softest_curvature(hessian, near, found, error)
+      end if
+      known = found%settled .and. .not. hessian%unsolved
+   end subroutine softest_by_turns
 
    subroutine softest_curvature(hessian, near, found, error, most_products)
       !! The lowest eigenvalue of `hessian` and its vector

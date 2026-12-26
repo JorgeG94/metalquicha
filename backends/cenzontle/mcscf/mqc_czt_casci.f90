@@ -630,9 +630,7 @@ contains
       n_electrons = space%n_alpha + space%n_beta
       lift = SPIN_PENALTY*(spin_wanted + 0.25_dp*real(n_electrons*(n_electrons - 4), dp))
 
-      if (present(guess)) then
-         start = guess
-      else
+      if (.not. present(guess)) then
          if (real(LOOSE_VECTORS, dp)*8.0_dp*real(space%n_determinants, dp) > &
              memory_budget(huge(1.0_dp), LOOSE_SHARE)) then
             call error%set(ERROR_VALIDATION, "the lowest state of the occupation-"// &
@@ -660,11 +658,18 @@ contains
                return
             end if
          end if
+         deallocate (found)
+         call ormas_solve(space, h_eff, penalised, 1, energies, vectors, error, &
+                          tolerance=tolerance, guess=start(:, 1:1), verbose=verbose, &
+                          energy_offset=energy_offset - lift, products=products, &
+                          max_subspace=max_subspace)
+      else
+         ! The caller's own and no copy, which `plan_ormas_memory` does not count.
+         call ormas_solve(space, h_eff, penalised, 1, energies, vectors, error, &
+                          tolerance=tolerance, guess=guess, verbose=verbose, &
+                          energy_offset=energy_offset - lift, products=products, &
+                          max_subspace=max_subspace)
       end if
-      call ormas_solve(space, h_eff, penalised, 1, energies, vectors, error, &
-                       tolerance=tolerance, guess=start(:, 1:1), verbose=verbose, &
-                       energy_offset=energy_offset - lift, products=products, &
-                       max_subspace=max_subspace)
       if (error%has_error()) return
       energies = energies - lift
    end subroutine ormas_solve_of_spin
