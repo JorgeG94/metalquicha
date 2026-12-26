@@ -10,6 +10,59 @@ It exists for C2F4, whose full valence space is CAS(36,24), 18,116,083,216
 determinants. Setting its lone pairs apart to make the space smaller makes the
 table reflect the partition; a matrix product state has none.
 
+## Status
+
+**Not finished, and not to be used for a published table.** Work on it has
+stopped. A review confirmed the definitions, the projection on neutral atoms and
+the DMRG: every covalent molecule it tried agrees with metalquicha's own table.
+It also found the following, and **none of it is fixed**:
+
+- **The orbital optimiser can stop on a saddle point, silently.** Nothing tests
+  the curvature or a rising energy. LiF in 6-31G, CAS(8,5), "converged" to a
+  gradient of 7e-8 at -106.920924 hartree, 14.3 millihartree above metalquicha's
+  -106.935196 and above its own start, with a full table and exit code 0. Other
+  runs of it stopped elsewhere. Do not trust an ionic molecule, and check the
+  energy of any other against another program where one can be run.
+- **A missed orbital gradient is not an error.** It is one line in the log; the
+  table is printed and the exit code is 0. The default target of 1e-7 is not
+  reliably reached in a large basis: CF2 in 6-311++G(3df,3pd) stopped at 1.8e-7
+  and ethane at bond dimension 250 at 1.2e-6. Why is not known.
+- **`--keep` with another `--orbitals` prints a wrongly labelled table.** Only the
+  spin, the electrons of the neutral atoms and the orthonormality of the kept
+  orbitals are checked. CF2 asked for with `hartree-fock` on a directory kept
+  from a relaxed run gave the relaxed orbitals' rows, 169 millihartree out in
+  exclusion. Use one directory for one set of options.
+- **Restarting does not work as described below.** The same command is refused
+  after a kill once the kept state is past its first bond dimension. With that
+  one struck from the list it goes on, and `--json` then loses the earlier bond
+  dimensions: give it another file name.
+- **metalquicha's refusals of a meaningless table are missing.** It refuses a free
+  atom whose orbitals overlap the molecule-adapted ones by less than 0.5, as in
+  LiF, and a core more than 0.035 outside the Hartree-Fock one that lies worse in
+  the atoms' core shells. Here the first is not tested and the second is only a
+  warning. The table by shell, where a core that moved shows, is not printed.
+- **PySCF's memory limit is never set.** It stays at PySCF's default of 4 GB, which
+  counts block2's memory too. Past it the integrals are recomputed at every step
+  of the orbital optimisation, and the transformation goes to PySCF's own
+  temporary directory and not to `--scratch`.
+- **Smaller ones.** There is no option for the random seed. The projection check
+  passes for a projection on wrong electron counts. A basis with effective core
+  potentials (HI in def2-SVP) ends in a bare `AssertionError`.
+
+Three statements further down are to be read with this in mind:
+
+- T + E of formation measures the basis before it measures the geometry. Ethane at
+  the paper's geometry gives -3825 millihartree in STO-3G and +4.3 in the paper's
+  basis. In a large basis it checks the geometry; in STO-3G it says nothing.
+- The agreement of 0.02 millihartree between two starts is at bond dimension 375.
+  At 250 three starts differ by up to 0.155 in a row and 0.037 in the energy.
+- The 250 column of the relaxed C2F4 table comes from a different run than the
+  other three.
+
+C2F4 has not been run in the paper's basis, nor past bond dimension 1000, and no
+second independent run confirms its table. The settings for a larger machine are
+an extrapolation.
+
 ## How it works
 
 The analysis needs three things of the wave function: its density matrices, and
