@@ -5231,7 +5231,7 @@ contains
       character(len=*), parameter :: ATOMIC = '"ormas": {"lone_pair_holes": 1, '// &
                                      '"lone_pair_partition": "atomic"}'
 
-      do k = 1, 9
+      do k = 1, 10
          method = '"method": "casscf", "basis": "sto-3g"'
          driver = "Energy"
          mcscf = '"mcscf": {"full_valence": true, "freeze_core": true, '//ATOMIC//'}'
@@ -5267,7 +5267,11 @@ contains
             says = "lone_pair_partition"
          case (9)
             driver = "Gradient"
-            says = "gradient"
+            says = "driver 'Energy' only"
+         case (10)
+            driver = "Hessian"
+            mcscf = '"mcscf": {"full_valence": true, '//ATOMIC//'}'
+            says = "driver 'Energy' only"
          end select
          call write_deck(method, driver, mcscf, "", two_atoms())
          call read_deck(config, parse_error)

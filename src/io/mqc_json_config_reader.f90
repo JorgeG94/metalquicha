@@ -737,9 +737,9 @@ contains
       if (error%has_error()) return
       call check_state_averaged_run(config, error)
       if (error%has_error()) return
-      call check_frozen_core_run(config, error)
-      if (error%has_error()) return
       call check_atomic_partition_run(config, error)
+      if (error%has_error()) return
+      call check_frozen_core_run(config, error)
       if (error%has_error()) return
       call check_interaction_energy_run(config, error)
       if (error%has_error()) return
@@ -1305,10 +1305,13 @@ contains
       character(len=*), parameter :: KEY = "keywords.mcscf.ormas.lone_pair_partition 'atomic' "
 
       if (.not. config%mcscf_ormas_atomic_partition) return
-      ! Every driver but Energy is refused by `check_frozen_core_run`, for the
-      ! core that has to be frozen here. It would be refused for the lone pairs
-      ! too: the energy is not stationary in the rotations they are held from.
-      if (.not. config%mcscf_optimize_orbitals) then
+      if (config%calc_type /= CALC_TYPE_ENERGY) then
+         call error%set(ERROR_VALIDATION, KEY//"is for driver 'Energy' only, and the driver "// &
+                        "is '"//calc_type_to_string(config%calc_type)//"'. The energy is not "// &
+                        "stationary in the rotations the lone pairs are held from, and the "// &
+                        "response a derivative then needs is not implemented. Run driver "// &
+                        "'Energy', or use lone_pair_partition 'energy'.")
+      else if (.not. config%mcscf_optimize_orbitals) then
          call error%set(ERROR_VALIDATION, KEY//"holds the lone pairs to their atoms while "// &
                         "the orbitals are optimised, and a CASCI optimises none. Drop it, "// &
                         "or ask for 'casscf'.")
