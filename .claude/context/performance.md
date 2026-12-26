@@ -139,8 +139,9 @@ Things worth knowing before optimising anything here, all of them measured.
   twice its room (12 to 64, by the free memory) and eleven during a step. The
   threads' buffers and the tables come on top (`ormas_workspace_bytes`), of which
   `spill` is the most: 256 strings by the strings of the other spin, for each
-  thread. Measured on CF4 in STO-3G, one thread, the count is 0.018 GB under the
-  resident set from 0.8 to 9.4 million determinants, which is the program. A
+  thread. In CF4, C2H3F and C2F4, STO-3G, one to four holes and 0.8 to 18.4
+  million determinants, the count is 0.02 to 0.03 GB under the resident set,
+  which is the program (C2F4 with one hole in a subspace of six: 3.03 and 3.06). A
   coupled step's count is what its room allows: CF4 with two holes used 0.54 GB
   of 0.95.
   For C2F4 with 12 lone pairs, one vector, a solve, a solve with the smallest
@@ -149,8 +150,8 @@ Things worth knowing before optimising anything here, all of them measured.
 * **A subspace of six costs almost nothing over sixteen**, so a run short of
   memory is given fewer vectors rather than refused. CF4 with two holes (809,284
   determinants, to 1e-11): 31 iterations with 6, 30 with 7 and 8, 29 with 10, 12
-  and 16. The half kept at a collapse is why; collapsed to one vector it would
-  not be so.
+  and 16. C2F4 with one hole: 37 with 6 and 31 with 16, to the same energy. The
+  half kept at a collapse is why; collapsed to one vector it would not be so.
 * **The analysis of a restricted wave function holds four vectors at the most**,
   so what the solve had room for it has. That is `restrict_localization` with a
   rotation that stays in the subspaces. Everything else goes by way of the

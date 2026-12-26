@@ -135,7 +135,8 @@ at close to 10400 per cent, and that the BLAS is held to one thread.
 
 **The chemistry.** Subtract `E(ORMAS-SCF)` of `h2_energy` from that of `h2_atomic`.
 With one hole it was 93 millihartree, which made the table useless. In CF2 it fell
-from 20 to 2.6 with a second hole over six lone pairs. If it is under 10
+from 20 to 2.6 with a second hole over six lone pairs, and in CF4, which has twelve
+as C2F4 has, it is 18.6 with two. So expect to need three. If it is under 10
 millihartree here, the two-hole table can be read and three holes are the check on
 it. If it is more, three holes are needed, and four if the drop from two to three
 says so. `h4` without a reason from `h3` is days for nothing.
