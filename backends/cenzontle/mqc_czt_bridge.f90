@@ -5895,7 +5895,8 @@ contains
       orbital_tol = orbital_threshold(settings)
       ! `checkpoint` unallocated is an absent argument to the optimisation.
       if (allocated(settings%mcscf%checkpoint)) then
-         call start_from_checkpoint(settings, mol, space, n_frozen, reference, error)
+         call start_from_checkpoint(settings, mol, space, n_frozen, reference, error, &
+                                    ormas_first, ormas_min, ormas_max)
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())
             result%has_error = .true.
@@ -5972,8 +5973,8 @@ contains
          ! answer on this path, so there is no reason to solve it loosely. The
          ! same threshold the CASSCF macro loop pins its own CASCI at.
          if (asks_for_ormas(settings)) then
-            call run_czt_ormas_ci(mol, reference, space(1), space(2), space(3), &
             call drop_ormas_plan()   ! One that failed may have left its own.
+            call run_czt_ormas_ci(mol, reference, space(1), space(2), space(3), &
                                   space(4), ormas_first, ormas_min, ormas_max, &
                                   casci, error, &
                                   verbose=settings%verbose, tolerance=CI_TOLERANCE)
@@ -6242,7 +6243,8 @@ contains
       if (.not. error%has_error()) reference = carried
    end subroutine start_from_neighbour
 
-   subroutine start_from_checkpoint(settings, mol, space, n_frozen, reference, error)
+   subroutine start_from_checkpoint(settings, mol, space, n_frozen, reference, error, &
+                                    first, least, most)
       !! Replace the starting orbitals by those a stopped run had come to
       type(cuest_scf_settings_t), intent(in) :: settings
       type(czt_molecule_t), intent(in) :: mol
@@ -6250,14 +6252,24 @@ contains
       integer, intent(in) :: n_frozen   !! Core orbitals held
       real(dp), intent(inout) :: reference(:, :)  !! (n_ao, n_mo)
       type(error_t), intent(inout) :: error
+      integer, intent(in), optional :: first(:), least(:), most(:)
+         !! The orbital each subspace of a restricted space starts at, and its
+         !! electrons; absent for a complete space
 
       real(dp), allocatable :: overlap(:, :)
+      integer, allocatable :: division(:, :)   !! Unallocated is an absent argument
       logical :: found
 
       allocate (overlap(mol%nao, mol%nao))
       call mol%overlap(overlap)
+      if (present(first)) then
+         allocate (division(3, size(first)))
+         division(1, :) = first
+         division(2, :) = least
+         division(3, :) = most
+      end if
       call read_orbital_file(settings%mcscf%checkpoint, overlap, space, n_frozen, reference, &
-                             found, error)
+                             found, error, division)
    end subroutine start_from_checkpoint
 
    subroutine mcscf_gradient_into(settings, mol, casscf, space, result)

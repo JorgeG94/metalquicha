@@ -462,8 +462,14 @@ The methods:
   the macro-iteration, before anything that can `cycle` or `exit`, and once more
   after `canonicalize_closed`. The file has no fingerprint: orbitals that are not
   orthonormal under the run's own overlap are another geometry's or another
-  basis's, which a list of what must be equal would have to name one by one. The
-  windows are not compared, on purpose, so that more holes can start from fewer.
+  basis's, which a list of what must be equal would have to name one by one. Three
+  things that does not catch. Orbitals of a complete CASSCF of the same size were
+  taken for an ORMAS run, whose lone pairs are whichever come first: the file has
+  where each subspace starts and another division is refused. The windows may
+  differ, so that more holes can start from fewer, and that is logged, since two
+  holes in water from the file of one ended 1.6e-6 hartree below a fresh start. And
+  a NaN is under no threshold and over none, and `maxval` skips it: it is looked
+  for first.
   C2F4 with no hole and its core held was killed in its bonding analysis and run
   again: same energy to the last digit printed, after one CI and its check.
 - **A state of another spin costs the search 84 vectors**, eight roots followed

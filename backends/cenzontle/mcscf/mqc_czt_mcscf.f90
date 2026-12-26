@@ -157,6 +157,9 @@ module mqc_czt_mcscf
       integer :: ci_products = 0
          !! Products of the CI Hamiltonian a restricted space's optimisation
          !! took, those of its CI solves included; zero for a complete space
+      integer :: checkpoints = 0
+         !! Times the orbitals were written to `checkpoint`: at the start of
+         !! every macro-iteration, and once at the end
       logical :: converged = .false.
       logical :: stalled = .false.
          !! The optimisation stopped because no step downhill could be found,
@@ -1744,10 +1747,10 @@ contains
          steps = coupled .and. size(rows) > 0
          call plan_ormas_memory(space, steps, memory, error)
          if (error%has_error()) return
+         call keep_ormas_plan(memory)
       end if
 
       if (loud) then
-         call keep_ormas_plan(memory)
          call logger%info("")
          if (restricted) then
             call logger%info("  occupation-restricted active space SCF")
@@ -1797,8 +1800,7 @@ contains
       do iteration = 1, cycles
          result%iterations = iteration
          if (present(checkpoint)) then
-            call write_orbital_file(checkpoint, current, &
-                                    [n_inactive, n_active, n_alpha, n_beta], iteration, energy)
+            call keep_orbitals()
          end if
 
          ! One AO integral pass per macro-iteration: the generalised Fock
@@ -2055,15 +2057,13 @@ contains
       if (averaged) result%active_energy = energy - ci%core_energy
       result%gradient_norm = largest
       if (restricted) result%ci_products = ci_products
-      result%n_determinants = ci%n_determinants
-      result%orbitals = current
       ! An error returns without this. It ends the run, and the next one starts
       ! by dropping what this one left.
       call drop_ormas_plan()
+      result%n_determinants = ci%n_determinants
+      result%orbitals = current
       if (present(checkpoint)) then
-         call write_orbital_file(checkpoint, current, &
-                                 [n_inactive, n_active, n_alpha, n_beta], result%iterations, &
-                                 energy)
+         call keep_orbitals()
       end if
       ! Whichever of the two the CI actually produced. A restricted space fills
       ! the flat one and leaves the rectangle unallocated, and copying an
@@ -2138,6 +2138,28 @@ contains
 
       call alpha%destroy()
       call beta%destroy()
+
+   contains
+
+      subroutine keep_orbitals()
+         !! Write the orbitals to `checkpoint`, with how they are divided
+         logical :: written
+
+         if (restricted) then
+            call write_orbital_file(checkpoint, current, &
+                                    [n_inactive, n_active, n_alpha, n_beta], &
+                                    result%iterations, energy, written, &
+                                    reshape([(subspaces(j), min_electrons(j), &
+                                              max_electrons(j), j=1, size(subspaces))], &
+                                            [3, size(subspaces)]))
+         else
+            call write_orbital_file(checkpoint, current, &
+                                    [n_inactive, n_active, n_alpha, n_beta], &
+                                    result%iterations, energy, written)
+         end if
+         if (written) result%checkpoints = result%checkpoints + 1
+      end subroutine keep_orbitals
+
    end subroutine run_czt_casscf
 
    pure function next_trust(trust, length, gained, predicted) result(next)

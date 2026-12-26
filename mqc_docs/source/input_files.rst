@@ -1761,10 +1761,12 @@ from the converged ones. The file has the orbitals and not the CI vector, so wha
 is lost is the CI solve that was under way and one more. It is text, replaced
 whole at every step. Orbitals that are not orthonormal under the run's overlap
 matrix, which are those of another geometry or basis, are refused, as are another
-active space and a frozen core that is not the reference's. The windows of
-``ormas`` are not looked at: a run with two lone-pair holes may start from the
-orbitals of one with a single hole, by copying that run's file to its own name.
-A different start can lead to a different minimum. It is for driver ``Energy``
+active space, a frozen core that is not the reference's and orbitals divided into
+other ``ormas`` subspaces, or into none: only their order says which orbitals are
+the lone pairs. The windows may differ, and the log then says so: a run with two
+lone-pair holes may start from the orbitals of one with a single hole, by copying
+that run's file to its own name. A different start can lead to a different
+minimum. It is for driver ``Energy``
 without fragments, and not for a CASCI, which has no orbitals to keep.
 
 The spin split is not a keyword. ``molecular_multiplicity`` settles it: every
