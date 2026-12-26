@@ -486,7 +486,7 @@ contains
       type(system_geometry_t) :: sys
       type(method_config_t) :: a, b
       integer :: i
-      integer, parameter :: N_SETTINGS = 23
+      integer, parameter :: N_SETTINGS = 24
       character(len=40) :: what
 
       call water_dimer(sys)
@@ -580,6 +580,9 @@ contains
          case (23)
             what = "the orbital convergence"
             b%mcscf%orbital_convergence = 1.0e-4_dp
+         case (24)
+            what = "lone pairs held to their atoms"
+            b%mcscf%ormas_atomic_partition = .true.
          end select
          call differ(error, sys, sys, a, b, "keywords.mcscf: changing "//trim(what))
          if (allocated(error)) return

@@ -588,6 +588,8 @@ contains
          driver_config%method_config%mcscf%ormas_lone_pairs = &
             mqc_config%mcscf_ormas_lone_pairs
       end if
+      driver_config%method_config%mcscf%ormas_atomic_partition = &
+         mqc_config%mcscf_ormas_atomic_partition
       driver_config%method_config%mcscf%n_active_electrons = &
          mqc_config%mcscf_n_active_electrons
       driver_config%method_config%mcscf%n_active_orbitals = &

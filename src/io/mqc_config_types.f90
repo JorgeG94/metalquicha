@@ -364,6 +364,9 @@ module mqc_config_types
          !! `keywords.mcscf.ormas.lone_pairs`: how many lone pairs each atom
          !! has, in the order of the atoms. Absent leaves it to each orbital's
          !! share on one atom.
+      logical :: mcscf_ormas_atomic_partition = .false.
+         !! `keywords.mcscf.ormas.lone_pair_partition` is "atomic": hold every
+         !! lone pair to one atom's quasi-atomic orbitals. "energy" is false.
       integer :: mcscf_n_active_electrons = 0
       integer :: mcscf_n_active_orbitals = 0
       integer :: mcscf_n_inactive_orbitals = -1

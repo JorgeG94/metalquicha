@@ -281,6 +281,9 @@ if(MQC_ENABLE_CZT)
 
   addtest(mqc_mcscf)
   addtest(mqc_mcscf_iterative)
+  # An ORMAS-SCF with its lone pairs held to single atoms.
+  addtest(mqc_atomic_partition)
+  target_link_libraries(test_mqc_atomic_partition PRIVATE ${MQC_INTEGRALS_LIBS})
   addtest(mqc_scf_level_shift)
 
   # SC-NEVPT2: density identities and the energy against PySCF.

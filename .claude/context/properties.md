@@ -672,25 +672,39 @@ taken of one subspace at a time. What it cost to find out:
   character (0.05) misses H2O2 (0.041).
 - **On a partition of atomic orbitals the confined table is the free one**, every
   row to rounding, in H2O2, N2H2, water, CF2, F2, HF and HCl with zero to two
-  holes. For rows one to three that takes precursors claimed of the whole valence
-  space (`claim_the_whole_space`), the paper's definition (section 3.2, step i:
-  "the set of all molecular orbitals"; the union over atoms "spans the full
-  molecular valence space"). Claimed of a subspace at a time, water in 6-31G has
-  215 of orbital modification for the free 315.
+  holes. `mcscf.ormas.lone_pair_partition: "atomic"` (`methods.md`) optimises on
+  such a partition: 19 molecules, basis sets and hole counts agree to 1e-6 mEh in
+  E, T and V of all seven rows, where the energy's lone pairs have them up to 6500
+  apart. So there `restrict_localization` only saves the size of the complete
+  space, and a gap between the two tables is a fault. The two `_atomic` decks
+  pin all seven rows to PySCF's orbitals and resolution; a second script, written
+  from the paper's definitions for a review, gave water's first three to 2e-6 mEh
+  and H2O2's to 5e-4. For rows one to three the agreement takes precursors claimed
+  of the whole valence space (`claim_the_whole_space`), the paper's definition
+  (section 3.2, step i: "the set of all molecular orbitals"; the union over atoms
+  "spans the full molecular valence space"). Claimed of a subspace at a time, water
+  in 6-31G has 215 of orbital modification for the free 315.
 - **With whole-space precursors the free atom always corresponds** (0.99), so
   `free_atom_hybrids` cannot see quasi-atomic orbitals that are not the atom's.
   `adapted_atomic_orbitals` asks it of their overlap with the claims, at the same
   0.5: BF 0.46, CO 0.37 and N2 0.32 with one hole in STO-3G, refused, and 0.88 to
   0.92 localized freely. CO with two holes passes at 0.504, a table nobody should
-  read (Coulombic -1507 for -185).
+  read (Coulombic -1507 for -185). With atomic lone pairs all four pass and are
+  the free table, and cost 25, 12, 6.5 and (two holes) 0.3 mEh over the energy's.
 - *The rest is the optimiser's threshold*, and more so where the fourth eigenvalue
   of `M` is small. At 1e-8 a row of F2 or Cl2 spreads by 1e-4 mEh near equilibrium
   and by up to 0.14 (Cl2, 3.475 A) and 0.37 (F2, 2.455 A) in STO-3G where the second
   family appears; exclusion, Coulombic and interference, never orbital
   modification. The eigenvalue goes as the square of the error in the orbitals
   until it is one: over 1e-10 the spread is 0.01 mEh or more, and past 5e-4 it is
-  under that again, which are the two ends of the warning. Exclusion steps there
-  by 8 to 9 mEh in 0.005 to 0.01 A.
+  under that again, which are the two ends of the warning. Atomic lone pairs are
+  not warned of (`rests_on_convergence`): their partition is the free one by the
+  constraint and not by a family's maximum, and F2 in 6-31G, eigenvalue 2.7e-4 to
+  3.7e-4, has its rows within 0.012 mEh from 1e-5 to 1e-8 at ten lengths. Holding
+  the free orbitals is not reason enough by itself. The character is second
+  order in the orbitals, so agreeing to 1e-9 is 3e-5 in them and in the rows; and
+  the warning was right about an atomic run while one could still end on hybrids
+  that would not stay. Exclusion steps there by 8 to 9 mEh in 0.005 to 0.01 A.
 - **A stretched bond's wave function is itself one of several**, by the starting
   orbitals: F2 at 2.60 A, Cl2 at 3.65 and ClF at 2.60 end 1.5e-4 to 1.6e-4 hartree
   apart, with different rows. That is the optimiser's, and a scan can jump by it.
@@ -881,6 +895,10 @@ What it cost to find out:
   none, STO-3G: promotion, modification and exclusion together 7126.7 from
   7165.2, Coulombic -2665.7 from -2653.6, interference -6274.5 from -6239.2. In
   6-31G: 7484.5 from 7505.8, -2829.3 from -2826.7, -5979.9 from -5946.9.
+- **Geometry moves a table more than rounding does.** Repeats over 1, 2 and 3
+  threads agree to 3e-6 millihartree; displacing every atom by up to 1e-7 A moves T
+  and V by up to 1e-3, linearly (plus and minus average back to 3e-6). A
+  "nudge" test has to take that out before it calls a table unstable.
 - An ORMAS-SCF through the bridge reported an energy of **zero**, swallowed the
   optimiser's errors and accepted it unconverged, since the branch that took the
   result was the complete space's alone.

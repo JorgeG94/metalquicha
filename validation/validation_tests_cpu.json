@@ -11641,6 +11641,237 @@
             "reference_note": "tools/cpu_validation/ieda_formation_reference.py: the resolution rebuilt in numpy over PySCF integrals, unrestricted Hartree-Fock free atoms. Hartree."
         },
         {
+            "name": "Energy of formation resolved H2O 6-31g ORMAS, at most 1 lone-pair holes in lone pairs held to their atoms (CPU)",
+            "input": "inputs/cpu/mqc/quao/cpu_water_6-31g_quao_formation_casscf_ormas1_atomic.json",
+            "expected_energy": -76.037003195769,
+            "type": "unfragmented",
+            "output_tolerance": 1e-06,
+            "expected_output": {
+                "bonding_formation.energy": -76.0370031958,
+                "bonding_formation.energy_no_sharing": -73.9938057089,
+                "bonding_formation.s2": 0.0,
+                "bonding_formation.neutral_weight": 0.2680848206,
+                "bonding_formation.energy_of_formation.energy": -0.2602274819,
+                "bonding_formation.energy_of_formation.kinetic": 0.3893740702,
+                "bonding_formation.energy_of_formation.potential": -0.649601552,
+                "bonding_formation.rows[*].energy": [
+                    0.3573245218,
+                    0.6560159362,
+                    1.3092960235,
+                    -0.5396664764,
+                    0.479618373,
+                    -0.3403269103,
+                    -2.1824889497
+                ],
+                "bonding_formation.rows[*].kinetic": [
+                    -0.2695165436,
+                    0.8505816734,
+                    3.359352923,
+                    0.0,
+                    1.6596095784,
+                    0.0,
+                    -5.210653561
+                ],
+                "bonding_formation.rows[*].potential": [
+                    0.6268410654,
+                    -0.1945657373,
+                    -2.0500568995,
+                    -0.5396664764,
+                    -1.1799912053,
+                    -0.3403269103,
+                    3.0281646113
+                ],
+                "bonding_formation.atoms[*].free_atom": [
+                    -74.7803098955,
+                    -0.4982329092,
+                    -0.4982329092
+                ],
+                "bonding_formation.atoms[*].configurational_promotion.energy": [
+                    0.3573245218,
+                    -0.0,
+                    -0.0
+                ],
+                "bonding_formation.atoms[*].configurational_promotion.kinetic": [
+                    -0.2695165436,
+                    0.0,
+                    0.0
+                ],
+                "bonding_formation.atoms[*].configurational_promotion.nuclear_attraction": [
+                    0.5854133423,
+                    -0.0,
+                    -0.0
+                ],
+                "bonding_formation.atoms[*].configurational_promotion.electron_repulsion": [
+                    0.041427723,
+                    0.0,
+                    0.0
+                ],
+                "bonding_formation.atoms[*].orbital_modification.energy": [
+                    0.0324935859,
+                    0.3117611752,
+                    0.311761175
+                ],
+                "bonding_formation.atoms[*].orbital_modification.kinetic": [
+                    -0.183051603,
+                    0.5168166383,
+                    0.516816638
+                ],
+                "bonding_formation.atoms[*].orbital_modification.nuclear_attraction": [
+                    0.4191154286,
+                    -0.2050554631,
+                    -0.205055463
+                ],
+                "bonding_formation.atoms[*].orbital_modification.electron_repulsion": [
+                    -0.2035702397,
+                    0.0,
+                    0.0
+                ],
+                "bonding_formation.atoms[*].antisymmetry_exclusion.energy": [
+                    0.3685797914,
+                    0.4703581162,
+                    0.4703581159
+                ],
+                "bonding_formation.atoms[*].antisymmetry_exclusion.kinetic": [
+                    2.2730939976,
+                    0.5431294628,
+                    0.5431294626
+                ],
+                "bonding_formation.atoms[*].antisymmetry_exclusion.nuclear_attraction": [
+                    -3.1845234571,
+                    -0.0727713466,
+                    -0.0727713466
+                ],
+                "bonding_formation.atoms[*].antisymmetry_exclusion.electron_repulsion": [
+                    1.2800092509,
+                    0.0,
+                    0.0
+                ]
+            },
+            "reference_note": "tools/cpu_validation/ieda_formation_reference.py: the resolution rebuilt in numpy over PySCF integrals, on the orbitals of tools/ormas_reference/ormas_scf_reference.py, unrestricted Hartree-Fock free atoms. Hartree."
+        },
+        {
+            "name": "Energy of formation resolved H2O2 sto-3g ORMAS, at most 1 lone-pair holes in lone pairs held to their atoms (CPU)",
+            "input": "inputs/cpu/mqc/quao/cpu_h2o2_sto-3g_quao_formation_casscf_ormas1_atomic.json",
+            "expected_energy": -148.849602465028,
+            "type": "unfragmented",
+            "output_tolerance": 1e-06,
+            "expected_output": {
+                "bonding_formation.energy": -148.849602465,
+                "bonding_formation.energy_no_sharing": -146.6571613631,
+                "bonding_formation.s2": 0.0,
+                "bonding_formation.neutral_weight": 0.2106180387,
+                "bonding_formation.energy_of_formation.energy": -0.3081382416,
+                "bonding_formation.energy_of_formation.kinetic": -0.6217003559,
+                "bonding_formation.energy_of_formation.potential": 0.3135621142,
+                "bonding_formation.rows[*].energy": [
+                    0.4263004606,
+                    0.3628743129,
+                    1.2204344953,
+                    -0.1253064085,
+                    0.9588036557,
+                    -0.5520462788,
+                    -2.5991984788
+                ],
+                "bonding_formation.rows[*].kinetic": [
+                    -0.225638099,
+                    -0.3948623382,
+                    3.7154626073,
+                    0.0,
+                    0.8362943352,
+                    0.0,
+                    -4.5529568613
+                ],
+                "bonding_formation.rows[*].potential": [
+                    0.6519385595,
+                    0.7577366511,
+                    -2.495028112,
+                    -0.1253064085,
+                    0.1225093205,
+                    -0.5520462788,
+                    1.9537583825
+                ],
+                "bonding_formation.atoms[*].free_atom": [
+                    -73.8041502613,
+                    -73.8041502613,
+                    -0.4665818504,
+                    -0.4665818504
+                ],
+                "bonding_formation.atoms[*].configurational_promotion.energy": [
+                    0.2131502303,
+                    0.2131502303,
+                    0.0,
+                    0.0
+                ],
+                "bonding_formation.atoms[*].configurational_promotion.kinetic": [
+                    -0.1128190495,
+                    -0.1128190495,
+                    0.0,
+                    0.0
+                ],
+                "bonding_formation.atoms[*].configurational_promotion.nuclear_attraction": [
+                    0.2414542603,
+                    0.2414542603,
+                    0.0,
+                    0.0
+                ],
+                "bonding_formation.atoms[*].configurational_promotion.electron_repulsion": [
+                    0.0845150195,
+                    0.0845150195,
+                    0.0,
+                    0.0
+                ],
+                "bonding_formation.atoms[*].orbital_modification.energy": [
+                    0.0224867958,
+                    0.0224867958,
+                    0.1589503607,
+                    0.1589503607
+                ],
+                "bonding_formation.atoms[*].orbital_modification.kinetic": [
+                    -0.3294252637,
+                    -0.3294252637,
+                    0.1319940946,
+                    0.1319940946
+                ],
+                "bonding_formation.atoms[*].orbital_modification.nuclear_attraction": [
+                    0.6738210032,
+                    0.6738210032,
+                    0.0269562661,
+                    0.0269562661
+                ],
+                "bonding_formation.atoms[*].orbital_modification.electron_repulsion": [
+                    -0.3219089437,
+                    -0.3219089437,
+                    0.0,
+                    0.0
+                ],
+                "bonding_formation.atoms[*].antisymmetry_exclusion.energy": [
+                    0.4163830351,
+                    0.4163830351,
+                    0.1938342126,
+                    0.1938342126
+                ],
+                "bonding_formation.atoms[*].antisymmetry_exclusion.kinetic": [
+                    1.5719939671,
+                    1.5719939671,
+                    0.2857373366,
+                    0.2857373366
+                ],
+                "bonding_formation.atoms[*].antisymmetry_exclusion.nuclear_attraction": [
+                    -2.000219097,
+                    -2.000219097,
+                    -0.091903124,
+                    -0.091903124
+                ],
+                "bonding_formation.atoms[*].antisymmetry_exclusion.electron_repulsion": [
+                    0.844608165,
+                    0.844608165,
+                    0.0,
+                    0.0
+                ]
+            },
+            "reference_note": "tools/cpu_validation/ieda_formation_reference.py: the resolution rebuilt in numpy over PySCF integrals, on the orbitals of tools/ormas_reference/ormas_scf_reference.py, unrestricted Hartree-Fock free atoms. Hartree."
+        },
+        {
             "name": "RI-MP2 (relaxed density) bonding analysis on caambs H2O cc-pvtz (CPU)",
             "input": "inputs/cpu/mqc/quao/cpu_water_cc-pvtz_rimp2_quao_caambs.json",
             "expected_energy": -76.318284952867,

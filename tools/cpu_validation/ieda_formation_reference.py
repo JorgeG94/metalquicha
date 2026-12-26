@@ -41,11 +41,13 @@ tests give them.
     python3 tools/cpu_validation/ieda_formation_reference.py --free-atoms=mcscf water_631g
     python3 tools/cpu_validation/ieda_formation_reference.py --casscf water_631g
     python3 tools/cpu_validation/ieda_formation_reference.py --lone-pair-holes=1 water_631g
+    python3 tools/cpu_validation/ieda_formation_reference.py --lone-pair-holes=1 --atomic water_631g
 
 `--lone-pair-holes` is the occupation-restricted wave function of
 `mcscf.ormas.lone_pair_holes` with `restrict_localization`: the localized
 one-centre lone pairs apart from the bonds, and quasi-atomic orbitals that mix
-no lone-pair orbital with a bonding one.
+no lone-pair orbital with a bonding one. `--atomic` beside it optimises the
+orbitals with every lone pair held to one atom.
 
 An open shell names its unpaired electrons, and an ion which atom carries the
 charge (`OPEN_SHELLS`). H2+ is held to the closed one-electron expressions by
@@ -390,6 +392,21 @@ def lone_pairs_first(mol, space, n_occ, mixed, ranges):
     pairs = [i for i in range(n_occ) if share[i] >= 0.9]
     rest = [i for i in range(space.shape[1]) if i not in pairs]
     return space[:, pairs + rest], len(pairs)
+
+
+def atomic_lone_pairs(mol, atoms, unit, orbitals, n_core, n_val, n_pairs, holes, verbose):
+    """The core and the valence space, optimised with every lone pair on one atom."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ormas_reference"))
+    from ormas_scf_reference import AtomicLonePairs, RestrictedEnergy
+
+    half = mol.nelectron // 2 - n_core
+    problem = RestrictedEnergy(
+        mol, n_core, n_val, (half, half), [1, n_pairs + 1],
+        [2 * n_pairs - holes, 2 * (half - n_pairs)],
+        [2 * n_pairs, 2 * (half - n_pairs) + holes], False, frozen=n_core)
+    _, found = AtomicLonePairs(problem, mol, atoms, n_pairs, unit).minimise(
+        orbitals, verbose=verbose)
+    return found[:, :n_core], found[:, n_core:n_core + n_val]
 
 
 def with_closed_pairs(n_pairs, g1, g2):
@@ -1077,7 +1094,7 @@ def polar(m):
 # ---------------------------------------------------------------------------
 
 def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False, free_atoms="uhf",
-              spin=0, atom_charges=None, lone_pair_holes=None):
+              spin=0, atom_charges=None, lone_pair_holes=None, atomic_pairs=False):
     """Everything the Fortran reports for one molecule, as a dictionary.
 
     `atoms` is a list of (symbol, (x, y, z)) in `unit`. The validation
@@ -1110,6 +1127,11 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False, free_atoms=
     one-centre lone pairs may lose at most that many electrons between them,
     and the quasi-atomic orbitals mix none of them with a bonding orbital.
     With no holes nothing of the size of the complete space is formed.
+
+    `atomic_pairs` optimises the orbitals of that wave function with every lone
+    pair held to one atom and the core frozen, the deck's
+    `mcscf.ormas.lone_pair_partition: "atomic"`, by
+    `tools/ormas_reference/ormas_scf_reference.py`.
     """
     atom_charges = [0] * len(atoms) if atom_charges is None else list(atom_charges)
     if any(q and (q != 1 or s != "H") for q, (s, _) in zip(atom_charges, atoms)):
@@ -1183,6 +1205,13 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False, free_atoms=
     n_pairs = 0
     if lone_pair_holes is not None:
         space, n_pairs = lone_pairs_first(mol, space, n_occ - n_core, mixed, ranges_val)
+    if atomic_pairs:
+        if not lone_pair_holes or casscf:
+            raise SystemExit("lone pairs are held to atoms here with a hole allowed them, "
+                             "and by an optimisation of their own")
+        core_space, space = atomic_lone_pairs(
+            mol, atoms, unit, np.hstack([core_space, space, mo[:, n_occ:] @ vec[:, n_vvo:]]),
+            n_core, n_val, n_pairs, lone_pair_holes, verbose)
     # Lone pairs with no hole allowed are a closed shell: inactive to an
     # orbital optimisation and part of the mean field of the CI, and put back
     # into the density matrices after it.
@@ -1591,7 +1620,7 @@ def main():
         spin, atom_charges = OPEN_SHELLS.get(name, (0, None))
         formation(atoms, basis, unit=unit[0] if unit else "Bohr", casscf=casscf,
                   free_atoms=kinds[0], spin=spin, atom_charges=atom_charges,
-                  lone_pair_holes=holes)
+                  lone_pair_holes=holes, atomic_pairs="--atomic" in args)
         print()
 
 

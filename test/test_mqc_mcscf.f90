@@ -1022,6 +1022,16 @@ contains
       call expect("could not be established", "is not known")
       if (allocated(error)) return
 
+      result%curvature_unknown = .false.
+      result%lowest_curvature = 1.5_dp
+      result%hybrids_off = 3.0e-4_dp
+      call expect("did not settle", "3.00E-04 radians")
+      if (allocated(error)) return
+      result%hybrids_off = 0.0_dp
+      result%hybrids_untried = .true.
+      call expect("come back", "Raise keywords.mcscf.max_macro_iter")
+      if (allocated(error)) return
+
       result%converged = .true.
       call check(error, len(casscf_shortfall(result, ASKED)), 0, &
                  "a converged run has nothing to explain")

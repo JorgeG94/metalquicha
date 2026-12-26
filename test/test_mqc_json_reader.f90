@@ -140,6 +140,7 @@ contains
                   new_unittest("property_names_are_lowered_and_checked", test_property_names), &
                   new_unittest("avas_orbital_labels", test_avas_keywords), &
                   new_unittest("ormas_partition", test_ormas_keywords), &
+                  new_unittest("lone_pair_partition", test_lone_pair_partition), &
                   new_unittest("full_valence_space", test_full_valence), &
                   new_unittest("mcscf_frozen_core", test_mcscf_frozen_core), &
                   new_unittest("frozen_core_count", test_frozen_core_count), &
@@ -5217,6 +5218,77 @@ contains
       call check(error, parse_error%has_error(), "lone pairs without holes were accepted")
       if (allocated(error)) return
    end subroutine test_ormas_keywords
+
+   subroutine test_lone_pair_partition(error)
+      !! `keywords.mcscf.ormas.lone_pair_partition`, and each refusal by the
+      !! name of what it lacks
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(error_t) :: parse_error
+      character(len=:), allocatable :: method, driver, mcscf, says
+      integer :: k
+
+      character(len=*), parameter :: ATOMIC = '"ormas": {"lone_pair_holes": 1, '// &
+                                     '"lone_pair_partition": "atomic"}'
+
+      do k = 1, 10
+         method = '"method": "casscf", "basis": "sto-3g"'
+         driver = "Energy"
+         mcscf = '"mcscf": {"full_valence": true, "freeze_core": true, '//ATOMIC//'}'
+         says = ""
+         select case (k)
+         case (1)
+            mcscf = '"mcscf": {"full_valence": true, "ormas": {"lone_pair_holes": 1}}'
+         case (2)
+            mcscf = '"mcscf": {"full_valence": true, "ormas": {"lone_pair_holes": 1, '// &
+                    '"lone_pair_partition": "energy"}}'
+         case (3)
+            ! The option, and all it needs.
+         case (4)
+            mcscf = '"mcscf": {"full_valence": true, '//ATOMIC//'}'
+            says = "freeze_core"
+         case (5)
+            method = '"method": "casci", "basis": "sto-3g"'
+            mcscf = '"mcscf": {"full_valence": true, '//ATOMIC//'}'
+            says = "CASCI"
+         case (6)
+            mcscf = '"mcscf": {"n_active_electrons": 6, "n_active_orbitals": 7, '// &
+                    '"freeze_core": true, "ormas": {"subspaces": [1, 4], '// &
+                    '"min_electrons": [4, 0], "max_electrons": [6, 2], '// &
+                    '"lone_pair_partition": "atomic"}}'
+            says = "lone_pair_holes"
+         case (7)
+            mcscf = '"mcscf": {"full_valence": true, "freeze_core": true, '// &
+                    '"ormas": {"lone_pair_holes": 1, "lone_pair_partition": "natural"}}'
+            says = "natural"
+         case (8)
+            mcscf = '"mcscf": {"full_valence": true, "freeze_core": true, '// &
+                    '"ormas": {"lone_pair_holes": 1, "lone_pair_partition": true}}'
+            says = "lone_pair_partition"
+         case (9)
+            driver = "Gradient"
+            says = "driver 'Energy' only"
+         case (10)
+            driver = "Hessian"
+            mcscf = '"mcscf": {"full_valence": true, '//ATOMIC//'}'
+            says = "driver 'Energy' only"
+         end select
+         call write_deck(method, driver, mcscf, "", two_atoms())
+         call read_deck(config, parse_error)
+         if (len(says) == 0) then
+            call check(error,.not. parse_error%has_error(), parse_error%get_message())
+            if (allocated(error)) return
+            call check(error, config%mcscf_ormas_atomic_partition .eqv. k == 3, &
+                       "lone_pair_partition was not read as written")
+         else
+            call check(error, parse_error%has_error(), "accepted, and lacks "//says)
+            if (allocated(error)) return
+            call check(error, index(parse_error%get_message(), says) > 0, &
+                       "the refusal does not name "//says//": "//parse_error%get_message())
+         end if
+         if (allocated(error)) return
+      end do
+   end subroutine test_lone_pair_partition
 
    subroutine test_avas_keywords(error)
       !! `keywords.mcscf.avas`, and that it cannot coexist with explicit counts

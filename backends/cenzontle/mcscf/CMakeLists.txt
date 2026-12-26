@@ -1,6 +1,7 @@
 target_sources(
   ${main_lib}
-  PRIVATE mqc_czt_mcscf.f90
+  PRIVATE mqc_czt_atomic_partition.f90
+          mqc_czt_mcscf.f90
           mqc_czt_mcscf_gradient.f90
           mqc_czt_casci.f90
           mqc_czt_nevpt2.f90
