@@ -1,9 +1,11 @@
 # C2F4 with two, three and four lone-pair holes
 
 Decks for one machine with 104 cores and 512 GB. The molecule is C2F4 in
-STO-3G at the geometry the zero-hole wave function has its minimum at
-(`c2f4.xyz`, the one the DMRG runs use). The twelve fluorine lone pairs are one
-subspace, which may lose at most `h` electrons, and the other twelve orbitals are
+STO-3G at the geometry of `c2f4.xyz`, the one the DMRG runs use: C-C 1.31 and C-F
+1.32 Angstrom and an F-C-C angle of 123.5 degrees, round numbers near experiment and
+not the minimum of the zero-hole wave function (see
+[the geometry](#the-geometry-is-an-open-choice)). The twelve fluorine lone pairs are
+one subspace, which may lose at most `h` electrons, and the other twelve orbitals are
 the second. The Hartree-Fock core is held in all of them.
 
 | Deck | Holes | Lone pairs | Determinants |
@@ -34,15 +36,68 @@ in C2F4, and nothing on more than four cores.
 |---|---|---|---|
 | `h0_energy` | under 1 GB | minutes | |
 | `h2_atomic` | 60 GB | 0.2 to 1 h | go or no-go, see below |
-| `h2_energy` | 198 GB | 1 to 4 h | |
+| `h2_energy` | 210 GB | 1 to 4 h | |
 | `h3_atomic` | 281 GB | 1 to 5 h | |
-| `h3_energy` | 310 to 500 GB | 6 to 24 h | |
+| `h3_energy` | 331 to 500 GB | 6 to 24 h | |
 | `h4_atomic` | 473 GB | 5 to 30 h | with 7 vectors in the CI solver for its usual 16 |
-| `h4_energy` | 848 GB | none | refused in its first second on 512 GB |
+| `h4_energy` | 1058 GB | none | refused in its first second on 512 GB |
 
 Run one at a time. If the machine has less free than a run needs, it stops at once
 and says how much it wanted. `h4_atomic` needs at least 420 in the `available`
 column of `free -g`, and gets its seven vectors from 465.
+
+**Under a batch system, say how much memory the job has.** Add it to the deck, in
+gigabytes and a little under what was asked of the scheduler:
+
+```json
+"system": {"memory_gb": 480, "logger": {"level": "Verbose"}}
+```
+
+Without it a run plans on 95 per cent of what the machine has free, or of what the
+job's control group has left where the kernel lets it be read, and the line `memory
+at the peak` says which of the two it went by. A scheduler that counts a job's
+memory itself, or keeps its limits elsewhere, cannot be seen, and kills the job hours
+later instead. The plan is made once, before the first vector, and holds for the
+whole run: nothing is refused for memory after it.
+
+## The geometry is an open choice
+
+The virial argument of the paper this study follows (Del Angel Cruz, Gordon and
+Ruedenberg, JACS 147, 42262 (2025)) is for the energy of formation at the wave
+function's own equilibrium geometry, where T = -E and V = 2 E. `c2f4.xyz` is not
+that, and `c2f4_h0_min.xyz` is the D2h minimum of the zero-hole wave function of
+`c2f4_h0_energy.json`, STO-3G with its core held. No deck uses it. Which of the two
+the production runs take has not been decided; to use the second, change `xyz` in the
+deck and start without the other geometry's `.orb` file, which would be refused.
+
+| Zero holes | `c2f4.xyz` | `c2f4_h0_min.xyz` |
+|---|---|---|
+| C-C, Angstrom | 1.3100 | 1.3733 |
+| C-F, Angstrom | 1.3200 | 1.4011 |
+| F-C-C, degrees | 123.50 | 123.44 |
+| E, hartree | -467.058908 | -467.089696 |
+
+Energy of formation, in millihartree:
+
+| | `c2f4.xyz` | | | `c2f4_h0_min.xyz` | | |
+|---|---|---|---|---|---|---|
+| | E | T | V | E | T | V |
+| configurational promotion | 576.7 | -620.0 | 1196.7 | 486.0 | -565.6 | 1051.5 |
+| orbital modification | 1457.7 | -982.2 | 2439.9 | 1100.5 | -1132.7 | 2233.2 |
+| antisymmetry exclusion | 5726.7 | 8672.8 | -2946.1 | 4600.7 | 7320.7 | -2719.9 |
+| Coulombic interaction | -4037.7 | | -4037.7 | -3242.2 | | -3242.2 |
+| intra-atomic energy change | 885.6 | 1062.3 | -176.6 | 1060.9 | 1009.4 | 51.5 |
+| Coulombic interaction change | 8.0 | | 8.0 | -137.9 | | -137.9 |
+| interference | -5333.1 | -10484.0 | 5150.9 | -4614.9 | -9373.6 | 4758.6 |
+| energy of formation | -716.1 | -2351.1 | 1635.0 | -746.9 | -2741.7 | 1994.8 |
+| **T + E, zero by the virial theorem** | | **-3067.2** | | | **-3488.6** | |
+
+**The minimum does not mend the virial theorem here.** T of formation has the wrong
+sign at both geometries, and T + E is a little further from zero at the minimum. The
+theorem needs a wave function that is also stationary when it is scaled as a whole,
+and a minimal basis of fixed exponents (with its core held besides) is not, at any
+geometry. So in STO-3G the choice is one of comparison, not of whether the theorem
+holds. It moves single rows by up to 1.1 hartree in E.
 
 ## Build
 
@@ -162,7 +217,12 @@ from two:
 cp c2f4_h2_atomic.orb c2f4_h3_atomic.orb
 ```
 
-saves some of the iterations, and four can start from three the same way.
+saves some of the iterations, and four can start from three the same way. The log
+notes that the file is of a run with other limits, because the minimum found that
+way need not be the one a fresh start finds: two holes in water from the file of one
+ended 1.6e-6 hartree lower. A file whose orbitals are divided in another way, such as
+that of a complete CASSCF, is refused, and so is one with a number in it that is not
+finite.
 
 ## Send back
 
