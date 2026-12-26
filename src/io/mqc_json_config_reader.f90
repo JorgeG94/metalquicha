@@ -364,7 +364,8 @@ contains
       ! whenever one is absent, since `optional_string` leaves its target alone
       ! rather than clearing it.
       call optional_string(json, "system.logger.level", config%log_level)
-      call optional_real(json, "system.memory_gb", config%memory_gb)
+      call read_memory_budget(json, config, error)
+      if (error%has_error()) return
       call optional_logical_seen(json, "system.gpu", config%gpu, config%gpu_set)
       call optional_logical(json, "system.skip_json_output", config%skip_json_output)
       call optional_logical(json, "system.unchecked_input", config%unchecked_input)
@@ -1296,6 +1297,32 @@ contains
                         calc_type_to_string(config%calc_type)//"'.")
       end if
    end subroutine check_frozen_core_run
+
+   subroutine read_memory_budget(json, config, error)
+      !! `system.memory_gb`, refused where it is no amount of memory
+      type(deck_file_t), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: PATH = "system.memory_gb"
+      real(dp), parameter :: ABSENT = -huge(1.0_dp)
+      real(dp), parameter :: MOST = 1.0e6_dp   !! A petabyte
+      character(len=24) :: number
+      real(dp) :: asked
+
+      if (error%has_error()) return
+      asked = ABSENT
+      call optional_real(json, PATH, asked)
+      if (.not. asked > ABSENT) return
+      if (asked > 0.0_dp .and. asked <= MOST) then
+         config%memory_gb = asked
+         return
+      end if
+      write (number, "(es12.4e3)") asked
+      call error%set(ERROR_VALIDATION, PATH//" is "//trim(adjustl(number))//". It is the "// &
+                     "memory each process may plan on, in gigabytes, above zero and at most "// &
+                     "1e6. Leave the key out to go by what the machine has free.")
+   end subroutine read_memory_budget
 
    subroutine check_core_count(key, count, error)
       !! Refuse a number of core orbitals that is no number of orbitals

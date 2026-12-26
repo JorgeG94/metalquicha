@@ -731,10 +731,15 @@ contains
    end subroutine test_efp_dispersion
 
    subroutine test_memory_gb(error)
-      !! system.memory_gb reaches memory_gb, and stays negative when absent
+      !! system.memory_gb reaches memory_gb, and stays negative when absent.
+      !! What is no amount of memory is refused, minus one among it, which is
+      !! what an absent key leaves.
       type(error_type), allocatable, intent(out) :: error
       type(mqc_config_t) :: config
       type(error_t) :: parse_error
+      character(len=8), parameter :: NO_AMOUNT(5) = &
+                                     ["0       ", "-1.0    ", "-64     ", "1e300   ", "1000001 "]
+      integer :: k
 
       call write_deck('"method": "XTB-GFN2"', "Energy", "", &
                       '"memory_gb": 120.5', two_atoms())
@@ -749,6 +754,17 @@ contains
       call read_deck(config, parse_error)
       call check(error, config%memory_gb < 0.0_dp, &
                  "memory_gb should stay negative, meaning the machine decides")
+      if (allocated(error)) return
+
+      do k = 1, size(NO_AMOUNT)
+         call parse_error%clear()
+         call write_deck('"method": "XTB-GFN2"', "Energy", "", &
+                         '"memory_gb": '//trim(NO_AMOUNT(k)), two_atoms())
+         call read_deck(config, parse_error)
+         call check(error, index(parse_error%get_message(), "system.memory_gb is ") > 0, &
+                    trim(NO_AMOUNT(k))//" was taken for an amount of memory")
+         if (allocated(error)) return
+      end do
    end subroutine test_memory_gb
 
    subroutine test_memory_sharers(error)

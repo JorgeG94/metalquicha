@@ -127,7 +127,7 @@ program main
    if (mqc_config%memory_gb > 0.0_dp) then
       call set_memory_budget(mqc_config%memory_gb)
       if (resources%mpi_comms%world_comm%rank() == 0) then
-         write (memory_text, "(A,F0.1,A)") "Memory budget set to ", mqc_config%memory_gb, " GB"
+         write (memory_text, "(A,G0.4,A)") "Memory budget set to ", mqc_config%memory_gb, " GB"
          call logger%info(trim(memory_text))
       end if
    end if
