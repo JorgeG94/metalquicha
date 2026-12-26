@@ -31,13 +31,15 @@ module mqc_czt_lone_pair_space
    !! as atomic as each other and give the atoms different electrons.
    ! TODO(mqc): an isolated partition no such sign change leads to is not found,
    ! and the table is then that of the one given, without a word.
-   use pic_types, only: dp
+   use pic_types, only: dp, int64
    use pic_blas_interfaces, only: pic_gemm
    use pic_lapack_interfaces, only: pic_syev
    use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_physical_constants, only: PI
-   use mqc_ci_transform, only: scatter_restricted_ci
+   use mqc_ci_transform, only: scatter_restricted_ci, MAX_RECTANGLE
+   use mqc_davidson, only: tall_store
+   use mqc_determinants, only: n_strings
    use mqc_czt_quao, only: quasi_atomic_orbitals, quao_result_t
    use mqc_ormas_ci, only: ormas_density_matrices
    use mqc_ormas_partition, only: partition_leak, carry_to_partition
@@ -118,6 +120,12 @@ module mqc_czt_lone_pair_space
          !! given, one per column; allocated when `moved`
       real(dp), allocatable :: ci(:)
          !! (n_determinants), the wave function in them; allocated when `moved`
+      logical :: unproven = .false.
+         !! `ci` is the vector given, because the complete space was too large
+         !! to expand the wave function by, and is the wave function only if the
+         !! sign change that leads to the partition leaves it alone. The one- and
+         !! two-particle densities say so. That the vector solves the CI over the
+         !! orbitals chosen is for the caller to see.
    end type settled_partition_t
 
    type :: judge_t
@@ -154,7 +162,7 @@ module mqc_czt_lone_pair_space
 
 contains
 
-   subroutine settle_partition(space, ci, orbitals, atoms, settled, error)
+   subroutine settle_partition(space, ci, orbitals, atoms, settled, error, largest)
       !! The partition an analysis confined to subspaces is to use
       !!
       !! `moved` comes back false where the wave function is not known to have
@@ -165,13 +173,17 @@ contains
       type(atomic_claims_t), intent(in) :: atoms
       type(settled_partition_t), intent(out) :: settled
       type(error_t), intent(inout) :: error
+      integer(int64), intent(in), optional :: largest
+         !! Determinants of a complete space the wave function may be written
+         !! out over; `MAX_RECTANGLE` if absent, and less in the unit tests
 
       type(judge_t) :: judge
       type(planes_t) :: planes
       type(point_t) :: given
       type(point_t), allocatable :: candidates(:)
       real(dp), allocatable :: dm2(:, :, :, :), leak(:, :), values(:)
-      logical :: is_family, one_hole
+      logical :: is_family, one_hole, too_large
+      integer(int64) :: most
       integer :: i, k, n_free
 
       if (error%has_error()) return
@@ -220,8 +232,13 @@ contains
          call find_images(judge, dm2, candidates, error)
       end if
       if (error%has_error()) return
+      most = MAX_RECTANGLE
+      if (present(largest)) most = largest
+      ! In floating point: the product of two counts of strings overflows.
+      too_large = real(n_strings(space%n_active_orbitals, space%n_alpha), dp)* &
+                  real(n_strings(space%n_active_orbitals, space%n_beta), dp) > real(most, dp)
       call take_the_most_atomic(space, ci, judge, given,.not. is_family, candidates, &
-                                settled, error)
+                                too_large .and. .not. is_family, settled, error)
    end subroutine settle_partition
 
    subroutine open_planes(space, ci, planes, is_family, error)
@@ -692,7 +709,7 @@ contains
    end subroutine measure_free
 
    subroutine take_the_most_atomic(space, ci, judge, given, is_candidate, candidates, &
-                                   settled, error)
+                                   by_sign_change, settled, error)
       !! The highest of the candidates, and the wave function carried there
       !!
       !! Several are equally high where they hold the freely localized orbitals
@@ -707,6 +724,9 @@ contains
          !! `given` is one of them. Not where the candidates are the maxima of a
          !! family it is somewhere on.
       type(point_t), intent(in) :: candidates(:)
+      logical, intent(in) :: by_sign_change
+         !! The complete space is too large, and the candidates are images of the
+         !! partition given under sign changes
       type(settled_partition_t), intent(inout) :: settled
       type(error_t), intent(inout) :: error
 
@@ -751,7 +771,16 @@ contains
       settled%holds_free = best%character > judge%free - SAME
       if (is_candidate .and. fits(given)) return
 
-      call carry_to_partition(space, best%rotation, ci, settled%ci, error)
+      if (by_sign_change) then
+         ! `S` changes the signs, `S psi` is `psi` or its negative, and the
+         ! orbitals `S phi` have `S psi` for the coefficients that `phi` has
+         ! `psi` for. So those are the coefficients there too.
+         allocate (settled%ci, mold=ci)
+         call tall_store(ci, settled%ci)
+         settled%unproven = .true.
+      else
+         call carry_to_partition(space, best%rotation, ci, settled%ci, error)
+      end if
       if (error%has_error()) then
          call error%add_context("a tighter keywords.mcscf.orbital_convergence may help")
          return

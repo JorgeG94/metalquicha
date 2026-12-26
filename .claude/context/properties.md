@@ -833,6 +833,19 @@ What it cost to find out:
   reported E(Psi0) -73.73 hartree out of a neutral part of 0.00%, which was
   renormalised rounding. `ormas.lone_pair_holes`
   makes the partition that works.
+- **A wave function that lies in a second partition is carried there, and past
+  `MAX_RECTANGLE` determinants of the complete space not by projection.** That
+  used to end a run after its CI with no table. A table on the partition given
+  is not the way out: two partitions of one F2 wave function are thousands of
+  millihartree apart in a row, so it would be of wherever the optimiser stopped.
+  None is needed. In a space that large the other partition is always the image
+  of the one given under sign changes `S` of natural orbitals (the pairs of holes
+  that have a continuum of them have `n` squared determinants), and `S psi = psi`
+  has in the orbitals `S phi` the coefficients `psi` has in `phi`: the same
+  vector. That `S` leaves `psi` alone is only known from its densities there, so
+  `solve_in_partition` starts the CI over the new orbitals from that vector, a few
+  products if it is right, and refuses the table where the energy or the density
+  come out different.
 - **The norm `Psi0` keeps cannot say whether it does**, and `NEUTRAL_FLOOR`
   catches only a norm of nothing. Water cut that way with windows of two keeps
   0.30% and printed an orbital modification of 4707 mEh; ethane's right answer
