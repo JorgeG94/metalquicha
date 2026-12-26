@@ -38,6 +38,7 @@
     "bonding_analysis": {
       "type": "gms_quao",
       "adaptation_split": true,
+      "free_atom": "mcscf_cartesian",
       "restrict_localization": true
     }
   }

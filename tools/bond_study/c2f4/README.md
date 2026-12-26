@@ -38,12 +38,42 @@ otherwise leave the core undetermined, and in the zero-hole partners of those ru
 
 **Why not STO-3G throughout.** T of an energy of formation is `-E` at the minimum of a
 wave function that is also stationary when it is scaled as a whole. A minimal basis
-of fixed exponents is not, at any geometry: with no hole T of formation is -2351
-millihartree at `c2f4.xyz` and -2742 at the STO-3G minimum, the wrong sign, for an E of
--716 and -747. At the same `c2f4.xyz`, which is no minimum of either, `-V/T` of
-formation is 1.51 in 6-31G and 1.76 in cc-pVDZ, and it is to be 2. The number of
+of fixed exponents is not, at any geometry: with no hole T of formation is -2334
+millihartree at `c2f4.xyz`, the wrong sign, for an E of -675. From Hartree-Fock atoms it
+is -2351 there and -2742 at the STO-3G minimum, and at the same `c2f4.xyz`, which is no
+minimum of either, `-V/T` of formation is 1.51 in 6-31G and 1.76 in cc-pVDZ, where it is
+to be 2. The number of
 determinants does not depend on the basis, so STO-3G still says what holes cost and
 buy.
+
+### The free atom
+
+Every deck that makes a table has `"free_atom": "mcscf_cartesian"`: the full valence
+MCSCF of the atom's ground term, averaged over its orbital components, in the Cartesian
+form of its basis functions. It reproduces the free atoms of the paper's Table 2, and with
+it E, T and V of formation of ethane are the paper's to 1 millihartree. The first two
+rows, promotion and orbital modification, and the total are measured from the free atom.
+The program's default, `"uhf"`, is another atom, and `"mcscf"` is the paper's kind in the
+functions the molecule has. CF2 (1.32 Angstrom, 104.5 degrees) in the paper's basis with
+two holes, in millihartree:
+
+| `free_atom` | Promotion, E and T | Orbital modification, E and T | Energy of formation, E and T |
+|---|---|---|---|
+| `"mcscf_cartesian"` | 543.8, -378.1 | 1170.1, 2521.5 | -346.4, 291.7 |
+| `"mcscf"` | 543.2, -376.3 | 1165.4, 2503.0 | -351.7, 275.0 |
+| `"uhf"` | 543.2, -411.0 | 1166.4, 2534.7 | -350.7, 272.0 |
+
+The check on `-V/T` in section 5 rests on it too. T + E of an atom is zero only as far as
+its basis lets it be, and in this basis the Cartesian atoms come closest: counted from
+ethane and F2, T + E of formation of C2F4 at its minimum should be 2 millihartree, and
+-45 from either of the others, which is a `-V/T` of 2.06.
+
+**It does not enter `E(ORMAS-SCF)`**, so the choice of holes in section 2 does not depend
+on it, and an STO-3G run made before the decks had this line stands for that. The other
+rows of its table stand as well. To have the first two and the total again from another
+atom, change the line and run the deck again in the same directory: it starts from its
+`.orb` file and costs one CI, the check of its minimum and the trial of the lone pairs.
+For C and F the atoms themselves take seconds.
 
 ## 1. Build
 
@@ -91,7 +121,7 @@ MQC=../../../build/mqc           # from this directory
 ```
 
 **Say how much memory a job has** if it runs under a batch system. Add it to the deck,
-in gigabytes and 20 to 30 under what was asked of the scheduler:
+in gigabytes and 20 to 30 under what was asked of the scheduler, and at most 480 here:
 
 ```json
 "system": {"memory_gb": 480, "logger": {"level": "Verbose"}}
@@ -103,6 +133,25 @@ peak` says which. A scheduler that keeps its limit elsewhere cannot be seen, and
 the job hours later. The plan is of the CI alone, is made once, before the first
 vector, and holds for the whole run. What does not fit is refused then, with the
 number it needs. Run one deck at a time.
+
+The figure is a limit and not a request. A run plans the same with it as without, so one
+that needs less can be given less. On 104 threads, in GB:
+
+| Deck | plans, with `memory_gb` 480 or without | least `memory_gb` it runs with |
+|---|---|---|
+| any `h0`, `opt` | 2 | 2 |
+| `sto3g_h2_atomic` | 62 | 35 |
+| `sto3g_h2_energy` | 211 | 70 |
+| `sto3g_h3_atomic` | 288 | 148 |
+| `sto3g_h3_energy` | 330 | 331 |
+| `sto3g_h4_atomic` | 449 | 450 |
+| `paper_h2_atomic` | 212 | 72 |
+| `paper_h3_atomic` | 337 | 338 |
+| `paper_h4_atomic` | 1082 | 1082 |
+
+Less than what it plans costs iterations and no accuracy: three molecules in 6-31G with
+two holes ended on the same energy to the last digit from the least memory up, within
+three per cent of the CI products.
 
 ## 2. STO-3G: how many holes
 
@@ -130,7 +179,7 @@ error and does not choose a run.
 | `h2_atomic` | 62 GB | 0.3 to 1.5 h | |
 | `h2_energy` | 211 GB, 70 at the least | 1 to 4 h | |
 | `h3_atomic` | 288 GB | 1.5 to 7 h | |
-| `h3_energy` | 330 to 485 GB | 6 to 24 h | |
+| `h3_energy` | 330 GB | 6 to 24 h | |
 | `h4_atomic` | 449 GB | 7 to 40 h | six vectors in the CI solver for its usual 16 |
 
 The memory is what the program counts for 104 threads. **Four holes fit with little to
@@ -202,7 +251,9 @@ The deck was run in cc-pVDZ, from the same start: ten gradients, to a largest co
 | by energies alone, core held | 1.33345 | 1.32995 | 123.534 | -473.608138 |
 
 There `-V/T` of formation is 1.935 with the core relaxed and 1.926 with it held, from 1.76
-at `c2f4.xyz`. What is missing from 2 is the basis.
+at `c2f4.xyz`, all from Hartree-Fock atoms. What is missing from 2 is the basis. (From the
+Cartesian atoms it would be some 1.7: in cc-pVDZ those have more functions than the
+molecule by an s on every atom, which the paper's basis has less need of.)
 
 **The geometry is the minimum of the zero-hole wave function, and not of the ones with
 holes.** Those have no gradient here. So `-V/T` of formation is to be 2 in
@@ -233,7 +284,7 @@ orbitals:
 | | `opt`, `h0_*` | `h2_atomic` | `h3_atomic` | `h4_atomic` |
 |---|---|---|---|---|
 | CI, at the least | under 1 | 71 | 337 | **1082** |
-| CI, where there is room | under 1 | 212 | what is free | |
+| CI, where there is room | under 1 | 212 | 337 | |
 | beside it, AO integrals held throughout | 6 | 6 | 6 | 6 |
 | beside it, MO blocks, orbital Hessian | 2 | 4 | 4 | 4 |
 | instead of it, before every orbital step | | 175 | 205 | |
