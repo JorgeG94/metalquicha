@@ -645,6 +645,15 @@ The methods:
   that stops the run. 64 units in the last place may be noise (`energy_noise`):
   C2F4 in cc-pVDZ lost a step worth 28 of them. A small gain is no excuse for a
   rise by more than that, though: `goes_down` asks for both.
+  - *With lone pairs held to their atoms the energy is known less well.* The
+    angles that hold them are found to `REFINE_ANGLE_TOL`, 1e-10 radian, and it has
+    a slope along each, 0.04 to 0.09 hartree per radian at the most with one hole.
+    Judged by rounding alone, steps to gain 4e-13 were refused for a rise of up to
+    2.3e-11, and one or two of those end a run: at `orbital_convergence` 1e-8 with
+    one hole, CF4, CHF3, FCN and NF3 stopped in 12 of 18 runs at gradients of 1e-8
+    to 1e-7. So the noise is `REFINE_ANGLE_TOL` times the sum of those slopes
+    (`held_slope`) where that is more, 4e-11 to 4e-10. What a late step's energy
+    missed the model by was at most 0.17 of it over those 18.
 - **Nearly complete windows have many minima.** Water with two holes is within
   1.5e-6 hartree of the CASSCF, and ends between -76.0392270 and -76.0392284 by
   the start: distinct shallow minima, not one badly converged.

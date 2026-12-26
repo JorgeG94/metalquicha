@@ -29,6 +29,7 @@ module mqc_czt_quao
    public :: build_correlating_molecule  !! A set's atomic correlating shells on this geometry
    public :: mo_aambs_overlap        !! < MO | orthogonalized AAMBS >
    public :: valence_virtual_orbitals
+   public :: REFINE_ANGLE_TOL
    public :: vvo_result_t
    public :: aambs_atom_ranges       !! Where each atom's minimal-basis orbitals sit
    public :: quasi_atomic_orbitals

@@ -143,6 +143,7 @@ contains
                   new_unittest("rounding_does_not_choose_a_mode", test_rounding), &
                   new_unittest("a_shortfall_says_what_happened", test_shortfall), &
                   new_unittest("a_step_lost_in_rounding_is_taken", test_lost_in_rounding), &
+                  new_unittest("a_step_lost_in_held_angles_is_taken", test_lost_in_held_angles), &
                   new_unittest("the_hessian_buffers_by_hand", test_hessian_buffers), &
                   new_unittest("water_casscf_against_pyscf", test_water), &
                   new_unittest("casscf_improves_on_casci", test_variational), &
@@ -1018,42 +1019,83 @@ contains
    end subroutine test_checkpoint_refusals
 
    subroutine test_lost_in_rounding(error)
-      !! A step is taken where the energy fell, and where rounding alone says that
-      !! it did not
+      !! A step is taken where the energy fell, and where noise alone says that it
+      !! did not
       !!
       !! C2F4 in cc-pVDZ, -474 hartree: a step to gain 28 units in the last place
-      !! was lost in as many. 64 may be noise. What rose by more did rise, though
-      !! the step was to gain next to nothing.
+      !! was lost in as many. 64 may be rounding. What rose by more did rise,
+      !! though the step was to gain next to nothing.
       type(error_type), allocatable, intent(out) :: error
 
       real(dp), parameter :: ENERGY = -473.608170123_dp
-      real(dp), parameter :: GAIN(7) = [28.0_dp, 70.0_dp, 1.0_dp, 300.0_dp, 1.0e6_dp, 0.0_dp, 0.0_dp]
-      real(dp), parameter :: RISE(7) = [28.0_dp, 60.0_dp, 80.0_dp, 10.0_dp, -1.0_dp, 0.0_dp, 200.0_dp]
-      logical, parameter :: TAKEN(7) = [.true., .true., .false., .false., .true., .true., .false.]
+      real(dp), parameter :: GAIN(9) = [28.0_dp, 70.0_dp, 1.0_dp, 300.0_dp, 1.0e6_dp, 0.0_dp, &
+                                        0.0_dp, 0.0_dp, 255.0_dp]
+      real(dp), parameter :: RISE(9) = [28.0_dp, 60.0_dp, 80.0_dp, 10.0_dp, -1.0_dp, 0.0_dp, &
+                                        200.0_dp, 65.0_dp, 64.0_dp]
+      logical, parameter :: TAKEN(9) = [.true., .true., .false., .false., .true., .true., &
+                                        .false., .false., .true.]
       character(len=1) :: number
-      real(dp) :: unit
+      real(dp) :: unit, noise
       integer :: k
 
       unit = spacing(ENERGY)
-      call check(error, energy_noise(ENERGY), 64.0_dp*unit, thr=0.0_dp, more="of a large energy")
+      noise = energy_noise(ENERGY)
+      call check(error, noise, 64.0_dp*unit, thr=0.0_dp, more="of a large energy")
       if (allocated(error)) return
       call check(error, energy_noise(-1.0_dp), 1.0e-12_dp, thr=0.0_dp, more="of a small one")
       if (allocated(error)) return
       do k = 1, size(GAIN)
          write (number, "(i0)") k
-         call check(error, goes_down(ENERGY, ENERGY + RISE(k)*unit, GAIN(k)*unit) .eqv. TAKEN(k), &
-                    "step "//number//" was judged the other way")
+         call check(error, goes_down(ENERGY, ENERGY + RISE(k)*unit, GAIN(k)*unit, noise) .eqv. &
+                    TAKEN(k), "step "//number//" was judged the other way")
          if (allocated(error)) return
       end do
 
       ! A gain under the noise says nothing of the model, and the region grows as
       ! after a good step. One above it that did not come shrinks it.
-      call check(error, next_trust(0.05_dp, 0.05_dp, -30.0_dp*unit, 40.0_dp*unit, &
-                                   energy_noise(ENERGY)), 0.1_dp, thr=1.0e-15_dp)
+      call check(error, next_trust(0.05_dp, 0.05_dp, -30.0_dp*unit, 40.0_dp*unit, noise), &
+                 0.1_dp, thr=1.0e-15_dp)
       if (allocated(error)) return
-      call check(error, next_trust(0.05_dp, 0.05_dp, 1.0e-6_dp, 1.0e-5_dp, &
-                                   energy_noise(ENERGY)), 0.025_dp, thr=1.0e-15_dp)
+      call check(error, next_trust(0.05_dp, 0.05_dp, 1.0e-6_dp, 1.0e-5_dp, noise), 0.025_dp, &
+                 thr=1.0e-15_dp)
    end subroutine test_lost_in_rounding
+
+   subroutine test_lost_in_held_angles(error)
+      !! The same with lone pairs held to their atoms, whose energy is known less
+      !! well
+      !!
+      !! CF4 in 6-31G with one hole. The slopes along what holds them add to 4.3
+      !! hartree per radian, and angles are found to 1e-10 radian: 4.3e-10 hartree
+      !! may be noise. Steps to gain 4e-13 rose by 2.3e-11, and refused they ended
+      !! the run.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: ENERGY = -435.537710354_dp, SLOPE = 4.3_dp
+      real(dp), parameter :: GAIN = 4.0e-13_dp, RISE = 2.3e-11_dp
+      real(dp) :: noise
+
+      noise = energy_noise(ENERGY, SLOPE)
+      call check(error, noise, 4.3e-10_dp, thr=1.0e-20_dp, more="of lone pairs held")
+      if (allocated(error)) return
+      call check(error, energy_noise(ENERGY, 1.0e-3_dp), energy_noise(ENERGY), thr=0.0_dp, &
+                 more="of lone pairs hardly held: rounding stays")
+      if (allocated(error)) return
+
+      call check(error, goes_down(ENERGY, ENERGY + RISE, GAIN, noise), &
+                 "a step lost in the angles was refused")
+      if (allocated(error)) return
+      call check(error,.not. goes_down(ENERGY, ENERGY + RISE, GAIN, energy_noise(ENERGY)), &
+                 "more than rounding, where nothing is held")
+      if (allocated(error)) return
+      call check(error,.not. goes_down(ENERGY, ENERGY + 1.05_dp*noise, GAIN, noise), &
+                 "a step uphill by more than the noise was taken")
+      if (allocated(error)) return
+      call check(error,.not. goes_down(ENERGY, ENERGY + RISE, 5.0_dp*noise, noise), &
+                 "a step whose gain should have been seen was taken without it")
+      if (allocated(error)) return
+      call check(error, next_trust(0.05_dp, 0.05_dp, -RISE, GAIN, noise), 0.1_dp, &
+                 thr=1.0e-15_dp, more="a gain under the noise says nothing of the model")
+   end subroutine test_lost_in_held_angles
 
    subroutine test_hessian_buffers(error)
       !! What a thread that builds the orbital Hessian holds, for C2F4 in
@@ -1458,6 +1500,14 @@ contains
       if (allocated(error)) return
       result%stalled = .true.
       call expect("stopped improving", "Ask for a looser")
+      if (allocated(error)) return
+      result%lone_pairs_held = .true.
+      call expect("stopped improving", "With keywords.mcscf.checkpoint set")
+      if (allocated(error)) return
+      result%checkpoints = 3
+      call expect("stopped improving", "Run the deck again")
+      if (allocated(error)) return
+      call expect("stopped improving", "Do not loosen")
       if (allocated(error)) return
 
       result%gradient_norm = 2.0e-8_dp

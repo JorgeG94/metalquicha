@@ -55,6 +55,7 @@ module mqc_czt_atomic_partition
    public :: atomic_partition_t
    public :: open_atomic_partition
    public :: excluded_gradient
+   public :: held_slope
    public :: LEAST_GAP
    public :: NUDGE, MOST_NUDGED, SETTLED, CAME_BACK, STAYED, WENT_AWAY
 
@@ -708,6 +709,28 @@ contains
          largest = max(largest, abs(gradient(rows(k), cols(k))))
       end do
    end function excluded_gradient
+
+   pure function held_slope(this, rows, cols, gradient) result(slope)
+      !! The sum of the energy's slopes, in hartree per radian, along the rotations
+      !! between a lone pair and a bonding orbital of another atom: how much it is
+      !! off for each radian all of these are
+      !!
+      !! Those within an atom are left out. No angle is found for them.
+      type(atomic_partition_t), intent(in) :: this   !! After `seat`
+      integer, intent(in) :: rows(:), cols(:)        !! As `linearise` takes them
+      real(dp), intent(in) :: gradient(:, :)         !! (n_mo, n_mo)
+      real(dp) :: slope
+
+      integer :: i, j, k
+
+      slope = 0.0_dp
+      do k = 1, size(rows)
+         i = rows(k) - this%n_inactive
+         j = cols(k) - this%n_inactive
+         if (min(i, j) < 1 .or. max(i, j) > this%n_active) cycle
+         if (this%home(i) /= this%home(j)) slope = slope + abs(gradient(rows(k), cols(k)))
+      end do
+   end function held_slope
 
    elemental function is_parameter(this, p, q) result(free)
       !! Whether the energy decides a rotation of two orbitals: any with one

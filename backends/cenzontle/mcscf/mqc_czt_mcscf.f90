@@ -63,9 +63,10 @@ module mqc_czt_mcscf
    use mqc_rdm, only: active_space_rdms, spin_squared
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space
    use mqc_ormas_response, only: ormas_response_t
-   use mqc_czt_atomic_partition, only: atomic_partition_t, excluded_gradient, LEAST_GAP, &
-                                       NUDGE, MOST_NUDGED, SETTLED, CAME_BACK, &
+   use mqc_czt_atomic_partition, only: atomic_partition_t, excluded_gradient, held_slope, &
+                                       LEAST_GAP, NUDGE, MOST_NUDGED, SETTLED, CAME_BACK, &
                                        STAYED, WENT_AWAY
+   use mqc_czt_quao, only: REFINE_ANGLE_TOL
    use mqc_settled_vectors, only: settle_vectors
    use mqc_lowest_curvature, only: curvature_t, lowering_t, softest_curvature
    use mqc_ormas_coupled, only: rotating_orbitals_t, coupled_step_t, coupled_newton_step, &
@@ -175,9 +176,11 @@ module mqc_czt_mcscf
       logical :: stalled = .false.
          !! The optimisation stopped because no step downhill could be found,
          !! rather than because it ran out of iterations -- so more iterations
-         !! will not help. A step whose gain rounding hides (`goes_down`) is taken
+         !! will not help. A step whose gain is lost in `energy_noise` is taken
          !! untested, so this means the surface defeated the quadratic model
          !! and not that the gradient outran what the energy can resolve.
+      logical :: lone_pairs_held = .false.
+         !! A `partition` was in force
       real(dp) :: lowest_curvature = 0.0_dp
          !! Smallest curvature found by the last iteration, in hartree per
          !! radian squared; an upper bound where the Hessian is not built
@@ -335,8 +338,8 @@ module mqc_czt_mcscf
    real(dp), parameter :: NOISE_UNITS = 64.0_dp
       !! Units in the last place of an energy that rounding may change
    real(dp), parameter :: LOST_IN_NOISE = 4.0_dp
-      !! Times that: a gain that may not be seen, since both energies have it and
-      !! a larger basis more of it
+      !! Times `energy_noise`: a gain that may not be seen, since both energies have
+      !! it and a larger basis more of it
    real(dp), parameter :: FLAT_CURVATURE = -3.0e-7_dp
       !! A curvature below this and above `SADDLE_CURVATURE` passes for a
       !! minimum's, but not before a coupled optimisation has looked for lower
@@ -1946,6 +1949,7 @@ contains
       character(len=160) :: line
       real(dp) :: tol, largest, previous, trust, scaling, lowest, predicted
       real(dp) :: energy, trial_energy, energy_gain
+      real(dp) :: noise    !! See `energy_noise`
       real(dp) :: ci_residual   !! Residual norm the last CI was asked for
       real(dp) :: hybrids_off   !! What the lone pairs lack of being natural, radians
       integer :: cycles, iteration, n_ao, n_mo, trial, n_roots, j
@@ -2149,6 +2153,7 @@ contains
       end if
 
       result%apart = apart
+      result%lone_pairs_held = constrained
       if (loud) then
          call logger%info("")
          if (restricted) then
@@ -2480,6 +2485,8 @@ contains
          ! the sign of a saddle escape, where the second-order model is
          ! indifferent between the two directions.
          accepted = .false.
+         noise = energy_noise(energy)
+         if (constrained) noise = energy_noise(energy, held_slope(partition, rows, cols, gradient))
 
          ! ---- take it, backtracking until it descends ----------------------
          both_ways = (coupled .or. apart) .and. largest < tol
@@ -2524,7 +2531,7 @@ contains
             trial_energy = trial_ci%energy
             if (averaged) trial_energy = weighted_sum(trial_ci%energies, weights)
 
-            accepted = goes_down(energy, trial_energy, predicted)
+            accepted = goes_down(energy, trial_energy, predicted, noise)
             if (both_ways) accepted = trial_energy < energy
             if (flat) accepted = energy - trial_energy > 0.1_dp*predicted
             if (accepted) then
@@ -2538,7 +2545,7 @@ contains
                energy_gain = energy - trial_energy
                energy = trial_energy
                if (coupled) then
-                  trust = next_trust(trust, scaling, energy_gain, predicted, energy_noise(energy))
+                  trust = next_trust(trust, scaling, energy_gain, predicted, noise)
                else
                   trust = min(MAX_ROTATION, trust*TRUST_GROWTH)
                end if
@@ -2892,8 +2899,9 @@ contains
       ci_change = ci_change - image
    end subroutine follow_with_ci
 
-   pure function energy_noise(energy) result(noise)
-      !! What rounding may change in a molecule's energy, in hartree
+   pure function energy_noise(energy, held) result(noise)
+      !! How far a molecule's energy may be from the one its orbitals should have,
+      !! in hartree
       !!
       !! `ENERGY_RESOLUTION` is about fifteen units in the last place of a small
       !! molecule's, and too few for a large one. Gallium's, near 1900 hartree,
@@ -2901,24 +2909,30 @@ contains
       !! worth 28 of its units on rounding, and the run stopped at a gradient of
       !! 3e-7.
       real(dp), intent(in) :: energy
+      real(dp), intent(in), optional :: held
+         !! `held_slope`, where lone pairs are held to their atoms: that they are
+         !! is only as good as the angles they are turned there by, which end at
+         !! `REFINE_ANGLE_TOL`
       real(dp) :: noise
 
       noise = max(ENERGY_RESOLUTION, NOISE_UNITS*spacing(energy))
+      ! As if every angle were off by all of that, the same way downhill. The most
+      ! an energy near convergence was off by is 0.17 of it, FCN with one hole.
+      if (present(held)) noise = max(noise, REFINE_ANGLE_TOL*held)
    end function energy_noise
 
-   pure function goes_down(energy, trial, predicted) result(down)
+   pure function goes_down(energy, trial, predicted, noise) result(down)
       !! Whether a step is taken: the energy fell, or the step was to gain so
-      !! little that rounding decides and the energy is the same but for that
+      !! little that noise decides and the energy is the same but for that
       !!
-      !! An energy that rose by more than rounding is never taken, however little
+      !! An energy that rose by more than the noise is never taken, however little
       !! the step was to gain.
       real(dp), intent(in) :: energy, trial   !! Before the step and after it
       real(dp), intent(in) :: predicted       !! What it was to gain, positive
+      real(dp), intent(in) :: noise           !! As `energy_noise`
       logical :: down
 
-      associate (noise => energy_noise(energy))
-         down = trial < energy .or. (predicted < LOST_IN_NOISE*noise .and. trial - energy <= noise)
-      end associate
+      down = trial < energy .or. (predicted < LOST_IN_NOISE*noise .and. trial - energy <= noise)
    end function goes_down
 
    pure function next_trust(trust, length, gained, predicted, noise) result(next)
@@ -2998,7 +3012,21 @@ contains
       end if
 
       if (result%gradient_norm >= gradient_tol) then
-         if (result%stalled) then
+         if (result%stalled .and. result%lone_pairs_held) then
+            reason = "the orbital optimisation stopped improving at a gradient of "// &
+                     trim(adjustl(reached))//", short of the "//trim(adjustl(asked))// &
+                     " asked for, after "//to_char(result%iterations)// &
+                     " macro-iterations: no step downhill could be found. "
+            if (result%checkpoints > 0) then
+               reason = reason//"Run the deck again: it goes on from the orbitals of "// &
+                        "keywords.mcscf.checkpoint, with a step of any length allowed. "
+            else
+               reason = reason//"With keywords.mcscf.checkpoint set, a run of the same deck "// &
+                        "goes on from where the last one stopped. "
+            end if
+            reason = reason//"Do not loosen keywords.mcscf.orbital_convergence for it: a "// &
+                     "table is first order in what is left of the gradient."
+         else if (result%stalled) then
             reason = "the orbital optimisation stopped improving at a gradient of "// &
                      trim(adjustl(reached))//", short of the "//trim(adjustl(asked))// &
                      " asked for, after "//to_char(result%iterations)// &
