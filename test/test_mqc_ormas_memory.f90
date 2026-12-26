@@ -111,15 +111,26 @@ contains
       if (allocated(error)) return
       call space%destroy()
 
-      ! What the deck gives is a step's to fill and not to pass.
+      ! What the deck gives is a limit, and no more room is planned for it than
+      ! for as much free memory: half, and twelve vectors where that is less.
+      ! Three holes at 500 GB are the least, two holes at 200 GB fill 100.
       call err%clear()
       call lone_pairs_with_holes(3, space, error)
       if (allocated(error)) return
       call plan_ormas_memory(space, .true., plan, err)
       call check(error,.not. err%has_error(), err%get_message())
       if (allocated(error)) return
-      call check(error, plan%peak() <= 500.0e9_dp .and. plan%step > 450.0e9_dp, &
-                 "a step of three holes should fill 500 GB and no more")
+      call check(error, plan%room, LEAST_ROOM, "three holes were given more than half of 500 GB")
+      if (allocated(error)) return
+      call space%destroy()
+      call lone_pairs_with_holes(2, space, error)
+      if (allocated(error)) return
+      call set_memory_budget(200.0_dp)
+      call plan_ormas_memory(space, .true., plan, err)
+      call check(error, plan%step <= 100.0e9_dp .and. &
+                 plan%step + 2.0_dp*plan%vector > 100.0e9_dp, &
+                 "a step of two holes should take half of 200 GB")
+      if (allocated(error)) return
       call space%destroy()
       call set_memory_budget(-1.0_dp)
    end subroutine test_refused
@@ -208,9 +219,10 @@ contains
                     more="the workspace of one thread")
       end if
 
-      ! Room for sixty vectors and their share of the rest: a room of thirty.
+      ! Half of what there is for sixty vectors and the twenty beside them: a room
+      ! of thirty.
       if (.not. allocated(error)) then
-         call budget_of(ONE_THREAD + 80.0_dp*VECTOR + 8.0_dp)
+         call budget_of(2.0_dp*(ONE_THREAD + 80.0_dp*VECTOR + 8.0_dp))
          call plan_ormas_memory(space, .true., plan, err)
          call check(error,.not. err%has_error(), err%get_message())
       end if
@@ -245,7 +257,7 @@ contains
       ! Lone pairs held to their atoms keep the state they are tried from, one
       ! vector, through the solves and the steps of the trial.
       if (.not. allocated(error)) then
-         call budget_of(ONE_THREAD + 81.0_dp*VECTOR + 8.0_dp)
+         call budget_of(2.0_dp*(ONE_THREAD + 81.0_dp*VECTOR + 8.0_dp))
          call plan_ormas_memory(space, .true., plan, err, beside=1)
          call check(error, plan%room, 30, "the room of a step beside a vector")
       end if
@@ -304,7 +316,7 @@ contains
       call check(error,.not. found, "there is no plan yet")
       if (allocated(error)) return
 
-      call budget_of(ormas_workspace_bytes(space) + 50.0_dp*8.0_dp*63504.0_dp + 8.0_dp)
+      call budget_of(2.0_dp*(ormas_workspace_bytes(space) + 50.0_dp*8.0_dp*63504.0_dp + 8.0_dp))
       call plan_ormas_memory(space, .true., plan, err)
       call keep_ormas_plan(plan)
       call budget_of(1.0e12_dp)

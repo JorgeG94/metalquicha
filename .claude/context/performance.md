@@ -200,6 +200,12 @@ Things worth knowing before optimising anything here, all of them measured.
     kept three vectors through every solve to judge a curvature of nothing. In a
     larger basis there are virtual orbitals and the steps are back: four holes in
     C2F4 need 450 GB in STO-3G and 1082 in any other basis, on 104 threads.
+  - *The room of a coupled step is half of the memory, the deck's figure or the
+    machine's.* A deck's was taken whole, so three holes in C2F4 planned 478 GB of 480
+    where the same run without the key planned 337, and the integrals and the
+    orbital Hessian came on top. More room buys next to nothing: 12 vectors in
+    place of 64 cost H2O2, CF2 and CH2O (6-31G, two holes) 3, 8 and 9 CI products
+    of 390 to 550, and the energies are the same to the last digit.
   - *A CI solve within a run* needs nothing said about memory. One after it, when
     the plan is dropped, plans anew with `beside=` the vectors its caller holds
     (`solve_in_partition`).

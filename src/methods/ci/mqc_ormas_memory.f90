@@ -51,7 +51,8 @@ module mqc_ormas_memory
    integer, parameter :: LEAST_ROOM = 12, MOST_ROOM = 64
       !! Vectors `X` may hold, by the memory there is
    real(dp), parameter :: ROOM_SHARE = 0.5_dp
-      !! Of what the machine has free, for `X` and its images
+      !! Of what the machine has free, or the deck gives, for a coupled step.
+      !! `LEAST_ROOM` may take more, and then all of it is there to be taken.
    real(dp), parameter :: ROOM_BLIND = 4.0e9_dp
       !! Bytes, where the machine does not say
    real(dp), parameter :: SHARE = 0.95_dp
@@ -215,7 +216,11 @@ contains
       real(dp) :: vector, free
 
       vector = 8.0_dp*real(max(1_int64, space%n_determinants), dp)
-      free = memory_budget(ROOM_BLIND, ROOM_SHARE) - ormas_workspace_bytes(space) &
+      ! The share is taken here and not by `memory_budget`, which takes a deck's
+      ! figure whole. That is a limit: a step filled it, and what a run holds
+      ! beside its CI vectors then passed it.
+      free = ROOM_SHARE*memory_budget(ROOM_BLIND/ROOM_SHARE, 1.0_dp) &
+             - ormas_workspace_bytes(space) &
              - real(BESIDE_ROOM + beside, dp)*vector
       room = int(max(real(LEAST_ROOM, dp), min(real(MOST_ROOM, dp), free/(2.0_dp*vector))))
    end function room_to_plan
