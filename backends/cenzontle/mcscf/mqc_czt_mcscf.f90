@@ -2229,9 +2229,11 @@ contains
             if (averaged) trial_energy = weighted_sum(trial_ci%energies, weights)
 
             ! `ENERGY_RESOLUTION` is about fifteen units in the last place of a
-            ! molecule's energy. Gallium's, near 1900 hartree, has units ten
-            ! times as large, and a good step was rejected on its rounding.
-            resolution = max(ENERGY_RESOLUTION, 16.0_dp*spacing(energy))
+            ! molecule's energy, and too few for a large one. Gallium's, near
+            ! 1900 hartree, has units ten times as large. C2F4's in cc-pVDZ,
+            ! -474, refused a step worth 28 of its units on rounding, and the
+            ! run stopped at a gradient of 3e-7.
+            resolution = max(ENERGY_RESOLUTION, 64.0_dp*spacing(energy))
             accepted = trial_energy < energy .or. predicted < resolution
             if (both_ways) accepted = trial_energy < energy
             if (flat) accepted = energy - trial_energy > 0.1_dp*predicted
