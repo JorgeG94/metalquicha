@@ -13,12 +13,13 @@ module test_mqc_json_reader
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use mqc_json_config_reader, only: read_json_config_file
    use mqc_config_types, only: mqc_config_t
+   use mqc_config_adapter, only: config_to_driver, driver_config_t
    use mqc_cube_config, only: CUBE_NONE, CUBE_OCCUPIED, CUBE_ALL, CUBE_LISTED
    use mqc_method_types, only: METHOD_TYPE_GFN1, METHOD_TYPE_GFN2, METHOD_TYPE_HF, &
                                METHOD_TYPE_DFT, METHOD_TYPE_MP2, METHOD_TYPE_CCSD_T, &
                                METHOD_TYPE_MCSCF
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, &
-                             CALC_TYPE_INTERACTION_ENERGY
+                             CALC_TYPE_INTERACTION_ENERGY, CALC_TYPE_COMPOSITE
    use mqc_calculation_defaults, only: DEFAULT_DISPLACEMENT, DEFAULT_TEMPERATURE, &
                                        RAMAN_METHOD_ANALYTIC, RAMAN_METHOD_DISPLACEMENTS, &
                                        RAMAN_METHOD_FIELD, &
@@ -165,6 +166,9 @@ contains
                   new_unittest("restricted_open_keyword", test_restricted_open), &
                   new_unittest("nmr_property_request", test_nmr_request), &
                   new_unittest("raman_property_request", test_raman_request), &
+                  new_unittest("composite_defaults", test_composite_defaults), &
+                  new_unittest("composite_block", test_composite_block), &
+                  new_unittest("composite_refusals", test_composite_refusals), &
                   new_unittest("error_malformed_json", test_malformed) &
                   ]
    end subroutine collect_mqc_json_reader_tests
@@ -5611,6 +5615,112 @@ contains
       open (newunit=unit, file=DECK, status="old")
       close (unit, status="delete")
    end subroutine remove_deck
+
+   subroutine test_composite_defaults(error)
+      !! `driver: "Composite"` with nothing but the method
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(driver_config_t) :: driver_config
+      type(error_t) :: parse_error
+
+      call write_deck('"method": "ri-mp2"', "Composite", "", "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call check(error, config%calc_type, CALC_TYPE_COMPOSITE)
+      if (allocated(error)) return
+      call check(error, config%basis, "cc-pvtz", "the geometry basis")
+      if (allocated(error)) return
+      call check(error, config%corr_aux_basis, "cc-pvtz-rifit", "and its fitting set")
+      if (allocated(error)) return
+      call check(error, config%composite%optimize .and. config%composite%frequencies &
+                 .and. config%composite%core_valence, "every step is on by default")
+      if (allocated(error)) return
+      call check(error, trim(config%composite%cbs_basis(2)), "aug-cc-pvqz")
+      if (allocated(error)) return
+
+      call config_to_driver(config, driver_config, error=parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+   end subroutine test_composite_defaults
+
+   subroutine test_composite_block(error)
+      !! Every key of `keywords.composite` reaches the driver configuration
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(driver_config_t) :: driver_config
+      type(error_t) :: parse_error
+
+      call write_deck('"method": "ri-mp2", "basis": "cc-pvdz", "aux_basis": "cc-pvdz-rifit"', &
+                      "Composite", '"composite": {"optimize": false, "frequencies": false, '// &
+                      '"frequency_scale": 0.95, "symmetry_number": 2, '// &
+                      '"cbs_basis": ["cc-pVDZ", "cc-pVTZ"], "cc_basis": "cc-pVDZ", '// &
+                      '"core_valence": false, "core_valence_basis": "cc-pwCVTZ"}', &
+                      "", two_atoms())
+      call read_deck(config, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call config_to_driver(config, driver_config, error=parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+
+      associate (c => driver_config%composite)
+         call check(error,.not. (c%optimize .or. c%frequencies .or. c%core_valence), &
+                    "three steps switched off")
+         if (allocated(error)) return
+         call check(error, c%frequency_scale, 0.95_dp, thr=1.0e-14_dp)
+         if (allocated(error)) return
+         call check(error, c%symmetry_number, 2)
+         if (allocated(error)) return
+         call check(error, trim(c%cbs_basis(1)), "cc-pvdz")
+         if (allocated(error)) return
+         call check(error, trim(c%cbs_basis(2)), "cc-pvtz")
+         if (allocated(error)) return
+         call check(error, trim(c%cc_basis), "cc-pvdz")
+         if (allocated(error)) return
+         call check(error, trim(c%core_valence_basis), "cc-pwcvtz")
+      end associate
+   end subroutine test_composite_block
+
+   subroutine test_composite_refusals(error)
+      !! What the recipe cannot honour is refused, with the reason in the message
+      type(error_type), allocatable, intent(out) :: error
+      character(len=*), parameter :: RI_MP2 = '"method": "ri-mp2"'
+
+      call refuse(RI_MP2, "Energy", '"composite": {}', "only read by driver")
+      call refuse(RI_MP2, "Composite", '"composite": {"scale": 1.0}', "scale")
+      call refuse(RI_MP2, "Composite", '"composite": {"cbs_basis": ["cc-pvtz"]}', "two basis sets")
+      call refuse(RI_MP2, "Composite", '"composite": {"cbs_basis": ["cc-pvqz", "cc-pvtz"]}', &
+                  "consecutive")
+      call refuse('"method": "hf", "basis": "cc-pvdz"', "Composite", "", "ri-mp2")
+      call refuse('"method": "mp2", "basis": "cc-pvdz"', "Composite", "", "ri-mp2")
+      call refuse('"method": "ri-ccsd(t)", "basis": "cc-pvdz"', "Composite", "", "ri-mp2")
+      call refuse(RI_MP2, "Composite", '"correlation": {"freeze_core": false}', "core_valence")
+      call refuse(RI_MP2//', "aux_basis": "def2-universal-jkfit"', "Composite", &
+                  '"scf": {"density_fitting": true}, "correlation": {"aux_basis": "cc-pvtz-rifit"}', &
+                  "exact Hartree-Fock")
+
+   contains
+
+      subroutine refuse(model, driver, keywords, reason)
+         !! The deck is refused by the reader or the adapter, naming `reason`
+         character(len=*), intent(in) :: model, driver, keywords, reason
+         type(mqc_config_t) :: config
+         type(driver_config_t) :: driver_config
+         type(error_t) :: refusal
+
+         if (allocated(error)) return
+         call write_deck(model, driver, keywords, "", two_atoms())
+         call read_deck(config, refusal)
+         if (.not. refusal%has_error()) then
+            call config_to_driver(config, driver_config, error=refusal)
+         end if
+         call check(error, refusal%has_error(), "accepted: "//model//" "//keywords)
+         if (allocated(error)) return
+         call check(error, index(refusal%get_message(), reason) > 0, &
+                    "'"//reason//"' is not in: "//refusal%get_message())
+      end subroutine refuse
+
+   end subroutine test_composite_refusals
 
 end module test_mqc_json_reader
 

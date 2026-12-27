@@ -13,6 +13,7 @@ module mqc_calc_types
    public :: CALC_TYPE_CONFORMERS
    public :: CALC_TYPE_INTERACTION_ENERGY
    public :: CALC_TYPE_DYNAMICS
+   public :: CALC_TYPE_COMPOSITE
    public :: CALC_TYPE_UNKNOWN
 
    ! Public functions
@@ -41,6 +42,9 @@ module mqc_calc_types
    integer(int32), parameter :: CALC_TYPE_DYNAMICS = 8
    !! Propagate the nuclei in time, one gradient calculation per step. Driven
    !! above `run_calculation`, like OPTIMIZE.
+   integer(int32), parameter :: CALC_TYPE_COMPOSITE = 9
+   !! A geometry, its frequencies and several single points, combined into one
+   !! energy. Driven above `run_calculation`, like OPTIMIZE.
 
 contains
 
@@ -84,6 +88,8 @@ contains
          ! "InteractionEnergy" is how a deck writes it, capitalised like the
          ! other drivers, and lowercases to the first spelling.
          calc_type = CALC_TYPE_INTERACTION_ENERGY
+      case ("composite")
+         calc_type = CALC_TYPE_COMPOSITE
       case default
          calc_type = CALC_TYPE_UNKNOWN
       end select
@@ -112,6 +118,8 @@ contains
          calc_type_str = "interactionenergy"
       case (CALC_TYPE_DYNAMICS)
          calc_type_str = "dynamics"
+      case (CALC_TYPE_COMPOSITE)
+         calc_type_str = "composite"
       case default
          calc_type_str = "unknown"
       end select

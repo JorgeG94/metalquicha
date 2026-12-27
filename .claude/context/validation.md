@@ -112,5 +112,5 @@ comparison is exact by construction should set the same property.
 
 ## Running under MPI
 
-- With `run_validation.py --mpi`, unfragmented tests still use `np=1` while fragmented tests use several ranks. To test a parallel Hessian on an unfragmented system, mark the test `"type": "fragmented"`: its displacements are distributed across ranks.
+- With `run_validation.py --mpi`, unfragmented tests still use `np=1` while fragmented tests use several ranks. To test a parallel Hessian on an unfragmented system, mark the test `"type": "fragmented"`. Its displacements are distributed only if the method has no analytic Hessian there, or the deck sets `keywords.hessian.method` to `"semi-numerical"`; otherwise rank 0 does it all.
 - GitHub Actions has 2 cores, so CI's MPI validation uses `--np 2`. Run it by hand with a higher `--np` locally.

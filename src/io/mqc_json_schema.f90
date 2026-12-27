@@ -174,6 +174,8 @@ contains
       call check_grandchild_object(core, root, "keywords", "optimization", &
                                    optimization_keys(), error)
       if (error%has_error()) return
+      call check_grandchild_object(core, root, "keywords", "composite", composite_keys(), error)
+      if (error%has_error()) return
       call check_grandchild_object(core, root, "keywords", "xtb", xtb_keys(), error)
       if (error%has_error()) return
       call check_grandchild_object(core, root, "keywords", "fragmentation", &
@@ -261,6 +263,7 @@ contains
       call allow(keys, "excited_states")
       call allow(keys, "aimd")
       call allow(keys, "optimization")
+      call allow(keys, "composite")
       call allow(keys, "fragmentation")
       call allow(keys, "xtb")
       call allow(keys, "correlation")
@@ -816,6 +819,19 @@ contains
       call allow(keys, "friction_factor")
       call allow(keys, "friction_rising")
    end function optimization_keys
+
+   function composite_keys() result(keys)
+      !! `keywords.composite`: the recipe of driver "Composite"
+      type(key_set_t) :: keys
+      call allow(keys, "optimize")
+      call allow(keys, "frequencies")
+      call allow(keys, "frequency_scale")
+      call allow(keys, "symmetry_number")
+      call allow(keys, "cbs_basis")
+      call allow(keys, "cc_basis")
+      call allow(keys, "core_valence")
+      call allow(keys, "core_valence_basis")
+   end function composite_keys
 
    function xtb_keys() result(keys)
       type(key_set_t) :: keys

@@ -534,6 +534,13 @@ and holding something else. In its place:
 ``levels[].count`` and the fragment table count every computed term, the
 subsets without the reference included. See :doc:`interaction_energy`.
 
+Composite Energy Output
+=======================
+
+``"driver": "Composite"`` writes ``total_energy``, the composite electronic
+energy, and a ``composite`` object with every term it was built from, the
+geometry used and the thermochemistry. See :doc:`composite`.
+
 GMBE Output
 ===========
 
