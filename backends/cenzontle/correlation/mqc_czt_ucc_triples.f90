@@ -19,7 +19,10 @@ module mqc_czt_ucc_triples
    !! every third virtual at once is a handful of matrix products, and is
    !! dropped when its energy has been taken. A thread holds three arrays of
    !! n_occ^3 n_vir and the integrals of a tile of virtuals on either side.
+   !! Those integrals are n_occ n_vir^2 a virtual, so on many threads they are
+   !! the memory of the calculation, and `share_memory` bounds them.
    use pic_types, only: dp
+   use mqc_memory, only: memory_budget
    use pic_blas_interfaces, only: pic_dgemm_x
    use omp_lib, only: omp_get_max_threads
    use mqc_czt_gemm_threads, only: gemm_tiled
@@ -36,6 +39,11 @@ module mqc_czt_ucc_triples
       !! and uses them for a product of the sides.
 
    integer, parameter :: TASKS_PER_THREAD = 4
+
+   real(dp), parameter :: SCRATCH_BUDGET_SHARE = 0.5_dp
+      !! Part of the free memory all threads' scratch may take together
+   real(dp), parameter :: SCRATCH_BLIND_BYTES = 4.0e9_dp
+      !! The same where the machine does not say what is free
 
    type :: slot_t
       !! What the triples need of one virtual `a` of the majority spin
@@ -107,7 +115,7 @@ contains
       type(majority_t) :: maj
       real(dp), allocatable :: e_pair(:)
       integer, allocatable :: tasks(:, :)
-      integer :: tile, n_tiles, task, ta, tb
+      integer :: tile, threads, n_tiles, task, ta, tb
       logical :: mixed
 
       energy = 0.0_dp
@@ -115,10 +123,7 @@ contains
       mixed = other%no > 0 .and. other%nv > 0
       call gather_majority(sp, other, mixed, t2, maj)
 
-      ! Smaller tiles where there are too few pairs for the threads:
-      ! (n_vir/tile)^2/2 tasks, and at least `TASKS_PER_THREAD` for each.
-      tile = int(sp%nv/sqrt(2.0_dp*TASKS_PER_THREAD*omp_get_max_threads()))
-      tile = max(1, min(tile, LARGEST_TILE))
+      call share_memory(sp, other, mixed, threads, tile)
       ! Largest virtuals first: the same-spin work of a pair grows with its
       ! smaller member.
       n_tiles = (sp%nv + tile - 1)/tile
@@ -133,7 +138,7 @@ contains
 
       !$omp parallel default(none) &
       !$omp    shared(sp, other, vvov_same, vvov_other, vvov_pair, oovv, t1, t1_other, &
-      !$omp           t2, t2_mixed, maj, mixed, tile, tasks, e_pair)
+      !$omp           t2, t2_mixed, maj, mixed, tile, tasks, e_pair) num_threads(threads)
       call run_tasks(sp, other, vvov_same, vvov_other, vvov_pair, oovv, t1, t1_other, t2, &
                      t2_mixed, maj, mixed, tile, tasks, e_pair)
       !$omp end parallel
@@ -141,6 +146,43 @@ contains
       ! Added in pair order, so the sum does not depend on the thread count.
       energy = sum(e_pair)
    end subroutine majority_triples
+
+   subroutine share_memory(sp, other, mixed, threads, tile)
+      !! How many threads to run, and how large a tile, within the memory budget
+      !!
+      !! The tile gives way first, since a smaller one only gathers integrals
+      !! more often, and threads are left out once it is a single virtual. One
+      !! thread with that is the least there is, and runs whatever the budget.
+      type(ucc_spin_t), intent(in) :: sp, other
+      logical, intent(in) :: mixed
+      integer, intent(out) :: threads
+      integer, intent(out) :: tile   !! Virtuals on a side
+
+      real(dp) :: no, nv, mo, mv, slot, products, room
+
+      no = real(sp%no, dp)
+      nv = real(sp%nv, dp)
+      ! In numbers: one `slot_t`, and what one pair's products hold.
+      slot = no*nv**2 + no**2*nv
+      products = 2.0_dp*no*sp%n_ij*nv
+      if (mixed) then
+         mo = real(other%no, dp)
+         mv = real(other%nv, dp)
+         slot = slot + no*mv**2 + nv*mv*mo + 2.0_dp*no*mv*mo
+         products = max(products, 2.5_dp*no**2*mv*mo)
+      end if
+      room = memory_budget(SCRATCH_BLIND_BYTES, SCRATCH_BUDGET_SHARE)/8.0_dp
+
+      threads = omp_get_max_threads()
+      threads = max(1, int(min(real(threads, dp), room/(2.0_dp*slot + products))))
+      ! Smaller tiles, too, where there are too few pairs for the threads:
+      ! (n_vir/tile)^2/2 tasks, and at least `TASKS_PER_THREAD` for each.
+      tile = int(sp%nv/sqrt(2.0_dp*TASKS_PER_THREAD*threads))
+      tile = max(1, min(tile, LARGEST_TILE))
+      do while (tile > 1 .and. threads*(2.0_dp*tile*slot + products) > room)
+         tile = tile - 1
+      end do
+   end subroutine share_memory
 
    subroutine run_tasks(sp, other, vvov_same, vvov_other, vvov_pair, oovv, t1, t1_other, &
                         t2, t2_mixed, maj, mixed, tile, tasks, e_pair)

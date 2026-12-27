@@ -26,6 +26,7 @@ module test_mqc_czt_ucc
    use pic_types, only: dp
    use omp_lib, only: omp_get_max_threads, omp_set_num_threads
    use mqc_error, only: error_t
+   use mqc_memory, only: set_memory_budget
    use mqc_physical_fragment, only: physical_fragment_t
    use mqc_result_types, only: calculation_result_t
    use mqc_cuest_iface, only: cuest_scf_settings_t
@@ -60,6 +61,7 @@ contains
                   new_unittest("one_electron_has_no_correlation", test_one_electron), &
                   new_unittest("a_spin_without_virtuals", test_no_virtuals), &
                   new_unittest("does_not_depend_on_thread_count", test_thread_count), &
+                  new_unittest("triples_do_not_depend_on_the_memory_budget", test_triples_budget), &
                   new_unittest("bad_arguments_are_refused", test_bad_arguments), &
                   new_unittest("bridge_runs_a_fitted_open_shell", test_bridge_energy), &
                   new_unittest("bridge_refuses_what_is_missing", test_bridge_refusals) &
@@ -433,6 +435,48 @@ contains
       call mol%destroy()
       call aux%destroy()
    end subroutine test_thread_count
+
+   subroutine test_triples_budget(error)
+      !! (T) with room for everything, for smaller tiles only, and for nothing
+      !!
+      !! With 7 and 5 active occupied and 19 and 21 virtual orbitals of a spin,
+      !! three threads want about 2 MB. The second budget takes the tiles down
+      !! and the third leaves one thread and one virtual a side.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol, aux
+      type(rhf_result_t) :: scf
+      type(ucc_result_t) :: ucc
+      type(error_t) :: err
+      real(dp), parameter :: GIGABYTES(3) = [1.0_dp, 1.2e-3_dp, 1.0e-6_dp]
+      real(dp) :: triples(3)
+      integer :: threads_before, k
+
+      call converged_uhf(error, [8, 8], ["O ", "O "], &
+                         reshape([0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.2075_dp], [3, 2]), &
+                         "cc-pvdz", "cc-pvdz-rifit", 16, 3, 0.0_dp, mol, aux, scf)
+      if (allocated(error)) return
+      threads_before = omp_get_max_threads()
+      call omp_set_num_threads(3)
+      do k = 1, 3
+         call set_memory_budget(GIGABYTES(k))
+         call run_czt_uccsd(mol, aux, scf%orbitals, scf%orbitals_beta, scf%orbital_energies, &
+                            scf%orbital_energies_beta, 9, 7, 2, 80, 1.0e-10_dp, .true., .false., &
+                            ucc, err)
+         triples(k) = ucc%e_triples
+      end do
+      call set_memory_budget(0.0_dp)
+      call omp_set_num_threads(threads_before)
+      call mol%destroy()
+      call aux%destroy()
+      call check(error,.not. err%has_error(), "every budget must converge")
+      if (allocated(error)) return
+      call check(error, triples(1) < -1.0e-3_dp, "there must be a (T) to compare")
+      if (allocated(error)) return
+      call check(error, triples(2), triples(1), thr=1.0e-11_dp, message="smaller tiles")
+      if (allocated(error)) return
+      call check(error, triples(3), triples(1), thr=1.0e-11_dp, message="one thread, one virtual")
+   end subroutine test_triples_budget
 
    subroutine test_bad_arguments(error)
       !! A core deeper than a spin's occupation, no occupied orbital left, and
