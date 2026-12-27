@@ -450,13 +450,13 @@ contains
    subroutine test_uccsd_refuses_fitting(error)
       !! RI over an unrestricted reference is refused, not silently run wrong
       !!
-      !! The fitted blocks and the fitted ladder both still assume alpha and beta
-      !! share a spatial orbital. Handed unrestricted orbitals they would not
-      !! fail: they would converge, to the restricted answer built from the alpha
-      !! orbitals alone. That is the failure mode worth a test -- an error is
-      !! recoverable and a plausible wrong number is not.
-      !!
-      !! Delete this when URI-CCSD exists.
+      !! A deck asking for that gets `run_czt_uccsd`, which `test_mqc_czt_ucc`
+      !! covers. This routine must not take it: its fitted blocks and its fitted
+      !! ladder both assume alpha and beta share a spatial orbital. Handed
+      !! unrestricted orbitals they would not fail: they would converge, to the
+      !! restricted answer built from the alpha orbitals alone. That is the
+      !! failure mode worth a test -- an error is recoverable and a plausible
+      !! wrong number is not.
       type(error_type), allocatable, intent(out) :: error
 
       type(czt_molecule_t) :: mol, aux
@@ -490,6 +490,9 @@ contains
       call check(error, err%has_error(), &
                  "density fitting over an unrestricted reference was accepted; it "// &
                  "would have returned the restricted answer for the alpha orbitals")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "run_czt_uccsd") > 0, &
+                 "the refusal must say which routine does this")
    end subroutine test_uccsd_refuses_fitting
 
    subroutine test_uccsd_frozen_beta(error)
