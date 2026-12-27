@@ -78,9 +78,20 @@ module mqc_json_config_reader
       !! A deck, and what was wrong with the first value of the wrong type
       character(len=:), allocatable :: wrong_type
          !! The whole message; unallocated while every value read had its type
+   contains
+      procedure :: destroy => deck_file_destroy
    end type deck_file_t
 
 contains
+
+   subroutine deck_file_destroy(me, destroy_core)
+      !! Give back the document and what was found wrong with it
+      class(deck_file_t), intent(inout) :: me
+      logical, intent(in), optional :: destroy_core   !! As `json_file%destroy` takes it
+
+      if (allocated(me%wrong_type)) deallocate (me%wrong_type)
+      call me%json_file%destroy(destroy_core)
+   end subroutine deck_file_destroy
 
    subroutine read_json_config_file(filename, config, error)
       !! Read and parse a JSON format input file

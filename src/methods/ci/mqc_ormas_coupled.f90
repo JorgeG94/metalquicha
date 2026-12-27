@@ -139,6 +139,8 @@ module mqc_ormas_coupled
       real(dp), allocatable :: curvatures(:)   !! (n_param), ascending
       real(dp), allocatable :: modes(:, :)     !! (n_param, n_param)
       real(dp), allocatable :: slopes(:)       !! (n_param) the gradient along them
+   contains
+      procedure :: destroy => energy_model_destroy
    end type energy_model_t
 
    type :: coupled_step_t
@@ -159,6 +161,7 @@ module mqc_ormas_coupled
       type(energy_model_t) :: model   !! What a Newton step was taken on
    contains
       procedure :: restrict => step_restrict
+      procedure :: destroy => coupled_step_destroy
    end type coupled_step_t
 
    type :: ci_basis_t
@@ -193,9 +196,50 @@ module mqc_ormas_coupled
          !! one for a vector whose own energy lies below the state's
       real(dp), allocatable :: levels(:), turn(:, :)
          !! Eigenvalues, ascending, and eigenvectors of the held vectors' part
+   contains
+      procedure :: destroy => ci_basis_destroy
    end type ci_basis_t
 
 contains
+
+   subroutine energy_model_destroy(this)
+      !! Give back the model
+      class(energy_model_t), intent(inout) :: this
+
+      if (allocated(this%curvatures)) deallocate (this%curvatures)
+      if (allocated(this%modes)) deallocate (this%modes)
+      if (allocated(this%slopes)) deallocate (this%slopes)
+   end subroutine energy_model_destroy
+
+   subroutine coupled_step_destroy(this)
+      !! Give back the step and its model; every number is as in one not taken
+      class(coupled_step_t), intent(inout) :: this
+
+      if (allocated(this%rotation)) deallocate (this%rotation)
+      if (allocated(this%ci_change)) deallocate (this%ci_change)
+      call this%model%destroy()
+      this%lowest = 0.0_dp
+      this%predicted = 0.0_dp
+      this%rounds = 0
+      this%settled = .false.
+   end subroutine coupled_step_destroy
+
+   subroutine ci_basis_destroy(this)
+      !! Give back every vector and what is known of them
+      class(ci_basis_t), intent(inout) :: this
+
+      if (allocated(this%family)) deallocate (this%family)
+      if (allocated(this%squares)) deallocate (this%squares)
+      if (allocated(this%vectors)) deallocate (this%vectors)
+      if (allocated(this%images)) deallocate (this%images)
+      if (allocated(this%slopes)) deallocate (this%slopes)
+      if (allocated(this%small)) deallocate (this%small)
+      if (allocated(this%root)) deallocate (this%root)
+      if (allocated(this%levels)) deallocate (this%levels)
+      if (allocated(this%turn)) deallocate (this%turn)
+      this%n_family = 0
+      this%n = 0
+   end subroutine ci_basis_destroy
 
    subroutine coupled_newton_step(orbitals, ci, fixed, gradient, trust, tolerance, explore, &
                                   step, error)
@@ -257,6 +301,7 @@ contains
          if (.not. sound) exit
       end do
       call ci_change(basis, ci, step%rotation, step%ci_change)
+      call basis%destroy()
       call ci%forget_partners()
    end subroutine coupled_newton_step
 
@@ -436,6 +481,7 @@ contains
       step%settled = step%settled .and. sound .and. .not. splits(orbitals, ci, n_param, error)
       step%predicted = -0.5_dp*step%lowest
       call ci_change(basis, ci, step%rotation, step%ci_change)
+      call basis%destroy()
       call ci%forget_partners()
    end subroutine coupled_softest_mode
 

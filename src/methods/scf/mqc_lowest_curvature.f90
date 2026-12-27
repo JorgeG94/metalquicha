@@ -52,6 +52,8 @@ module mqc_lowest_curvature
          !! Whether nothing lower was in sight when the search ended, or `lowest`
          !! is below `SADDLE_CURVATURE` for certain
       integer :: products = 0            !! With the Hessian
+   contains
+      procedure :: destroy => curvature_destroy
    end type curvature_t
 
    type, abstract, extends(rotation_hessian_t) :: turned_hessian_t
@@ -91,9 +93,27 @@ module mqc_lowest_curvature
       procedure :: remember => lowering_remember
       procedure :: lower => lowering_lower
       procedure :: step_anew => lowering_step_anew
+      procedure :: destroy => lowering_destroy
    end type lowering_t
 
 contains
+
+   subroutine curvature_destroy(this)
+      !! Give back the mode; nothing is `settled` after it
+      class(curvature_t), intent(inout) :: this
+
+      if (allocated(this%mode)) deallocate (this%mode)
+      this%settled = .false.
+   end subroutine curvature_destroy
+
+   subroutine lowering_destroy(this)
+      !! Give back the steps remembered
+      class(lowering_t), intent(inout) :: this
+
+      if (allocated(this%steps)) deallocate (this%steps)
+      if (allocated(this%less)) deallocate (this%less)
+      this%n = 0
+   end subroutine lowering_destroy
 
    subroutine lowering_remember(this, step, less, longest)
       !! One more step, in place of the oldest where there are enough, unless it

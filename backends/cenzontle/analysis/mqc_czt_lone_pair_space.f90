@@ -108,6 +108,8 @@ module mqc_czt_lone_pair_space
       real(dp), allocatable :: mixed(:, :)        !! `< AO | A#a >`, (n_ao, n_mbs)
       integer, allocatable :: offset(:), count(:)
          !! (n_atoms), each atom's valence functions in the minimal basis
+   contains
+      procedure :: destroy => atomic_claims_destroy
    end type atomic_claims_t
 
    type :: settled_partition_t
@@ -133,6 +135,8 @@ module mqc_czt_lone_pair_space
          !! sign change that leads to the partition leaves it alone. The one- and
          !! two-particle densities say so. That the vector solves the CI over the
          !! orbitals chosen is for the caller to see.
+   contains
+      procedure :: destroy => settled_partition_destroy
    end type settled_partition_t
 
    type :: judge_t
@@ -143,6 +147,8 @@ module mqc_czt_lone_pair_space
       real(dp), allocatable :: orbitals(:, :)     !! (n_ao, n_active), them
       type(atomic_claims_t) :: atoms
       real(dp) :: free = 0.0_dp                   !! Atomic character, not confined
+   contains
+      procedure :: destroy => judge_destroy
    end type judge_t
 
    type :: point_t
@@ -155,6 +161,8 @@ module mqc_czt_lone_pair_space
       real(dp), allocatable :: pull(:, :)
          !! (bond orbitals, lone pairs), the character's gradient over the
          !! rotations of a lone pair towards a bond orbital
+   contains
+      procedure :: destroy => point_destroy
    end type point_t
 
    type :: planes_t
@@ -165,9 +173,59 @@ module mqc_czt_lone_pair_space
          !! the smallest of the four
       real(dp), allocatable :: vp(:, :), vq(:, :)   !! (n, 2), their vectors
       real(dp) :: faint = 0.0_dp   !! The smallest of the four, as it was read
+   contains
+      procedure :: destroy => planes_destroy
    end type planes_t
 
 contains
+
+   subroutine atomic_claims_destroy(this)
+      !! Give back what is held of the atoms
+      class(atomic_claims_t), intent(inout) :: this
+
+      if (allocated(this%atomic_numbers)) deallocate (this%atomic_numbers)
+      if (allocated(this%mixed)) deallocate (this%mixed)
+      if (allocated(this%offset)) deallocate (this%offset)
+      if (allocated(this%count)) deallocate (this%count)
+   end subroutine atomic_claims_destroy
+
+   subroutine settled_partition_destroy(this)
+      !! Give back the chosen partition; it counts as not `moved` after it
+      class(settled_partition_t), intent(inout) :: this
+
+      if (allocated(this%rotation)) deallocate (this%rotation)
+      if (allocated(this%ci)) deallocate (this%ci)
+      this%moved = .false.
+   end subroutine settled_partition_destroy
+
+   subroutine judge_destroy(this)
+      !! Give back the orbitals and densities held to judge by
+      class(judge_t), intent(inout) :: this
+
+      if (allocated(this%first)) deallocate (this%first)
+      if (allocated(this%dm1)) deallocate (this%dm1)
+      if (allocated(this%orbitals)) deallocate (this%orbitals)
+      call this%atoms%destroy()
+      this%n_lone = 0
+   end subroutine judge_destroy
+
+   subroutine point_destroy(this)
+      !! Give back what one partition holds
+      class(point_t), intent(inout) :: this
+
+      if (allocated(this%rotation)) deallocate (this%rotation)
+      if (allocated(this%population)) deallocate (this%population)
+      if (allocated(this%pull)) deallocate (this%pull)
+   end subroutine point_destroy
+
+   subroutine planes_destroy(this)
+      !! Give back the vectors
+      class(planes_t), intent(inout) :: this
+
+      if (allocated(this%null_space)) deallocate (this%null_space)
+      if (allocated(this%vp)) deallocate (this%vp)
+      if (allocated(this%vq)) deallocate (this%vq)
+   end subroutine planes_destroy
 
    subroutine settle_partition(space, ci, orbitals, atoms, settled, error, largest)
       !! The partition an analysis confined to subspaces is to use
@@ -246,6 +304,9 @@ contains
                   real(n_strings(space%n_active_orbitals, space%n_beta), dp) > real(most, dp)
       call take_the_most_atomic(space, ci, judge, given,.not. is_family, candidates, &
                                 too_large .and. .not. is_family, settled, error)
+      call judge%destroy()
+      call planes%destroy()
+      call given%destroy()
    end subroutine settle_partition
 
    pure function rests_on_convergence(settled, atomic_lone_pairs) result(rests)

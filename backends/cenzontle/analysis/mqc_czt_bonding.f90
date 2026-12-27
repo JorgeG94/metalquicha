@@ -1260,6 +1260,11 @@ contains
       call aambs%destroy()
       deallocate (s_mbs, mixed, projection, valence_internal, kinetic, kbo)
       deallocate (interference, val_off, val_n)
+      call core_shells%destroy()
+      call analysed%destroy()
+      call started_from%destroy()
+      call trial%destroy()
+      call confinement%destroy()
    end subroutine run_quao_analysis
 
    subroutine write_quao_cubes(mol, quao, labels, atomic_numbers, element_symbols, &
@@ -2206,6 +2211,7 @@ contains
                              "stretched. A tighter keywords.mcscf.orbital_convergence "// &
                              "helps, except at that length itself.")
       end if
+      call settled%destroy()
 
    contains
 

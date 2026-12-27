@@ -69,9 +69,18 @@ module mqc_ci_transform
       real(dp), allocatable :: m(:, :)
          !! As `string_rotation_matrix` gives it. Unallocated for a count no
          !! occupation class has.
+   contains
+      procedure :: destroy => minor_matrix_destroy
    end type minor_matrix_t
 
 contains
+
+   subroutine minor_matrix_destroy(this)
+      !! Give back the matrix
+      class(minor_matrix_t), intent(inout) :: this
+
+      if (allocated(this%m)) deallocate (this%m)
+   end subroutine minor_matrix_destroy
 
    pure function rotation_is_orthogonal(rotation) result(orthogonal)
       !! Whether `T^T T` is the identity to `TOL_ORTHOGONAL`

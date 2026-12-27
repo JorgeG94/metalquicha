@@ -179,10 +179,7 @@ contains
       !! Give back what a partition took
       class(atomic_partition_t), intent(inout) :: this
 
-      if (allocated(this%atoms%atomic_numbers)) deallocate (this%atoms%atomic_numbers)
-      if (allocated(this%atoms%mixed)) deallocate (this%atoms%mixed)
-      if (allocated(this%atoms%offset)) deallocate (this%atoms%offset)
-      if (allocated(this%atoms%count)) deallocate (this%atoms%count)
+      call this%atoms%destroy()
       if (allocated(this%home)) deallocate (this%home)
       if (allocated(this%lone_per_atom)) deallocate (this%lone_per_atom)
       if (allocated(this%free)) deallocate (this%free)

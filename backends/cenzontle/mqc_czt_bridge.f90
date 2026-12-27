@@ -6907,6 +6907,7 @@ contains
                         "keywords.mcscf.ormas.lone_pairs, or localize over the complete "// &
                         "space.")
       end if
+      call measured%destroy()
    end subroutine check_confined_partition
 
    subroutine check_bonding_request(settings, fragment, mol, nelec, open_shell, error)

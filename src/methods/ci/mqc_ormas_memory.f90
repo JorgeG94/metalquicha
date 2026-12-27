@@ -79,12 +79,22 @@ module mqc_ormas_memory
    contains
       procedure :: peak => memory_peak
       procedure :: report => memory_report
+      procedure :: destroy => ormas_memory_destroy
    end type ormas_memory_t
 
    type(ormas_memory_t), save :: kept
       !! The plan in force; one of no determinants is none
 
 contains
+
+   subroutine ormas_memory_destroy(this)
+      !! Leave a plan of no determinants, which is none
+      class(ormas_memory_t), intent(inout) :: this
+
+      if (allocated(this%source)) deallocate (this%source)
+      this%determinants = 0_int64
+      this%room = 0
+   end subroutine ormas_memory_destroy
 
    subroutine plan_ormas_memory(space, coupled, plan, error, loud, beside)
       !! Count the vectors of a run for one root, and refuse it if they do not fit
@@ -158,9 +168,7 @@ contains
 
    subroutine drop_ormas_plan()
       !! The run whose plan was in force is over
-      type(ormas_memory_t) :: none
-
-      kept = none
+      call kept%destroy()
    end subroutine drop_ormas_plan
 
    subroutine plan_in_force(space, plan, found)

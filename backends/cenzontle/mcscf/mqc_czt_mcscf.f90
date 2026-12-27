@@ -304,6 +304,7 @@ module mqc_czt_mcscf
    contains
       procedure :: apply => relaxed_hessian_apply
       procedure :: gradient_at => relaxed_gradient_at
+      procedure :: destroy => relaxed_hessian_destroy
    end type relaxed_hessian_t
 
    real(dp), parameter :: DIFFERENCE = 0.01_dp
@@ -375,6 +376,23 @@ module mqc_czt_mcscf
       !! that what the CI lacks does not decide whether the energy fell
 
 contains
+
+   subroutine relaxed_hessian_destroy(this)
+      !! Give back the copies held and let go of what is pointed to, which stays
+      class(relaxed_hessian_t), intent(inout) :: this
+
+      call this%partition%destroy()
+      if (allocated(this%subspaces)) deallocate (this%subspaces)
+      if (allocated(this%min_electrons)) deallocate (this%min_electrons)
+      if (allocated(this%max_electrons)) deallocate (this%max_electrons)
+      if (allocated(this%guess)) deallocate (this%guess)
+      if (allocated(this%slope)) deallocate (this%slope)
+      nullify (this%mol)
+      nullify (this%orbitals)
+      nullify (this%eri_packed)
+      nullify (this%state)
+      nullify (this%there)
+   end subroutine relaxed_hessian_destroy
 
    pure function is_redundant(p, q, n_inactive, n_active, subspaces, held) result(redundant)
       !! Whether rotating `p` into `q` changes the wave function at all
@@ -2381,7 +2399,7 @@ contains
                if (allocated(step%model%modes)) then
                   soft_modes = step%model%modes(:, 1:min(hessian_operator%n_parameters(), 3))
                end if
-               step = coupled_step_t()
+               call step%destroy()
                call softest_rotation(hessian_operator, MAX_ROTATION, kappa, lowest, predicted, &
                                      hessian_products, curvature_known, error, &
                                      ci_change=ci_change, start=soft_modes)
@@ -2775,6 +2793,10 @@ contains
 
       call alpha%destroy()
       call beta%destroy()
+      call relaxed%destroy()
+      call curvature%destroy()
+      call lowering%destroy()
+      call step%destroy()
 
    contains
 

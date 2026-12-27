@@ -127,6 +127,8 @@ module mqc_ormas_product
          !! Where in an alpha string's row the source is, from one
       real(dp), allocatable :: phase(:)
       real(dp), allocatable :: turned(:)   !! As in `spin_rows_t`
+   contains
+      procedure :: destroy => run_entries_destroy
    end type run_entries_t
 
    type :: active_pairs_t
@@ -135,9 +137,37 @@ module mqc_ormas_product
       integer, allocatable :: list(:)   !! Ascending
       integer, allocatable :: slot(:)   !! Of every pair, its position in `list`
       logical, allocatable :: marked(:)
+   contains
+      procedure :: destroy => active_pairs_destroy
    end type active_pairs_t
 
 contains
+
+   pure subroutine run_entries_destroy(this)
+      !! Give back the room for the entries
+      class(run_entries_t), intent(inout) :: this
+
+      if (allocated(this%pair)) deallocate (this%pair)
+      if (allocated(this%first)) deallocate (this%first)
+      if (allocated(this%last)) deallocate (this%last)
+      if (allocated(this%place)) deallocate (this%place)
+      if (allocated(this%column)) deallocate (this%column)
+      if (allocated(this%phase)) deallocate (this%phase)
+      if (allocated(this%turned)) deallocate (this%turned)
+      this%run = 0
+      this%alpha_class = 0
+      this%n_pairs = 0
+   end subroutine run_entries_destroy
+
+   pure subroutine active_pairs_destroy(this)
+      !! Give back the lists of pairs
+      class(active_pairs_t), intent(inout) :: this
+
+      if (allocated(this%list)) deallocate (this%list)
+      if (allocated(this%slot)) deallocate (this%slot)
+      if (allocated(this%marked)) deallocate (this%marked)
+      this%n = 0
+   end subroutine active_pairs_destroy
 
    subroutine plan_ormas_product(space, alpha_table, beta_table, plan, error, folded)
       !! Tables for `ormas_product`, or without `folded` for the densities alone

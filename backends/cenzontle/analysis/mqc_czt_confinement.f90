@@ -64,9 +64,24 @@ module mqc_czt_confinement
          !! orbital at all, and on a charged molecule, which has no neutral
          !! atoms to ask about; nothing above is allocated then.
       logical :: starved = .false.   !! An atom got no confined orbital at all
+   contains
+      procedure :: destroy => confinement_destroy
    end type confinement_t
 
 contains
+
+   subroutine confinement_destroy(this)
+      !! Give back the atoms' numbers; nothing is `available` after it
+      class(confinement_t), intent(inout) :: this
+
+      if (allocated(this%neutral)) deallocate (this%neutral)
+      if (allocated(this%neutral_free)) deallocate (this%neutral_free)
+      if (allocated(this%population)) deallocate (this%population)
+      if (allocated(this%population_free)) deallocate (this%population_free)
+      if (allocated(this%valence_electrons)) deallocate (this%valence_electrons)
+      if (allocated(this%orbitals)) deallocate (this%orbitals)
+      this%available = .false.
+   end subroutine confinement_destroy
 
    subroutine neutral_probability(density, n_electrons, probability, error)
       !! How often independent electrons of one density leave `n_electrons` on an atom

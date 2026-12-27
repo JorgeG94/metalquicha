@@ -72,6 +72,8 @@ module mqc_czt_core_space
       !! Where each atom's core minimal-basis functions sit
       integer, allocatable :: offset(:)   !! (n_atoms), functions before the first
       integer, allocatable :: count(:)    !! (n_atoms)
+   contains
+      procedure :: destroy => core_shells_destroy
    end type core_shells_t
 
    type :: projected_orbitals_t
@@ -79,6 +81,8 @@ module mqc_czt_core_space
       real(dp), allocatable :: coefficients(:, :)   !! (n_ao, n_mo)
       real(dp), allocatable :: projection(:, :)
          !! (n_mo, n_mbs) `< MO | A#a >`, from `mo_aambs_overlap`
+   contains
+      procedure :: destroy => projected_orbitals_destroy
    end type projected_orbitals_t
 
    type :: core_trial_t
@@ -99,6 +103,8 @@ module mqc_czt_core_space
          !! How many orbitals `keywords.mcscf.freeze_core` holds when it is not
          !! told, which stops short of a filled d shell the minimal basis counts
          !! as core
+   contains
+      procedure :: destroy => core_trial_destroy
    end type core_trial_t
 
    type :: core_departure_t
@@ -111,6 +117,31 @@ module mqc_czt_core_space
    end type core_departure_t
 
 contains
+
+   subroutine core_shells_destroy(this)
+      !! Give back the lists of functions
+      class(core_shells_t), intent(inout) :: this
+
+      if (allocated(this%offset)) deallocate (this%offset)
+      if (allocated(this%count)) deallocate (this%count)
+   end subroutine core_shells_destroy
+
+   subroutine projected_orbitals_destroy(this)
+      !! Give back the orbitals and their projection
+      class(projected_orbitals_t), intent(inout) :: this
+
+      if (allocated(this%coefficients)) deallocate (this%coefficients)
+      if (allocated(this%projection)) deallocate (this%projection)
+   end subroutine projected_orbitals_destroy
+
+   subroutine core_trial_destroy(this)
+      !! Give back the lists of orbitals
+      class(core_trial_t), intent(inout) :: this
+
+      if (allocated(this%core)) deallocate (this%core)
+      if (allocated(this%also_full)) deallocate (this%also_full)
+      this%n_undetermined = 0
+   end subroutine core_trial_destroy
 
    subroutine core_weights(projection, shells, weight)
       !! How much of each of the first `size(weight)` orbitals is atomic core
