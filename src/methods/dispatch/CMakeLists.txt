@@ -4,6 +4,7 @@ target_sources(
   ${main_lib}
   PRIVATE mqc_method_base.f90
           mqc_method_config.f90
+          mqc_hessian_route.F90
           mqc_method_hf.F90
           mqc_method_dft.F90
           mqc_method_mcscf.f90

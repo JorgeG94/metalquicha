@@ -21,11 +21,14 @@ module mqc_gmbe_fragment_distribution_scheme
    use mqc_result_types, only: calculation_result_t, result_send, result_isend, &
                                result_recv, result_irecv, mbe_result_t
    use mqc_mbe_fragment_distribution_scheme, only: do_fragment_work
+   use mqc_method_base, only: qc_method_t
    use mqc_method_config, only: method_config_t
+   use mqc_method_factory, only: create_method
    use mqc_json_output_types, only: json_output_data_t, OUTPUT_MODE_GMBE_PIE
    use mqc_vibrational_analysis, only: compute_vibrational_analysis, print_vibrational_analysis
    use mqc_thermochemistry, only: thermochemistry_result_t, compute_thermochemistry
-   use mqc_calculation_defaults, only: FRAGMENT_TYPE_ATOMS, DISP_WHOLE_FRAGMENT, HESSIAN_METHOD_NUMERICAL
+   use mqc_calculation_defaults, only: FRAGMENT_TYPE_ATOMS, DISP_WHOLE_FRAGMENT, HESSIAN_METHOD_NUMERICAL, &
+                                       TASK_WHOLE
    use mqc_program_limits, only: GROUP_RESULT_BATCH_SIZE
    use mqc_work_queue, only: queue_t, queue_init_from_list, queue_pop, queue_is_empty
    use mqc_group_shard_io, only: send_group_assignment_matrix, receive_group_assignment_matrix
@@ -464,11 +467,12 @@ contains
       end if
    end subroutine publish_pie_shieldings
 
-   subroutine build_gmbe_task_table(pie_atom_sets, n_pie_terms, sys_geom, expand, &
+   subroutine build_gmbe_task_table(pie_atom_sets, n_pie_terms, sys_geom, expand, method_config, &
                                     task_atom_sets, task_offset, term_natoms, total_tasks, world_comm)
       !! Expand the PIE term list into the flat list of independent evaluations
       !!
-      !! One task per term for an energy or gradient run; for a Hessian, one per
+      !! One task per term for an energy or gradient run, and for the Hessian of
+      !! a term expected to have an analytic one; for any other Hessian, one per
       !! displacement, `6*n_atoms + 1` of them per term. GMBE typically has a
       !! handful of big overlapping fragments, so one task per term would cap
       !! strong scaling at a very small number.
@@ -482,14 +486,17 @@ contains
       integer(int64), intent(in) :: n_pie_terms
       type(system_geometry_t), intent(in) :: sys_geom
       logical, intent(in) :: expand
+      type(method_config_t), intent(in) :: method_config
       integer, allocatable, intent(out) :: task_atom_sets(:, :)   !! (max_atoms+1, total_tasks)
       integer(int64), allocatable, intent(out) :: task_offset(:)  !! first task index of each term
-      integer, allocatable, intent(out) :: term_natoms(:)         !! capped atom count of each term
+      integer, allocatable, intent(out) :: term_natoms(:)
+         !! capped atom count of each expanded term, `TASK_WHOLE` for one kept whole
       integer(int64), intent(out) :: total_tasks
       type(comm_t), intent(in) :: world_comm
 
       type(physical_fragment_t) :: frag
       type(error_t) :: error
+      class(qc_method_t), allocatable :: calculator
       integer, allocatable :: atom_list(:)
       integer(int64) :: t, base
       integer :: max_atoms, n_atoms, k, n_disp
@@ -498,6 +505,7 @@ contains
       allocate (term_natoms(n_pie_terms))
       allocate (task_offset(n_pie_terms))
       term_natoms = 0
+      if (expand) allocate (calculator, source=create_method(method_config))
 
       total_tasks = 0_int64
       do t = 1_int64, n_pie_terms
@@ -516,12 +524,14 @@ contains
                   call abort_run(world_comm, 1)
                end if
                term_natoms(t) = frag%n_atoms
+               if (calculator%expects_analytic_hessian(frag)) term_natoms(t) = TASK_WHOLE
                call frag%destroy()
                deallocate (atom_list)
             end if
-            total_tasks = total_tasks + 1_int64 + 2_int64*3_int64*int(term_natoms(t), int64)
-         else
-            total_tasks = total_tasks + 1_int64
+         end if
+         total_tasks = total_tasks + 1_int64
+         if (term_natoms(t) /= TASK_WHOLE) then
+            total_tasks = total_tasks + 2_int64*3_int64*int(term_natoms(t), int64)
          end if
       end do
 
@@ -532,7 +542,7 @@ contains
          base = task_offset(t)
 
          task_atom_sets(1:max_atoms, base) = pie_atom_sets(:, t)
-         if (.not. expand) then
+         if (.not. expand .or. term_natoms(t) == TASK_WHOLE) then
             task_atom_sets(max_atoms + 1, base) = DISP_WHOLE_FRAGMENT
             cycle
          end if
@@ -579,6 +589,13 @@ contains
 
       n_atoms = term_natoms(t)
       base = task_offset(t)
+
+      if (n_atoms == TASK_WHOLE) then
+         ! One rank did it all; there is nothing to difference.
+         term_result = task_results(base)
+         call task_results(base)%destroy()
+         return
+      end if
 
       n_disp = 3*n_atoms
 
@@ -673,13 +690,17 @@ contains
       integer(int64) :: last_task
 
       do while (next_term <= n_pie_terms)
-         if (term_natoms(next_term) > 0) then
-            last_task = task_offset(next_term) + 2_int64*3_int64*int(term_natoms(next_term), int64)
+         if (term_natoms(next_term) /= 0) then
+            if (term_natoms(next_term) == TASK_WHOLE) then
+               if (.not. task_results(task_offset(next_term))%has_hessian) return
+            else
+               last_task = task_offset(next_term) + 2_int64*3_int64*int(term_natoms(next_term), int64)
 
-            do while (scan_pos <= last_task)
-               if (.not. task_results(scan_pos)%has_gradient) return
-               scan_pos = scan_pos + 1_int64
-            end do
+               do while (scan_pos <= last_task)
+                  if (.not. task_results(scan_pos)%has_gradient) return
+                  scan_pos = scan_pos + 1_int64
+               end do
+            end if
 
             call assemble_one_pie_term_hessian(next_term, pie_atom_sets, sys_geom, task_results, &
                                                task_offset, term_natoms, step, term_results(next_term), &
@@ -777,8 +798,9 @@ contains
       results_received = 0_int64
       worker_term_map = 0
 
-      ! A Hessian fans each PIE term out into its 6N+1 independent gradient
-      ! evaluations; energy and gradient runs stay one task per term.
+      ! A Hessian fans each PIE term that has no analytic one out into its 6N+1
+      ! independent gradient evaluations; energy and gradient runs stay one
+      ! task per term.
       ! `hessian.method = "numerical"` is the exception: its 1 + 18 N**2 energy
       ! evaluations are not gradient tasks, so each term stays whole and is
       ! differenced by the one rank that takes it (`calc_hessian`).
@@ -786,7 +808,7 @@ contains
                               method_config%hessian_method /= HESSIAN_METHOD_NUMERICAL)
       hessian_step = method_config%hessian_displacement
       call build_gmbe_task_table(pie_atom_sets, n_pie_terms, sys_geom, expand_displacements, &
-                                 task_atom_sets, task_offset, term_natoms, total_tasks, &
+                                 method_config, task_atom_sets, task_offset, term_natoms, total_tasks, &
                                  resources%mpi_comms%world_comm)
 
       allocate (results(total_tasks))
@@ -798,8 +820,9 @@ contains
       if (expand_displacements) allocate (term_results(n_pie_terms))
 
       if (expand_displacements) then
-         call logger%info("Hessian displacements flattened into the PIE term queue:")
+         call logger%info("Hessian tasks in the PIE term queue:")
          call logger%info("  PIE terms:            "//to_char(n_pie_terms))
+         call logger%info("  Kept whole, analytic: "//to_char(count(term_natoms == TASK_WHOLE)))
          call logger%info("  Schedulable tasks:    "//to_char(total_tasks))
          call logger%info("  Max useful ranks:     "//to_char(total_tasks)//" (was "// &
                           to_char(n_pie_terms)//")")

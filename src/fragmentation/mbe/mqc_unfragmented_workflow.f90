@@ -1,7 +1,7 @@
 submodule(mqc_mbe_fragment_distribution_scheme) mqc_unfragmented_workflow
    implicit none
 contains
-   module subroutine unfragmented_calculation(sys_geom, config, result_out, json_data)
+   module subroutine unfragmented_calculation(sys_geom, config, result_out, json_data, hessian_declined)
       !! Run unfragmented calculation on the entire system (nlevel=0)
       !! This is a simple single-process calculation without MPI distribution
       !! If result_out is present, returns result instead of writing JSON and destroying it
@@ -17,6 +17,9 @@ contains
       type(driver_config_t), intent(in) :: config  !! Driver configuration (includes method_config, calc_type, etc.)
       type(calculation_result_t), intent(out), optional :: result_out
       type(json_output_data_t), intent(out), optional :: json_data
+      logical, intent(out), optional :: hessian_declined
+         !! Present asks a Hessian run for the analytic one alone. True when
+         !! there is none, and nothing else is then filled.
 
       type(calculation_result_t) :: result
       integer :: total_atoms
@@ -57,7 +60,11 @@ contains
 
       ! Process the full system
       call do_fragment_work(0_int64, result, config%method_config, phys_frag=full_system, &
-                            calc_type=config%calc_type, sole_calculation=.true.)
+                            calc_type=config%calc_type, sole_calculation=.true., &
+                            hessian_declined=hessian_declined)
+      if (present(hessian_declined)) then
+         if (hessian_declined) return
+      end if
 
       ! Check for calculation errors
       if (result%has_error) then

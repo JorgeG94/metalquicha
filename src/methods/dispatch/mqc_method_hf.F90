@@ -17,6 +17,7 @@ module mqc_method_hf
    use mqc_semi_numerical_hessian, only: finite_difference_hessian, finite_difference_hessian_energies, &
                                          suggest_numerical_hessian
    use mqc_calculation_defaults, only: HESSIAN_METHOD_NUMERICAL
+   use mqc_hessian_route, only: reference_has_analytic_hessian
    use mqc_cuest_iface, only: apply_properties_settings, apply_scf_settings, cuest_scf_settings_t, parse_backend_name, &
                               BACKEND_CUEST, BACKEND_CZT, BACKEND_TERCO
    use mqc_cuest_bridge, only: run_cuest_scf
@@ -60,6 +61,8 @@ module mqc_method_hf
       procedure :: calc_energy => hf_calc_energy
       procedure :: calc_gradient => hf_calc_gradient
       procedure :: calc_hessian => hf_calc_hessian
+      procedure :: try_analytic_hessian => hf_try_analytic_hessian
+      procedure :: expects_analytic_hessian => hf_expects_analytic_hessian
    end type hf_method_t
 
 contains
@@ -228,6 +231,27 @@ contains
       call hf_run(this, fragment, result, want_gradient=.true.)
    end subroutine hf_calc_gradient
 
+   subroutine hf_try_analytic_hessian(this, fragment, result)
+      !! Ask the backend for the analytic Hessian; `has_hessian` is its answer
+      class(hf_method_t), intent(in) :: this
+      type(physical_fragment_t), intent(in) :: fragment
+      type(calculation_result_t), intent(out) :: result
+
+      call hf_run(this, fragment, result, want_gradient=.true., want_hessian=.true.)
+      if (result%has_error) call suggest_numerical_hessian(result)
+   end subroutine hf_try_analytic_hessian
+
+   function hf_expects_analytic_hessian(this, fragment) result(expected)
+      !! See `expects_analytic_hessian` of the base type
+      class(hf_method_t), intent(in) :: this
+      type(physical_fragment_t), intent(in) :: fragment
+      logical :: expected
+
+      expected = reference_has_analytic_hessian(this%options, fragment) &
+                 .and. .not. this%options%run_cc &
+                 .and. this%options%scs_ss == 1.0_dp .and. this%options%scs_os == 1.0_dp
+   end function hf_expects_analytic_hessian
+
    subroutine hf_calc_hessian(this, fragment, result)
       !! The analytic Hessian where there is one, central differences otherwise
       !!
@@ -248,12 +272,8 @@ contains
          return
       end if
 
-      call hf_run(this, fragment, result, want_gradient=.true., want_hessian=.true.)
-      if (result%has_error) then
-         call suggest_numerical_hessian(result)
-         return
-      end if
-      if (result%has_hessian) return
+      call this%try_analytic_hessian(fragment, result)
+      if (result%has_error .or. result%has_hessian) return
 
       ! Declined. The finite-difference path runs its own reference point, so
       ! nothing computed above is reusable -- except the polarizability

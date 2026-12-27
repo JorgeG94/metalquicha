@@ -16,6 +16,8 @@ module mqc_method_base
       procedure(calc_energy_interface), deferred :: calc_energy    !! Energy calculation interface
       procedure(calc_gradient_interface), deferred :: calc_gradient  !! Gradient calculation interface
       procedure(calc_hessian_interface), deferred :: calc_hessian  !! Hessian calculation interface
+      procedure :: try_analytic_hessian      !! The analytic Hessian, or nothing
+      procedure :: expects_analytic_hessian  !! Whether one is likely, without computing
    end type qc_method_t
 
    abstract interface
@@ -46,5 +48,38 @@ module mqc_method_base
          type(calculation_result_t), intent(out) :: result
       end subroutine calc_hessian_interface
    end interface
+
+contains
+
+   subroutine try_analytic_hessian(this, fragment, result)
+      !! The analytic Hessian where there is one, and never finite differences
+      !!
+      !! Declined when it returns with neither `has_error` nor `has_hessian`;
+      !! nothing else in `result` is then to be used. A caller that spreads
+      !! displacements over MPI ranks asks here first. A method that overrides
+      !! nothing has no analytic Hessian, and this declines at no cost.
+      class(qc_method_t), intent(in) :: this
+      type(physical_fragment_t), intent(in) :: fragment
+      type(calculation_result_t), intent(out) :: result
+
+      call result%reset()
+      associate (unused => this, also_unused => fragment)
+      end associate
+   end subroutine try_analytic_hessian
+
+   function expects_analytic_hessian(this, fragment) result(expected)
+      !! Whether `calc_hessian` is likely to be analytic for this fragment
+      !!
+      !! An estimate for scheduling. The backend decides, some of it only after
+      !! the SCF, so `.true.` may still end in finite differences: those are
+      !! correct, and all taken by the rank that has the fragment.
+      class(qc_method_t), intent(in) :: this
+      type(physical_fragment_t), intent(in) :: fragment
+      logical :: expected
+
+      expected = .false.
+      associate (unused => this, also_unused => fragment)
+      end associate
+   end function expects_analytic_hessian
 
 end module mqc_method_base
