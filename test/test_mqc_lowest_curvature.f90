@@ -30,6 +30,7 @@ contains
       testsuite = [ &
                   new_unittest("a_search_given_up_is_not_settled", test_given_up), &
                   new_unittest("a_sign_rests_on_both_ways", test_both_ways), &
+                  new_unittest("a_search_given_up_one_way_is_made_again", test_given_up_one_way), &
                   new_unittest("long_steps_are_not_remembered", test_long_steps), &
                   new_unittest("a_refused_step_drops_what_was_remembered", test_refused_step) &
                   ]
@@ -151,6 +152,50 @@ contains
          if (allocated(error)) return
       end do
    end subroutine test_both_ways
+
+   subroutine test_given_up_one_way(error)
+      !! A search that turns one way did not end is made again both ways
+      !!
+      !! What it stopped with is well above zero by either way of turning, so
+      !! nothing but its not being settled asks for the second search. One way
+      !! the curvatures are spread over many orders and lie close together at the
+      !! bottom, which the Hessian at hand has nothing of; both ways they are
+      !! those of the Hessian at hand but for the two soft ones.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: N = 200
+      type(written_hessian_t) :: hessian
+      type(curvature_t) :: found
+      type(error_t) :: err
+      real(dp), allocatable :: near(:, :)
+      logical :: known
+      integer :: k
+
+      call with_two_soft_modes(N, [0.05_dp, 0.08_dp], [0.05_dp, 0.08_dp], hessian, near)
+      do k = 1, N
+         hessian%by_one_way(k, k) = 0.05_dp + 100.0_dp*(real(k - 1, dp)/real(N, dp))**4
+      end do
+
+      hessian%one_way = .true.
+      call softest_curvature(hessian, near, found, err)
+      call check(error,.not. err%has_error() .and. .not. found%settled, &
+                 "turns one way should not be enough to end the search")
+      if (allocated(error)) return
+      call check(error, found%lowest > 0.02_dp .and. &
+                 dot_product(found%mode, matmul(hessian%whole, found%mode)) > 0.02_dp, &
+                 "what it stopped with should be well above zero either way")
+      if (allocated(error)) return
+
+      hessian%one_way = .false.
+      call softest_by_turns(hessian, near, found, known, err)
+      call check(error,.not. err%has_error(), err%get_message())
+      if (allocated(error)) return
+      call check(error, hessian%double > 1, "the search should be made again both ways")
+      if (allocated(error)) return
+      call check(error, known, "the search made again ends, and its sign is known")
+      if (allocated(error)) return
+      call check(error, found%lowest, 0.05_dp, thr=1.0e-4_dp, more="the lowest curvature")
+   end subroutine test_given_up_one_way
 
    subroutine test_long_steps(error)
       !! A short step lowers the Hessian at hand along itself to what it showed,
