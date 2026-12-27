@@ -11,7 +11,9 @@ module mqc_config_adapter
    use mqc_string_utils, only: int_to_text
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE, &
                              CALC_TYPE_DYNAMICS, CALC_TYPE_MAKEFP, &
-                             CALC_TYPE_INTERACTION_ENERGY, calc_type_to_string
+                             CALC_TYPE_INTERACTION_ENERGY, CALC_TYPE_COMPOSITE, &
+                             calc_type_to_string
+   use mqc_composite_types, only: composite_settings_t
    use mqc_calculation_keywords, only: hessian_keywords_t, aimd_keywords_t, scf_keywords_t, &
                                        MD_THERMOSTAT_NONE, MD_THERMOSTAT_UNKNOWN, &
                                        MD_THERMOSTAT_NOSE_HOOVER, MD_THERMOSTAT_NAMES, &
@@ -124,6 +126,7 @@ module mqc_config_adapter
       type(hessian_keywords_t) :: hessian  !! Hessian calculation keywords
       type(aimd_keywords_t) :: aimd        !! AIMD calculation keywords
       type(optimizer_settings_t) :: optimization  !! Geometry optimization keywords
+      type(composite_settings_t) :: composite  !! The recipe of a composite energy
       ! TODO(mqc): `scf` is written by `config_to_driver` and read nowhere in
       ! the tree; every backend takes its SCF settings from
       ! `method_config%scf`. Two structures named scf, one of them wired up.
@@ -678,6 +681,13 @@ contains
          if (.not. error%has_error()) call check_adaptation_split_support(driver_config, error)
          if (.not. error%has_error()) call check_bonding_analysis_support(driver_config, error)
          if (.not. error%has_error()) call check_local_correlation_support(driver_config, error)
+      end if
+
+      driver_config%composite = mqc_config%composite
+      if (present(error)) then
+         if (.not. error%has_error()) then
+            call check_composite_support(mqc_config, nfrag_to_use, error)
+         end if
       end if
 
       ! Output control
@@ -2034,6 +2044,56 @@ contains
          return
       end if
    end subroutine check_interaction_energy_support
+
+   subroutine check_composite_support(mqc_config, n_fragments, error)
+      !! Refuse, by name, what driver "Composite" would run wrongly or ignore
+      type(mqc_config_t), intent(in) :: mqc_config
+      integer, intent(in) :: n_fragments
+      type(error_t), intent(inout) :: error
+
+      character(len=:), allocatable :: why
+
+      if (mqc_config%calc_type /= CALC_TYPE_COMPOSITE) return
+
+      why = ""
+      if (mqc_config%method /= METHOD_TYPE_MP2 .or. .not. mqc_config%corr_density_fitting) then
+         why = "takes its geometry and frequencies from RI-MP2: set model.method to 'ri-mp2'"
+      else if (mqc_config%corr_scs .or. mqc_config%corr_local%enabled) then
+         why = "is built on plain RI-MP2, not a spin-scaled or a local one"
+      else if (n_fragments > 0) then
+         why = "is not implemented for a fragmented system"
+      else if (mqc_config%unrestricted .or. mqc_config%restricted_open) then
+         why = "is implemented for closed shells only: RI-CCSD(T) has no unrestricted form here"
+      else if (.not. mqc_config%corr_freeze_core .or. mqc_config%corr_n_frozen_core >= 0) then
+         why = "freezes the ordinary core and adds its correlation as a term of its own "// &
+               "(keywords.composite.core_valence): drop keywords.correlation.freeze_core "// &
+               "and n_frozen_core"
+      else if (mqc_config%cc_triples_set .and. .not. mqc_config%cc_triples) then
+         why = "needs the perturbative triples: drop keywords.cc.triples"
+      else if (mqc_config%scf_density_fitting .or. mqc_config%scf_cosx) then
+         why = "uses an exact Hartree-Fock reference in every basis: drop "// &
+               "keywords.scf.density_fitting and keywords.scf.exchange"
+      else if (mqc_config%cartesian) then
+         why = "uses spherical correlation consistent basis sets: drop model.cartesian"
+      else if (allocated(mqc_config%cell)) then
+         why = "is not implemented for a periodic cell"
+      else if (mqc_config%pcm_enabled) then
+         why = "is not implemented with a continuum solvent (keywords.pcm)"
+      else if (mqc_config%neo_active) then
+         why = "is not implemented with quantum nuclei (keywords.neo)"
+      else if (mqc_config%excited_n_states > 0) then
+         why = "is a ground state energy: drop keywords.excited_states"
+      end if
+      if (len(why) == 0 .and. allocated(mqc_config%ecp)) then
+         why = "is not implemented with an effective core potential (model.ecp)"
+      end if
+      if (len(why) == 0 .and. allocated(mqc_config%relativistic)) then
+         if (trim(mqc_config%relativistic) /= "none") then
+            why = "is not implemented with a relativistic Hamiltonian (model.relativistic)"
+         end if
+      end if
+      if (len(why) > 0) call error%set(ERROR_VALIDATION, 'driver "Composite" '//why)
+   end subroutine check_composite_support
 
    subroutine check_efp_support(driver_config, error)
       !! Refuse a driver the EFP2 run has no answer for

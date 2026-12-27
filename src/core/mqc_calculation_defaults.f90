@@ -339,9 +339,13 @@ module mqc_calculation_defaults
    !! Displacement code carried by every work task.
    !!
    !! DISP_WHOLE_FRAGMENT means "run the requested calc_type on the fragment as
-   !! it stands", which is every energy/gradient run and the whole GMBE path.
+   !! it stands", which is every energy/gradient run and an analytic Hessian.
    !! Any other value marks a task from a flattened Hessian queue: 0 is the
    !! undisplaced reference point and +/-k displaces coordinate k
    !! forward/backward (see `build_hessian_task_table`).
+
+   integer, parameter, public :: TASK_WHOLE = -1
+   !! In the place of an atom count, for a fragment or PIE term that a Hessian
+   !! queue holds as one task and not as `6*n_atoms + 1` displacements.
 
 end module mqc_calculation_defaults

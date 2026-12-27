@@ -16,8 +16,8 @@ module test_mqc_json_basis_reader
    !! shell must split into separate S and P shells sharing exponents, which
    !! Gaussian94 could only express by being downloaded pre-split.
    use testdrive, only: new_unittest, unittest_type, error_type, check
-   use mqc_json_basis_reader, only: read_json_basis_element
-   use mqc_cgto, only: atomic_basis_type
+   use mqc_json_basis_reader, only: read_json_basis_element, build_molecular_basis_json
+   use mqc_cgto, only: atomic_basis_type, molecular_basis_type
    use mqc_error, only: error_t
    use pic_types, only: dp
    implicit none
@@ -57,7 +57,8 @@ contains
                   new_unittest("def2svp_oxygen_primitives", test_oxygen_primitives), &
                   new_unittest("sp_shell_is_split", test_sp_shell_split), &
                   new_unittest("missing_element_errors", test_missing_element), &
-                  new_unittest("valence_only_elements_are_marked", test_needs_ecp) &
+                  new_unittest("valence_only_elements_are_marked", test_needs_ecp), &
+                  new_unittest("core_valence_hydrogen", test_core_valence_hydrogen) &
                   ]
    end subroutine collect_mqc_json_basis_reader_tests
 
@@ -175,6 +176,39 @@ contains
       call read_json_basis_element(DEF2_SVP, "U", basis, parse_error)
       call check(error, parse_error%has_error(), "a missing element must report an error")
    end subroutine test_missing_element
+
+   subroutine test_core_valence_hydrogen(error)
+      !! Hydrogen, absent from aug-cc-pwCVTZ, comes from aug-cc-pVTZ
+      !!
+      !! Lithium is absent too, and has a core: it stays an error.
+      type(error_type), allocatable, intent(out) :: error
+      character(len=*), parameter :: CORE = "../basis_sets/aug-cc-pwcvtz.json"
+      character(len=*), parameter :: VALENCE = "../basis_sets/aug-cc-pvtz.json"
+      type(molecular_basis_type) :: mixed, plain
+      type(error_t) :: parse_error
+      logical :: have_core, have_valence
+
+      inquire (file=CORE, exist=have_core)
+      inquire (file=VALENCE, exist=have_valence)
+      if (.not. (have_core .and. have_valence)) return
+
+      call build_molecular_basis_json(CORE, ["O ", "H "], mixed, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+      call build_molecular_basis_json(VALENCE, ["O ", "H "], plain, parse_error)
+      call check(error,.not. parse_error%has_error(), parse_error%get_message())
+      if (allocated(error)) return
+
+      call check(error, mixed%elements(2)%num_basis_functions(), &
+                 plain%elements(2)%num_basis_functions(), "hydrogen is the valence set")
+      if (allocated(error)) return
+      call check(error, mixed%elements(1)%num_basis_functions() > &
+                 plain%elements(1)%num_basis_functions(), "oxygen keeps its core functions")
+      if (allocated(error)) return
+
+      call build_molecular_basis_json(CORE, ["Li"], mixed, parse_error)
+      call check(error, parse_error%has_error(), "lithium has a core and must be refused")
+   end subroutine test_core_valence_hydrogen
 
    subroutine test_needs_ecp(error)
       !! An element whose shells leave the core to a potential says so

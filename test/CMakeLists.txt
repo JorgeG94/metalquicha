@@ -982,6 +982,8 @@ addtest(mqc_acknowledgements)
 # compiled whether or not MQC_ENABLE_DLFIND is on, so this runs in CI, where the
 # optimizer backend is off.
 addtest(mqc_optimizer_types)
+# The composite recipe's formulas and refusals. No quantum chemistry.
+addtest(mqc_composite)
 # The integrator on springs, and its files. No quantum chemistry.
 addtest(mqc_molecular_dynamics)
 addtest(mqc_md_rigid)
@@ -1055,10 +1057,11 @@ mqc_add_refusal_test(mqc_refusal_driver refused_coincident_atoms.json
 # it converges in a few steps, so it asks for no Hessian. A hang fails on
 # TIMEOUT; each run takes a few seconds.
 #
-# The frequencies are the analytic ones of a single rank, to under 1 cm-1. On
-# two ranks they are finite differences collected from the workers. The doublet
-# is there for its free energy: two ranks once left out the spin entropy, which
-# is RT ln 2 or 0.00065 Hartree.
+# The frequencies are the analytic ones, to under 1 cm-1. Two ranks have to keep
+# the analytic Hessian, which they once replaced by finite differences, and
+# "semi-numerical" is what asks for those, collected from the workers. The
+# doublet has no analytic Hessian and is there for its free energy: two ranks
+# once left out the spin entropy, which is RT ln 2 or 0.00065 Hartree.
 if(MQC_ENABLE_CZT AND MQC_ENABLE_MPI)
   find_program(MQC_MPIEXEC NAMES mpirun mpiexec)
 endif()
@@ -1090,7 +1093,15 @@ if(MQC_ENABLE_CZT
   set(water_modes
       "Frequencies --   199[89]\\.[0-9]+ +444[89]\\.[0-9]+ +477[67]\\.")
   mqc_add_mpi_run(mqc_hessian_one_rank 1 w1_hessian "${water_modes}")
-  mqc_add_mpi_run(mqc_hessian_mpi 2 w1_hessian "${water_modes}")
+  mqc_add_mpi_run(mqc_hessian_mpi 2 w1_hessian
+                  "${water_modes}.*analytic Hessian computed by rank 0 alone")
+  mqc_add_mpi_run(mqc_hessian_mpi_semi 2 w1_hessian_semi
+                  "Distributed Hessian calculation completed.*${water_modes}")
+  # Ethane cut at its C-C bond, and a water. The whole ethane and the water have
+  # analytic Hessians and stay whole; the four terms with a cap are differenced.
+  mqc_add_mpi_run(
+    mqc_hessian_mpi_fragments 2 ethane_water_hessian
+    "Kept whole, analytic: 2.*Schedulable tasks: +162.*Total processing time")
   mqc_add_mpi_run(mqc_hessian_mpi_doublet 2 oh_hessian
                   "thermal \\(G\\): +-74\\.37202")
 
@@ -1187,5 +1198,16 @@ if(MQC_ENABLE_CZT
     mqc_add_mpi_run(mqc_optimize_mpi_unfragmented 2 w1_opt_hess_end
                     "${water_done}")
     mqc_add_mpi_run(mqc_optimize_mpi_gmbe 2 w3_gmbe_opt "${trimer_done}")
+
+    # The composite driver runs on threads. A second rank would have nothing to
+    # do, so it is refused.
+    mqc_add_mpi_run(
+      mqc_composite_one_rank
+      1
+      w1_composite
+      "analytic RI-MP2 Hessian.*Zero-point energy +0\\.020559[0-9]+.*${finished}"
+    )
+    mqc_add_mpi_run(mqc_composite_mpi_refused 2 w1_composite
+                    "does not share its work between MPI ranks")
   endif()
 endif()

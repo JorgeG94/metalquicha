@@ -481,14 +481,23 @@ what it covers, after the SCF, and what it declines is differenced from
 gradients with its reason in the log. Infrared intensities come from terco's
 analytic dipole derivatives where it has them. See :doc:`installation`.
 
-The analytic route is a single-rank route. An unfragmented Hessian launched on
-several MPI ranks distributes its displacements across them instead (gradients,
-or energies for ``"numerical"``), and the log says so. A fragmented run on
-several ranks does the same, fanning each fragment or PIE term out into its
-gradient displacements unless ``method`` is ``"numerical"``. Every one of those
-displacements is taken at ``keywords.hessian.displacement``, the same step the
-single-rank and unfragmented runs use, so a run gives the same Hessian on one
-rank as on many.
+Several MPI ranks take the same route as one. An analytic Hessian of one molecule
+is computed by rank 0, with its threads, while the other ranks wait; the log says
+so. Give such a run one rank and all the cores as threads. Where the backend
+declines, the displacements are distributed across the ranks (gradients, or
+energies for ``"numerical"``).
+
+A fragmented run decides for each fragment or PIE term. One expected to have an
+analytic Hessian goes whole to one rank; the others, a fragment with a cut bond
+or an open shell among them, are fanned out into their gradient displacements
+unless ``method`` is ``"numerical"``. What is expected is settled before any SCF,
+so a fragment may still be declined later -- a frozen-core double hybrid is --
+and is then differenced by the rank that has it.
+
+With many more ranks than fragments, or than one molecule can use,
+``"semi-numerical"`` is the way to spread the work over all of them. Every
+displacement is taken at ``keywords.hessian.displacement`` whatever the number of
+ranks, so a run gives the same Hessian on one rank as on many.
 
 ``"semi-numerical"`` forces the fallback. The backend skips every analytic
 Hessian, Hartree-Fock, Kohn-Sham, double hybrid and MP2 alike, and takes

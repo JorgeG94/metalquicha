@@ -13,6 +13,7 @@ module mqc_config_types
    use mqc_physical_fragment, only: bond_t
    use mqc_cube_config, only: cube_config_t
    use mqc_local_correlation, only: local_correlation_t
+   use mqc_composite_types, only: composite_settings_t
    use mqc_calculation_defaults, only: N_COUPLING_TERMS, &
                                        DEFAULT_DISPLACEMENT, DEFAULT_TEMPERATURE, &
                                        DEFAULT_PRESSURE, DEFAULT_RESPONSE_TOL, &
@@ -725,6 +726,8 @@ module mqc_config_types
       real(dp), allocatable :: cell(:)
          !! The periodic cell as the deck gives it: 3, 6 or 9 numbers, lengths in
          !! the deck's own unit. Unallocated: no periodic boundaries.
+
+      type(composite_settings_t) :: composite   !! `keywords.composite`
 
       ! Geometry optimization settings. The spelled ones stay strings here and
       ! are parsed in the adapter, where a misspelling is refused by name.

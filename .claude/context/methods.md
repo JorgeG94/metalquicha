@@ -811,6 +811,24 @@ orbitals are active and stay out of both projections (PySCF's
 NO). It was handed alpha's orbitals and alpha's count as doubly occupied, so O2
 had eighteen electrons, or, from a closed shell, was the singlet.
 
+## Composite energies
+
+`src/composite/` runs above `run_calculation`, like the optimizer; the user's
+view is `mqc_docs/source/composite.rst`.
+
+- Closed shells only, because RI-CCSD(T) is. Until there is an unrestricted
+  one there are no atoms, so no atomization energies.
+- aug-cc-pwCVTZ and its fitting set ship without H and He, and without Li, Be,
+  Na and Mg. The basis reader takes H and He from the valence set of the same
+  size (`element_file`), for any driver; the other four are refused.
+- The composite energy is not stationary at the RI-MP2 minimum, so it moves to
+  first order with whatever gradient the optimizer leaves.
+- One MPI rank, with threads; more are refused, because every step is one molecule
+  taken whole. The optimizer leaves the optimized geometry on rank 0 alone, so
+  anything that follows it on several ranks has to broadcast the geometry first.
+- `frequency_scale` defaults to one because no published factor for
+  MP2(FC)/cc-pVTZ was at hand to check a default against.
+
 ## Effective fragment potentials
 
 An `efp2` run is rigid fragments only, on rank zero, and takes neither the

@@ -109,7 +109,13 @@ end type
 - **Node coordinator**: Manages workers within a node
 - **Workers**: Compute individual fragments
 - Tags defined in `src/parallel/mqc_mpi_tags.f90`
-- **Hessian parallelization**: Finite difference displacements are distributed across MPI ranks, even for unfragmented systems
+- **Hessian parallelization**: an analytic Hessian is never split. For one
+  molecule rank 0 asks the backend (`try_analytic_hessian`) and broadcasts the
+  answer; only a declined one is distributed as displacements. In the MBE and
+  GMBE queues `expects_analytic_hessian` keeps a fragment whole. That is an
+  estimate made before the SCF: a wrong yes is differenced on one rank, correct
+  and slower. `hessian.method = "semi-numerical"` always distributes. The ranks
+  once distributed every Hessian, analytic or not, with one line in the log.
 - **A coordinator's loop ends on results received, not on workers dismissed.** A
   worker's last result and its next request carry different tags, so a probe
   can see the request after missing the result. The distributed Hessian once

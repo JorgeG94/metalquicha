@@ -23,7 +23,7 @@ module mqc_mbe_fragment_distribution_scheme
    use mqc_method_types, only: method_type_to_string
    use mqc_calc_types, only: calc_type_to_string, CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN
    use mqc_config_adapter, only: driver_config_t
-   use mqc_calculation_defaults, only: FRAGMENT_TYPE_MONOMERS, FRAGMENT_TYPE_ATOMS, DISP_WHOLE_FRAGMENT
+   use mqc_calculation_defaults, only: FRAGMENT_TYPE_MONOMERS, FRAGMENT_TYPE_ATOMS, DISP_WHOLE_FRAGMENT, TASK_WHOLE
    use mqc_work_queue, only: queue_t
    use mqc_program_limits, only: GROUP_RESULT_BATCH_SIZE
 
@@ -43,7 +43,7 @@ module mqc_mbe_fragment_distribution_scheme
 
    interface
       module subroutine do_fragment_work(fragment_idx, result, method_config, phys_frag, calc_type, world_comm, &
-                                         print_geometry, sole_calculation)
+                                         print_geometry, sole_calculation, hessian_declined)
          implicit none
          integer(int64), intent(in) :: fragment_idx
          type(calculation_result_t), intent(out) :: result
@@ -53,6 +53,7 @@ module mqc_mbe_fragment_distribution_scheme
          type(comm_t), intent(in), optional :: world_comm
          logical, intent(in), optional :: print_geometry
          logical, intent(in), optional :: sole_calculation
+         logical, intent(out), optional :: hessian_declined
       end subroutine do_fragment_work
 
       module subroutine global_coordinator(ctx, json_data)
@@ -88,12 +89,13 @@ module mqc_mbe_fragment_distribution_scheme
          class(*), intent(in) :: ctx
       end subroutine node_worker
 
-      module subroutine unfragmented_calculation(sys_geom, config, result_out, json_data)
+      module subroutine unfragmented_calculation(sys_geom, config, result_out, json_data, hessian_declined)
          implicit none
          type(system_geometry_t), intent(in) :: sys_geom
          type(driver_config_t), intent(in) :: config  !! Driver configuration (includes method_config, calc_type, etc.)
          type(calculation_result_t), intent(out), optional :: result_out
          type(json_output_data_t), intent(out), optional :: json_data
+         logical, intent(out), optional :: hessian_declined
       end subroutine unfragmented_calculation
 
       module subroutine distributed_unfragmented_hessian(world_comm, sys_geom, config, json_data)
