@@ -96,6 +96,19 @@ Things worth knowing before optimising anything here, all of them measured.
   1e-5. Tying the tolerance to the orbital gradient is the next factor of
   two and has not been done: gradients and NEVPT2 are first order in the
   vector and their references are pinned tighter than a loose CI would hold.
+* **The closed-shell CCSD ladder works on pairs, and needs its argument
+  symmetric.** `rcc_ladder` reads `x(i,j,c,d)` for i >= j alone and takes the
+  rest from `x(j,i,d,c)`; an argument without that symmetry gives a wrong
+  number and no message. The even and odd parts in the virtuals, and the
+  symmetry of `(ac|bd) +/- (bc|ad)` in its two pairs, take a factor of four off
+  both the assembly and the contraction. Measured on four threads: 1.15 s to
+  0.33 for 15 occupied, 93 virtual, 372 auxiliary.
+* **An operation in the ladder that assembles `(ac|bd)` costs twice one in the
+  ladder that does not** (`ASSEMBLED_COST`). Choosing on bare counts made 5
+  occupied by 100 virtual slower than before the ladder was split, 0.48 s to
+  0.82. The assembly's rate is that of its small products: copying the rows of
+  `b_vv` together, transposing it, or taking eight `d` to a product were each
+  tried and none was faster.
 * **Structure is a poor guide to where time goes.** Two separate optimisation
   attempts here were aimed at the wrong file on the strength of reading the
   code; one VTune hotspots collection settled it in minutes. `perf_event_paranoid`
