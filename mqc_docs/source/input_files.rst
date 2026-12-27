@@ -1042,6 +1042,9 @@ Specifies the calculation type:
 - ``Dynamics``: Propagate the nuclei in time at constant energy or temperature,
   one gradient per step. ``MolecularDynamics``, ``MD`` and ``AIMD`` are accepted
   for the same thing. See :doc:`molecular_dynamics`.
+- ``Composite``: A G3-like recipe for one closed-shell molecule: RI-MP2 geometry
+  and frequencies, then RI-MP2 at the basis set limit corrected with RI-CCSD(T).
+  Set up in ``keywords.composite``. See :doc:`composite`.
 
 ..
    Hidden until the feature is announced:

@@ -959,6 +959,8 @@ addtest(mqc_acknowledgements)
 # compiled whether or not MQC_ENABLE_DLFIND is on, so this runs in CI, where the
 # optimizer backend is off.
 addtest(mqc_optimizer_types)
+# The composite recipe's formulas and refusals. No quantum chemistry.
+addtest(mqc_composite)
 # The integrator on springs, and its files. No quantum chemistry.
 addtest(mqc_molecular_dynamics)
 addtest(mqc_md_rigid)
@@ -1173,5 +1175,16 @@ if(MQC_ENABLE_CZT
     mqc_add_mpi_run(mqc_optimize_mpi_unfragmented 2 w1_opt_hess_end
                     "${water_done}")
     mqc_add_mpi_run(mqc_optimize_mpi_gmbe 2 w3_gmbe_opt "${trimer_done}")
+
+    # The composite driver runs on threads. A second rank would have nothing to
+    # do, so it is refused.
+    mqc_add_mpi_run(
+      mqc_composite_one_rank
+      1
+      w1_composite
+      "analytic RI-MP2 Hessian.*Zero-point energy +0\\.020559[0-9]+.*${finished}"
+    )
+    mqc_add_mpi_run(mqc_composite_mpi_refused 2 w1_composite
+                    "does not share its work between MPI ranks")
   endif()
 endif()
