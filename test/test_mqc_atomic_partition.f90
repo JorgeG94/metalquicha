@@ -630,10 +630,12 @@ contains
       type(error_t) :: err
       real(dp) :: buffer
       integer :: threads
+      integer :: to_be_had   !! Two, or one in a build without threads
 
       threads = omp_get_max_threads()
       call set_up(this, PEROXIDE_Z, PEROXIDE_SYM, PEROXIDE, "6-31g", 1, err)
       call omp_set_num_threads(2)
+      to_be_had = min(2, omp_get_max_threads())
       call optimise(this, .true., at_ease, err)
       buffer = hessian_buffer_bytes(size(this%space%orbitals, 2), this%space%n_inactive, &
                                     this%space%n_active)
@@ -643,7 +645,8 @@ contains
       call omp_set_num_threads(threads)
       call check(error,.not. err%has_error() .and. held%converged, err%get_message())
       if (allocated(error)) return
-      call check(error, at_ease%hessian_threads, 2, "both threads where there is memory")
+      call check(error, at_ease%hessian_threads, to_be_had, &
+                 "every thread to be had where there is memory")
       if (allocated(error)) return
       call check(error, held%hessian_threads, 1, "one where there is for no more")
       if (allocated(error)) return

@@ -2103,8 +2103,11 @@ pairs, and are told from the others only on the way:
   +0.040 and the other -0.020. The log then says that the gradient has vanished at a
   saddle point, and goes on. A curvature that cannot be established is an error, as
   it is with coupled steps.
-- Under 0.01 hartree per radian squared the curvature is found again by turning
-  the orbitals both ways, which is good to some 1e-6.
+- The search turns the orbitals one way, and the mode it ends on is then measured
+  both ways. Where either value is under 0.01 hartree per radian squared and the
+  mode is not a saddle's, the search is made again both ways. The sign of what is
+  reported can be relied on. Its value cannot where two modes lie close: 0.0455
+  for 0.0442 in NH2F.
 
 On 52 molecules, lengths and numbers of holes in 6-31G both routes end within 4e-8
 hartree of one another, at an ``orbital_convergence`` of 1e-6. With the lone pairs

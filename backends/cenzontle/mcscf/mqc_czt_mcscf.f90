@@ -2532,6 +2532,10 @@ contains
             if (averaged) trial_energy = weighted_sum(trial_ci%energies, weights)
 
             accepted = goes_down(energy, trial_energy, predicted, noise)
+            ! TODO(mqc): the two exits below judge a fall without `noise`. With lone
+            ! pairs held, a step halved until it gains less than that can be taken
+            ! or refused by chance, and costs iterations. Not seen to change where
+            ! a run ends.
             if (both_ways) accepted = trial_energy < energy
             if (flat) accepted = energy - trial_energy > 0.1_dp*predicted
             if (accepted) then

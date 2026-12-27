@@ -4794,7 +4794,9 @@ MANUAL_CASES = [
             "their lone pairs put on their atoms to 1e-12 radian. The script does not look "
             "for the orbitals itself. What it says of them is that its own gradient there "
             "is 5.6e-9 at the most and that no lone pair is more than 8.0e-10 radian from "
-            "its atom's fullest natural orbitals. The deck asks for a gradient of 1e-8, at "
+            "its atom's fullest natural orbitals, and that the frozen core is within 1e-11 "
+            "of PySCF's own Hartree-Fock core. It takes no curvature, so it does not say "
+            "that the point is a minimum. The deck asks for a gradient of 1e-8, at "
             "which a step gains less than the energy is known to."),
         "xyz": "cf4_1p35.xyz",
         "basis": "6-31g",

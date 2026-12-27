@@ -551,17 +551,26 @@ def carbon_tetrafluoride_at(path):
 
     A minimisation is too much for a page of Python. What is computed is the energy
     of the run's orbitals and whether they are where this script would stop: its own
-    gradient, and by how much each atom's lone pairs are from its fullest natural
-    orbitals.
+    gradient, by how much each atom's lone pairs are from its fullest natural
+    orbitals, and how far the frozen core is outside PySCF's Hartree-Fock one. No
+    curvature is taken, so nothing here says that the point is a minimum.
     """
     mol = gto.M(atom=CARBON_TETRAFLUORIDE, unit="Angstrom", verbose=0,
                 basis={s: bse_to_pyscf("6-31g", s) for s in "CF"})
     problem = FewHoles(mol, 5, 20, (16, 16), 12, 1, frozen=5)
     held = AtomicLonePairs(problem, mol, CARBON_TETRAFLUORIDE, 12, unit="Angstrom")
-    orbitals = held.seat(kept_orbitals(path, mol, CARBON_TETRAFLUORIDE, "6-31g"))
+    kept = kept_orbitals(path, mol, CARBON_TETRAFLUORIDE, "6-31g")
+    # The core is frozen, so no gradient here says whether it is the right one.
+    mf = scf.RHF(mol)
+    mf.conv_tol, mf.conv_tol_grad = 1e-13, 1e-9
+    mf.kernel()
+    core = mf.mo_coeff[:, :5]
+    outside = kept[:, :5] - core @ (core.T @ mol.intor("int1e_ovlp") @ kept[:, :5])
+    orbitals = held.seat(kept)
     energy, along = held.slope(orbitals, np.zeros(len(held.moves)))
     print(f"   {energy:.12f}   largest gradient {abs(along).max():.1e}   "
-          f"lone pairs to turn by {held.natural(orbitals)[1]:.1e}")
+          f"lone pairs to turn by {held.natural(orbitals)[1]:.1e}   "
+          f"core outside PySCF's Hartree-Fock one by {np.linalg.norm(outside):.1e}")
 
 
 def c2(distance):

@@ -342,6 +342,7 @@ contains
    contains
 
       subroutine swap(one, other)
+         !! Each list in the other's place
          integer, allocatable, intent(inout) :: one(:), other(:)
 
          integer, allocatable :: held(:)

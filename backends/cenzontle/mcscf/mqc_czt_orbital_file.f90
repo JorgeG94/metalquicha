@@ -37,6 +37,8 @@ module mqc_czt_orbital_file
 
    interface
       function posix_rename(from, to) bind(c, name="rename") result(status)
+         !! The C library's `rename`: zero if `from` now has the name `to`, in
+         !! place of any file that had it. Both are null-terminated.
          import :: c_char, c_int
          implicit none
          ! allow(assumed-size)
