@@ -14,14 +14,14 @@
 # because it is the dependency most likely to be built this way in earnest.
 name: nvfortran build
 
-# On every pull request, the library and the executable. The test programs, two
-# thirds of the hour and a half this used to take, only when started by hand:
-# Actions tab, "Run workflow"; or
+# On main only: the library and the executable alone take forty minutes to an
+# hour, too long to hold a pull request for. The test programs are built only
+# when this is started by hand, which is also how to try a branch before it
+# merges: Actions tab, "Run workflow"; or
 # `gh workflow run nvfortran-build.yml --ref <branch>`.
 on:
   push:
-    branches: [main, "ci/**"]
-  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 # One build per branch, superseding the one before it. `github.ref` and not the

@@ -8,7 +8,7 @@ name: Compilers
 # each needs a different build.
 on:
   push:
-    branches: [main, "ci/**"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 

@@ -30,7 +30,7 @@ name: lfortran build
 # On every pull request: it takes five minutes.
 on:
   push:
-    branches: [main, "ci/**"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
