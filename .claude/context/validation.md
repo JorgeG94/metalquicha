@@ -65,6 +65,12 @@ total energy above a thousand hartree is not reproducible to 1e-9**: CuCl in
 cc-pVTZ differs by 1.06e-9 between one thread and four, so that entry carries
 1e-8, with the measurement beside it in the generator.
 
+**A deck that leaves `eri_path` out tests `rys` and nothing else.** The other
+integral paths ignored range separation, 6.4 hartree on water in wB97X, while
+all 547 cases passed. `ERI_PATH_CASES` repeats a few decks on `hybrid` against
+the same PySCF reference (`--only-eri-path`); a change to a fast path needs its
+case there.
+
 **A case that pins only the energy says nothing about a property.** What
 `properties` asks for changes no energy, so a deck that requests one and a
 manifest entry holding `expected_energy` alone pass whether the property is
