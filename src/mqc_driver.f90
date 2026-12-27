@@ -1504,10 +1504,12 @@ contains
       !! driver what each rigid fragment feels. There is no SCF here:
       !! the wavefunctions were solved when the potentials were made.
       !!
-      !! Rank zero only. The work is in `run_czt_efp`, which lives behind
-      !! `MQC_ENABLE_CZT`; the stub declines with the same signature and
-      !! names the build option.
+      !! Rank zero only. The work is in `run_czt_efp`, or in `run_terco_efp`
+      !! when the deck's backend is terco. Each lives behind its build option,
+      !! and its stub declines with the same signature and names the option.
+      use mqc_cuest_iface, only: parse_backend_name, BACKEND_TERCO
       use mqc_czt_bridge, only: run_czt_efp
+      use mqc_terco_bridge, only: run_terco_efp
       use mqc_program_limits, only: N_EFP_TERMS
       use mqc_rigid_gradient, only: rigid_gradient_t
       use mqc_json_output_types, only: OUTPUT_MODE_UNFRAGMENTED
@@ -1523,7 +1525,7 @@ contains
       type(rigid_gradient_t) :: gradient
       real(dp), allocatable :: atom_gradient(:, :)
       logical :: want_gradient
-      integer :: n, k
+      integer :: n, k, backend_kind
 
       if (rank /= 0) return
 
@@ -1541,8 +1543,22 @@ contains
          return
       end if
 
+      call parse_backend_name(config%method_config%backend, backend_kind, err)
+      if (err%has_error()) then
+         call refuse(result_out, "EFP: "//err%get_message())
+         return
+      end if
       want_gradient = config%calc_type == CALC_TYPE_GRADIENT
-      if (want_gradient) then
+      if (backend_kind == BACKEND_TERCO) then
+         if (want_gradient) then
+            call run_terco_efp(config%fragment_potentials, sys_geom%fragment_sizes, &
+                               sys_geom%fragment_atoms, sys_geom%coordinates, terms, err, &
+                               gradient=gradient, atom_gradient=atom_gradient)
+         else
+            call run_terco_efp(config%fragment_potentials, sys_geom%fragment_sizes, &
+                               sys_geom%fragment_atoms, sys_geom%coordinates, terms, err)
+         end if
+      else if (want_gradient) then
          call run_czt_efp(config%fragment_potentials, sys_geom%fragment_sizes, &
                           sys_geom%fragment_atoms, sys_geom%coordinates, terms, err, &
                           gradient=gradient, atom_gradient=atom_gradient)

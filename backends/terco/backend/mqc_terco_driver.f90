@@ -88,6 +88,7 @@ module mqc_terco_driver
    private
 
    public :: run_terco_scf
+   public :: select_device
 
    integer, parameter :: MSG_LEN = 512   !! terco's message buffer
    integer, parameter :: AUX_BLOCK = 256

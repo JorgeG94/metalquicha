@@ -36,6 +36,7 @@ module mqc_session
    use mqc_method_factory, only: method_backend_built
    use mqc_method_types, only: method_type_to_string
    use mqc_driver, only: run_calculation
+   use mqc_terco_bridge, only: release_terco_efp
    use mqc_result_types, only: calculation_result_t
    use mqc_io_helpers, only: set_output_json_filename
    use mqc_validate, only: validate_system, validate_terms
@@ -400,6 +401,7 @@ contains
          if (error%has_error()) return
       end if
 
+      call release_terco_efp()
       call this%resources%mpi_comms%node_comm%finalize()
       call this%resources%mpi_comms%world_comm%finalize()
       call pic_mpi_finalize()

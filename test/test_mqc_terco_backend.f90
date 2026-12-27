@@ -19,9 +19,12 @@ module test_mqc_terco_backend
    use mqc_error, only: error_t
    use mqc_cuest_iface, only: parse_backend_name, cuest_scf_settings_t, &
                               BACKEND_AUTO, BACKEND_CUEST, BACKEND_CZT, BACKEND_TERCO
-   use mqc_terco_bridge, only: run_terco_scf, terco_backend_available
-   use mqc_czt_bridge, only: run_czt_hf, xc_available
-   use mqc_physical_fragment, only: physical_fragment_t
+   use mqc_terco_bridge, only: run_terco_scf, terco_backend_available, run_terco_efp, &
+                               release_terco_efp
+   use mqc_czt_bridge, only: run_czt_hf, run_czt_efp, xc_available
+   use mqc_physical_fragment, only: physical_fragment_t, to_bohr
+   use mqc_program_limits, only: N_EFP_TERMS
+   use mqc_rigid_gradient, only: rigid_gradient_t
    use mqc_result_types, only: calculation_result_t, STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET, &
                                STATE_SPIN_UNRESTRICTED, STATE_SPIN_SPIN_FLIP
    use mqc_calculation_defaults, only: HESSIAN_METHOD_SEMI_NUMERICAL, COUPLING_FC
@@ -145,6 +148,7 @@ contains
                   new_unittest("declined_hessian_is_not_a_failure", &
                                test_hessian_declined), &
                   new_unittest("raman_out_of_scope_refused", test_raman_refused), &
+                  new_unittest("efp_agrees_with_the_cpu_path", test_efp_matches_cpu), &
                   new_unittest("polarizability_agrees_with_the_cpu_path", &
                                test_polarizability_matches_cpu), &
                   new_unittest("open_shell_polarizability_matches_pyscf", &
@@ -1939,6 +1943,75 @@ contains
       call expect_property_refusal(error, settings, fragment, "differences", &
                                    want_gradient=.true., want_hessian=.true.)
    end subroutine test_raman_refused
+
+   subroutine test_efp_matches_cpu(error)
+      !! Two different waters, at one geometry after another as dynamics asks,
+      !! and then others in their place
+      !!
+      !! The atoms of the two alternate, so an index in fragment order where it
+      !! should be the deck's shows. terco keeps the potentials between calls,
+      !! so the last step swaps them.
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: PATH_LEN = 64
+      character(len=PATH_LEN), parameter :: FILES(2) = [character(len=PATH_LEN) :: &
+                                                        "../validation/inputs/cpu/mqc/makefp/water_makefp.efp", &
+                                                        "../validation/inputs/cpu/mqc/makefp/water_f_makefp.efp"]
+      integer, parameter :: SIZES(2) = [3, 3]
+      integer, parameter :: ATOMS(3, 2) = reshape([0, 2, 4, 1, 3, 5], [3, 2])   !! 0-based
+      real(dp), parameter :: DECK(3, 6) = reshape( &
+                             [0.05393013986284_dp, -0.03969984895709_dp, 0.07530243664060_dp, &
+                              1.34460598847549_dp, 1.60700651525681_dp, -1.67224408531653_dp, &
+                              0.05398187950024_dp, 0.87870397219216_dp, -0.20143007886896_dp, &
+                              0.74213082609538_dp, 1.25332647398413_dp, -2.32949637616792_dp, &
+                              -0.55468898877937_dp, -0.51011607835589_dp, -0.49770523739064_dp, &
+                              1.66941819212935_dp, 2.44584073574875_dp, -2.00526157739078_dp], [3, 6])
+         !! `w2_efp_mixed.xyz`, Angstrom, the two waters' atoms in turn
+      real(dp), parameter :: STEP(3) = [0.12_dp, -0.07_dp, -0.05_dp]   !! Bohr
+      character(len=PATH_LEN) :: potentials(2)
+      type(rigid_gradient_t) :: cpu, gpu
+      type(error_t) :: err
+      real(dp), allocatable :: cpu_atoms(:, :), gpu_atoms(:, :)
+      real(dp) :: coordinates(3, 6), cpu_terms(N_EFP_TERMS), gpu_terms(N_EFP_TERMS)
+      integer :: k, i
+
+      potentials = FILES
+      coordinates = to_bohr(DECK)
+      if (.not. terco_backend_available()) then
+         call run_terco_efp(potentials, SIZES, ATOMS, coordinates, gpu_terms, err)
+         call check(error, err%has_error(), "a build without terco computed something")
+         return
+      end if
+
+      do k = 1, 4
+         if (k == 4) potentials = FILES([2, 1])
+         call run_czt_efp(potentials, SIZES, ATOMS, coordinates, cpu_terms, err, cpu, cpu_atoms)
+         call check(error,.not. err%has_error(), "the CPU run failed: "//err%get_full_trace())
+         if (allocated(error)) return
+         call run_terco_efp(potentials, SIZES, ATOMS, coordinates, gpu_terms, err, gpu, gpu_atoms)
+         call check(error,.not. err%has_error(), "the terco run failed: "//err%get_full_trace())
+         if (allocated(error)) return
+         call check(error, maxval(abs(gpu_terms - cpu_terms)), 0.0_dp, thr=1.0e-9_dp, &
+                    message="an energy term differs")
+         if (allocated(error)) return
+         call check(error, maxval(abs(gpu%translational - cpu%translational)), 0.0_dp, &
+                    thr=1.0e-9_dp, message="dE/dX differs")
+         if (allocated(error)) return
+         call check(error, maxval(abs(gpu%rotational - cpu%rotational)), 0.0_dp, &
+                    thr=1.0e-9_dp, message="dE/dw differs")
+         if (allocated(error)) return
+         call check(error, maxval(abs(gpu%reference - cpu%reference)), 0.0_dp, thr=1.0e-6_dp, &
+                    message="the reference point is not the centre of mass")
+         if (allocated(error)) return
+         call check(error, maxval(abs(gpu_atoms - cpu_atoms)), 0.0_dp, thr=1.0e-8_dp, &
+                    message="the atoms' rows differ")
+         if (allocated(error)) return
+         do i = 1, 3
+            coordinates(:, ATOMS(i, 2) + 1) = coordinates(:, ATOMS(i, 2) + 1) + STEP
+         end do
+      end do
+      call release_terco_efp()
+   end subroutine test_efp_matches_cpu
 
    subroutine expect_property_refusal(error, settings, fragment, word, want_gradient, &
                                       want_hessian)

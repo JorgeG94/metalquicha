@@ -24,6 +24,7 @@ module mqc_step_engine
    use mqc_physical_fragment, only: system_geometry_t, nearest_monomer_image
    use mqc_resources, only: resources_t
    use mqc_result_types, only: calculation_result_t
+   use mqc_terco_bridge, only: release_terco_efp
    implicit none
    private
 
@@ -85,6 +86,8 @@ contains
       this%terms_frozen = .false.
       this%images_sent = .true.
       call this%sys_geom%destroy()
+      ! What terco kept from one step to the next
+      call release_terco_efp()
 
    end subroutine engine_finish
 

@@ -406,12 +406,13 @@ if(MQC_ENABLE_TERCO)
     NAMES trc_c_interfaces.f90
     PATHS "${TERCO_ROOT}/include/terco" "${TERCO_ROOT}/include"
     NO_DEFAULT_PATH REQUIRED)
-  # The driver names entry points up to terco's C ABI 1.47: the analytic Hessian
+  # The driver names entry points up to terco's C ABI 1.51: the analytic Hessian
   # arrived at 1.42, triplets and Fermi-contact couplings at 1.44, open-shell
   # and spin-flip roots at 1.45, the dipole and polarizability derivatives at
-  # 1.46 and the shieldings at 1.47. An older checkout would fail later, as a
-  # name missing from a module, which says nothing about which terco to get.
-  set(MQC_TERCO_ABI_MINOR 47)
+  # 1.46, the shieldings at 1.47 and the EFP2 energy and gradient at 1.51. An
+  # older checkout would fail later, as a name missing from a module, which says
+  # nothing about which terco to get.
+  set(MQC_TERCO_ABI_MINOR 51)
   file(STRINGS "${TERCO_INTERFACES}" terco_abi_line
        REGEX "TRC_ABI_MINOR *= *[0-9]+")
   string(REGEX MATCH "[0-9]+$" terco_abi_minor "${terco_abi_line}")

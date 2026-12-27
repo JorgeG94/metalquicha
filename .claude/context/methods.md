@@ -462,13 +462,23 @@ differences gradients as it did before, which is what an RI-CCSD Hessian
 still is. terco continues an SCF that stopped above a commutator of 1e-7
 before its Hessian, replacing the state the energy was read from, so the
 driver converges to 1e-8 for a Hessian up front. A functional's grid is held
-fixed in it. The driver names entry points up to terco's C ABI 1.47 and CMake
+fixed in it. The driver names entry points up to terco's C ABI 1.51 and CMake
 refuses an older checkout by number (`MQC_TERCO_ABI_MINOR`): Hessian 1.42,
 triplets and couplings 1.44, open-shell and spin-flip roots 1.45, field
-derivatives 1.46, shieldings 1.47. **The terco bridge is not built in CI or in a default
+derivatives 1.46, shieldings 1.47, EFP2 1.51. **The terco bridge is not built in CI or in a default
 build**: compile it with `-DMQC_ENABLE_TERCO=ON -DTERCO_ROOT=<checkout>`; with
 `-DTERCO_LIBRARY` pointed at any file the library target compiles without a
 terco build, which checks the interface and nothing else.
+
+**An `efp2` run with `"backend": "terco"` goes to `run_terco_efp`**
+(`mqc_terco_efp`), which has `run_czt_efp`'s arguments and results; the default
+backend stays the CPU. Its terco context is a module variable that outlives the
+call, because the point is dynamics: the potentials stay on the device and a
+step sends the coordinates. `engine_finish`, the C session's end and `main`
+release it. It is reused only while the potential of every fragment is the
+same file name, so **a potential file rewritten under a live session is not
+read again**. terco takes a fragment up to 1e-3 bohr rms off its potential's
+geometry, the CPU path 1e-6.
 
 ## Method names and prefixes
 

@@ -8,6 +8,7 @@ program main
    !! and dispatches to appropriate calculation routines (fragmented or unfragmented).
    use pic_logger, only: logger => global_logger, info_level
    use pic_io, only: to_char
+   use mqc_terco_bridge, only: release_terco_efp
    use pic_mpi_lib, only: pic_mpi_init, comm_world, pic_mpi_finalize
    use mqc_abort, only: abort_run
    use mqc_resources, only: resources_t
@@ -233,6 +234,7 @@ program main
       call logger%info("Total processing time: "//to_char(my_timer%get_elapsed_time())//" s")
    end if
 
+   call release_terco_efp()
    call mqc_config%destroy()
    call resources%mpi_comms%world_comm%finalize()
    call resources%mpi_comms%node_comm%finalize()

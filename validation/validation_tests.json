@@ -457,6 +457,49 @@
             "reference_note": "The energy and gradient of the CPU backend for the same deck with backend 'libcint'. Over a fitted reference the two backends differentiate one energy by the same operators, and terco's gradient is 3e-10 hartree/bohr from this one; the CPU backend's own is held to a numpy reference in validation_tests_cpu.json."
         },
         {
+            "name": "EFP2 gradient of two waters with different basis sets (terco)",
+            "input": "inputs/gpu/terco/efp/water_dimer_efp_mixed_gradient.json",
+            "expected_energy": -0.0024195228,
+            "expected_gradient": [
+                [
+                    0.002040914334,
+                    0.001095863,
+                    -0.002035100928
+                ],
+                [
+                    -0.002972655407,
+                    0.00141123251,
+                    -0.000989408258
+                ],
+                [
+                    0.001037056823,
+                    -0.000657550266,
+                    0.000470626318
+                ],
+                [
+                    0.002217026887,
+                    -0.001970631819,
+                    -0.000443594325
+                ],
+                [
+                    -0.002275920676,
+                    0.00073095019,
+                    0.002221126211
+                ],
+                [
+                    -4.6421961e-05,
+                    -0.000609863616,
+                    0.000776350982
+                ]
+            ],
+            "gradient_tolerance": 1e-09,
+            "check_translation": true,
+            "translation_tolerance": 1e-10,
+            "type": "unfragmented",
+            "requires": "terco",
+            "reference_note": "The reference of the same deck on the CPU, from tools/efp_validation/gradient_by_differences.py: differences of the CPU backend's energy at a step of 5e-4. terco shares no code with it."
+        },
+        {
             "name": "RI-MP2 gradient H2O cc-pvdz/cc-pvdz-rifit frozen 1 (terco)",
             "input": "inputs/gpu/terco/ri-mp2/grad_water_rimp2.json",
             "expected_energy": -76.22792243861,
