@@ -29,13 +29,16 @@ jobs:
       matrix:
         include:
           # The oldest gfortran the project claims, and the newest.
-          - {compiler: gcc, version: "11", fc: gfortran}
-          - {compiler: gcc, version: "15", fc: gfortran}
+          - {compiler: gcc, version: "11", fc: gfortran, generator: Ninja}
+          - {compiler: gcc, version: "15", fc: gfortran, generator: Ninja}
           # 2025.0 and 2025.1 stop with an internal error on
           # mqc_json_config_reader.f90; 2026.2 compiles it.
-          - {compiler: ifx, version: "2026.2.0", fc: ifx}
+          # conda's linker does not bring libatomic in by itself.
+          - {compiler: ifx, version: "2026.2.0", fc: ifx, generator: Ninja, libraries: -latomic}
           # Ubuntu's own: conda-forge's flang comes without omp_lib.
-          - {compiler: flang, version: "20", fc: flang-20}
+          # Makefiles, because its preprocessor folds long lines and CMake's scan
+          # for Ninja then misses a `submodule` statement.
+          - {compiler: flang, version: "20", fc: flang-20, generator: Unix Makefiles}
     steps:
       - uses: actions/checkout@v4
 
@@ -88,10 +91,11 @@ jobs:
           ${{ matrix.fc }} --version
           BLAS=${BLAS:-/usr/lib/x86_64-linux-gnu/openblas-serial/libopenblas.so}
           test -e "$BLAS"
-          cmake -B build -G Ninja \
+          cmake -B build -G "${{ matrix.generator }}" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_Fortran_COMPILER=${{ matrix.fc }} \
             -DCMAKE_C_COMPILER=/usr/bin/gcc \
+            -DCMAKE_Fortran_STANDARD_LIBRARIES="${{ matrix.libraries }}" \
             -DMQC_ENABLE_MPI=OFF \
             -DMQC_ENABLE_TBLITE=OFF \
             -DBLAS_LIBRARIES="$BLAS" \
@@ -105,12 +109,13 @@ jobs:
       # Hessians, against PySCF. A miscompiled kernel shows here and in nothing
       # above. The runner's own exit status is what fails the job.
       - name: Check the numbers
+        id: check
         run: |
           cd validation
           python3 run_validation.py --manifest validation_tests_cpu.json -t "H2O cc-pvdz"
 
       - name: Show the first failed logs
-        if: failure()
+        if: failure() && steps.check.outcome == 'failure'
         run: |
-          cd validation/validation_logs
+          cd validation/validation_logs || exit 0
           grep -L "Return code: 0" *.log | head -3 | xargs -r tail -n 60
