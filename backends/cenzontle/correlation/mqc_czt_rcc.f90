@@ -1686,11 +1686,10 @@ contains
       real(dp), allocatable :: tauij(:, :), work(:, :), accab(:, :)
       integer :: i, j, a, b, c, d, p
 
-      ! Each occupied pair writes its own (a,b) block of `t2n` and reads nothing
-      ! another pair writes, so the pair loop threads with no reduction and no
-      ! ordering question. The products inside are n_vir cubed, but there are
-      ! naux of them per pair and n_occ^2 pairs, so the outer loop has far more
-      ! parallelism to give.
+      ! A pair i >= j writes the (i,j) and (j,i) blocks of `t2n`, which no other
+      ! pair does, so the pair loop threads with no reduction and no ordering
+      ! question. That is n_occ (n_occ + 1)/2 tasks, and threads beyond that
+      ! many have nothing to do.
       !$omp parallel default(none) &
       !$omp    shared(eris, tau, t2n, no, nv, naux) &
       !$omp    private(i, j, a, b, c, d, p, tauij, work, accab)
