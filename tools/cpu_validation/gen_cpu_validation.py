@@ -5959,11 +5959,11 @@ def minimal_basis_entries(written, dry_run):
     return entries
 
 
-#: Cases run a second time with `keywords.scf.eri_path` set to `hybrid`, named
-#: by the deck they repeat. Every other deck leaves the key out and runs on
-#: `rys`, which is how the other paths could ignore the range-separation
-#: parameter unseen: water in wB97X was 6.4 hartree too low with this suite
-#: green. `hybrid` reaches the kernels of both `rotaxis` and `hgp`.
+#: Cases run a second time with `keywords.scf.eri_path` set to `rys`, named by
+#: the deck they repeat. Every other deck leaves the key out and runs on the
+#: default, `hybrid`, which reaches the kernels of both `rotaxis` and `hgp`. A
+#: path no deck names goes untested: `hybrid` once ignored the range-separation
+#: parameter with this suite green.
 ERI_PATH_CASES = [
     "rhf/cpu_water_6-31g_st_",          # L shells and Cartesian d
     "rhf/cpu_h2s_6-31g_st__st_",        # second row, deep contractions
@@ -5973,7 +5973,7 @@ ERI_PATH_CASES = [
     "dft/cpu_water_cc-pvdz_wb97x",      # range separated
     "dft/cpu_water_cc-pvdz_camb3lyp",   # range separated, with full-range exchange
     "udft/cpu_ch3_cc-pvdz_wb97x",
-    # Gradients take libfint's four-centre `grad4` off the Rys path. None is
+    # Off this path gradients take libfint's four-centre `grad4`. None is
     # range separated: an unfitted gradient there is refused.
     "gradient/cpu_ch4_6-31g_st__st__grad",
     "gradient/cpu_ch3_cc-pvdz_grad",
@@ -5982,7 +5982,7 @@ ERI_PATH_CASES = [
 
 
 def eri_path_entries(tests, written, dry_run):
-    """The cases of ERI_PATH_CASES, on the hybrid integral path.
+    """The cases of ERI_PATH_CASES, on the Rys integral path.
 
     Derived from `tests`, the entries already made: same deck but for the one
     key, same reference. The path is not part of the physics, so PySCF's number
@@ -5992,14 +5992,14 @@ def eri_path_entries(tests, written, dry_run):
     entries = []
     for case in ERI_PATH_CASES:
         source = by_input[deck_for(CPU_MQC, case)]
-        deck = deck_for(f"{CPU_MQC}/eri_path", case.split("/")[1] + "_hybrid")
+        deck = deck_for(f"{CPU_MQC}/eri_path", case.split("/")[1] + "_rys")
         written.add(str((VALIDATION / deck).relative_to(INPUTS)))
         if not dry_run:
             d = json.loads((VALIDATION / source["input"]).read_text())
-            d["keywords"]["scf"]["eri_path"] = "hybrid"
+            d["keywords"]["scf"]["eri_path"] = "rys"
             _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
         entry = dict(source)
-        entry["name"] = source["name"].replace(" (CPU)", " on the hybrid integral path (CPU)")
+        entry["name"] = source["name"].replace(" (CPU)", " on the Rys integral path (CPU)")
         entry["input"] = deck
         entries.append(entry)
         print(f"{entry['name']}: reference of {source['input']}", flush=True)
@@ -6719,7 +6719,7 @@ def main():
                          "into the existing manifest, leaving every other "
                          "entry and deck untouched")
     ap.add_argument("--only-eri-path", action="store_true",
-                    help="write only the decks on the hybrid integral path and "
+                    help="write only the decks on the Rys integral path and "
                          "splice their entries into the existing manifest, "
                          "leaving every other entry and deck untouched")
     ap.add_argument("--only-x2c", action="store_true",
