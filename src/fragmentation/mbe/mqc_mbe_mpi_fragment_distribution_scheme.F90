@@ -10,12 +10,14 @@ submodule(mqc_mbe_fragment_distribution_scheme) mpi_fragment_work_smod
 
 contains
 
-   subroutine build_hessian_task_table(polymers, total_fragments, sys_geom, expand, &
+   subroutine build_hessian_task_table(polymers, total_fragments, sys_geom, expand, method_config, &
                                        task_rows, task_offset, frag_natoms, total_tasks, world_comm)
       !! Expand the screened fragment list into the flat list of independent evaluations
       !!
       !! A Hessian needs 6*n_atoms + 1 gradient evaluations per fragment, none of
       !! them dependent on any other, and each becomes its own schedulable task.
+      !! A fragment expected to have an analytic Hessian is one task instead, with
+      !! `DISP_WHOLE_FRAGMENT` for its code.
       !!
       !! A task row is the fragment's polymer row plus one trailing column holding the
       !! displacement code:
@@ -30,21 +32,25 @@ contains
       integer(int64), intent(in) :: total_fragments
       type(system_geometry_t), intent(in) :: sys_geom
       logical, intent(in) :: expand  !! .false. -> one task per fragment (energy/gradient runs)
+      type(method_config_t), intent(in) :: method_config
       integer, allocatable, intent(out) :: task_rows(:, :)      !! (total_tasks, n_cols+1)
       integer(int64), allocatable, intent(out) :: task_offset(:)    !! first task index of each fragment
-      integer, allocatable, intent(out) :: frag_natoms(:)       !! capped atom count of each fragment
+      integer, allocatable, intent(out) :: frag_natoms(:)
+         !! capped atom count of each expanded fragment, `TASK_WHOLE` for one kept whole
       integer(int64), intent(out) :: total_tasks
       type(comm_t), intent(in) :: world_comm
 
       type(physical_fragment_t) :: frag
       type(error_t) :: error
+      class(qc_method_t), allocatable :: calculator
       integer(int64) :: f, base
       integer :: fragment_size, k, n_disp, n_cols
 
       n_cols = size(polymers, 2)
       allocate (frag_natoms(total_fragments))
       allocate (task_offset(total_fragments))
-      frag_natoms = 0
+      frag_natoms = TASK_WHOLE
+      if (expand) allocate (calculator, source=create_method(method_config))
 
       total_tasks = 0_int64
       do f = 1_int64, total_fragments
@@ -57,11 +63,12 @@ contains
                call logger%error("build_hessian_task_table: "//error%get_full_trace())
                call abort_run(world_comm, 1)
             end if
-            frag_natoms(f) = frag%n_atoms
+            if (.not. calculator%expects_analytic_hessian(frag)) frag_natoms(f) = frag%n_atoms
             call frag%destroy()
-            total_tasks = total_tasks + 1_int64 + 2_int64*3_int64*int(frag_natoms(f), int64)
-         else
-            total_tasks = total_tasks + 1_int64
+         end if
+         total_tasks = total_tasks + 1_int64
+         if (frag_natoms(f) /= TASK_WHOLE) then
+            total_tasks = total_tasks + 2_int64*3_int64*int(frag_natoms(f), int64)
          end if
       end do
 
@@ -74,8 +81,7 @@ contains
          ! Reference point first
          task_rows(base, 1:n_cols) = polymers(f, 1:n_cols)
          task_rows(base, n_cols + 1) = 0
-         if (.not. expand) then
-            ! Energy/gradient runs keep one task per fragment
+         if (frag_natoms(f) == TASK_WHOLE) then
             task_rows(base, n_cols + 1) = DISP_WHOLE_FRAGMENT
             cycle
          end if
@@ -149,7 +155,7 @@ contains
    end subroutine send_task_payload_from_row
 
    module subroutine do_fragment_work(fragment_idx, result, method_config, phys_frag, calc_type, world_comm, &
-                                      print_geometry, sole_calculation)
+                                      print_geometry, sole_calculation, hessian_declined)
       !! Process a single fragment for quantum chemistry calculation
       !!
       !! The calculator comes from `method_config`; verbosity follows the global
@@ -173,6 +179,9 @@ contains
          !! the inside those are indistinguishable. The difference decides
          !! whether the method may print: the user's single calculation may,
          !! two hundred dimers may not, and only the caller knows which this is.
+      logical, intent(out), optional :: hessian_declined
+         !! Present asks a Hessian run for the analytic one alone. True when
+         !! there is none, and `result` is then not to be used.
 
       logical :: is_verbose   !! Print something once per fragment
       logical :: is_sole      !! This is the run's only calculation
@@ -182,6 +191,7 @@ contains
       class(qc_method_t), allocatable :: calculator  !! Polymorphic calculator instance
 
       calc_type_local = calc_type
+      if (present(hessian_declined)) hessian_declined = .false.
       show_geometry = .true.
       if (present(print_geometry)) show_geometry = print_geometry
       is_sole = .false.
@@ -227,7 +237,12 @@ contains
          case (CALC_TYPE_GRADIENT)
             call calculator%calc_gradient(phys_frag, result)
          case (CALC_TYPE_HESSIAN)
-            call calculator%calc_hessian(phys_frag, result)
+            if (present(hessian_declined)) then
+               call calculator%try_analytic_hessian(phys_frag, result)
+               hessian_declined = .not. (result%has_error .or. result%has_hessian)
+            else
+               call calculator%calc_hessian(phys_frag, result)
+            end if
          case default
             call result%error%set(ERROR_VALIDATION, "Unknown calc_type: "//calc_type_to_string(calc_type_local))
             result%has_error = .true.
@@ -283,6 +298,13 @@ contains
       n_atoms = frag_natoms(f)
       n_disp = 3*n_atoms
       base = task_offset(f)
+
+      if (n_atoms == TASK_WHOLE) then
+         ! One rank did it all; there is nothing to difference.
+         frag_result = task_results(base)
+         call task_results(base)%destroy()
+         return
+      end if
 
       fragment_size = fragment_size_of(polymers(f, :))
       call build_fragment_from_indices(sys_geom, polymers(f, 1:fragment_size), frag, error, sys_geom%bonds)
@@ -376,12 +398,16 @@ contains
       integer(int64) :: last_task
 
       do while (next_frag <= total_fragments)
-         last_task = task_offset(next_frag) + 2_int64*3_int64*int(frag_natoms(next_frag), int64)
+         if (frag_natoms(next_frag) == TASK_WHOLE) then
+            if (.not. task_results(task_offset(next_frag))%has_hessian) return
+         else
+            last_task = task_offset(next_frag) + 2_int64*3_int64*int(frag_natoms(next_frag), int64)
 
-         do while (scan_pos <= last_task)
-            if (.not. task_results(scan_pos)%has_gradient) return
-            scan_pos = scan_pos + 1_int64
-         end do
+            do while (scan_pos <= last_task)
+               if (.not. task_results(scan_pos)%has_gradient) return
+               scan_pos = scan_pos + 1_int64
+            end do
+         end if
 
          call assemble_one_fragment_hessian(next_frag, polymers, sys_geom, task_results, &
                                             task_offset, frag_natoms, step, frag_results(next_frag), &
@@ -488,8 +514,9 @@ contains
       group0_done = 0
       local_node_done = 0
 
-      ! A Hessian fans each fragment out into its 6N+1 independent gradient
-      ! evaluations; energy and gradient runs stay one task per fragment.
+      ! A Hessian fans each fragment that has no analytic one out into its 6N+1
+      ! independent gradient evaluations; energy and gradient runs stay one
+      ! task per fragment.
       ! `hessian.method = "numerical"` is the exception: its 1 + 18 N**2 energy
       ! evaluations are not gradient tasks, so each fragment stays whole and
       ! is differenced by the one rank that takes it (`calc_hessian`).
@@ -508,7 +535,7 @@ contains
       end if
       hessian_step = ctx%method_config%hessian_displacement
       call build_hessian_task_table(ctx%polymers, ctx%total_fragments, ctx%sys_geom, expand_displacements, &
-                                    task_rows, task_offset, frag_natoms, total_tasks, &
+                                    ctx%method_config, task_rows, task_offset, frag_natoms, total_tasks, &
                                     ctx%resources%mpi_comms%world_comm)
 
       ! Allocate storage for results
@@ -522,8 +549,9 @@ contains
       if (expand_displacements) allocate (frag_results(ctx%total_fragments))
 
       if (expand_displacements) then
-         call logger%info("Hessian displacements flattened into the fragment queue:")
+         call logger%info("Hessian tasks in the fragment queue:")
          call logger%info("  Fragments:            "//to_char(ctx%total_fragments))
+         call logger%info("  Kept whole, analytic: "//to_char(count(frag_natoms == TASK_WHOLE)))
          call logger%info("  Schedulable tasks:    "//to_char(total_tasks))
          call logger%info("  Max useful ranks:     "//to_char(total_tasks)//" (was "// &
                           to_char(ctx%total_fragments)//")")

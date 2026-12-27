@@ -1033,7 +1033,8 @@ Specifies the calculation type:
 
 - ``Energy``: Single-point energy calculation
 - ``Gradient``: Energy + analytical gradient (if method supports it)
-- ``Hessian``: Second derivatives by finite difference, plus vibrational analysis
+- ``Hessian``: Second derivatives, analytic where the method has them and by
+  finite difference elsewhere (:doc:`analytic_hessians`), plus vibrational analysis
 - ``Optimize``: Minimize the geometry, calling the method for a gradient at each
   step. ``Optimization`` and ``Opt`` are accepted for the same thing. Needs a build
   with the optimizer, and a method that has gradients. See

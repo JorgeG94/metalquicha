@@ -441,8 +441,9 @@ contains
       !! Run the whole system as one calculation (`nlevel = 0`)
       !!
       !! Rank 0 alone for a single molecule; every rank for a multi-molecule
-      !! run, each with its own. A Hessian across more than one rank goes to
-      !! `distributed_unfragmented_hessian`, which spreads the displacements.
+      !! run, each with its own. A Hessian that has to be differenced across
+      !! more than one rank goes to `distributed_unfragmented_hessian`, which
+      !! spreads the displacements; an analytic one is rank 0's.
       type(comm_t), intent(in) :: world_comm  !! Global MPI communicator
       type(system_geometry_t), intent(in) :: sys_geom  !! Complete system geometry
       type(driver_config_t), intent(in) :: config  !! Driver configuration (includes method_config, calc_type, etc.)
@@ -451,20 +452,40 @@ contains
          !! JSON output data. Required, because a distributed Hessian has no
          !! other route back to `result_out`.
 
+      integer(int32) :: declined   !! 1 when there is no analytic Hessian to have
+      logical :: no_analytic
+
       ! For Hessian calculations with multiple ranks, use distributed approach
       ! Not with `properties.raman`: the distributed form is a queue of displaced
       ! gradients, and the polarizability derivatives come only with a Hessian
       ! the backend builds whole, so that run stays on one rank.
       if (config%calc_type == CALC_TYPE_HESSIAN .and. world_comm%size() > 1 &
           .and. .not. config%method_config%properties%raman) then
+         ! The analytic Hessian first, where the method has one: extra ranks are
+         ! no reason to replace it by differences. Only the backend knows, some
+         ! of it after the SCF, so rank 0 asks and the others wait to hear.
+         declined = 1
+         if (config%method_config%hessian_method == HESSIAN_METHOD_ANALYTIC) then
+            if (world_comm%rank() == 0) then
+               call unfragmented_calculation(sys_geom, config, result_out, json_data, &
+                                             hessian_declined=no_analytic)
+               if (.not. no_analytic) declined = 0
+            end if
+            call bcast(world_comm, declined, 1_int32, 0_int32)
+         end if
+         if (declined == 0) then
+            if (world_comm%rank() == 0) then
+               call logger%info("  analytic Hessian computed by rank 0 alone, with its threads; "// &
+                                'keywords.hessian.method = "semi-numerical" spreads '// &
+                                "displacements over the ranks instead")
+            end if
+            return
+         end if
+
          if (world_comm%rank() == 0) then
             call logger%large_info(" ")
             call logger%large_info("Running distributed unfragmented Hessian calculation")
             call logger%large_info("  MPI ranks: "//to_char(world_comm%size()))
-            if (config%method_config%hessian_method == HESSIAN_METHOD_ANALYTIC) then
-               call logger%large_info("  taken by finite differences distributed across the ranks; "// &
-                                      'keywords.hessian.method = "analytic" applies to a single-rank run')
-            end if
             call logger%large_info(" ")
          end if
          call distributed_unfragmented_hessian(world_comm, sys_geom, config, json_data)
