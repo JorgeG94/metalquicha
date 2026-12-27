@@ -31,8 +31,11 @@ jobs:
           # The oldest gfortran the project claims, and the newest.
           - {compiler: gcc, version: "11", fc: gfortran}
           - {compiler: gcc, version: "15", fc: gfortran}
-          - {compiler: intel, version: "2025.0", fc: ifx}
-          - {compiler: flang, version: "22.1.8", fc: flang}
+          # 2025.0 and 2025.1 stop with an internal error on
+          # mqc_json_config_reader.f90; 2026.2 compiles it.
+          - {compiler: ifx, version: "2026.2.0", fc: ifx}
+          # Ubuntu's own: conda-forge's flang comes without omp_lib.
+          - {compiler: flang, version: "20", fc: flang-20}
     steps:
       - uses: actions/checkout@v4
 
@@ -43,26 +46,37 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libopenblas-serial-dev ninja-build
 
-      - name: Set up gfortran or ifx
-        if: matrix.compiler != 'flang'
+      - name: Set up gfortran
+        if: matrix.compiler == 'gcc'
         uses: fortran-lang/setup-fortran@v1.11.0
         with:
-          compiler: ${{ matrix.compiler }}
+          compiler: gcc
           version: ${{ matrix.version }}
 
       - name: Set up flang
         if: matrix.compiler == 'flang'
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends \
+            flang-20 libflang-20-dev libomp-20-dev
+
+      # With conda's OpenBLAS beside it: ifx links with conda's own linker,
+      # which cannot find the gfortran runtime the system one wants.
+      - name: Set up conda
+        if: matrix.compiler == 'ifx'
         uses: conda-incubator/setup-miniconda@v3
         with:
           miniforge-version: latest
-          activate-environment: flang
-      - name: Install flang
-        if: matrix.compiler == 'flang'
+          activate-environment: ifx
+          auto-activate-base: false
+      - name: Set up ifx
+        if: matrix.compiler == 'ifx'
         shell: bash -el {0}
         run: |
-          conda install -y -c conda-forge flang=${{ matrix.version }} "flang-rt_linux-64" "llvm-openmp"
-          dirname "$(command -v flang)" >> "$GITHUB_PATH"
+          conda install -y -q -c conda-forge \
+            ifx_linux-64=${{ matrix.version }} "openblas=*=pthreads*"
+          echo "$CONDA_PREFIX/bin" >> "$GITHUB_PATH"
           echo "LD_LIBRARY_PATH=$CONDA_PREFIX/lib" >> "$GITHUB_ENV"
+          echo "BLAS=$CONDA_PREFIX/lib/libopenblas.so" >> "$GITHUB_ENV"
 
       # No MPI and no tblite. An MPI's Fortran modules belong to the compiler
       # that built them, so each of these would need its own, and tblite does
@@ -72,7 +86,7 @@ jobs:
         run: |
           nproc
           ${{ matrix.fc }} --version
-          BLAS=/usr/lib/x86_64-linux-gnu/openblas-serial/libopenblas.so
+          BLAS=${BLAS:-/usr/lib/x86_64-linux-gnu/openblas-serial/libopenblas.so}
           test -e "$BLAS"
           cmake -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
@@ -94,3 +108,9 @@ jobs:
         run: |
           cd validation
           python3 run_validation.py --manifest validation_tests_cpu.json -t "H2O cc-pvdz"
+
+      - name: Show the first failed logs
+        if: failure()
+        run: |
+          cd validation/validation_logs
+          grep -L "Return code: 0" *.log | head -3 | xargs -r tail -n 60
