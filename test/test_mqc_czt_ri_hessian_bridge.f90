@@ -29,6 +29,7 @@ module test_mqc_czt_ri_hessian_bridge
    !! the bridge only as an addition to the former. The fitted run is compared
    !! with the conventional one, the same deck without a named auxiliary basis,
    !! and the two must agree to the fitting error and not to the last digit.
+   use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, HESSIAN_METHOD_SEMI_NUMERICAL
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
    use pic_logger, only: logger => global_logger, info_level, performance_level
@@ -77,6 +78,7 @@ contains
                                dh_declined), &
                   new_unittest("b2plyp_fitted_hessian_and_dipole_derivatives", &
                                dh_fitted_against_conventional), &
+                  new_unittest("only_a_likely_analytic_hessian_is_expected", expectations), &
                   new_unittest("coupled_cluster_gradient_refuses_what_it_cannot_do", &
                                cc_gradient_refusals) &
                   ]
@@ -170,6 +172,44 @@ contains
       method%options%density_tol = 1.0e-10_dp
       method%options%max_iter = 200
    end subroutine mp2_options
+
+   subroutine expectations(error)
+      !! `expects_analytic_hessian`, which keeps a fragment whole in the MPI
+      !! Hessian queues, against what the bridge covers
+      type(error_type), allocatable, intent(out) :: error
+
+      type(hf_method_t) :: method
+      type(physical_fragment_t) :: fragment
+
+      call water_fragment(fragment)
+      call mp2_options(method, REAL_AUX)
+      call check(error, method%expects_analytic_hessian(fragment), "a closed shell RI-MP2 has one")
+      if (allocated(error)) return
+
+      fragment%n_caps = 1
+      call check(error,.not. method%expects_analytic_hessian(fragment), "a capped fragment has none")
+      if (allocated(error)) return
+      fragment%n_caps = 0
+
+      fragment%multiplicity = 3
+      call check(error,.not. method%expects_analytic_hessian(fragment), "an open shell has none")
+      if (allocated(error)) return
+      fragment%multiplicity = 1
+
+      method%options%hessian_method = HESSIAN_METHOD_SEMI_NUMERICAL
+      call check(error,.not. method%expects_analytic_hessian(fragment), &
+                 "the deck asked for differences")
+      if (allocated(error)) return
+      method%options%hessian_method = HESSIAN_METHOD_ANALYTIC
+
+      method%options%scs_os = 1.2_dp
+      call check(error,.not. method%expects_analytic_hessian(fragment), "a spin-scaled MP2 has none")
+      if (allocated(error)) return
+      method%options%scs_os = 1.0_dp
+
+      method%options%run_cc = .true.
+      call check(error,.not. method%expects_analytic_hessian(fragment), "coupled cluster has none")
+   end subroutine expectations
 
    subroutine mp2_declined(error)
       !! RI-MP2 through `hf_method_t%calc_hessian`: the metric check ahead of the

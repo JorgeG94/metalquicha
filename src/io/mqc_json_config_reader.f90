@@ -35,7 +35,9 @@ module mqc_json_config_reader
    use mqc_calc_types, only: calc_type_from_string, calc_type_to_string, &
                              CALC_TYPE_UNKNOWN, CALC_TYPE_ENERGY, &
                              CALC_TYPE_INTERACTION_ENERGY, CALC_TYPE_HESSIAN, &
-                             CALC_TYPE_GRADIENT
+                             CALC_TYPE_GRADIENT, CALC_TYPE_COMPOSITE
+   use mqc_basis_utils, only: normalize_basis_name
+   use mqc_composite_types, only: fitting_set
    use mqc_calculation_defaults, only: N_COUPLING_TERMS, COUPLING_FC, COUPLING_SD, COUPLING_PSO, &
                                        COUPLING_DSO, &
                                        EFP_RESPONSE_AUTO, EFP_RESPONSE_DENSE, &
@@ -332,7 +334,7 @@ contains
       if (config%calc_type == CALC_TYPE_UNKNOWN) then
          call error%set(ERROR_VALIDATION, "unknown driver '"//trim(text)// &
                         "'. Accepted: energy, gradient, hessian, optimize, "// &
-                        "dynamics, makefp, conformers, interactionenergy")
+                        "dynamics, makefp, conformers, interactionenergy, composite")
          return
       end if
       ! The points are fixed in space. A driver that moves the atoms would
@@ -588,6 +590,9 @@ contains
                         config%hessian_response_max_iter)
       call optional_int(json, "keywords.hessian.response_batch", config%hessian_response_batch)
       call read_hessian_method(json, config, error)
+      if (error%has_error()) return
+
+      call read_composite(json, config, error)
       if (error%has_error()) return
 
       call read_excited_states(json, config, error)
@@ -1923,6 +1928,85 @@ contains
          config%spin_spin_terms(term) = .true.
       end do
    end subroutine read_coupling_terms
+
+   subroutine read_composite(json, config, error)
+      !! `keywords.composite`, and what the driver of that name leaves no room for
+      type(json_file), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.composite"
+      character(len=:), allocatable :: text
+      logical :: found
+      integer :: n_sets, i
+
+      call json%info(KEY, found=found)
+      if (config%calc_type /= CALC_TYPE_COMPOSITE) then
+         if (found) then
+            call error%set(ERROR_VALIDATION, KEY//' is only read by driver "Composite", and '// &
+                           "this deck asks for driver '"//calc_type_to_string(config%calc_type)// &
+                           "'. It would be ignored.")
+         end if
+         return
+      end if
+
+      call json%info("properties", found=found)
+      if (found) then
+         call error%set(ERROR_VALIDATION, 'driver "Composite" computes no properties: it runs '// &
+                        "several wave functions, and none of them is the composite one")
+         return
+      end if
+
+      call optional_logical(json, KEY//".optimize", config%composite%optimize)
+      call optional_logical(json, KEY//".frequencies", config%composite%frequencies)
+      call optional_real(json, KEY//".frequency_scale", config%composite%frequency_scale)
+      call optional_int(json, KEY//".symmetry_number", config%composite%symmetry_number)
+      call optional_logical(json, KEY//".core_valence", config%composite%core_valence)
+
+      call json%info(KEY//".cbs_basis", found=found, n_children=n_sets)
+      if (found) then
+         if (n_sets /= size(config%composite%cbs_basis)) then
+            call error%set(ERROR_VALIDATION, KEY//".cbs_basis must name two basis sets, "// &
+                           "smaller first, as in ['aug-cc-pvtz', 'aug-cc-pvqz']")
+            return
+         end if
+         do i = 1, n_sets
+            call take_basis(KEY//".cbs_basis("//int_to_key(i)//")", config%composite%cbs_basis(i))
+            if (error%has_error()) return
+         end do
+      end if
+      call take_basis(KEY//".cc_basis", config%composite%cc_basis)
+      if (error%has_error()) return
+      call take_basis(KEY//".core_valence_basis", config%composite%core_valence_basis)
+      if (error%has_error()) return
+
+      call config%composite%validate(error)
+      if (error%has_error()) return
+
+      ! What the geometry and the frequencies default to.
+      if (.not. allocated(config%basis)) config%basis = "cc-pvtz"
+      if (.not. allocated(config%aux_basis) .and. .not. allocated(config%corr_aux_basis)) then
+         config%corr_aux_basis = fitting_set(config%basis)
+      end if
+
+   contains
+
+      subroutine take_basis(path, name)
+         !! A basis set name, refused rather than cut short
+         character(len=*), intent(in) :: path
+         character(len=*), intent(inout) :: name
+
+         if (allocated(text)) deallocate (text)
+         call optional_string(json, path, text)
+         if (.not. allocated(text)) return
+         if (len_trim(text) > len(name)) then
+            call error%set(ERROR_VALIDATION, path//" is too long to be a basis set name")
+            return
+         end if
+         name = normalize_basis_name(text)
+      end subroutine take_basis
+
+   end subroutine read_composite
 
    subroutine read_hessian_method(json, config, error)
       !! `keywords.hessian.method`, as a `HESSIAN_METHOD_*` code, or a refusal

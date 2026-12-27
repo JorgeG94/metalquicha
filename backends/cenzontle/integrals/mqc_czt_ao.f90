@@ -372,9 +372,11 @@ contains
       logical, intent(in), optional :: shell_mask(:)
       integer, intent(in), optional :: ao_offset(:)
       real(dp), intent(inout) :: ao(:, :)
-      real(dp), intent(inout), optional :: grad(:, :, :)
-      real(dp), intent(inout), optional :: hess(:, :, :)
-      real(dp), intent(inout), optional :: deriv3(:, :, :)
+      ! Allocatable because the caller's are: an absent allocatable may not be
+      ! passed to an optional dummy that is not, and flang crashes on it.
+      real(dp), allocatable, intent(inout), optional :: grad(:, :, :)
+      real(dp), allocatable, intent(inout), optional :: hess(:, :, :)
+      real(dp), allocatable, intent(inout), optional :: deriv3(:, :, :)
 
       integer :: l_max, n_cart_max, n_sph_max, n_rad
       integer :: ichunk, p0, np, ish, l, nprim, nctr, ic, ip, iatom, k, p
@@ -573,9 +575,9 @@ contains
       real(dp), intent(in) :: rad(:, :)  !! (chunk, 4) R, R', R'', R''' summed over primitives
       real(dp), intent(in) :: dd(:, :)   !! (chunk, 3) displacement from the shell's centre
       real(dp), intent(inout) :: ao(:, :)
-      real(dp), intent(inout), optional :: grad(:, :, :)
-      real(dp), intent(inout), optional :: hess(:, :, :)
-      real(dp), intent(inout), optional :: deriv3(:, :, :)
+      real(dp), allocatable, intent(inout), optional :: grad(:, :, :)
+      real(dp), allocatable, intent(inout), optional :: hess(:, :, :)
+      real(dp), allocatable, intent(inout), optional :: deriv3(:, :, :)
 
       integer, parameter :: HESS_J(AO_HESS_COMP) = [1, 1, 1, 2, 2, 3]
       integer, parameter :: HESS_K(AO_HESS_COMP) = [1, 2, 3, 2, 3, 3]

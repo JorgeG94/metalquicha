@@ -31,6 +31,7 @@ chemistry program built around fragment methods: the many-body expansion
 | `src/fragmentation/` | `mqc_mbe.f90` (MBE), `mqc_gmbe_utils.f90` (overlapping fragments), `mqc_physical_fragment.f90` (fragments, hydrogen caps) |
 | `src/methods/` | `dispatch/` (what `model.method` resolves to), `scf/`, `dft/`, `ci/`, `stubs/` (the compiled-out twin of each backend) |
 | `src/stepping/`, `src/optimization/`, `src/dynamics/` | `mqc_step_engine.f90`, the MPI loop that computes at one geometry after another; the optimizer and molecular dynamics, which both drive it |
+| `src/composite/` | `driver: "Composite"`: RI-MP2 geometry and frequencies, then RI-MP2 and RI-CCSD(T) single points summed into one energy |
 | `src/vibrational/`, `src/parallel/`, `src/basis/`, `src/utils/` | frequencies and thermochemistry; MPI; basis sets; errors and finite differences |
 | `backends/cenzontle/` | CPU ab initio. `mqc_czt_bridge.f90` is the **only** way in; nothing reaches past it |
 | `backends/terco/`, `backends/cuest/` | GPU backends; `crest/`, `dlfind/`, `hdf5/` are thin adapters |

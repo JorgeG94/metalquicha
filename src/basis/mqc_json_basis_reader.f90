@@ -314,6 +314,10 @@ contains
 
    subroutine build_molecular_basis_json(json_path, element_symbols, mol_basis, error)
       !! Build a molecular basis from a BSE JSON file for a list of atoms
+      !!
+      !! Hydrogen and helium have no core, so the core-valence sets leave them
+      !! out: they take the valence set of the same size from the file beside
+      !! this one. See `coreless_twin`.
       character(len=*), intent(in) :: json_path
       character(len=*), intent(in) :: element_symbols(:)
       type(molecular_basis_type), intent(out) :: mol_basis
@@ -341,7 +345,7 @@ contains
          if (is_new) then
             n_unique = n_unique + 1
             unique_z(n_unique) = z
-            call read_json_basis_element(json_path, element_symbols(iatom), &
+            call read_json_basis_element(element_file(json_path, z), element_symbols(iatom), &
                                          unique_bases(n_unique), error)
             if (error%has_error()) then
                call error%add_context("mqc_json_basis_reader:build_molecular_basis_json")
@@ -388,6 +392,56 @@ contains
       end do
       deallocate (unique_bases, unique_z)
    end subroutine build_molecular_basis_json
+
+   function element_file(json_path, z) result(path)
+      !! The file one element of a basis is read from
+      !!
+      !! `json_path` itself, but for hydrogen or helium missing from a
+      !! core-valence set whose valence set is beside it.
+      character(len=*), intent(in) :: json_path
+      integer, intent(in) :: z   !! Atomic number
+      character(len=:), allocatable :: path
+
+      type(json_file), pointer :: json
+      type(error_t) :: error
+      character(len=:), allocatable :: twin
+      logical :: found
+
+      path = json_path
+      if (z > 2) return
+      twin = coreless_twin(json_path)
+      if (len(twin) == 0) return
+      inquire (file=twin, exist=found)
+      if (.not. found) return
+      call cached_basis_json(json_path, json, error)
+      if (error%has_error()) return
+      call json%info("elements."//int_to_text(z)//".electron_shells", found=found)
+      if (.not. found) path = twin
+   end function element_file
+
+   pure function coreless_twin(json_path) result(twin)
+      !! `cc-pvtz` for `cc-pwcvtz` or `cc-pcvtz`, prefixes and suffixes kept
+      !!
+      !! Empty for a file that is not a core-valence correlation consistent set.
+      character(len=*), intent(in) :: json_path
+      character(len=:), allocatable :: twin
+
+      integer :: at, name_start
+
+      twin = ""
+      name_start = index(json_path, "/", back=.true.) + 1
+      at = index(json_path(name_start:), "cc-pwcv")
+      if (at > 0) then
+         at = at + name_start - 1
+         twin = json_path(1:at - 1)//"cc-pv"//json_path(at + len("cc-pwcv"):)
+         return
+      end if
+      at = index(json_path(name_start:), "cc-pcv")
+      if (at > 0) then
+         at = at + name_start - 1
+         twin = json_path(1:at - 1)//"cc-pv"//json_path(at + len("cc-pcv"):)
+      end if
+   end function coreless_twin
 
    subroutine check_basis_has_its_ecp(basis_name, basis, error, ecp, ghost)
       !! Refuse a basis that needs an effective core potential and was given none
