@@ -959,6 +959,8 @@ addtest(mqc_acknowledgements)
 # compiled whether or not MQC_ENABLE_DLFIND is on, so this runs in CI, where the
 # optimizer backend is off.
 addtest(mqc_optimizer_types)
+# The composite recipe's formulas and refusals. No quantum chemistry.
+addtest(mqc_composite)
 # The integrator on springs, and its files. No quantum chemistry.
 addtest(mqc_molecular_dynamics)
 addtest(mqc_md_rigid)

@@ -261,6 +261,9 @@ set(MQC_BASIS_SETS
     "aug-cc-pvdz-pp-rifit;aug-cc-pvtz-pp-rifit;aug-cc-pvqz-pp-rifit;aug-cc-pv5z-pp-rifit"
     "aug-cc-pwcvdz-rifit;aug-cc-pwcvtz-rifit;aug-cc-pwcvqz-rifit;aug-cc-pwcv5z-rifit"
     "aug-cc-pwcvdz-pp-rifit;aug-cc-pwcvtz-pp-rifit;aug-cc-pwcvqz-pp-rifit;aug-cc-pwcv5z-pp-rifit"
+    # The orbital sets the composite energy extrapolates from and corrects the
+    # core with (driver "Composite"); their fits are in the block above.
+    "aug-cc-pvqz;aug-cc-pwcvtz"
     # Explicitly correlated runs: the orbital sets made for them, and the OptRI
     # sets that fill the complementary space. The matching correlation fit is
     # the aug-cc-pVnZ-RIFIT above.

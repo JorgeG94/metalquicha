@@ -30,6 +30,7 @@ import sys
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parents[2]
 BASIS_DIR = REPO / "basis_sets"
@@ -2764,6 +2765,183 @@ def ri_ccsd_gradient_entries(written, dry_run):
         norm = math.sqrt(sum(c*c for atom in gradient for c in atom))
         print(f"{mol.label:6s} {basis:12s} {label:10s} grad |g|={norm:.10f} "
               f"frozen={frozen} nao={nao:4d} E={energy:.12f}", flush=True)
+    return entries
+
+
+#: `driver: "Composite"`: molecule, the pair extrapolated to the basis set
+#: limit, the coupled cluster basis, the core-valence basis or "" for none, and
+#: the basis RI-MP2 optimizes the geometry and takes its frequencies in, or ""
+#: for a single point at the given geometry. The sets are small ones: what is
+#: checked is that every term is the one it says it is and that they are put
+#: together as documented, which does not depend on their size.
+COMPOSITE_CASES = [
+    ("water", ("cc-pvdz", "cc-pvtz"), "cc-pvdz", "aug-cc-pwcvtz", ""),
+    ("water", ("cc-pvdz", "cc-pvtz"), "cc-pvdz", "", "cc-pvdz"),
+]
+
+COMPOSITE_FREQUENCY_SCALE = 0.95
+
+
+def core_valence_table(basis, symbols):
+    """PySCF's table for a basis, core-valence sets included.
+
+    Those leave hydrogen out. Hydrogen has no core, so its functions are those of the valence set of the
+    same size. The program does the same; see `element_file` in
+    `mqc_json_basis_reader.f90`.
+    """
+    plain = basis.replace("cc-pwcv", "cc-pv")
+    return {s: bse_to_pyscf(plain if s in ("H", "He") else basis, s) for s in symbols}
+
+
+def composite_geometry(atoms, basis, aux, frozen):
+    """The RI-MP2 minimum in Angstrom, and PySCF's thermochemistry there.
+
+    The energy and gradient are `ri_mp2_gradient.py`'s and the Hessian
+    `ri_mp2_hessian.py`'s; the search is SciPy's and the harmonic analysis
+    PySCF's, so nothing here shares code with the program.
+    """
+    import numpy as np
+    from pyscf import gto
+    from pyscf.hessian import thermo
+    from scipy.optimize import minimize
+
+    symbols = [a[0] for a in atoms]
+
+    def rows(x):
+        return [(s, *map(float, r)) for s, r in zip(symbols, x.reshape(-1, 3))]
+
+    def energy_and_gradient(x):
+        # Coordinates in Angstrom, the gradient in Hartree/Bohr.
+        energy, gradient, _ = mqc_ri_mp2_gradient(rows(x), basis, aux, frozen)
+        return energy, np.ravel(gradient) / ANGSTROM_PER_BOHR
+
+    start = np.ravel([a[1:] for a in atoms])
+    found = minimize(energy_and_gradient, start, jac=True, method="BFGS",
+                     options={"gtol": 1e-7})
+    residual = float(np.abs(found.jac).max())
+    if residual > 1e-6:
+        raise SystemExit(f"the reference geometry did not converge: {residual:.1e}")
+    minimum = rows(found.x)
+
+    _, hessian, _ = mqc_ri_mp2_hessian(minimum, basis, aux, frozen)
+    n = len(atoms)
+    hessian = np.reshape(hessian, (3*n, 3*n)).reshape(n, 3, n, 3).transpose(0, 2, 1, 3)
+    mol = gto.M(atom=minimum, basis="sto-3g", unit="Angstrom", verbose=0)
+    modes = thermo.harmonic_analysis(mol, hessian)
+    # PySCF finds the symmetry number itself, and the deck states what it found.
+    zero = SimpleNamespace(mol=mol, e_tot=0.0)
+    scaled = modes["freq_au"] * COMPOSITE_FREQUENCY_SCALE
+    corrections = thermo.thermo(zero, scaled, 298.15, 101325)
+    return minimum, modes["freq_wavenumber"].real.tolist(), corrections
+
+
+def composite_entries(written, dry_run):
+    """Write the composite decks and return their manifest entries."""
+    from pyscf import df, gto
+    from ri_ccsd_gradient import ri_ccsd_energy
+    from ri_mp2_gradient import ri_mp2_energy
+
+    entries = []
+    for name, pair, cc_basis, core_basis, geometry_basis in COMPOSITE_CASES:
+        mol = MOLECULES[name]
+        atoms = mol.atoms
+        symbols = {a[0] for a in atoms}
+        frozen = sum(frozen_core_orbitals(gto.charge(a[0])) for a in atoms)
+        pins = {}
+
+        if geometry_basis:
+            atoms, waves, thermal = composite_geometry(
+                atoms, geometry_basis, geometry_basis + "-rifit", frozen)
+
+        def molecule(basis):
+            """The molecule in one basis, and that basis's fitting set."""
+            m = gto.M(atom=[(a[0], a[1:]) for a in atoms], verbose=0,
+                      basis=core_valence_table(basis, symbols))
+            return m, core_valence_table(basis + "-rifit", symbols)
+
+        def mp2(basis, frozen):
+            """The Hartree-Fock energy and the RI-MP2 correlation energy."""
+            m, fit = molecule(basis)
+            total, mf = ri_mp2_energy(m, df.make_auxmol(m, fit), frozen=frozen)
+            return float(mf.e_tot), float(total - mf.e_tot)
+
+        x, y = ("dtq5".index(b[-2]) + 2 for b in pair)
+        hf, corr = zip(*(mp2(b, frozen) for b in pair))
+        ratio = (y + 1)/(x + 1) * math.exp(-9.0*(math.sqrt(y) - math.sqrt(x)))
+        hf_limit = (hf[1] - ratio*hf[0]) / (1.0 - ratio)
+        corr_limit = (y**3*corr[1] - x**3*corr[0]) / (y**3 - x**3)
+        small_hf, small_mp2 = mp2(cc_basis, frozen)
+        m, fit = molecule(cc_basis)
+        small_cc = float(ri_ccsd_energy(m, fit, frozen=frozen, triples=True)) - small_hf
+        total = hf_limit + corr_limit + small_cc - small_mp2
+        pins.update({
+            f"composite.hf.{pair[0]}": hf[0], f"composite.hf.{pair[1]}": hf[1],
+            "composite.hf.limit": hf_limit,
+            f"composite.mp2_correlation.{pair[0]}": corr[0],
+            f"composite.mp2_correlation.{pair[1]}": corr[1],
+            "composite.mp2_correlation.limit": corr_limit,
+            "composite.ccsd_t_correction.value": small_cc - small_mp2,
+        })
+        if core_basis:
+            core = mp2(core_basis, 0)[1] - mp2(core_basis, frozen)[1]
+            pins["composite.core_valence_correction.value"] = core
+            total += core
+
+        block = {"cbs_basis": list(pair), "cc_basis": cc_basis,
+                 "core_valence": bool(core_basis)}
+        if core_basis:
+            block["core_valence_basis"] = core_basis
+        if geometry_basis:
+            block.update(frequency_scale=COMPOSITE_FREQUENCY_SCALE,
+                         symmetry_number=int(thermal["sym_number"][0]))
+            pins.update({
+                "composite.thermochemistry.zero_point_energy": thermal["ZPE"][0],
+                "composite.thermochemistry.energy_0k": total + thermal["ZPE"][0],
+                "composite.thermochemistry.enthalpy": total + thermal["H_tot"][0],
+                "composite.thermochemistry.gibbs_energy": total + thermal["G_tot"][0],
+            })
+            waves = [round(w, 3) for w in waves]
+            pins["composite.thermochemistry.harmonic_frequencies_cm1"] = {
+                "value": waves, "tolerance": 0.1}
+        else:
+            block.update(optimize=False, frequencies=False)
+
+        stem = f"cpu_{name}_{pair[0]}_{pair[1]}_" + ("opt" if geometry_basis else "sp")
+        deck = deck_for(f"{CPU_MQC}/composite", stem)
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            d = deck_json(xyz_for(mol), geometry_basis or cc_basis, method="ri-mp2",
+                          cc={"tolerance": 1e-11})
+            d["driver"] = "Composite"
+            d["keywords"]["composite"] = block
+            if geometry_basis:
+                # The composite energy is not stationary at the RI-MP2 minimum,
+                # so it feels what is left of the gradient to first order.
+                d["keywords"]["optimization"] = {"gradient_tolerance": 1e-6}
+            path = VALIDATION / deck
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _write_deck(path, json.dumps(d, indent=4) + "\n")
+        entry = {
+            "name": f"Composite {mol.label} {pair[0]}/{pair[1]}, CC in {cc_basis}"
+                    + (f", core in {core_basis}" if core_basis else "")
+                    + (f", RI-MP2/{geometry_basis} geometry and frequencies"
+                       if geometry_basis else "") + " (CPU)",
+            "input": deck,
+            "expected_energy": round(total, 12),
+            "expected_output": {k: round(v, 12) if isinstance(v, float) else v
+                                for k, v in pins.items()},
+            "output_tolerance": 1e-6 if geometry_basis else 1e-8,
+            "type": "unfragmented",
+        }
+        if geometry_basis:
+            entry["tolerance"] = 1e-6
+            entry["requires"] = "dlfind"
+            entry["reference_note"] = (
+                "the two geometries differ by about 1e-5 Bohr, because the program fits the "
+                "Z-vector operator of its RI-MP2 gradient and the reference does not (see "
+                "GRADIENT_RI_MP2_TOLERANCE). The terms move by 2e-7 with it.")
+        entries.append(entry)
+        print(f"{mol.label:6s} composite {pair} E={total:.12f}", flush=True)
     return entries
 
 
@@ -6497,6 +6675,10 @@ def main():
                     help="write only the sf-X2C-1e decks and splice their "
                          "entries into the existing manifest, leaving every "
                          "other entry and deck untouched")
+    ap.add_argument("--only-composite", action="store_true",
+                    help="write only the composite decks and splice their "
+                         "entries into the existing manifest, leaving every "
+                         "other entry and deck untouched")
     ap.add_argument("--only-f12", action="store_true",
                     help="write only the F12 decks and splice their "
                          "entries into the existing manifest, leaving every "
@@ -6553,6 +6735,19 @@ def main():
                              if t["input"] not in new_inputs] + entries
         MANIFEST.write_text(json.dumps(manifest, indent=4) + "\n")
         print(f"\nspliced {len(entries)} entries into {MANIFEST}")
+        return 0
+
+    if args.only_composite:
+        for name in {c[0] for c in COMPOSITE_CASES}:
+            mol = MOLECULES[name]
+            if mol.xyz:
+                mol.atoms = read_xyz(INPUTS / mol.xyz)
+            else:
+                mol.xyz = f"sample_inputs/{name}.xyz"
+        entries = composite_entries(set(), args.dry_run)
+        if not args.dry_run:
+            splice_entries_in_place(entries)
+            print(f"\nspliced {len(entries)} entries into {MANIFEST}")
         return 0
 
     if args.only_f12:
@@ -7999,6 +8194,7 @@ def main():
     tests.extend(soc_entries(written, args.dry_run))
     tests.extend(formation_entries(written, args.dry_run))
     tests.extend(f12_entries(written, args.dry_run))
+    tests.extend(composite_entries(written, args.dry_run))
     tests.extend(dlpno_mp2_entries(written, args.dry_run))
 
     manifest = {"description": DESCRIPTION, "tolerance": TOLERANCE, "tests": tests}

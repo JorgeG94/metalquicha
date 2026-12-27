@@ -12324,6 +12324,54 @@
             },
             "type": "fragmented",
             "requires": "f12"
+        },
+        {
+            "name": "Composite H2O cc-pvdz/cc-pvtz, CC in cc-pvdz, core in aug-cc-pwcvtz (CPU)",
+            "input": "inputs/cpu/mqc/composite/cpu_water_cc-pvdz_cc-pvtz_sp.json",
+            "expected_energy": -76.410220126988,
+            "expected_output": {
+                "composite.hf.cc-pvdz": -76.026435906898,
+                "composite.hf.cc-pvtz": -76.056942737377,
+                "composite.hf.limit": -76.059463305559,
+                "composite.mp2_correlation.cc-pvdz": -0.201486531741,
+                "composite.mp2_correlation.cc-pvtz": -0.261342215424,
+                "composite.mp2_correlation.limit": -0.286544608554,
+                "composite.ccsd_t_correction.value": -0.012767092867,
+                "composite.core_valence_correction.value": -0.051445120008
+            },
+            "output_tolerance": 1e-08,
+            "type": "unfragmented"
+        },
+        {
+            "name": "Composite H2O cc-pvdz/cc-pvtz, CC in cc-pvdz, RI-MP2/cc-pvdz geometry and frequencies (CPU)",
+            "input": "inputs/cpu/mqc/composite/cpu_water_cc-pvdz_cc-pvtz_opt.json",
+            "expected_energy": -76.358983821672,
+            "expected_output": {
+                "composite.hf.cc-pvdz": -76.02621477685,
+                "composite.hf.cc-pvtz": -76.056267192815,
+                "composite.hf.limit": -76.058750215872,
+                "composite.mp2_correlation.cc-pvdz": -0.202438063729,
+                "composite.mp2_correlation.cc-pvtz": -0.262255614997,
+                "composite.mp2_correlation.limit": -0.287441952373,
+                "composite.ccsd_t_correction.value": -0.012791653428,
+                "composite.thermochemistry.zero_point_energy": 0.020559600066,
+                "composite.thermochemistry.energy_0k": -76.338424221607,
+                "composite.thermochemistry.enthalpy": -76.334644162711,
+                "composite.thermochemistry.gibbs_energy": -76.356086742986,
+                "composite.thermochemistry.harmonic_frequencies_cm1": {
+                    "value": [
+                        1677.605,
+                        3851.386,
+                        3970.61
+                    ],
+                    "tolerance": 0.1
+                }
+            },
+            "output_tolerance": 1e-06,
+            "type": "unfragmented",
+            "tolerance": 1e-06,
+            "requires": "dlfind",
+            "reference_note": "the two geometries differ by about 1e-5 Bohr, because the program fits the Z-vector operator of its RI-MP2 gradient and the reference does not (see GRADIENT_RI_MP2_TOLERANCE). The terms move by 2e-7 with it."
         }
     ]
 }
