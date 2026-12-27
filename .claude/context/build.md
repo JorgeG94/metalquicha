@@ -67,7 +67,7 @@ target does not build them.
 | Intel ifort | Full support |
 | Intel ifx | Full support, built with 2026.2; 2025.0 and 2025.1 stop with an internal error on `mqc_json_config_reader.f90` |
 | nvfortran | Partial (no tblite) |
-| LLVM Flang | Partial (no tblite); use the Makefile generator |
+| LLVM Flang | Partial (no tblite); 22, not 20, and the Makefile generator |
 | LFortran 0.66 | Library only, serial build; see "Building serially" |
 
 `.github/workflows/compilers.yml` builds gfortran 11 and 15, ifx and flang on
@@ -79,7 +79,10 @@ every pull request. What that took:
 - **flang under Ninja loses submodule dependencies.** Its preprocessor folds a
   long line, CMake scans the folded text, and a submodule is compiled before
   its parent. The Makefile generator scans the source itself.
-- conda-forge's flang ships no `omp_lib`; Ubuntu's `flang-20` does.
+- **flang 20 miscompiles json-fortran**: every deck ends in a segmentation
+  fault before anything is printed. json-fortran on its own shows it, at any
+  optimisation; 22 is right.
+- conda-forge's flang ships no `omp_lib`.
 - conda-forge's ifx needs `-latomic`.
 
 ## Dependencies

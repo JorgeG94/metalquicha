@@ -35,10 +35,11 @@ jobs:
           # mqc_json_config_reader.f90; 2026.2 compiles it.
           # conda's linker does not bring libatomic in by itself.
           - {compiler: ifx, version: "2026.2.0", fc: ifx, generator: Ninja, libraries: -latomic}
-          # Ubuntu's own: conda-forge's flang comes without omp_lib.
+          # LLVM's own packages: conda-forge's flang comes without omp_lib, and
+          # what Ubuntu's flang 20 makes of json-fortran crashes on every deck.
           # Makefiles, because its preprocessor folds long lines and CMake's scan
           # for Ninja then misses a `submodule` statement.
-          - {compiler: flang, version: "20", fc: flang-20, generator: Unix Makefiles}
+          - {compiler: flang, version: "22", fc: flang-22, generator: Unix Makefiles}
     steps:
       - uses: actions/checkout@v4
 
@@ -59,8 +60,16 @@ jobs:
       - name: Set up flang
         if: matrix.compiler == 'flang'
         run: |
-          sudo apt-get install -y -qq --no-install-recommends \
-            flang-20 libflang-20-dev libomp-20-dev
+          V=${{ matrix.version }}
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key |
+            sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-$V main" |
+            sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update -qq
+          apt-cache search --names-only "flang.*$V|libomp-$V"
+          sudo apt-get install -y -qq "flang-$V" "libomp-$V-dev"
+          dpkg -L $(dpkg -l | awk '/flang|libomp/ {print $2}') |
+            grep -E "omp_lib|flang_rt|FortranRuntime"
 
       # With conda's OpenBLAS beside it: ifx links with conda's own linker,
       # which cannot find the gfortran runtime the system one wants.
