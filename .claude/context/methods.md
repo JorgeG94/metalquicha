@@ -283,6 +283,16 @@ The methods:
   own; closed-shell HF or DFT, with `epc` (`17-1`/`17-2`) adding the
   electron-proton correlation functional. Validated against PySCF-NEO
   (github.com/theorychemyang/pyscf); see `mqc_docs/source/neo.rst`
+- `CCSD`, `CCSD(T)`, `RI-CCSD`, `RI-CCSD(T)` over an open shell - UHF
+  reference, exact integrals, energy only. Fitted, `mqc_czt_ucc`: spatial
+  orbitals of each spin, the singles absorbed into the integrals (T1-dressed),
+  so the terms do not line up one for one with PySCF's `uccsd`. Conventional,
+  the spin-orbital `mqc_czt_cc`, which itself still refuses `aux` with beta
+  orbitals. **Check a term against
+  `tools/cpu_validation/uri_ccsd_reference.py`**, brute-force spin orbitals
+  over the same fitted integrals, and not against conventional UCCSD, which is
+  1e-4 away. `gemm_tiled` opens a parallel region a call, so batch before
+  calling it: one virtual at a time, the ladder spent its time in barriers.
 - `CCSD`, `CCSD(T)`, `RI-CCSD`, `RI-CCSD(T)` - RHF reference, spin-adapted
   (spatial orbitals) by default. `keywords.cc.spin_adapted: false` selects the
   spin-orbital formulation instead; the two are exact for a closed shell and
