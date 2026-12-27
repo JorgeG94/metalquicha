@@ -90,6 +90,7 @@ module mqc_czt_mcscf
    public :: rotation_parameters
    public :: orbital_hessian
    public :: orbital_hessian_from_blocks
+   public :: orbital_counts_t
    public :: mo_integral_blocks
    public :: fock_from_blocks
    public :: orbital_hessian_operator_t
@@ -100,6 +101,7 @@ module mqc_czt_mcscf
    public :: casscf_shortfall
    public :: natural_orbitals
    public :: softest_rotation   ! For the unit tests
+   public :: soft_rotation_t    ! For the unit tests
    public :: energy_noise       ! For the unit tests
    public :: goes_down          ! For the unit tests
    public :: next_trust         ! For the unit tests
@@ -207,6 +209,25 @@ module mqc_czt_mcscf
          !! whether the lone pairs come back there from a small turn. Not
          !! converged.
    end type casscf_result_t
+
+   type :: orbital_counts_t
+      !! How the lowest orbitals are divided; the rest are virtual
+      integer :: n_inactive = 0   !! Doubly occupied, the first
+      integer :: n_active = 0     !! After them
+   end type orbital_counts_t
+
+   type :: soft_rotation_t
+      !! What a search for the lowest curvature found, and what following it is
+      !! worth
+      real(dp) :: lowest = 0.0_dp
+         !! The lowest curvature if `settled`, an upper bound on it otherwise
+      real(dp) :: predicted = 0.0_dp   !! Positive for a negative curvature
+      integer :: products = 0          !! Hamiltonian products spent
+      logical :: settled = .false.
+         !! Whether `lowest` is the lowest curvature, or below
+         !! `SADDLE_CURVATURE` for certain. False says nothing about a
+         !! minimum, and a negative `lowest` is a way down all the same.
+   end type soft_rotation_t
 
    type :: mcscf_fock_t
       !! The generalised Fock matrix and the pieces it was built from
@@ -747,9 +768,10 @@ contains
 
       real(dp), allocatable :: every(:, :), half(:, :)
 
-      call orbital_hessian_from_blocks(this%a_block, this%b_block, this%n_inactive, &
-                                       this%n_active, this%dm1, this%dm2, this%fock, &
-                                       this%rows, this%cols, hessian, this%most_threads)
+      call orbital_hessian_from_blocks(this%a_block, this%b_block, &
+                                       orbital_counts_t(this%n_inactive, this%n_active), &
+                                       this%dm1, this%dm2, this%fock, this%rows, this%cols, &
+                                       hessian, this%most_threads)
       if (.not. allocated(this%tangent)) return
       call move_alloc(hessian, every)
       allocate (half(size(every, 1), size(this%tangent, 2)))
@@ -921,8 +943,8 @@ contains
       end do
    end function approximate_hessian_diagonal
 
-   subroutine softest_rotation(operator, length, kappa, lowest, predicted, products, &
-                               settled, error, iterative, ci_change, start)
+   subroutine softest_rotation(operator, length, kappa, found, error, iterative, &
+                               ci_change, start)
       !! The rotation of lowest curvature, and what following it is worth
       !!
       !! Off every symmetry the orbitals have, since the rotation out of a
@@ -931,14 +953,7 @@ contains
       real(dp), intent(in) :: length
          !! Largest element of `kappa`, in radians
       real(dp), allocatable, intent(out) :: kappa(:, :)
-      real(dp), intent(out) :: lowest
-         !! The lowest curvature if `settled`, an upper bound on it otherwise
-      real(dp), intent(out) :: predicted   !! Positive for a negative curvature
-      integer, intent(out) :: products     !! Hamiltonian products spent
-      logical, intent(out) :: settled
-         !! Whether `lowest` is the lowest curvature, or below
-         !! `SADDLE_CURVATURE` for certain. False says nothing about a
-         !! minimum, and a negative `lowest` is a way down all the same.
+      type(soft_rotation_t), intent(out) :: found
       type(error_t), intent(inout) :: error
       logical, intent(in), optional :: iterative
          !! False: build the Hessian from its products with every rotation, each
@@ -953,10 +968,6 @@ contains
       integer :: n_mo, n_param, k, info, already
       logical :: search
 
-      lowest = 0.0_dp
-      predicted = 0.0_dp
-      products = 0
-      settled = .false.
       if (error%has_error()) return
       n_mo = size(operator%a_block, 1)
       n_param = operator%n_parameters()
@@ -964,7 +975,7 @@ contains
          allocate (kappa(n_mo, n_mo), source=0.0_dp)
          if (present(ci_change)) allocate (ci_change(size(operator%response%vector, kind=int64)), &
                                            source=0.0_dp)
-         settled = .true.
+         found%settled = .true.
          return
       end if
 
@@ -975,8 +986,8 @@ contains
          call operator%at_fixed_ci(fixed)
          call coupled_softest_mode(operator, operator%response, fixed, mode, error, start)
          if (error%has_error()) return
-         settled = mode%settled
-         lowest = mode%lowest
+         found%settled = mode%settled
+         found%lowest = mode%lowest
       else
          allocate (vectors(n_param, n_param), values(n_param), unit(n_param))
          do k = 1, n_param
@@ -992,16 +1003,16 @@ contains
                            "diagonalized (info = "//to_char(info)//")")
             return
          end if
-         settled = operator%response%unsolved == 0
-         lowest = values(1)
+         found%settled = operator%response%unsolved == 0
+         found%lowest = values(1)
          mode%rotation = vectors(:, 1)
       end if
-      products = operator%response%products - already
+      found%products = operator%response%products - already
       associate (scale => length/maxval(abs(mode%rotation)))
          if (present(ci_change) .and. search) ci_change = scale*mode%ci_change
          mode%rotation = scale*mode%rotation
       end associate
-      predicted = -0.5_dp*lowest*dot_product(mode%rotation, mode%rotation)
+      found%predicted = -0.5_dp*found%lowest*dot_product(mode%rotation, mode%rotation)
       kappa = operator%kappa_of(mode%rotation)
    end subroutine softest_rotation
 
@@ -1116,8 +1127,8 @@ contains
          return
       end if
       call mo_integral_blocks(mol, orbitals, n_inactive + n_active, a_mo, b_mo)
-      call orbital_hessian_from_blocks(a_mo, b_mo, n_inactive, n_active, dm1, dm2, fock, &
-                                       rows, cols, hessian)
+      call orbital_hessian_from_blocks(a_mo, b_mo, orbital_counts_t(n_inactive, n_active), &
+                                       dm1, dm2, fock, rows, cols, hessian)
    end subroutine orbital_hessian
 
    pure function hessian_buffer_bytes(n_mo, n_inactive, n_active) result(bytes)
@@ -1151,14 +1162,14 @@ contains
       if (left < real(threads, dp)*buffer) few = max(1, int(left/buffer))
    end function threads_that_fit
 
-   subroutine orbital_hessian_from_blocks(a_block, b_block, n_inactive, n_active, dm1, dm2, &
-                                          fock, rows, cols, hessian, most_threads)
+   subroutine orbital_hessian_from_blocks(a_block, b_block, counts, dm1, dm2, fock, rows, &
+                                          cols, hessian, most_threads)
       !! `orbital_hessian`, from MO integral blocks the caller already holds
       real(dp), intent(in), contiguous :: a_block(:, :, :, :)
          !! (n_mo, n_occ, n_mo, n_occ): `(p q|r s)`, `q` and `s` occupied
       real(dp), intent(in), contiguous :: b_block(:, :, :, :)
          !! (n_mo, n_mo, n_occ, n_occ): `(p q|r s)`, `r` and `s` occupied
-      integer, intent(in) :: n_inactive, n_active
+      type(orbital_counts_t), intent(in) :: counts
       real(dp), intent(in) :: dm1(:, :), dm2(:, :, :, :)
       type(mcscf_fock_t), intent(in) :: fock
       integer, intent(in) :: rows(:), cols(:)     !! From `rotation_parameters`
@@ -1190,8 +1201,8 @@ contains
             kappa_block(rows(k), cols(k), k - k0 + 1) = 1.0_dp
             kappa_block(cols(k), rows(k), k - k0 + 1) = -1.0_dp
          end do
-         call one_index_fock_many(a_block, b_block, fock, dm1, dm2, n_inactive, n_active, &
-                                  kappa_block, transformed)
+         call one_index_fock_many(a_block, b_block, fock, dm1, dm2, &
+                                  counts%n_inactive, counts%n_active, kappa_block, transformed)
          do k = k0, k1
             do l = 1, n_param
                hessian(l, k) = 2.0_dp*(transformed(cols(l), rows(l), k - k0 + 1) &
@@ -1957,6 +1968,7 @@ contains
       real(dp), allocatable :: ci_change(:)
          !! First-order change of the CI vector along `kappa`, if `steps`
       type(coupled_step_t) :: step
+      type(soft_rotation_t) :: softest
       real(dp), allocatable :: soft_modes(:, :)
          !! (n_param, 3) the softest of the last coupled step's
       real(dp), allocatable, target :: eri_packed(:, :)
@@ -2400,9 +2412,11 @@ contains
                   soft_modes = step%model%modes(:, 1:min(hessian_operator%n_parameters(), 3))
                end if
                call step%destroy()
-               call softest_rotation(hessian_operator, MAX_ROTATION, kappa, lowest, predicted, &
-                                     hessian_products, curvature_known, error, &
+               call softest_rotation(hessian_operator, MAX_ROTATION, kappa, softest, error, &
                                      ci_change=ci_change, start=soft_modes)
+               lowest = softest%lowest
+               predicted = softest%predicted
+               curvature_known = softest%settled
             else if (coupled) then
                call coupled_rotation(hessian_operator, gradient, trust, &
                                      merge(EXPLORE_FIRST, EXPLORE_LATER, iteration == 1), &
@@ -2438,8 +2452,8 @@ contains
             deallocate (a_mo, b_mo)
             if (apart .and. largest < tol) call look_for_a_way_down()
          else
-            call orbital_hessian_from_blocks(a_mo, b_mo, n_inactive, n_active, dm1, dm2, &
-                                             fock, rows, cols, hessian)
+            call orbital_hessian_from_blocks(a_mo, b_mo, orbital_counts_t(n_inactive, n_active), &
+                                             dm1, dm2, fock, rows, cols, hessian)
             deallocate (a_mo, b_mo)
             call newton_step(hessian, gradient, rows, cols, MAX_ROTATION, kappa, &
                              lowest, predicted, error)

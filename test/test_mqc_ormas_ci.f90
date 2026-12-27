@@ -35,7 +35,7 @@ module test_mqc_ormas_ci
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space, ormas_strings, &
                               determinant_address, ormas_closure_t, build_ormas_closure
    use mqc_ci, only: ci_diagonal, absorb_one_electron
-   use mqc_davidson, only: SPIN_PENALTY
+   use mqc_davidson, only: SPIN_PENALTY, davidson_control_t
    use mqc_rdm, only: rdm_energy, active_space_rdms, spin_square_of_density
    use mqc_ci_transform, only: string_rotation_matrix, transform_ci_vector, &
                                scatter_restricted_ci, rotation_stays_within, &
@@ -1077,8 +1077,9 @@ contains
       call ormas_solve(space, h1e, eri, 1, energies, vectors, err, products=products)
       do k = 1, 2
          more = 0
-         call ormas_solve(space, h1e, eri, 1, few, cramped, err, products=more, &
-                          max_subspace=merge(SUBSPACE_LEAST, 2, k == 1))
+         call ormas_solve(space, h1e, eri, 1, few, cramped, err, &
+                          davidson_control_t(max_subspace=merge(SUBSPACE_LEAST, 2, k == 1)), &
+                          products=more)
          call check(error,.not. err%has_error(), err%get_message())
          if (allocated(error)) return
          call check(error, few(1), energies(1), thr=1.0e-10_dp)
@@ -1141,14 +1142,16 @@ contains
 
       call model_integrals(9, h1e, eri, dominant=.true.)
       call build_ormas_space([1, 4], 9, 6, 6, [5, 0], [6, 7], space, err)
-      call ormas_solve(space, h1e, eri, 1, energies, vectors, err, tolerance=1.0e-11_dp)
+      call ormas_solve(space, h1e, eri, 1, energies, vectors, err, &
+                       davidson_control_t(tolerance=1.0e-11_dp))
       call check(error,.not. err%has_error(), "the solve from a determinant failed")
       if (allocated(error)) return
       call scrambled_vector(space, -1, noise)
       guess = vectors
       do k = 1, LAST
          guess(:, 1) = vectors(:, 1) + NOISE_SIZE(k)*noise
-         call ormas_solve(space, h1e, eri, 1, found, again, err, tolerance=1.0e-11_dp, &
+         call ormas_solve(space, h1e, eri, 1, found, again, err, &
+                          davidson_control_t(tolerance=1.0e-11_dp), &
                           guess=guess)
          call check(error,.not. err%has_error(), "a nearly even guess stalled")
          if (allocated(error)) return
@@ -1175,7 +1178,8 @@ contains
 
       call model_integrals(9, h1e, eri, dominant=.true.)
       call build_ormas_space([1, 4], 9, 6, 6, [5, 0], [6, 7], space, err)
-      call ormas_solve(space, h1e, eri, 1, energies, vectors, err, tolerance=1.0e-11_dp)
+      call ormas_solve(space, h1e, eri, 1, energies, vectors, err, &
+                       davidson_control_t(tolerance=1.0e-11_dp))
       call check(error,.not. err%has_error(), "the solve from a determinant failed")
       if (allocated(error)) return
       call scrambled_vector(space, 0, rough)
@@ -1185,7 +1189,7 @@ contains
          moved = h1e
          do step = 1, STEPS
             call ormas_solve(space, moved, eri, 1, energies, next, err, &
-                             tolerance=1.0e-11_dp, guess=guess)
+                             davidson_control_t(tolerance=1.0e-11_dp), guess=guess)
             call check(error,.not. err%has_error(), "a solve from the last vector stalled")
             if (allocated(error)) return
             guess = next
@@ -1665,7 +1669,8 @@ contains
       ! The second orbital a little lower, to have the one determinant.
       h1e(2, 2) = LEVEL(2) - 0.1_dp
       call build_ormas_space([1, 2], 5, 2, 1, [1, 1], [2, 2], space, err)
-      call ormas_solve(space, h1e, eri, 1, energies, vectors, err, tolerance=1.0e-13_dp)
+      call ormas_solve(space, h1e, eri, 1, energies, vectors, err, &
+                       davidson_control_t(tolerance=1.0e-13_dp))
       call ormas_density_matrices(space, vectors(:, 1), dm1, dm2, err)
       h1e(2, 2) = LEVEL(2)
       call response%prepare(space, h1e, eri, vectors(:, 1), dm1, err)
@@ -1730,7 +1735,8 @@ contains
 
       call model_integrals(NORB, h1e, eri, dominant=.true.)
       call build_ormas_space([1, 3], NORB, 4, 3, [3, 0], [4, 4], space, err)
-      call ormas_solve(space, h1e, eri, 1, energies, vectors, err, tolerance=1.0e-11_dp)
+      call ormas_solve(space, h1e, eri, 1, energies, vectors, err, &
+                       davidson_control_t(tolerance=1.0e-11_dp))
       call ormas_density_matrices(space, vectors(:, 1), dm1, dm2, err)
       call response%prepare(space, h1e, eri, vectors(:, 1), dm1, err)
       allocate (dh(NORB, NORB), deri(NORB, NORB, NORB, NORB))
@@ -1780,7 +1786,8 @@ contains
 
       call model_integrals(NORB, h1e, eri, dominant=.true.)
       call build_ormas_space([1, 3], NORB, 3, 3, [3, 0], [4, 3], space, err)
-      call ormas_solve(space, h1e, eri, 4, energies, vectors, err, tolerance=1.0e-11_dp)
+      call ormas_solve(space, h1e, eri, 4, energies, vectors, err, &
+                       davidson_control_t(tolerance=1.0e-11_dp))
       call check(error,.not. err%has_error(), "the states should converge: "// &
                  err%get_message())
       if (allocated(error)) return

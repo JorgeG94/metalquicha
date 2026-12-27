@@ -92,7 +92,7 @@ module mqc_czt_bridge
    use mqc_io_helpers, only: get_basename
    use mqc_czt_free_atom, only: FREE_ATOM_LAST_VERIFIED
    use mqc_czt_mcscf_free_atom, only: free_atom_kind, FREE_ATOM_UHF
-   use mqc_czt_bonding, only: valence_wavefunction_t, check_quao_request, &
+   use mqc_czt_bonding, only: valence_wavefunction_t, check_quao_request, quao_request_t, &
                               check_complete_valence_space, &
                               refuse_resolved_restriction, no_sharing_ci_kind, &
                               NO_SHARING_CI_RESOLVE, &
@@ -100,10 +100,11 @@ module mqc_czt_bridge
                               BONDING_GMS_QUAO
    use mqc_czt_casci, only: casci_result_t, run_czt_casci, &
                             run_czt_ormas_ci
-   use mqc_czt_confinement, only: confinement_t, confine_reference, check_confinement
+   use mqc_czt_confinement, only: confinement_t, valence_reference_t, confine_reference, &
+                                  check_confinement
    use mqc_czt_iao, only: lowdin_orthonormalize
    use mqc_czt_avas, only: avas_select, avas_result_t, valence_select, &
-                           lone_pair_partition
+                           lone_pair_partition, partition_windows_t
    use mqc_czt_atomic_partition, only: atomic_partition_t, open_atomic_partition
    use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, casscf_shortfall, &
                             natural_orbitals
@@ -5467,6 +5468,7 @@ contains
       integer, allocatable :: ormas_first(:), ormas_min(:), ormas_max(:)
          !! The partition of a restricted space, from the deck's lists or made
          !! from the lone pairs. Unallocated for a complete one.
+      type(partition_windows_t) :: windows   !! From `lone_pair_partition`
       logical :: is_gradient_request
       integer, allocatable :: guess_kind
       real(dp), allocatable :: guess_total(:, :), guess_a(:, :), guess_b(:, :)
@@ -5917,8 +5919,7 @@ contains
             call lone_pair_partition(mol, fragment%element_numbers, symbols, &
                                      fragment%coordinates, &
                                      settings%mcscf%ormas_lone_pair_holes, avas, &
-                                     ormas_first, ormas_min, ormas_max, error, &
-                                     verbose=settings%verbose, &
+                                     windows, error, verbose=settings%verbose, &
                                      lone_pairs=settings%mcscf%ormas_lone_pairs)
             if (error%has_error()) then
                call result%error%set(ERROR_VALIDATION, error%get_message())
@@ -5926,6 +5927,9 @@ contains
                call mol%destroy()
                return
             end if
+            call move_alloc(windows%first_orbital, ormas_first)
+            call move_alloc(windows%min_electrons, ormas_min)
+            call move_alloc(windows%max_electrons, ormas_max)
          end if
          reference = avas%orbitals
          space = [avas%n_inactive, avas%n_active, &
@@ -6874,6 +6878,7 @@ contains
 
       type(aambs_dimensions_t) :: dims
       type(confinement_t) :: measured
+      type(valence_reference_t) :: valence
       character(len=:), allocatable :: message
 
       if (error%has_error()) return
@@ -6888,10 +6893,13 @@ contains
       if (space(1) /= dims%n_core .or. space(2) /= dims%n_valocc + dims%n_vvo) return
       if (space(3) /= dims%n_valocc .or. space(4) /= dims%n_valocc) return
 
+      valence%orbitals = orbitals(:, space(1) + 1:space(1) + space(2))
+      valence%n_occupied = dims%n_valocc
+      valence%subspaces = subspaces
       call confine_reference(mol, fragment%element_numbers, symbols, fragment%coordinates, &
-                             fragment%nelec, orbitals(:, space(1) + 1:space(1) + space(2)), &
-                             dims%n_valocc, subspaces, trim(settings%bonding_minimal_basis), &
+                             fragment%nelec, valence, trim(settings%bonding_minimal_basis), &
                              measured, error)
+      call valence%destroy()
       if (measured%starved) then
          call check_complete_valence_space(space(2), space(3), space(4), "its "// &
                                            "occupation-restricted subspaces cannot give "// &
@@ -6930,6 +6938,8 @@ contains
          !! ran before it and the energy being worth keeping.
       type(error_t), intent(inout) :: error
 
+      type(quao_request_t) :: request
+
       if (error%has_error()) return
       if (open_shell .and. is_expansion_term(fragment)) return
       if (open_shell) then
@@ -6942,15 +6952,18 @@ contains
                         "mcscf.full_valence, or take a closed-shell reference.")
          return
       end if
-      call check_quao_request(mol, fragment%element_numbers, nelec, error, &
-                              minimal_basis=trim(settings%bonding_minimal_basis), &
-                              energy_decomposition=settings%bonding_energy, &
-                              no_sharing=wants_no_sharing(settings, fragment), &
-                              no_sharing_ci=settings%bonding_no_sharing_ci, &
-                              adaptation_split=settings%bonding_adaptation_split, &
-                              free_atom=trim(settings%bonding_free_atom), &
-                              multiplicity=fragment%multiplicity, &
-                              atom_charges=settings%bonding_atom_charges)
+      request%minimal_basis = trim(settings%bonding_minimal_basis)
+      request%energy_decomposition = settings%bonding_energy
+      request%no_sharing = wants_no_sharing(settings, fragment)
+      request%no_sharing_ci = settings%bonding_no_sharing_ci
+      request%adaptation_split = settings%bonding_adaptation_split
+      request%free_atom = trim(settings%bonding_free_atom)
+      request%multiplicity = fragment%multiplicity
+      if (allocated(settings%bonding_atom_charges)) then
+         request%atom_charges = settings%bonding_atom_charges
+      end if
+      call check_quao_request(mol, fragment%element_numbers, nelec, request, error)
+      call request%destroy()
       if (error%has_error()) return
       ! The unrestricted free atom refuses an element it has not been verified
       ! for; said here, before the SCF, rather than when the atom comes to be

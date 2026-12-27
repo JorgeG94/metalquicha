@@ -48,7 +48,8 @@ module test_mqc_mcscf
                             rotation_matrix, is_redundant, run_czt_casscf, &
                             casscf_result_t, rotation_parameters, orbital_hessian, &
                             orbital_hessian_operator_t, mo_integral_blocks, &
-                            fock_from_blocks, softest_rotation, casscf_shortfall
+                            fock_from_blocks, softest_rotation, soft_rotation_t, &
+                            casscf_shortfall
    use pic_lapack_interfaces, only: pic_syev
    use mqc_config_types, only: mqc_config_t
    use mqc_json_config_reader, only: read_json_config_file
@@ -1405,9 +1406,8 @@ contains
       type(error_t) :: err
       real(dp), allocatable, target :: a_block(:, :, :, :), b_block(:, :, :, :)
       real(dp), allocatable :: dense(:, :), values(:), unit(:), kappa(:, :)
-      real(dp) :: lowest, predicted
-      integer :: k, n_param, products, info
-      logical :: settled
+      type(soft_rotation_t) :: found
+      integer :: k, n_param, info
 
       integer, parameter :: INACTIVE = 1, ACTIVE = 6
       integer, parameter :: FIRST(2) = [1, 3], LOW(2) = [2, 0], HIGH(2) = [4, 8]
@@ -1469,12 +1469,11 @@ contains
       ! search that asked for one of them settled on the other.
       do k = 1, 2
          if (allocated(kappa)) deallocate (kappa)
-         call softest_rotation(operator, 0.2_dp, kappa, lowest, predicted, products, &
-                               settled, err, iterative=(k == 2))
-         call check(error,.not. err%has_error() .and. settled, &
+         call softest_rotation(operator, 0.2_dp, kappa, found, err, iterative=(k == 2))
+         call check(error,.not. err%has_error() .and. found%settled, &
                     "the search for the lowest curvature should end")
          if (allocated(error)) return
-         call check(error, lowest, values(1), thr=2.0e-6_dp, &
+         call check(error, found%lowest, values(1), thr=2.0e-6_dp, &
                     more="and in the lowest eigenvalue of the Hessian")
          if (allocated(error)) return
          call check(error, maxval(abs(kappa)), 0.2_dp, thr=1.0e-12_dp, &

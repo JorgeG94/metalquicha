@@ -43,6 +43,7 @@ module mqc_czt_casci
    use mqc_ormas_memory, only: ormas_memory_t, plan_ormas_memory, plan_in_force, WATCHED
    use mqc_memory, only: memory_budget
    use mqc_davidson, only: davidson_lowest, davidson_lowest_of_spin, davidson_result_t, &
+                           davidson_control_t, &
                            starting_vectors, flat_starting_vectors, tall_store, &
                            SPIN_PENALTY
    use mqc_timing, only: timing_report_t
@@ -325,6 +326,7 @@ contains
       real(dp), allocatable :: folded(:, :), diagonal(:, :)
       type(link_table_t) :: alpha, beta
       type(davidson_result_t) :: davidson
+      type(davidson_control_t) :: control   !! Of a solve for one spin
       type(timing_report_t) :: clk
       character(len=160) :: line
       real(dp), allocatable :: start(:, :, :)
@@ -416,14 +418,14 @@ contains
          call logger%large_info(trim(line))
       end if
 
+      if (present(tolerance)) control%tolerance = tolerance
+      control%verbose = loud
+      control%energy_offset = result%core_energy
       if (whole_space) then
-         call davidson_lowest_of_spin(folded, diagonal, alpha, beta, davidson, error, &
-                                      tolerance=tolerance, verbose=loud, &
-                                      energy_offset=result%core_energy)
+         call davidson_lowest_of_spin(folded, diagonal, alpha, beta, davidson, error, control)
       else if (penalised) then
-         call davidson_lowest_of_spin(folded, diagonal, alpha, beta, davidson, error, &
-                                      tolerance=tolerance, verbose=loud, &
-                                      energy_offset=result%core_energy, guess=guess)
+         call davidson_lowest_of_spin(folded, diagonal, alpha, beta, davidson, error, control, &
+                                      guess)
       else if (roots == 1 .and. .not. present(guess)) then
          call starting_vectors(diagonal, 1, even_spin, start)
          call davidson_lowest(folded, diagonal, alpha, beta, 1, davidson, error, &
@@ -454,8 +456,7 @@ contains
             if (loud) call report_wrong_spin(result%spin_square, spin_wanted)
             penalised = .true.
             call davidson_lowest_of_spin(folded, diagonal, alpha, beta, davidson, error, &
-                                         tolerance=tolerance, verbose=loud, &
-                                         energy_offset=result%core_energy, guess=guess)
+                                         control, guess)
             if (error%has_error()) return
             products = products + davidson%sigma_products
             solve_iterations = solve_iterations + davidson%iterations
@@ -587,8 +588,7 @@ contains
    end subroutine ormas_starting_vectors
 
    subroutine ormas_solve_of_spin(space, h_eff, eri_act, spin_wanted, energies, vectors, &
-                                  error, tolerance, guess, verbose, energy_offset, products, &
-                                  max_subspace)
+                                  error, control, products, guess)
       !! The lowest state of one spin in a restricted space
       !!
       !! `penalise_spin` puts a multiple of `S^2` in the integrals and
@@ -600,13 +600,11 @@ contains
       real(dp), allocatable, intent(out) :: energies(:)     !! (1), penalty taken off
       real(dp), allocatable, intent(out) :: vectors(:, :)   !! (n_determinants, 1)
       type(error_t), intent(inout) :: error
-      real(dp), intent(in), optional :: tolerance
+      type(davidson_control_t), intent(in) :: control
+         !! Of the tight solve; the loose one prints and is offset as it is
+      integer, intent(inout) :: products        !! As `ormas_solve`
       real(dp), intent(in), optional :: guess(:, :)
          !! (n_determinants, 1), a vector already near the state wanted
-      logical, intent(in) :: verbose
-      real(dp), intent(in) :: energy_offset     !! Added to what is printed
-      integer, intent(inout) :: products        !! As `ormas_solve`
-      integer, intent(in), optional :: max_subspace   !! Of the tight solve
 
       integer, parameter :: FOLLOWED = 8
          !! Roots of the loose solve
@@ -620,6 +618,7 @@ contains
       integer, parameter :: LOOSE_ITERATIONS = 200
          !! And how long it may look, since it need not settle
       real(dp), allocatable :: penalised(:, :, :, :), start(:, :), found(:, :)
+      type(davidson_control_t) :: tight, loosely
       type(error_t) :: unsettled
       real(dp) :: lift
       integer :: n_electrons, few
@@ -629,6 +628,8 @@ contains
       call penalise_spin(penalised)
       n_electrons = space%n_alpha + space%n_beta
       lift = SPIN_PENALTY*(spin_wanted + 0.25_dp*real(n_electrons*(n_electrons - 4), dp))
+      tight = control
+      tight%energy_offset = control%energy_offset - lift
 
       if (.not. present(guess)) then
          if (real(LOOSE_VECTORS, dp)*8.0_dp*real(space%n_determinants, dp) > &
@@ -645,10 +646,11 @@ contains
          call ormas_starting_vectors(space, h_eff, penalised, few, found, error)
          if (error%has_error()) return
          few = int(min(int(FOLLOWED, int64), space%n_determinants))
-         call ormas_solve(space, h_eff, penalised, few, energies, &
-                          start, unsettled, tolerance=LOOSE, guess=found, verbose=verbose, &
-                          max_iterations=LOOSE_ITERATIONS, &
-                          energy_offset=energy_offset - lift, products=products)
+         loosely = davidson_control_t(tolerance=LOOSE, max_iterations=LOOSE_ITERATIONS, &
+                                      verbose=control%verbose, &
+                                      energy_offset=tight%energy_offset)
+         call ormas_solve(space, h_eff, penalised, few, energies, start, unsettled, &
+                          loosely, guess=found, products=products)
          ! Most often one of the higher roots that has not settled, of a
          ! dissociated molecule's many near one energy. The solve below has to
          ! converge whatever this one did.
@@ -659,16 +661,12 @@ contains
             end if
          end if
          deallocate (found)
-         call ormas_solve(space, h_eff, penalised, 1, energies, vectors, error, &
-                          tolerance=tolerance, guess=start(:, 1:1), verbose=verbose, &
-                          energy_offset=energy_offset - lift, products=products, &
-                          max_subspace=max_subspace)
+         call ormas_solve(space, h_eff, penalised, 1, energies, vectors, error, tight, &
+                          guess=start(:, 1:1), products=products)
       else
          ! The caller's own and no copy, which `plan_ormas_memory` does not count.
-         call ormas_solve(space, h_eff, penalised, 1, energies, vectors, error, &
-                          tolerance=tolerance, guess=guess, verbose=verbose, &
-                          energy_offset=energy_offset - lift, products=products, &
-                          max_subspace=max_subspace)
+         call ormas_solve(space, h_eff, penalised, 1, energies, vectors, error, tight, &
+                          guess=guess, products=products)
       end if
       if (error%has_error()) return
       energies = energies - lift
@@ -721,8 +719,8 @@ contains
       type(timing_report_t) :: clk
       character(len=128) :: line
       real(dp) :: spin_wanted
+      type(davidson_control_t) :: control
       integer :: roots, i
-      integer, allocatable :: subspace   !! Unallocated is an absent argument
       logical :: loud, watch, penalised, planned
 
       if (error%has_error()) return
@@ -743,12 +741,12 @@ contains
       if (.not. present(verbose)) watch = space%n_determinants >= WATCHED
       if (roots == 1) then
          if (present(max_subspace)) then
-            subspace = max_subspace
+            control%max_subspace = max_subspace
          else
             call plan_in_force(space, memory, planned)
             if (.not. planned) call plan_ormas_memory(space, .false., memory, error, loud)
             if (error%has_error()) return
-            subspace = memory%subspace
+            control%max_subspace = memory%subspace
          end if
       end if
 
@@ -769,22 +767,20 @@ contains
          return
       end if
 
+      if (present(tolerance)) control%tolerance = tolerance
+      control%verbose = watch
+      control%energy_offset = result%core_energy
       if (penalised) then
          call ormas_solve_of_spin(space, h_eff, eri_act, spin_wanted, energies, vectors, &
-                                  error, tolerance, guess, watch, result%core_energy, &
-                                  result%sigma_products, subspace)
+                                  error, control, result%sigma_products, guess)
       else if (roots == 1 .and. .not. present(guess)) then
          call ormas_starting_vectors(space, h_eff, eri_act, 1, start, error)
-         call ormas_solve(space, h_eff, eri_act, roots, energies, vectors, error, &
-                          tolerance=tolerance, guess=start, verbose=watch, &
-                          energy_offset=result%core_energy, products=result%sigma_products, &
-                          max_subspace=subspace)
+         call ormas_solve(space, h_eff, eri_act, roots, energies, vectors, error, control, &
+                          guess=start, products=result%sigma_products)
          if (allocated(start)) deallocate (start)
       else
-         call ormas_solve(space, h_eff, eri_act, roots, energies, vectors, error, &
-                          tolerance=tolerance, guess=guess, verbose=watch, &
-                          energy_offset=result%core_energy, products=result%sigma_products, &
-                          max_subspace=subspace)
+         call ormas_solve(space, h_eff, eri_act, roots, energies, vectors, error, control, &
+                          guess=guess, products=result%sigma_products)
       end if
       if (error%has_error()) return
       call clk%lap("Davidson")
@@ -797,8 +793,7 @@ contains
          if (loud) call report_wrong_spin(result%spin_square, spin_wanted)
          penalised = .true.
          call ormas_solve_of_spin(space, h_eff, eri_act, spin_wanted, energies, vectors, &
-                                  error, tolerance, guess, watch, result%core_energy, &
-                                  result%sigma_products, subspace)
+                                  error, control, result%sigma_products, guess)
          if (error%has_error()) return
          call ormas_density_matrices(space, vectors(:, 1), result%dm1, result%dm2, error)
          if (error%has_error()) return

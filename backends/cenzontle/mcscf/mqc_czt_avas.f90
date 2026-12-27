@@ -48,6 +48,7 @@ module mqc_czt_avas
    public :: valence_select
    public :: lone_pair_partition
    public :: avas_result_t
+   public :: partition_windows_t
    public :: parse_orbital_label
 
    real(dp), parameter :: DEFAULT_THRESHOLD = 0.2_dp
@@ -80,7 +81,26 @@ module mqc_czt_avas
          !! whether the cut fell in a gap or through a cluster.
    end type avas_result_t
 
+   type :: partition_windows_t
+      !! A partition of the active space, as `build_ormas_space` takes it
+      integer, allocatable :: first_orbital(:)
+         !! (n_subspaces) where each starts, counted in the active orbitals
+      integer, allocatable :: min_electrons(:), max_electrons(:)
+         !! (n_subspaces) its window, both spins together
+   contains
+      procedure :: destroy => partition_windows_destroy
+   end type partition_windows_t
+
 contains
+
+   subroutine partition_windows_destroy(this)
+      !! Give back the lists
+      class(partition_windows_t), intent(inout) :: this
+
+      if (allocated(this%first_orbital)) deallocate (this%first_orbital)
+      if (allocated(this%min_electrons)) deallocate (this%min_electrons)
+      if (allocated(this%max_electrons)) deallocate (this%max_electrons)
+   end subroutine partition_windows_destroy
 
    subroutine parse_orbital_label(label, symbol, principal, angular, error)
       !! `"N 2p"` into a symbol, a principal quantum number and an l
@@ -255,8 +275,7 @@ contains
    end subroutine valence_select
 
    subroutine lone_pair_partition(mol, atomic_numbers, element_symbols, coordinates, &
-                                  max_holes, space, first_orbital, min_electrons, &
-                                  max_electrons, error, verbose, lone_pairs)
+                                  max_holes, space, windows, error, verbose, lone_pairs)
       !! Cut a full valence space into its one-centre lone pairs and the rest
       !!
       !! The occupied valence orbitals are localized (Foster-Boys) and sorted by
@@ -288,9 +307,7 @@ contains
          !! The most electrons the lone pairs may lose between them
       type(avas_result_t), intent(inout) :: space
          !! From `valence_select`; its active orbitals are replaced in place
-      integer, allocatable, intent(out) :: first_orbital(:)
-      integer, allocatable, intent(out) :: min_electrons(:), max_electrons(:)
-         !! The partition, as `build_ormas_space` takes it
+      type(partition_windows_t), intent(out) :: windows   !! Lone pairs first
       type(error_t), intent(inout) :: error
       logical, intent(in), optional :: verbose
       integer, intent(in), optional :: lone_pairs(:)
@@ -404,10 +421,10 @@ contains
          end do
       end do
 
-      first_orbital = [1, n_pairs + 1]
-      min_electrons = [max(0, 2*n_pairs - max_holes), 2*(n_occ - n_pairs)]
-      max_electrons = [2*n_pairs, min(2*(n_occ - n_pairs) + max_holes, &
-                                      2*(space%n_active - n_pairs))]
+      windows%first_orbital = [1, n_pairs + 1]
+      windows%min_electrons = [max(0, 2*n_pairs - max_holes), 2*(n_occ - n_pairs)]
+      windows%max_electrons = [2*n_pairs, min(2*(n_occ - n_pairs) + max_holes, &
+                                              2*(space%n_active - n_pairs))]
       if (loud) then
          write (line, "(a,i0,a,i0,a,i0)") "    subspaces                   ", n_pairs, &
             " lone pairs and ", space%n_active - n_pairs, " bonding orbitals, holes "// &

@@ -74,6 +74,7 @@ module mqc_czt_ieda_formation
    public :: resolve_state
    public :: state_energy
    public :: resolve_formation
+   public :: free_atom_basis_t
    public :: print_formation_resolution
 
    real(dp), parameter :: TO_MILLIHARTREE = 1000.0_dp
@@ -102,6 +103,20 @@ module mqc_czt_ieda_formation
       !! orthogonal factor worth the name. Corresponding orbitals overlap by
       !! 0.9 or more; an overlap this far gone means one set has no counterpart
       !! in the other.
+
+   type :: free_atom_basis_t
+      !! What the free atoms are counted by
+      character(len=:), allocatable :: minimal_basis
+         !! The atomic minimal basis the quasi-atomic orbitals were built on:
+         !! each atom is held to that set's core and valence counts.
+         !! Unallocated is the default set.
+      integer, allocatable :: charges(:)
+         !! (n_atoms) the charge each atom has free and in `Psi0`. Unallocated
+         !! is every atom neutral. An atom with one is a bare hydrogen nucleus,
+         !! whose energy is zero; no other ion has a free atom here.
+   contains
+      procedure :: destroy => free_atom_basis_destroy
+   end type free_atom_basis_t
 
    type :: valence_densities_t
       !! The density matrices the resolution is built from
@@ -181,6 +196,14 @@ module mqc_czt_ieda_formation
    end type solved_atom_t
 
 contains
+
+   subroutine free_atom_basis_destroy(this)
+      !! Give back the name and the charges
+      class(free_atom_basis_t), intent(inout) :: this
+
+      if (allocated(this%minimal_basis)) deallocate (this%minimal_basis)
+      if (allocated(this%charges)) deallocate (this%charges)
+   end subroutine free_atom_basis_destroy
 
    subroutine adapted_atomic_orbitals(quao, overlap, n_atoms, adapted, smallest, error)
       !! The molecule-adapted atomic orbitals, the paper's QUAO* set
@@ -636,8 +659,7 @@ contains
    end function state_energy
 
    subroutine resolve_formation(mol, atomic_numbers, coordinates, quao, n_core, &
-                                densities, provider, formation, error, minimal_basis, &
-                                atom_charges)
+                                densities, provider, counted_by, formation, error)
       !! The energy of formation resolved into the paper's seven contributions
       !!
       !! `E(Psi) - sum_A E_A^f`, as eqs 5.7, 5.11 and 5.22 divide it:
@@ -660,15 +682,9 @@ contains
          !! How many leading orbitals of `quao` are core
       type(valence_densities_t), intent(in) :: densities
       class(free_atom_provider_t), intent(in) :: provider
+      type(free_atom_basis_t), intent(in) :: counted_by
       type(ieda_formation_t), intent(out) :: formation
       type(error_t), intent(inout) :: error
-      character(len=*), intent(in), optional :: minimal_basis
-         !! The atomic minimal basis `quao` was built on: each atom is held
-         !! to that set's core and valence counts. Absent is the default set.
-      integer, intent(in), optional :: atom_charges(:)
-         !! (n_atoms) the charge each atom has free and in `Psi0`. Absent is
-         !! every atom neutral. An atom with one is a bare hydrogen nucleus,
-         !! whose energy is zero; no other ion has a free atom here.
 
       type(state_resolution_t) :: shared, apart
       type(quao_operators_t) :: ops
@@ -731,7 +747,7 @@ contains
             return
          end if
          call aambs_element_counts(atomic_numbers(a), core_orbitals, valence_orbitals, &
-                                   error, minimal_basis)
+                                   error, counted_by%minimal_basis)
          if (error%has_error()) return
          if (count(quao%atom_of(1:n_core) == a) /= core_orbitals .or. &
              count(quao%atom_of(n_core + 1:n) == a) /= valence_orbitals) then
@@ -816,7 +832,7 @@ contains
       n_solved = 0
       allocate (formation%atom_charges(n_atoms))
       formation%atom_charges = 0
-      if (present(atom_charges)) formation%atom_charges = atom_charges
+      if (allocated(counted_by%charges)) formation%atom_charges = counted_by%charges
 
       do a = 1, n_atoms
          mine = pack([(i, i=1, n)], quao%atom_of(1:n) == a)

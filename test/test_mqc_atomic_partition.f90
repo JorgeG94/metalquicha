@@ -16,7 +16,8 @@ module test_mqc_atomic_partition
    use mqc_physical_fragment, only: physical_fragment_t, to_bohr
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
-   use mqc_czt_avas, only: avas_result_t, valence_select, lone_pair_partition
+   use mqc_czt_avas, only: avas_result_t, valence_select, lone_pair_partition, &
+                           partition_windows_t
    use mqc_czt_casci, only: casci_result_t, run_czt_ormas_ci
    use mqc_czt_atomic_partition, only: atomic_partition_t, open_atomic_partition
    use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, orbital_hessian_operator_t, &
@@ -122,6 +123,7 @@ contains
          !! How many each atom has; absent is found from the orbitals
 
       type(rhf_result_t) :: scf
+      type(partition_windows_t) :: windows
       integer :: n_electrons
 
       n_electrons = sum(atomic_numbers)
@@ -131,9 +133,11 @@ contains
       call valence_select(this%mol, atomic_numbers, symbols, coordinates, scf%orbitals, &
                           n_electrons, this%space, err)
       call lone_pair_partition(this%mol, atomic_numbers, symbols, coordinates, holes, &
-                               this%space, this%first, this%low, this%high, err, &
-                               lone_pairs=lone_pairs)
+                               this%space, windows, err, lone_pairs=lone_pairs)
       if (err%has_error()) return
+      this%first = windows%first_orbital
+      this%low = windows%min_electrons
+      this%high = windows%max_electrons
       this%n_pairs = this%space%n_active_electrons/2
       call open_atomic_partition(this%partition, this%mol, atomic_numbers, symbols, &
                                  coordinates, this%space%n_inactive, this%space%n_active, &

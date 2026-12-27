@@ -27,6 +27,7 @@ module mqc_czt_confinement
    private
 
    public :: confinement_t
+   public :: valence_reference_t
    public :: measure_confinement
    public :: check_confinement
    public :: report_confinement
@@ -68,7 +69,27 @@ module mqc_czt_confinement
       procedure :: destroy => confinement_destroy
    end type confinement_t
 
+   type :: valence_reference_t
+      !! A reference determinant's valence space, and how it is cut
+      real(dp), allocatable :: orbitals(:, :)
+         !! (n_ao, n_val), the full valence space, its occupied orbitals first
+      integer :: n_occupied = 0       !! How many are doubly occupied
+      integer, allocatable :: subspaces(:)
+         !! The orbital each subspace starts at, counted in `orbitals`
+   contains
+      procedure :: destroy => valence_reference_destroy
+   end type valence_reference_t
+
 contains
+
+   subroutine valence_reference_destroy(this)
+      !! Give back the orbitals and the list of subspaces
+      class(valence_reference_t), intent(inout) :: this
+
+      if (allocated(this%orbitals)) deallocate (this%orbitals)
+      if (allocated(this%subspaces)) deallocate (this%subspaces)
+      this%n_occupied = 0
+   end subroutine valence_reference_destroy
 
    subroutine confinement_destroy(this)
       !! Give back the atoms' numbers; nothing is `available` after it
@@ -298,19 +319,14 @@ contains
    end subroutine report_confinement
 
    subroutine confine_reference(mol, atomic_numbers, element_symbols, coordinates, &
-                                n_electrons, valence, n_occupied, subspaces, minimal_basis, &
-                                measured, error)
+                                n_electrons, valence, minimal_basis, measured, error)
       !! The comparison for a reference determinant, before any CI is solved
       type(czt_molecule_t), intent(in) :: mol
       integer, intent(in) :: atomic_numbers(:)
       character(len=*), intent(in) :: element_symbols(:)
       real(dp), intent(in) :: coordinates(:, :)   !! Bohr, (3, n_atoms)
       integer, intent(in) :: n_electrons
-      real(dp), intent(in) :: valence(:, :)
-         !! (n_ao, n_val), the full valence space, its occupied orbitals first
-      integer, intent(in) :: n_occupied           !! How many are doubly occupied
-      integer, intent(in) :: subspaces(:)
-         !! The orbital each subspace starts at, counted in `valence`
+      type(valence_reference_t), intent(in) :: valence
       character(len=*), intent(in) :: minimal_basis
       type(confinement_t), intent(out) :: measured
       type(error_t), intent(inout) :: error
@@ -328,12 +344,12 @@ contains
       if (error%has_error()) return
       call mixed_basis_overlap(mol, aambs, mixed, error)
       call aambs%destroy()
-      call quasi_atomic_orbitals(atomic_numbers, valence, n_occupied, mixed, val_off, &
-                                 val_n, confined, error, subspaces=subspaces, &
-                                 starved=measured%starved)
+      call quasi_atomic_orbitals(atomic_numbers, valence%orbitals, valence%n_occupied, &
+                                 mixed, val_off, val_n, confined, error, &
+                                 subspaces=valence%subspaces, starved=measured%starved)
       if (error%has_error() .or. measured%starved) return
-      call quasi_atomic_orbitals(atomic_numbers, valence, n_occupied, mixed, val_off, &
-                                 val_n, free, error)
+      call quasi_atomic_orbitals(atomic_numbers, valence%orbitals, valence%n_occupied, &
+                                 mixed, val_off, val_n, free, error)
       neutral = atomic_numbers - 2*core_n
       if (error%has_error() .or. sum(atomic_numbers) /= n_electrons) return
       call measure_confinement(confined, free, neutral, measured, error)

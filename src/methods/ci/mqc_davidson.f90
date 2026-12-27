@@ -33,6 +33,7 @@ module mqc_davidson
    public :: SPIN_PENALTY
    public :: davidson_flat
    public :: davidson_result_t
+   public :: davidson_control_t
    public :: sigma_operator_t
    ! The arithmetic of vectors one element per determinant long, threaded and
    ! the same to the bit on any number of threads.
@@ -157,6 +158,20 @@ module mqc_davidson
          !! iteration that expands the subspace.
       logical :: converged = .false.
    end type davidson_result_t
+
+   type :: davidson_control_t
+      !! How a solve for the lowest states is run
+      real(dp) :: tolerance = DEFAULT_TOLERANCE
+         !! Residual norm at which a root is converged
+      integer :: max_iterations = 0
+         !! Zero leaves the limit to the routine that takes this
+      integer :: max_subspace = 0
+         !! Vectors kept before a collapse, as `davidson_flat` has it; zero is
+         !! its default
+      logical :: verbose = .false.   !! Print a line per iteration
+      real(dp) :: energy_offset = 0.0_dp
+         !! Added to the eigenvalue before printing, and to nothing else
+   end type davidson_control_t
 
 contains
 
@@ -390,8 +405,7 @@ contains
    end subroutine davidson_lowest_singlet
 
    subroutine davidson_lowest_of_spin(folded, diagonal, alpha, beta, result, error, &
-                                      tolerance, max_iterations, verbose, energy_offset, &
-                                      guess)
+                                      control, guess)
       !! The lowest state of spin `S = (n_alpha - n_beta)/2`, whatever its symmetry
       !!
       !! `davidson_lowest_singlet` for equal counts, and the same solve for
@@ -405,26 +419,29 @@ contains
       type(davidson_result_t), intent(out) :: result
          !! One root, its value the energy with the penalty taken off
       type(error_t), intent(inout) :: error
-      real(dp), intent(in), optional :: tolerance
-      integer, intent(in), optional :: max_iterations
-      logical, intent(in), optional :: verbose
-      real(dp), intent(in), optional :: energy_offset
+      type(davidson_control_t), intent(in), optional :: control
+         !! Defaults if absent. The size of the subspace is chosen here, and
+         !! `max_subspace` not looked at.
       real(dp), intent(in), optional :: guess(:, :, :)
          !! (n_alpha_strings, n_beta_strings, 1), a vector to continue from,
          !! already near the state wanted. The solve then keeps the penalty
          !! and drops the rest: no part of every determinant, no guard roots,
          !! at the cost of a solve for one root.
 
+      type(davidson_control_t) :: how
       type(davidson_result_t) :: all_roots
       real(dp), allocatable :: penalised(:, :), shifted(:, :), starts(:, :, :)
       real(dp) :: settled, spin, lift, offset
-      integer :: n_roots, n_start, n_subspace, ndet, iterations
+      integer :: n_roots, n_start, n_subspace, ndet
 
       if (error%has_error()) return
+      if (present(control)) how = control
+      if (how%max_iterations == 0) how%max_iterations = 2*DEFAULT_MAX_ITERATIONS
       if (alpha%n_electrons == beta%n_electrons .and. .not. present(guess)) then
          call davidson_lowest_singlet(folded, diagonal, alpha, beta, result, error, &
-                                      tolerance=tolerance, max_iterations=max_iterations, &
-                                      verbose=verbose, energy_offset=energy_offset)
+                                      tolerance=how%tolerance, &
+                                      max_iterations=how%max_iterations, &
+                                      verbose=how%verbose, energy_offset=how%energy_offset)
          return
       end if
       if (alpha%n_electrons < beta%n_electrons) then
@@ -442,16 +459,12 @@ contains
       spin = 0.5_dp*real(alpha%n_electrons - beta%n_electrons, dp)
       lift = SPIN_PENALTY*spin*(spin + 1.0_dp)
 
-      offset = -lift
-      if (present(energy_offset)) offset = energy_offset - lift
-
-      iterations = 2*DEFAULT_MAX_ITERATIONS
-      if (present(max_iterations)) iterations = max_iterations
+      offset = how%energy_offset - lift
 
       if (present(guess)) then
          call davidson_lowest(penalised, shifted, alpha, beta, 1, result, error, &
-                              tolerance=tolerance, max_iterations=iterations, &
-                              guess=guess, verbose=verbose, energy_offset=offset, &
+                              tolerance=how%tolerance, max_iterations=how%max_iterations, &
+                              guess=guess, verbose=how%verbose, energy_offset=offset, &
                               symmetrize_singlet=(alpha%n_electrons == beta%n_electrons))
          if (error%has_error()) return
          result%values = result%values - lift
@@ -474,8 +487,8 @@ contains
 
       call starting_vectors(shifted, n_start, .false., starts)
       call davidson_lowest(penalised, shifted, alpha, beta, n_roots, all_roots, error, &
-                           tolerance=tolerance, max_iterations=iterations, &
-                           max_subspace=n_subspace, guess=starts, verbose=verbose, &
+                           tolerance=how%tolerance, max_iterations=how%max_iterations, &
+                           max_subspace=n_subspace, guess=starts, verbose=how%verbose, &
                            energy_offset=offset, symmetrize_singlet=.false., &
                            collapse_to=n_start, n_converge=1, &
                            guard_tolerance=settled)

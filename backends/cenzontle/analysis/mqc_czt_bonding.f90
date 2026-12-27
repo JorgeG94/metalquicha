@@ -69,7 +69,7 @@ module mqc_czt_bonding
                            print_interatomic_split, screened_nucleus_split, &
                            project_no_sharing, project_no_sharing_restricted, &
                            active_cumulant, quao_projection, transform_cumulant
-   use mqc_czt_ieda_formation, only: valence_densities_t, resolve_formation, &
+   use mqc_czt_ieda_formation, only: valence_densities_t, resolve_formation, free_atom_basis_t, &
                                      print_formation_resolution
    use mqc_czt_free_atom, only: free_atom_provider_t
    use mqc_czt_mcscf_free_atom, only: free_atom_kind, make_free_atom_provider, &
@@ -92,6 +92,7 @@ module mqc_czt_bonding
    public :: solve_in_partition   ! For the unit tests
    public :: choose_partition     ! For the unit tests
    public :: check_quao_request
+   public :: quao_request_t
    public :: check_complete_valence_space
    public :: refuse_resolved_restriction
    public :: BONDING_NONE, BONDING_GMS_QUAO
@@ -197,7 +198,32 @@ module mqc_czt_bonding
          !! The orbitals were optimised with every lone pair held to one atom
    end type valence_wavefunction_t
 
+   type :: quao_request_t
+      !! What a bonding analysis is asked for, as `run_quao_analysis` takes it
+      character(len=:), allocatable :: minimal_basis   !! Unallocated is the default set
+      logical :: energy_decomposition = .false.
+      logical :: no_sharing = .false.
+      logical :: adaptation_split = .false.
+      character(len=:), allocatable :: no_sharing_ci   !! Unallocated is the default route
+      character(len=:), allocatable :: free_atom       !! Unallocated is the default one
+      integer :: multiplicity = 1
+      integer, allocatable :: atom_charges(:)
+         !! (n_atoms), unallocated where the deck gives none
+   contains
+      procedure :: destroy => quao_request_destroy
+   end type quao_request_t
+
 contains
+
+   subroutine quao_request_destroy(this)
+      !! Give back the names and the charges
+      class(quao_request_t), intent(inout) :: this
+
+      if (allocated(this%minimal_basis)) deallocate (this%minimal_basis)
+      if (allocated(this%no_sharing_ci)) deallocate (this%no_sharing_ci)
+      if (allocated(this%free_atom)) deallocate (this%free_atom)
+      if (allocated(this%atom_charges)) deallocate (this%atom_charges)
+   end subroutine quao_request_destroy
 
    pure function bonding_analysis_kind(name) result(kind)
       !! Parse a deck's `properties.bonding_analysis` value
@@ -427,6 +453,8 @@ contains
       real(dp), allocatable :: full_interference(:, :), h_core(:, :), density_ao(:, :)
       type(quao_result_t) :: core_quao, full_quao, free_quao
       type(confinement_t) :: confinement
+      type(quao_request_t) :: request
+      type(free_atom_basis_t) :: counted_by
       real(dp) :: one_electron, reference, two_electron, total_energy
       real(dp), allocatable :: eri_ao(:, :, :, :), eri_quao(:, :, :, :)
       real(dp), allocatable :: two_intra(:), two_inter(:, :)
@@ -478,9 +506,16 @@ contains
       ! Everything the request alone decides, refused before anything is
       ! built. A caller with a deck in hand makes the same call before its
       ! SCF; this one is for the caller that did not.
-      call check_quao_request(mol, atomic_numbers, n_electrons, error, minimal_basis, &
-                              energy_decomposition, no_sharing, no_sharing_ci, &
-                              adaptation_split, free_atom, multiplicity, atom_charges)
+      if (present(minimal_basis)) request%minimal_basis = minimal_basis
+      if (present(energy_decomposition)) request%energy_decomposition = energy_decomposition
+      if (present(no_sharing)) request%no_sharing = no_sharing
+      if (present(no_sharing_ci)) request%no_sharing_ci = no_sharing_ci
+      if (present(adaptation_split)) request%adaptation_split = adaptation_split
+      if (present(free_atom)) request%free_atom = free_atom
+      if (present(multiplicity)) request%multiplicity = multiplicity
+      if (present(atom_charges)) request%atom_charges = atom_charges
+      call check_quao_request(mol, atomic_numbers, n_electrons, request, error)
+      call request%destroy()
       if (error%has_error()) return
 
       ! The dimensions first: they are pure counting, and the check above has
@@ -1219,14 +1254,15 @@ contains
             if (error%has_error()) return
             call clk%lap("no-sharing wave function")
          end if
+         if (present(minimal_basis)) counted_by%minimal_basis = minimal_basis
+         if (present(atom_charges)) counted_by%charges = atom_charges
          ! The one place the free atom is chosen. `resolve_formation` takes any
          ! provider and never learns which it was handed. The default one
          ! counts its shells in the set the molecule's orbitals were built on.
          if (present(free_atom_provider)) then
             call resolve_formation(mol, atomic_numbers, coordinates, full_quao, &
                                    dims%n_core, valence_densities, &
-                                   free_atom_provider, resolution, error, minimal_basis, &
-                                   atom_charges)
+                                   free_atom_provider, counted_by, resolution, error)
          else
             atom_name = ""
             if (present(free_atom)) atom_name = free_atom
@@ -1236,9 +1272,9 @@ contains
             if (error%has_error()) return
             call resolve_formation(mol, atomic_numbers, coordinates, full_quao, &
                                    dims%n_core, valence_densities, &
-                                   named_free_atoms, resolution, error, minimal_basis, &
-                                   atom_charges)
+                                   named_free_atoms, counted_by, resolution, error)
          end if
+         call counted_by%destroy()
          if (error%has_error()) return
          if (loud) then
             call print_formation_resolution(resolution, element_symbols)
@@ -1511,9 +1547,7 @@ contains
       end do
    end function file_safe
 
-   subroutine check_quao_request(mol, atomic_numbers, n_electrons, error, minimal_basis, &
-                                 energy_decomposition, no_sharing, no_sharing_ci, &
-                                 adaptation_split, free_atom, multiplicity, atom_charges)
+   subroutine check_quao_request(mol, atomic_numbers, n_electrons, request, error)
       !! Refuse a bonding analysis that the molecule and the request already rule out
       !!
       !! Everything here is decided by what a deck holds -- the atoms, the
@@ -1529,16 +1563,8 @@ contains
       integer, intent(in) :: n_electrons
          !! The electrons the SCF solves for: less the ones an effective core
          !! potential replaces
+      type(quao_request_t), intent(in) :: request
       type(error_t), intent(inout) :: error
-      character(len=*), intent(in), optional :: minimal_basis
-         !! As `run_quao_analysis` takes it
-      logical, intent(in), optional :: energy_decomposition, no_sharing
-      character(len=*), intent(in), optional :: no_sharing_ci
-      logical, intent(in), optional :: adaptation_split
-      character(len=*), intent(in), optional :: free_atom
-      integer, intent(in), optional :: multiplicity
-      integer, intent(in), optional :: atom_charges(:)
-         !! All three as `run_quao_analysis` takes them
 
       type(aambs_dimensions_t) :: dims
       type(error_t) :: counting
@@ -1548,16 +1574,10 @@ contains
       integer :: n_sub
 
       if (error%has_error()) return
-      want_split = .false.
-      if (present(adaptation_split)) want_split = adaptation_split
-      want_resolution = want_split
-      if (present(energy_decomposition)) then
-         want_resolution = want_resolution .or. energy_decomposition
-      end if
-      want_projection = want_split
-      if (present(no_sharing)) want_projection = want_projection .or. no_sharing
-      want_resolution = want_resolution .or. want_projection
-      set_name = aambs_set_name(minimal_basis)
+      want_split = request%adaptation_split
+      want_projection = want_split .or. request%no_sharing
+      want_resolution = want_projection .or. request%energy_decomposition
+      set_name = aambs_set_name(request%minimal_basis)
 
       ! Before the charge: `n_electrons` leaves out the electrons an effective
       ! core potential replaces, so a neutral molecule with one would be told
@@ -1585,20 +1605,20 @@ contains
                         "centre has no free atom to be measured against.")
          return
       end if
-      if (want_projection .or. (want_resolution .and. present(atom_charges))) then
-         call check_atom_charges(atomic_numbers, n_electrons, error, atom_charges)
+      if (want_projection .or. (want_resolution .and. allocated(request%atom_charges))) then
+         call check_atom_charges(atomic_numbers, n_electrons, error, request%atom_charges)
          if (error%has_error()) return
       end if
 
       ! Whether the set exists is found here, since its Hamiltonian is read
       ! from its file.
-      call check_minimal_basis_hamiltonian(mol, error, minimal_basis)
+      call check_minimal_basis_hamiltonian(mol, error, request%minimal_basis)
       if (error%has_error()) return
 
       ! Pure counting: an element the set does not hold, an odd electron
       ! count, more occupied orbitals than the minimal basis has room for.
-      call aambs_dimensions(atomic_numbers, n_electrons, dims, counting, minimal_basis, &
-                            multiplicity)
+      call aambs_dimensions(atomic_numbers, n_electrons, dims, counting, &
+                            request%minimal_basis, request%multiplicity)
       if (counting%has_error()) then
          call error%set(ERROR_VALIDATION, "properties.bonding_analysis on the atomic "// &
                         "minimal basis '"//set_name//"' (properties.bonding_analysis."// &
@@ -1622,24 +1642,25 @@ contains
          return
       end if
 
-      if (present(no_sharing_ci)) then
-         if (no_sharing_ci_kind(no_sharing_ci) < 0) then
+      if (allocated(request%no_sharing_ci)) then
+         if (no_sharing_ci_kind(request%no_sharing_ci) < 0) then
             call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
-                           "no_sharing_ci is '"//trim(adjustl(no_sharing_ci))// &
+                           "no_sharing_ci is '"//trim(adjustl(request%no_sharing_ci))// &
                            "'. It is 'transform' or 'resolve'.")
             return
          end if
       end if
 
-      if (want_split .and. present(free_atom)) then
-         if (free_atom_kind(free_atom) < 0) then
+      if (want_split .and. allocated(request%free_atom)) then
+         if (free_atom_kind(request%free_atom) < 0) then
             call error%set(ERROR_VALIDATION, "properties.bonding_analysis.free_atom is '"// &
-                           trim(free_atom)//"'. It is 'uhf', 'mcscf' or "// &
+                           trim(request%free_atom)//"'. It is 'uhf', 'mcscf' or "// &
                            "'mcscf_cartesian'.")
             return
          end if
-         if (free_atom_kind(free_atom) /= FREE_ATOM_UHF) then
-            call check_mcscf_free_atoms(mol, atomic_numbers, error, minimal_basis, free_atom)
+         if (free_atom_kind(request%free_atom) /= FREE_ATOM_UHF) then
+            call check_mcscf_free_atoms(mol, atomic_numbers, error, request%minimal_basis, &
+                                        request%free_atom)
             if (error%has_error()) return
          end if
       end if

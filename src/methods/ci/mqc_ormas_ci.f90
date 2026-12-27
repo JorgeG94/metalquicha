@@ -22,7 +22,7 @@ module mqc_ormas_ci
    use mqc_determinants, only: link_table_t, string_address, build_link_table, &
                                excitation_phase, n_strings
    use mqc_ci, only: sigma_vector, absorb_one_electron
-   use mqc_davidson, only: sigma_operator_t, davidson_flat, SPIN_PENALTY
+   use mqc_davidson, only: sigma_operator_t, davidson_flat, davidson_control_t, SPIN_PENALTY
    use pic_blas_interfaces, only: pic_gemm
    use mqc_ormas_space, only: ormas_space_t, ormas_closure_t, closure_address, &
                               build_ormas_closure, ormas_strings, ormas_string_address, &
@@ -1077,8 +1077,7 @@ contains
    end subroutine ormas_apply
 
    subroutine ormas_solve(space, h1e, eri, n_roots, energies, vectors, error, &
-                          tolerance, max_iterations, guess, verbose, energy_offset, products, &
-                          max_subspace)
+                          control, guess, products)
       !! The lowest states of a restricted active space, iteratively
       !!
       !! Everything from the partition and the integrals: the strings, the
@@ -1091,41 +1090,34 @@ contains
       real(dp), allocatable, intent(out) :: energies(:)
       real(dp), allocatable, intent(out) :: vectors(:, :)   !! (n_determinants, n_roots)
       type(error_t), intent(inout) :: error
-      real(dp), intent(in), optional :: tolerance
-      integer, intent(in), optional :: max_iterations
+      type(davidson_control_t), intent(in), optional :: control
+         !! Defaults if absent, with `SOLVE_ITERATIONS` for the limit
       real(dp), intent(in), optional :: guess(:, :)
          !! (n_determinants, n_roots) starting vectors, as an orbital optimiser
          !! has from the previous macro-iteration
-      logical, intent(in), optional :: verbose
-         !! Print a line per iteration, as the complete-space solver does
-      real(dp), intent(in), optional :: energy_offset
-         !! Added to the eigenvalue before printing, so the table shows the
-         !! total rather than the active-space energy alone
       integer, intent(inout), optional :: products
          !! Hamiltonian products spent are added to it
-      integer, intent(in), optional :: max_subspace
-         !! Vectors the solver may keep, as `davidson_flat` has it
 
+      type(davidson_control_t) :: how
       type(closed_split_t) :: split
       real(dp), allocatable :: h_open(:, :), eri_open(:, :, :, :), open_guess(:, :)
-      real(dp) :: closed_energy, offset
+      real(dp) :: closed_energy
       integer :: i
 
       if (error%has_error()) return
+      if (present(control)) how = control
       call split_closed_subspaces(space, split, error)
       if (error%has_error()) return
       ! Integrals over another number of orbitals go to where they are refused.
       if (.not. split%reduced .or. size(h1e, 1) /= space%n_active_orbitals .or. &
           size(eri, 1) /= space%n_active_orbitals) then
-         call solve_in_space(space, h1e, eri, n_roots, energies, vectors, error, &
-                             tolerance, max_iterations, guess, verbose, energy_offset, &
-                             products, max_subspace)
+         call solve_in_space(space, h1e, eri, n_roots, energies, vectors, error, how, &
+                             guess, products)
          return
       end if
 
       call fold_closed_shell(split, h1e, eri, h_open, eri_open, closed_energy)
-      offset = closed_energy
-      if (present(energy_offset)) offset = offset + energy_offset
+      how%energy_offset = closed_energy + how%energy_offset
       if (present(guess)) then
          open_guess = guess
          if (allocated(split%sign)) then
@@ -1134,13 +1126,10 @@ contains
             end do
          end if
          call solve_in_space(split%open, h_open, eri_open, n_roots, energies, vectors, &
-                             error, tolerance, max_iterations, open_guess, verbose, offset, &
-                             products, max_subspace)
+                             error, how, open_guess, products)
       else
          call solve_in_space(split%open, h_open, eri_open, n_roots, energies, vectors, &
-                             error, tolerance, max_iterations, verbose=verbose, &
-                             energy_offset=offset, products=products, &
-                             max_subspace=max_subspace)
+                             error, how, products=products)
       end if
       ! Unconverged is an error that leaves its vectors, for a caller that goes
       ! on from them: they are over the whole space like any others.
@@ -1154,8 +1143,7 @@ contains
    end subroutine ormas_solve
 
    subroutine solve_in_space(space, h1e, eri, n_roots, energies, vectors, error, &
-                             tolerance, max_iterations, guess, verbose, energy_offset, products, &
-                             max_subspace)
+                             control, guess, products)
       !! `ormas_solve` with every subspace of the partition in play
       type(ormas_space_t), intent(in), target :: space
       real(dp), intent(in) :: h1e(:, :), eri(:, :, :, :)
@@ -1163,13 +1151,9 @@ contains
       real(dp), allocatable, intent(out) :: energies(:)
       real(dp), allocatable, intent(out) :: vectors(:, :)   !! (n_determinants, n_roots)
       type(error_t), intent(inout) :: error
-      real(dp), intent(in), optional :: tolerance
-      integer, intent(in), optional :: max_iterations
+      type(davidson_control_t), intent(in) :: control
       real(dp), intent(in), optional :: guess(:, :)
-      logical, intent(in), optional :: verbose
-      real(dp), intent(in), optional :: energy_offset
-      integer, intent(inout), optional :: products   !! As `ormas_solve`
-      integer, intent(in), optional :: max_subspace
+      integer, intent(inout), optional :: products   !! These three as `ormas_solve`
 
       type(ormas_operator_t) :: operator
       type(ormas_closure_t), target :: closure
@@ -1178,6 +1162,7 @@ contains
       real(dp), allocatable, target :: folded(:, :)
       real(dp), allocatable :: diagonal(:), residuals(:)
       integer(int64), allocatable :: alpha(:), beta(:)
+      integer, allocatable :: subspace   !! Unallocated is an absent argument
       integer :: iterations_taken, sigma_products, limit
       logical :: converged
 
@@ -1207,17 +1192,18 @@ contains
       operator%plan => plan
 
       limit = SOLVE_ITERATIONS
-      if (present(max_iterations)) limit = max_iterations
+      if (control%max_iterations > 0) limit = control%max_iterations
+      if (control%max_subspace > 0) subspace = control%max_subspace
       if (present(guess)) then
          call davidson_flat(operator, diagonal, n_roots, energies, vectors, residuals, &
                             iterations_taken, sigma_products, converged, error, &
-                            tolerance, limit, max_subspace, guess=guess, &
-                            verbose=verbose, energy_offset=energy_offset)
+                            control%tolerance, limit, subspace, guess=guess, &
+                            verbose=control%verbose, energy_offset=control%energy_offset)
       else
          call davidson_flat(operator, diagonal, n_roots, energies, vectors, residuals, &
                             iterations_taken, sigma_products, converged, error, &
-                            tolerance, limit, max_subspace, verbose=verbose, &
-                            energy_offset=energy_offset)
+                            control%tolerance, limit, subspace, verbose=control%verbose, &
+                            energy_offset=control%energy_offset)
       end if
       if (present(products)) products = products + sigma_products
       if (error%has_error()) return

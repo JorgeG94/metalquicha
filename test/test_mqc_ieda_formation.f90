@@ -38,7 +38,8 @@ module test_mqc_ieda_formation
                            quasi_atomic_orbitals, quao_result_t, &
                            orient_quasi_atomic_orbitals
    use mqc_czt_bonding, only: run_quao_analysis, valence_wavefunction_t
-   use mqc_czt_avas, only: avas_result_t, valence_select, lone_pair_partition
+   use mqc_czt_avas, only: avas_result_t, valence_select, lone_pair_partition, &
+                           partition_windows_t
    use mqc_czt_casci, only: casci_result_t, run_czt_ormas_ci
    use mqc_czt_mcscf, only: natural_orbitals
    use mqc_ci_transform, only: scatter_restricted_ci
@@ -2810,14 +2811,17 @@ contains
       type(valence_wavefunction_t) :: offered
       real(dp), allocatable :: natural(:, :), occupations(:)
       integer, allocatable :: first(:), low(:), high(:)
+      type(partition_windows_t) :: windows
       integer :: pairs
 
       call build_czt_molecule(WATER_Z, WATER_SYM, WATER, "6-31g", mol, err)
       call run_czt_rhf(mol, 10, 300, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
       call valence_select(mol, WATER_Z, WATER_SYM, WATER, scf%orbitals, 10, valence, err)
-      call lone_pair_partition(mol, WATER_Z, WATER_SYM, WATER, holes, valence, first, low, &
-                               high, err)
+      call lone_pair_partition(mol, WATER_Z, WATER_SYM, WATER, holes, valence, windows, err)
       if (err%has_error()) return
+      first = windows%first_orbital
+      low = windows%min_electrons
+      high = windows%max_electrons
       pairs = valence%n_active_electrons/2
       call run_czt_ormas_ci(mol, valence%orbitals, valence%n_inactive, valence%n_active, &
                             pairs, pairs, first, low, high, ci, err, tolerance=1.0e-10_dp)
@@ -2991,14 +2995,18 @@ contains
       real(dp), allocatable :: natural(:, :), occupations(:), orbitals(:, :), s_ao(:, :)
       real(dp), allocatable :: core(:), full(:), share(:)
       integer, allocatable :: first(:), low(:), high(:)
+      type(partition_windows_t) :: windows
       integer :: turn, i, n_in, n_act
 
       energy = 0.0_dp
       call build_czt_molecule(HF_Z, HF_SYM, HF, "6-31g", mol, err)
       call run_czt_rhf(mol, 10, 300, 1.0e-13_dp, 1.0e-10_dp, .false., scf, err)
       call valence_select(mol, HF_Z, HF_SYM, HF, scf%orbitals, 10, valence, err)
-      call lone_pair_partition(mol, HF_Z, HF_SYM, HF, 1, valence, first, low, high, err)
+      call lone_pair_partition(mol, HF_Z, HF_SYM, HF, 1, valence, windows, err)
       if (err%has_error()) return
+      first = windows%first_orbital
+      low = windows%min_electrons
+      high = windows%max_electrons
       n_in = valence%n_inactive
       n_act = valence%n_active
       orbitals = valence%orbitals
@@ -3847,7 +3855,7 @@ contains
       type(czt_molecule_t) :: mol
       type(rhf_result_t) :: scf
       type(avas_result_t) :: valence
-      integer, allocatable :: first(:), low(:), high(:)
+      type(partition_windows_t) :: windows
       character(len=1024) :: line
       real(dp) :: at(3, 4)
       integer :: unit, stat
@@ -3860,7 +3868,7 @@ contains
       call run_czt_rhf(mol, 16, 300, 1.0e-12_dp, 1.0e-9_dp, .false., scf, err)
       call valence_select(mol, Z, SYMBOLS, at, scf%orbitals, 16, valence, err)
       call logger%configure_file_output(LOG_FILE, level=warning_level)
-      call lone_pair_partition(mol, Z, SYMBOLS, at, 0, valence, first, low, high, err, &
+      call lone_pair_partition(mol, Z, SYMBOLS, at, 0, valence, windows, err, &
                                lone_pairs=lone_pairs)
       call logger%close_log_file()
       open (newunit=unit, file=LOG_FILE, status="old", action="read", iostat=stat)
@@ -3870,7 +3878,7 @@ contains
       end do
       close (unit, status="delete")
       call mol%destroy()
-      if (.not. err%has_error()) n_pairs = first(2) - 1
+      if (.not. err%has_error()) n_pairs = windows%first_orbital(2) - 1
    end subroutine bh2f_partition
 
    subroutine counted_lone_pairs_hold_the_partition(error)
