@@ -162,6 +162,8 @@ MOLECULES = {
     "hcl": _mol("HCl", "Cl", diatomic("Cl", "H", 1.2746)),
     # HCN as PySCF-NEO's own tests have it, for the quantum-proton cases only:
     # the proton at the origin, C and N along z. Held out of ALL below.
+    # The hydrogen atom, for the composite energy: one spin has no electron.
+    "h": _mol("H", "H", atom("H")),
     "hcn": _mol("HCN", "C", [("H", 0.0, 0.0, 0.0), ("C", 0.0, 0.0, 1.064),
                              ("N", 0.0, 0.0, 2.220)]),
     # Open-shell species. Geometries already in the tree, so they are read
@@ -242,7 +244,7 @@ ECP_MOLECULES = ["rbh", "agh", "snh4", "teh2", "hi", "i2", "sr", "csh",
                  "auh", "hgcl2", "pbh4", "iatom", "ch3i"]
 
 ALL = [m for m in MOLECULES
-       if m not in ("oh", "o2", "ch3", "w2dimer", "h2pair", "hcn", "h3op", "c2")
+       if m not in ("oh", "o2", "ch3", "w2dimer", "h2pair", "hcn", "h3op", "c2", "h")
        and m not in ECP_MOLECULES]
 
 # --------------------------------------------------------------------------
@@ -2771,12 +2773,16 @@ def ri_ccsd_gradient_entries(written, dry_run):
 #: `driver: "Composite"`: molecule, the pair extrapolated to the basis set
 #: limit, the coupled cluster basis, the core-valence basis or "" for none, and
 #: the basis RI-MP2 optimizes the geometry and takes its frequencies in, or ""
-#: for a single point at the given geometry. The sets are small ones: what is
+#: for a single point at the given geometry, and the multiplicity. An open shell
+#: with a geometry basis has to be diatomic. The sets are small ones: what is
 #: checked is that every term is the one it says it is and that they are put
 #: together as documented, which does not depend on their size.
 COMPOSITE_CASES = [
-    ("water", ("cc-pvdz", "cc-pvtz"), "cc-pvdz", "aug-cc-pwcvtz", ""),
-    ("water", ("cc-pvdz", "cc-pvtz"), "cc-pvdz", "", "cc-pvdz"),
+    ("water", ("cc-pvdz", "cc-pvtz"), "cc-pvdz", "aug-cc-pwcvtz", "", 1),
+    ("water", ("cc-pvdz", "cc-pvtz"), "cc-pvdz", "", "cc-pvdz", 1),
+    ("ch3", ("cc-pvdz", "cc-pvtz"), "cc-pvdz", "aug-cc-pwcvtz", "", 2),
+    ("oh", ("cc-pvdz", "cc-pvtz"), "cc-pvdz", "", "cc-pvdz", 2),
+    ("h", ("cc-pvdz", "cc-pvtz"), "cc-pvdz", "aug-cc-pwcvtz", "", 2),
 ]
 
 COMPOSITE_FREQUENCY_SCALE = 0.95
@@ -2835,34 +2841,119 @@ def composite_geometry(atoms, basis, aux, frozen):
     return minimum, modes["freq_wavenumber"].real.tolist(), corrections
 
 
+def uri_mp2_energy(mol, auxmol, frozen=0):
+    """Exact-ERI UHF plus a fitted MP2 correlation energy, and the mean field.
+
+    A few lines rather than PySCF's DFUMP2 because one spin may have no electron
+    outside the core.
+    """
+    import numpy as np
+    from pyscf import scf
+    from ri_mp2_gradient import fitted_tensor
+
+    mf = scf.UHF(mol)
+    mf.conv_tol = 1e-13
+    mf.conv_tol_grad = 1e-9
+    mf.max_cycle = 200
+    mf.kernel()
+    if not mf.converged:
+        raise SystemExit("PySCF UHF did not converge")
+    b, gaps = [], []
+    for c, e, n in zip(mf.mo_coeff, mf.mo_energy, mol.nelec):
+        b.append(fitted_tensor(mol, auxmol, c, n, frozen=frozen)[0])
+        gaps.append(e[frozen:n, None] - e[None, n:])
+
+    def pairs(s, t):
+        ovov = np.einsum("Pia,Pjb->iajb", b[s], b[t], optimize=True)
+        return ovov, ovov/(gaps[s][:, :, None, None] + gaps[t][None, None])
+
+    ovov, t2 = pairs(0, 1)
+    corr = np.sum(ovov*t2)
+    for s in (0, 1):
+        ovov, t2 = pairs(s, s)
+        corr += 0.5*np.sum((ovov - ovov.transpose(0, 3, 2, 1))*t2)
+    return float(mf.e_tot + corr), mf
+
+
+def composite_diatomic(atoms, basis, aux, frozen, multiplicity):
+    """`composite_geometry` for an open-shell diatomic, from energies alone.
+
+    The bond length and its force constant come out of a polynomial through
+    energies around the minimum, so no derivative code is involved.
+    """
+    import numpy as np
+    from pyscf import df, gto
+    from pyscf.hessian import thermo
+
+    symbols = [a[0] for a in atoms]
+
+    def placed(r):
+        return [(symbols[0], 0.0, 0.0, 0.0), (symbols[1], 0.0, 0.0, float(r))]
+
+    def energy(r):
+        m = gto.M(atom=[(a[0], a[1:]) for a in placed(r)], verbose=0, spin=multiplicity - 1,
+                  basis={s: bse_to_pyscf(basis, s) for s in symbols})
+        fit = {s: bse_to_pyscf(aux, s) for s in symbols}
+        return uri_mp2_energy(m, df.make_auxmol(m, fit), frozen)[0]
+
+    centre = math.dist(atoms[0][1:], atoms[1][1:])
+    steps = 0.01*np.arange(-4, 5)
+    for _ in range(3):
+        values = np.array([energy(centre + s) for s in steps])
+        curve = np.polynomial.Polynomial.fit(steps, values - values[4], 8).convert()
+        roots = curve.deriv().roots()
+        roots = roots[np.abs(roots.imag) < 1e-9].real
+        shift = roots[np.argmin(np.abs(roots))]
+        force = float(curve.deriv(2)(shift))*ANGSTROM_PER_BOHR**2
+        centre += float(shift)
+    if abs(shift) > 1e-6:
+        raise SystemExit(f"the reference bond length did not converge: {shift:.1e}")
+
+    hessian = np.zeros((2, 2, 3, 3))
+    for i in (0, 1):
+        for j in (0, 1):
+            hessian[i, j, 2, 2] = force if i == j else -force
+    mol = gto.M(atom=placed(centre), basis="sto-3g", unit="Angstrom", verbose=0,
+                spin=multiplicity - 1)
+    modes = thermo.harmonic_analysis(mol, hessian)
+    zero = SimpleNamespace(mol=mol, e_tot=0.0)
+    corrections = thermo.thermo(zero, modes["freq_au"]*COMPOSITE_FREQUENCY_SCALE, 298.15, 101325)
+    return placed(centre), modes["freq_wavenumber"].real.tolist(), corrections
+
+
 def composite_entries(written, dry_run):
     """Write the composite decks and return their manifest entries."""
     from pyscf import df, gto
     from ri_ccsd_gradient import ri_ccsd_energy
     from ri_mp2_gradient import ri_mp2_energy
+    from uri_ccsd_reference import spin_orbital
 
     entries = []
-    for name, pair, cc_basis, core_basis, geometry_basis in COMPOSITE_CASES:
+    for name, pair, cc_basis, core_basis, geometry_basis, mult in COMPOSITE_CASES:
         mol = MOLECULES[name]
         atoms = mol.atoms
         symbols = {a[0] for a in atoms}
         frozen = sum(frozen_core_orbitals(gto.charge(a[0])) for a in atoms)
         pins = {}
 
-        if geometry_basis:
+        if geometry_basis and mult > 1:
+            atoms, waves, thermal = composite_diatomic(
+                atoms, geometry_basis, geometry_basis + "-rifit", frozen, mult)
+        elif geometry_basis:
             atoms, waves, thermal = composite_geometry(
                 atoms, geometry_basis, geometry_basis + "-rifit", frozen)
 
         def molecule(basis):
             """The molecule in one basis, and that basis's fitting set."""
-            m = gto.M(atom=[(a[0], a[1:]) for a in atoms], verbose=0,
+            m = gto.M(atom=[(a[0], a[1:]) for a in atoms], verbose=0, spin=mult - 1,
                       basis=core_valence_table(basis, symbols))
             return m, core_valence_table(basis + "-rifit", symbols)
 
         def mp2(basis, frozen):
             """The Hartree-Fock energy and the RI-MP2 correlation energy."""
             m, fit = molecule(basis)
-            total, mf = ri_mp2_energy(m, df.make_auxmol(m, fit), frozen=frozen)
+            run = ri_mp2_energy if mult == 1 else uri_mp2_energy
+            total, mf = run(m, df.make_auxmol(m, fit), frozen=frozen)
             return float(mf.e_tot), float(total - mf.e_tot)
 
         x, y = ("dtq5".index(b[-2]) + 2 for b in pair)
@@ -2872,7 +2963,13 @@ def composite_entries(written, dry_run):
         corr_limit = (y**3*corr[1] - x**3*corr[0]) / (y**3 - x**3)
         small_hf, small_mp2 = mp2(cc_basis, frozen)
         m, fit = molecule(cc_basis)
-        small_cc = float(ri_ccsd_energy(m, fit, frozen=frozen, triples=True)) - small_hf
+        if mult == 1:
+            small_cc = float(ri_ccsd_energy(m, fit, frozen=frozen, triples=True)) - small_hf
+        elif m.nelectron - 2*frozen < 2:
+            small_cc = 0.0  # one electron correlates with nothing
+        else:
+            _, mf = uri_mp2_energy(m, df.make_auxmol(m, fit), frozen)
+            small_cc = sum(spin_orbital(mf, atoms, cc_basis + "-rifit", frozen)[:2])
         total = hf_limit + corr_limit + small_cc - small_mp2
         pins.update({
             f"composite.hf.{pair[0]}": hf[0], f"composite.hf.{pair[1]}": hf[1],
@@ -2882,7 +2979,7 @@ def composite_entries(written, dry_run):
             "composite.mp2_correlation.limit": corr_limit,
             "composite.ccsd_t_correction.value": small_cc - small_mp2,
         })
-        if core_basis:
+        if core_basis and frozen:
             core = mp2(core_basis, 0)[1] - mp2(core_basis, frozen)[1]
             pins["composite.core_valence_correction.value"] = core
             total += core
@@ -2913,11 +3010,15 @@ def composite_entries(written, dry_run):
             d = deck_json(xyz_for(mol), geometry_basis or cc_basis, method="ri-mp2",
                           cc={"tolerance": 1e-11})
             d["driver"] = "Composite"
+            d["molecules"][0]["molecular_multiplicity"] = mult
             d["keywords"]["composite"] = block
             if geometry_basis:
                 # The composite energy is not stationary at the RI-MP2 minimum,
                 # so it feels what is left of the gradient to first order.
                 d["keywords"]["optimization"] = {"gradient_tolerance": 1e-6}
+                if mult > 1:
+                    # Its Hessian is differenced, and the default step is 0.1 cm-1 off.
+                    d["keywords"]["hessian"] = {"displacement": 0.002}
             path = VALIDATION / deck
             path.parent.mkdir(parents=True, exist_ok=True)
             _write_deck(path, json.dumps(d, indent=4) + "\n")
@@ -2937,6 +3038,8 @@ def composite_entries(written, dry_run):
             entry["tolerance"] = 1e-6
             entry["requires"] = "dlfind"
             entry["reference_note"] = (
+                "the bond length and the force constant of the reference come from a "
+                "polynomial through energies" if mult > 1 else
                 "the two geometries differ by about 1e-5 Bohr, because the program fits the "
                 "Z-vector operator of its RI-MP2 gradient and the reference does not (see "
                 "GRADIENT_RI_MP2_TOLERANCE). The terms move by 2e-7 with it.")
