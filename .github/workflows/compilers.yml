@@ -1,0 +1,130 @@
+name: Compilers
+
+# Does the program build, and give the right numbers, under more than one
+# compiler? One job each, the `mqc` executable and the integrals, and held to
+# thirty minutes, which is what lets it run on every pull request. The feature
+# combinations and coverage are in local_conda_env.yml and codecov.yml and are
+# still started by hand. nvfortran and LFortran have their own files, because
+# each needs a different build.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: compilers-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.compiler }} ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest gfortran the project claims, and the newest.
+          - {compiler: gcc, version: "11", fc: gfortran, generator: Ninja}
+          - {compiler: gcc, version: "15", fc: gfortran, generator: Ninja}
+          # 2025.0 and 2025.1 stop with an internal error on
+          # mqc_json_config_reader.f90; 2026.2 compiles it.
+          # conda's linker does not bring libatomic in by itself.
+          - {compiler: ifx, version: "2026.2.0", fc: ifx, generator: Ninja, libraries: -latomic}
+          # LLVM's own packages: conda-forge's flang comes without omp_lib, and
+          # what Ubuntu's flang 20 makes of json-fortran crashes on every deck.
+          # Makefiles, because its preprocessor folds long lines and CMake's scan
+          # for Ninja then misses a `submodule` statement.
+          - {compiler: flang, version: "22", fc: flang-22, generator: Unix Makefiles}
+    steps:
+      - uses: actions/checkout@v4
+
+      # A system OpenBLAS, sequential: the code calls the BLAS from inside its
+      # own threads.
+      - name: Install BLAS and Ninja
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libopenblas-serial-dev ninja-build
+
+      - name: Set up gfortran
+        if: matrix.compiler == 'gcc'
+        uses: fortran-lang/setup-fortran@v1.11.0
+        with:
+          compiler: gcc
+          version: ${{ matrix.version }}
+
+      - name: Set up flang
+        if: matrix.compiler == 'flang'
+        run: |
+          V=${{ matrix.version }}
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key |
+            sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-$V main" |
+            sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update -qq
+          apt-cache search --names-only "flang.*$V|libomp-$V"
+          sudo apt-get install -y -qq "flang-$V" "libomp-$V-dev"
+          dpkg -L $(dpkg -l | awk '/flang|libomp/ {print $2}') |
+            grep -E "omp_lib|flang_rt|FortranRuntime"
+
+      # With conda's OpenBLAS beside it: ifx links with conda's own linker,
+      # which cannot find the gfortran runtime the system one wants.
+      - name: Set up conda
+        if: matrix.compiler == 'ifx'
+        uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          activate-environment: ifx
+          auto-activate-base: false
+      - name: Set up ifx
+        if: matrix.compiler == 'ifx'
+        shell: bash -el {0}
+        run: |
+          conda install -y -q -c conda-forge \
+            ifx_linux-64=${{ matrix.version }} "openblas=*=pthreads*"
+          echo "$CONDA_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$CONDA_PREFIX/lib" >> "$GITHUB_ENV"
+          echo "BLAS=$CONDA_PREFIX/lib/libopenblas.so" >> "$GITHUB_ENV"
+
+      # No MPI and no tblite. An MPI's Fortran modules belong to the compiler
+      # that built them, so each of these would need its own, and tblite does
+      # not build under flang. The gfortran jobs of local_conda_env.yml and
+      # nvfortran have MPI.
+      - name: Configure
+        run: |
+          nproc
+          ${{ matrix.fc }} --version
+          BLAS=${BLAS:-/usr/lib/x86_64-linux-gnu/openblas-serial/libopenblas.so}
+          test -e "$BLAS"
+          cmake -B build -G "${{ matrix.generator }}" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_Fortran_COMPILER=${{ matrix.fc }} \
+            -DCMAKE_C_COMPILER=/usr/bin/gcc \
+            -DCMAKE_Fortran_STANDARD_LIBRARIES="${{ matrix.libraries }}" \
+            -DMQC_ENABLE_MPI=OFF \
+            -DMQC_ENABLE_TBLITE=OFF \
+            -DBLAS_LIBRARIES="$BLAS" \
+            -DLAPACK_LIBRARIES="$BLAS"
+
+      - name: Build
+        run: cmake --build build --target mqc -j 4
+
+      # Water in cc-pVDZ by every method with a case there: Hartree-Fock,
+      # Kohn-Sham, MP2, coupled cluster, excited states, gradients and
+      # Hessians, against PySCF. A miscompiled kernel shows here and in nothing
+      # above. The runner's own exit status is what fails the job.
+      - name: Check the numbers
+        id: check
+        run: |
+          cd validation
+          python3 run_validation.py --manifest validation_tests_cpu.json -t "H2O cc-pvdz"
+
+      - name: Show the first failed logs
+        if: failure() && steps.check.outcome == 'failure'
+        run: |
+          cd validation/validation_logs || exit 0
+          grep -L "Return code: 0" *.log | head -3 | xargs -r tail -n 60

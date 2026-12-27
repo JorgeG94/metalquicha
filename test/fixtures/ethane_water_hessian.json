@@ -1,0 +1,42 @@
+{
+    "schema": {
+        "name": "ethane-water-hessian",
+        "version": "1.0"
+    },
+    "model": {
+        "method": "hf",
+        "basis": "sto-3g"
+    },
+    "driver": "Hessian",
+    "molecules": [{
+        "symbols": ["C", "C", "H", "H", "H", "H", "H", "H", "O", "H", "H"],
+        "geometry": [
+                0.0, 0.0, 0.0,
+                0.0, 0.0, 1.549,
+                0.0, 1.03016209, -0.39973874,
+                -0.89214654, -0.51508105, -0.39973874,
+                0.89214654, -0.51508105, -0.39973874,
+                0.89214654, 0.51508105, 1.94873874,
+                -0.89214654, 0.51508105, 1.94873874,
+                -0.0, -1.03016209, 1.94873874,
+                0, 4.2, 0.4173,
+                0, 4.9572, -0.16920000000000002,
+                0, 3.4428, -0.16920000000000002
+            ],
+        "molecular_charge": 0,
+        "molecular_multiplicity": 1,
+        "fragments": [[0, 2, 3, 4], [1, 5, 6, 7], [8, 9, 10]],
+        "fragment_charges": [0, 0, 0],
+        "fragment_multiplicities": [1, 1, 1],
+        "connectivity": [[0, 1, 1]]
+    }],
+    "keywords": {
+        "scf": {
+            "tolerance": 1e-10
+        },
+        "fragmentation": {
+            "method": "MBE",
+            "level": 2
+        }
+    }
+}

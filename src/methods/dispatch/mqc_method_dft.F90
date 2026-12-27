@@ -22,6 +22,7 @@ module mqc_method_dft
    use mqc_semi_numerical_hessian, only: finite_difference_hessian, finite_difference_hessian_energies, &
                                          suggest_numerical_hessian
    use mqc_calculation_defaults, only: HESSIAN_METHOD_NUMERICAL
+   use mqc_hessian_route, only: reference_has_analytic_hessian
    use mqc_cuest_iface, only: apply_properties_settings, apply_scf_settings, cuest_scf_settings_t, parse_backend_name, &
                               BACKEND_CUEST, BACKEND_CZT, BACKEND_TERCO
    use mqc_cuest_bridge, only: run_cuest_scf
@@ -71,6 +72,8 @@ module mqc_method_dft
       procedure :: calc_energy => dft_calc_energy
       procedure :: calc_gradient => dft_calc_gradient
       procedure :: calc_hessian => dft_calc_hessian
+      procedure :: try_analytic_hessian => dft_try_analytic_hessian
+      procedure :: expects_analytic_hessian => dft_expects_analytic_hessian
    end type dft_method_t
 
 contains
@@ -338,6 +341,38 @@ contains
       call dft_run(this, fragment, result, want_gradient=.true.)
    end subroutine dft_calc_gradient
 
+   subroutine dft_try_analytic_hessian(this, fragment, result)
+      !! Ask the backend for the analytic Hessian; `has_hessian` is its answer
+      class(dft_method_t), intent(in) :: this
+      type(physical_fragment_t), intent(in) :: fragment
+      type(calculation_result_t), intent(out) :: result
+
+      ! Dispersion goes straight to finite differences, without asking the
+      ! backend whether it has an analytic Hessian. Neither library's C API
+      ! offers a second derivative this code could add -- s-dftd3 returns an
+      ! energy, a gradient and a virial, and dftd4's only Hessian is its own
+      ! numerical one -- so an analytic
+      ! Kohn-Sham Hessian plus this correction would be a Hessian missing one of
+      ! its terms with nothing to say so. Differencing `calc_gradient`, which
+      ! does carry the correction, gives the whole thing.
+      if (.not. this%options%use_dispersion) then
+         call dft_run(this, fragment, result, want_gradient=.true., want_hessian=.true.)
+         if (result%has_error) call suggest_numerical_hessian(result)
+      end if
+   end subroutine dft_try_analytic_hessian
+
+   function dft_expects_analytic_hessian(this, fragment) result(expected)
+      !! See `expects_analytic_hessian` of the base type
+      !!
+      !! Which double hybrids qualify is left to the backend.
+      class(dft_method_t), intent(in) :: this
+      type(physical_fragment_t), intent(in) :: fragment
+      logical :: expected
+
+      expected = reference_has_analytic_hessian(this%options, fragment) &
+                 .and. .not. this%options%use_dispersion
+   end function dft_expects_analytic_hessian
+
    subroutine dft_calc_hessian(this, fragment, result)
       !! The analytic Hessian where there is one, central differences otherwise
       !!
@@ -368,22 +403,8 @@ contains
          return
       end if
 
-      ! Dispersion goes straight to finite differences, without asking the
-      ! backend whether it has an analytic Hessian. Neither library's C API
-      ! offers a second derivative this code could add -- s-dftd3 returns an
-      ! energy, a gradient and a virial, and dftd4's only Hessian is its own
-      ! numerical one -- so an analytic
-      ! Kohn-Sham Hessian plus this correction would be a Hessian missing one of
-      ! its terms with nothing to say so. Differencing `calc_gradient`, which
-      ! does carry the correction, gives the whole thing.
-      if (.not. this%options%use_dispersion) then
-         call dft_run(this, fragment, result, want_gradient=.true., want_hessian=.true.)
-         if (result%has_error) then
-            call suggest_numerical_hessian(result)
-            return
-         end if
-         if (result%has_hessian) return
-      end if
+      call this%try_analytic_hessian(fragment, result)
+      if (result%has_error .or. result%has_hessian) return
 
       ! Declined. The finite-difference path runs its own reference point, so
       ! nothing computed above is reusable.
