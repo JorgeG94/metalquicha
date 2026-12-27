@@ -1166,5 +1166,14 @@ if(MQC_ENABLE_CZT
     mqc_add_mpi_run(mqc_optimize_mpi_unfragmented 2 w1_opt_hess_end
                     "${water_done}")
     mqc_add_mpi_run(mqc_optimize_mpi_gmbe 2 w3_gmbe_opt "${trimer_done}")
+
+    # The optimizer leaves the optimized geometry on rank 0 alone. The composite
+    # driver once took its Hessian without sharing it, so each worker displaced
+    # the starting structure: 90 cm-1 in a frequency, and a zero-point energy of
+    # 0.02071 for 0.02056. The energies were right, so it is this line that is
+    # matched.
+    set(composite_zpe "Zero-point energy +0\\.020(559|560)[0-9]+.*${finished}")
+    mqc_add_mpi_run(mqc_composite_one_rank 1 w1_composite "${composite_zpe}")
+    mqc_add_mpi_run(mqc_composite_mpi 2 w1_composite "${composite_zpe}")
   endif()
 endif()

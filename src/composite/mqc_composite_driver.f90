@@ -12,6 +12,7 @@ module mqc_composite_driver
    use pic_types, only: dp, int32
    use pic_logger, only: logger => global_logger
    use pic_io, only: to_char
+   use pic_mpi_lib, only: bcast
    use mqc_basis_utils, only: find_basis_file
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE
    use mqc_cgto, only: molecular_basis_type
@@ -71,6 +72,7 @@ contains
          step%calc_type = CALC_TYPE_OPTIMIZE
          call run_geometry_optimization(resources, step, sys_geom, bonds, error)
          if (error%has_error()) return
+         call share_coordinates(resources, sys_geom)
          record%optimized = .true.
       end if
 
@@ -86,6 +88,21 @@ contains
       call print_composite_report(record)
       if (.not. config%skip_json_output) call write_composite_json(record, sys_geom, error)
    end subroutine run_composite
+
+   subroutine share_coordinates(resources, sys_geom)
+      !! Give every rank the coordinates of rank 0
+      !!
+      !! The optimizer leaves the optimized ones on rank 0 alone, and a Hessian
+      !! over several ranks displaces each rank's own copy.
+      type(resources_t), intent(in) :: resources
+      type(system_geometry_t), intent(inout) :: sys_geom
+
+      real(dp), allocatable :: flat(:)   !! pic-mpi broadcasts rank-1 arrays only
+
+      flat = reshape(sys_geom%coordinates, [size(sys_geom%coordinates)])
+      call bcast(resources%mpi_comms%world_comm, flat, size(flat, kind=int32), 0_int32)
+      sys_geom%coordinates = reshape(flat, shape(sys_geom%coordinates))
+   end subroutine share_coordinates
 
    subroutine check_system(config, sys_geom, error)
       !! Refuse, before any step is paid for, a molecule a later step cannot take

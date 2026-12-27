@@ -1,0 +1,40 @@
+{
+    "schema": {
+        "name": "w1-composite",
+        "version": "1.0"
+    },
+    "molecules": [
+        {
+            "xyz": "../../validation/inputs/sample_inputs/w1.xyz",
+            "molecular_charge": 0,
+            "molecular_multiplicity": 1
+        }
+    ],
+    "model": {
+        "method": "ri-mp2",
+        "basis": "cc-pvdz"
+    },
+    "keywords": {
+        "scf": {
+            "maxiter": 100,
+            "tolerance": 1e-12
+        },
+        "cc": {
+            "tolerance": 1e-11
+        },
+        "composite": {
+            "cbs_basis": [
+                "cc-pvdz",
+                "cc-pvtz"
+            ],
+            "cc_basis": "cc-pvdz",
+            "core_valence": false,
+            "frequency_scale": 0.95,
+            "symmetry_number": 2
+        },
+        "optimization": {
+            "gradient_tolerance": 1e-05
+        }
+    },
+    "driver": "Composite"
+}

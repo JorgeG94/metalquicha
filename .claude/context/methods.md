@@ -376,6 +376,10 @@ view is `mqc_docs/source/composite.rst`.
   size (`element_file`), for any driver; the other four are refused.
 - The composite energy is not stationary at the RI-MP2 minimum, so it moves to
   first order with whatever gradient the optimizer leaves.
+- After an optimization only rank 0 has the optimized geometry, so the driver
+  broadcasts it before the Hessian. Without that every energy is still right and
+  the frequencies are wrong. The validation runner starts these decks on one rank
+  even under `--mpi`; `mqc_composite_mpi` in ctest is the two-rank check.
 - `frequency_scale` defaults to one because no published factor for
   MP2(FC)/cc-pVTZ was at hand to check a default against.
 
