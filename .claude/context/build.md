@@ -83,6 +83,10 @@ every pull request. What that took:
   fault before anything is printed. json-fortran on its own shows it, at any
   optimisation; 22 is right.
 - conda-forge's flang ships no `omp_lib`.
+- **An absent optional `allocatable` may not be passed on to an optional dummy
+  that is not `allocatable`.** gfortran and ifx let it through; flang reads a
+  null descriptor and crashes. Give the inner dummy the attribute, or test
+  `present` before the call.
 - conda-forge's ifx needs `-latomic`.
 
 ## Dependencies
