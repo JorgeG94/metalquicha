@@ -25,11 +25,15 @@ module test_mqc_czt_rsh
    !!     substantially, which is what makes the second pass worth doing at all;
    !!   * and the magnitude has to be monotone in between, so that omega attenuates
    !!     rather than merely perturbs.
+   !!
+   !! The other integral paths are held to Rys, for the exchange and for the
+   !! two-electron gradient: each has its own kernels, and its own way to lose omega.
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
    use mqc_error, only: error_t
-   use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule
+   use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, set_eri_path
    use mqc_czt_direct, only: schwarz_bounds, build_fock_direct, direct_stats_t
+   use mqc_czt_gradient, only: two_electron_gradient
    use mqc_czt_rhf, only: SCF_GUESS_SAD
    use mqc_czt_atomic_guess, only: build_atomic_guess, clear_atomic_cache
    implicit none
@@ -47,7 +51,8 @@ contains
                   new_unittest("small_omega_leaves_no_long_range_exchange", test_small_omega), &
                   new_unittest("large_omega_recovers_full_range_exchange", test_large_omega), &
                   new_unittest("physical_omega_changes_the_exchange", test_physical_omega), &
-                  new_unittest("attenuation_is_monotone_in_omega", test_monotone) &
+                  new_unittest("attenuation_is_monotone_in_omega", test_monotone), &
+                  new_unittest("every_eri_path_attenuates_as_rys_does", test_every_path) &
                   ]
    end subroutine collect_mqc_czt_rsh_tests
 
@@ -218,6 +223,75 @@ contains
          if (allocated(error)) return
       end do
    end subroutine test_monotone
+
+   subroutine test_every_path(error)
+      !! Exchange and gradient on each integral path, against Rys
+      !!
+      !! 6-31G*, so that s, p, L and d quartets all occur.
+      type(error_type), allocatable, intent(out) :: error
+      real(dp), allocatable :: k_rys(:, :), g_rys(:, :), k(:, :), g(:, :)
+      type(error_t) :: reset
+      integer :: i, j
+      character(len=7), parameter :: PATHS(3) = ["rotaxis", "hgp    ", "hybrid "]
+      real(dp), parameter :: OMEGAS(4) = [0.0_dp, 0.3_dp, 5.0_dp, -0.4_dp]
+
+      outer: do j = 1, size(OMEGAS)
+         call path_matrices("rys", OMEGAS(j), k_rys, g_rys, error)
+         if (allocated(error)) exit outer
+         do i = 1, size(PATHS)
+            call path_matrices(trim(PATHS(i)), OMEGAS(j), k, g, error)
+            if (allocated(error)) exit outer
+            call check(error, maxval(abs(k - k_rys)) < 1.0e-10_dp, &
+                       "the exchange matrix differs from Rys on "//trim(PATHS(i)))
+            if (allocated(error)) exit outer
+            call check(error, maxval(abs(g - g_rys)) < 1.0e-10_dp, &
+                       "the two-electron gradient differs from Rys on "//trim(PATHS(i)))
+            if (allocated(error)) exit outer
+         end do
+      end do outer
+      ! Back to the default whatever happened, for the tests after this one.
+      call set_eri_path("rys", reset)
+   end subroutine test_every_path
+
+   subroutine path_matrices(path, omega, k, g, error)
+      !! The exchange matrix and the two-electron gradient of water on one path
+      character(len=*), intent(in) :: path
+      real(dp), intent(in) :: omega
+      real(dp), allocatable, intent(out) :: k(:, :)
+      real(dp), allocatable, intent(out) :: g(:, :)   !! (3, natm), Hartree/Bohr
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: mol
+      type(direct_stats_t) :: stats
+      type(error_t) :: err
+      real(dp), allocatable :: bounds(:, :), d_a(:, :), d_b(:, :), density(:, :), h_zero(:, :)
+      real(dp) :: c(3, 3)
+
+      c = reshape([0.0_dp, 0.0_dp, 0.0_dp, &
+                   0.0_dp, 0.0_dp, 0.9584_dp*ANG, &
+                   0.9268_dp*ANG, 0.0_dp, -0.2400_dp*ANG], [3, 3])
+      call clear_atomic_cache()
+      ! The guess and the bounds always by Rys, so that only the path under test varies.
+      call set_eri_path("rys", err)
+      call build_czt_molecule([8, 1, 1], ["O ", "H ", "H "], c, "6-31g_st_", mol, err)
+      if (.not. err%has_error()) call build_atomic_guess(mol, SCF_GUESS_SAD, d_a, d_b, err)
+      if (.not. err%has_error()) call schwarz_bounds(mol, bounds, err)
+      if (.not. err%has_error()) call set_eri_path(path, err)
+      call check(error,.not. err%has_error(), "setup failed: "//err%get_full_trace())
+      if (allocated(error)) return
+
+      allocate (h_zero(mol%nao, mol%nao), k(mol%nao, mol%nao), g(3, 3))
+      density = d_a + d_b
+      h_zero = 0.0_dp
+      g = 0.0_dp
+      call build_fock_direct(mol, h_zero, density, bounds, k, stats, err, screen_tol=0.0_dp, &
+                             k_scale=1.0_dp, j_scale=0.0_dp, omega=omega)
+      if (.not. err%has_error()) then
+         call two_electron_gradient(mol, density, g, err, screen_tol=0.0_dp, omega=omega)
+      end if
+      call check(error,.not. err%has_error(), "a build failed: "//err%get_full_trace())
+      call mol%destroy()
+   end subroutine path_matrices
 
 end module test_mqc_czt_rsh
 
