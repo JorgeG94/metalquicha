@@ -36,7 +36,7 @@ module mqc_czt_rcc
    !! `(cd)` columns at a time.
    use mqc_czt_rcc_f12, only: rcc_f12_t
    use pic_types, only: dp, int64
-   use pic_blas_interfaces, only: pic_gemm
+   use pic_blas_interfaces, only: pic_gemm, pic_dgemm_x
    use omp_lib, only: omp_get_max_threads
    use mqc_timing, only: timing_report_t
    use mqc_error, only: error_t, ERROR_VALIDATION
@@ -60,9 +60,16 @@ module mqc_czt_rcc
    public :: rcc_ladder
 
    integer, parameter :: LADDER_BATCH = 256
-      !! Columns of the compound (cd) index assembled per pass of the ladder.
-      !! Same role as `LADDER_BATCH` in the spin-orbital module: the block held
-      !! is n_vir^2 by this, so the memory stays O(n_vir^2).
+      !! Pairs (cd), c >= d, assembled per pass of the ladder. Same role as
+      !! `LADDER_BATCH` in the spin-orbital module: the even and odd blocks held
+      !! are n_vir^2 by this between them, so the memory stays O(n_vir^2).
+
+   real(dp), parameter :: ASSEMBLED_COST = 2.0_dp
+      !! Time of one multiplication in the fitted ladder that assembles (ac|bd),
+      !! over one in the ladder that does not. The assembling products are
+      !! smaller, over strided rows, and their result is written out to memory.
+   ! Measured at 1.4 to 3.4, mostly 1.8 to 2.6, over n_occ 3 to 9 and n_vir
+   ! 20 to 130, on one thread and on four of a Xeon with OpenBLAS.
 
    character(len=*), parameter :: STAGE_ITER = "RCCSD iterations"
 
@@ -104,8 +111,8 @@ module mqc_czt_rcc
       !! every core the process runs on to flush its translations -- a cost
       !! that grows with the thread count rather than shrinking. Each routine
       !! takes its arrays with move_alloc, allocates them only the first time,
-      !! and returns them the same way; nothing is copied and their contents
-      !! between calls mean nothing.
+      !! and returns them the same way (`particle_ladder` uses its own in
+      !! place); nothing is copied and their contents between calls mean nothing.
       real(dp), allocatable :: tau(:, :, :, :), tmp(:, :, :, :)
       real(dp), allocatable :: tmp2(:, :, :, :), tmp2b(:, :, :, :), woooo(:, :, :, :)
       real(dp), allocatable :: wvoov(:, :, :, :), wvovo(:, :, :, :)
@@ -116,7 +123,11 @@ module mqc_czt_rcc
          !! `cc_wvoov`'s gemm operands
       real(dp), allocatable :: vovo_a2(:, :), vovo_b3(:, :), vovo_r(:, :)
          !! `cc_wvovo`'s gemm operands
-      real(dp), allocatable :: wblk(:, :, :)   !! The ladder's (ab|cd) batch
+      real(dp), allocatable :: vs(:, :), va(:, :)
+         !! A batch of the ladder's (ac|bd) +/- (bc|ad), as (ab, cd) over pairs
+      real(dp), allocatable :: xs(:, :), xa(:, :), ys(:, :), ya(:, :)
+         !! The parts of tau and of the ladder even and odd in the two virtuals,
+         !! as (ij, ab) over pairs
       real(dp), allocatable :: taut(:, :)      !! tau with the virtual pair leading
    end type rcc_scratch_t
 
@@ -178,7 +189,9 @@ contains
    end subroutine rcc_state_destroy
 
    pure function rcc_megabytes(no, nv, conventional) result(mb)
-      !! What the integral blocks cost, in MB
+      !! What the integral blocks cost, in MB, the ladder's batch included
+      !!
+      !! The amplitudes and the other work arrays of `rcc_scratch_t` are not in it.
       integer, intent(in) :: no, nv
       logical, intent(in) :: conventional
       real(dp) :: mb
@@ -189,7 +202,7 @@ contains
                  + real(no, dp)**3*real(nv, dp) &           ! ooov
                  + 2.0_dp*real(no, dp)**2*real(nv, dp)**2 &  ! oovv, ovov
                  + real(no, dp)*real(nv, dp)**3 &           ! ovvv
-                 + real(nv, dp)**2*real(LADDER_BATCH, dp)   ! the ladder batch
+                 + real(nv, dp)**2*real(min(LADDER_BATCH, nv*(nv + 1)/2), dp)   ! the ladder batch
       if (conventional) elements = elements + real(nv, dp)**4
       mb = elements*8.0_dp/1.0e6_dp
    end function rcc_megabytes
@@ -1352,71 +1365,290 @@ contains
       !$omp end parallel do
    end subroutine scatter_ring
 
-   subroutine ladder_accumulate(no2, nv2, nb, tau_cols, wblk, t2n)
-      !! t2n(ij, ab) += sum_cd tau(ij, cd) W(ab, cd), over one batch of (cd)
+   pure subroutine pair_members(pair, hi, lo)
+      !! The two members of packed pair `pair = hi (hi - 1)/2 + lo`, `hi >= lo`
+      integer, intent(in) :: pair
+      integer, intent(out) :: hi, lo
+
+      hi = int(0.5_dp*(1.0_dp + sqrt(8.0_dp*real(pair, dp) - 7.0_dp)))
+      lo = pair - hi*(hi - 1)/2
+   end subroutine pair_members
+
+   pure function strict_pairs_before(pair) result(n)
+      !! How many of the packed pairs `1..pair - 1` have two different members
+      integer, intent(in) :: pair
+      integer :: n
+
+      integer :: hi, lo
+
+      call pair_members(pair, hi, lo)
+      n = pair - hi
+   end function strict_pairs_before
+
+   subroutine ladder_pack(x, no, nv, xs, xa)
+      !! The parts of `x(i,j,c,d)` even and odd in c and d, over packed pairs
       !!
-      !! Explicit-shape dummies so the caller's rank-four arrays arrive as the
-      !! matrices their memory already is, by sequence association. An
-      !! assumed-shape dummy cannot take a block that way, and reshaping a
-      !! n_occ^2 by n_vir^2 array every batch would cost more than the gemm.
-      integer, intent(in) :: no2, nv2, nb
-      real(dp), intent(in) :: tau_cols(no2, nb)   !! this batch's columns of tau
-      real(dp), intent(in) :: wblk(nv2, nb)       !! Wvvvv for the same columns
-      real(dp), intent(inout) :: t2n(no2, nv2)
+      !!     xs(ij, cd) = x(i,j,c,d) + x(i,j,d,c)     i >= j, c >  d
+      !!                = x(i,j,c,c)                  i >= j, c == d
+      !!     xa(ij, cd) = x(i,j,c,d) - x(i,j,d,c)     i >  j, c >  d
+      !!
+      !! `x(i,j,c,d) = x(j,i,d,c)` is what makes these the whole of `x`; the
+      !! elements with i < j are never read.
+      integer, intent(in) :: no, nv
+      real(dp), intent(in) :: x(no, no, nv, nv)
+      real(dp), intent(out) :: xs(:, :), xa(:, :)
 
-      integer :: chunk, nchunk, width, r0, r1
+      integer :: i, j, c, d, ij, ij_strict, cd
 
-      ! Split by output column, so each thread owns a disjoint column range of
-      ! `t2n` and no reduction is needed. Threaded here rather than inside the
-      ! product because the product is only n_occ^2 rows tall.
-      !
-      ! Slicing `wblk` by row costs a copy, which the compiler makes; it is
-      ! n_vir^2 by nb elements against n_occ^2 times that in flops.
-      nchunk = omp_get_max_threads()
-      if (nchunk < 1) nchunk = 1
-      if (nchunk > nv2) nchunk = nv2
-      width = (nv2 + nchunk - 1)/nchunk
-
-      !$omp parallel do default(none) &
-      !$omp    shared(tau_cols, wblk, t2n, no2, nv2, nb, nchunk, width) &
-      !$omp    private(chunk, r0, r1) schedule(static)
-      do chunk = 1, nchunk
-         r0 = (chunk - 1)*width + 1
-         r1 = min(chunk*width, nv2)
-         if (r0 > r1) cycle
-         call pic_gemm(tau_cols, wblk(r0:r1, 1:nb), t2n(:, r0:r1), &
-                       transb="T", beta=1.0_dp)
+      !$omp parallel do default(none) shared(x, xs, xa, no, nv) &
+      !$omp    private(c, d, cd, i, j, ij, ij_strict) schedule(dynamic)
+      do c = 1, nv
+         do d = 1, c
+            cd = c*(c - 1)/2 + d
+            if (d == c) then
+               ij = 0
+               do j = 1, no
+                  do i = j, no
+                     ij = ij + 1
+                     xs(ij, cd) = x(i, j, c, c)
+                  end do
+               end do
+               cycle
+            end if
+            ij = 0
+            ij_strict = 0
+            do j = 1, no
+               ij = ij + 1
+               xs(ij, cd) = x(j, j, c, d) + x(j, j, d, c)
+               do i = j + 1, no
+                  ij = ij + 1
+                  ij_strict = ij_strict + 1
+                  xs(ij, cd) = x(i, j, c, d) + x(i, j, d, c)
+                  xa(ij_strict, cd - c + 1) = x(i, j, c, d) - x(i, j, d, c)
+               end do
+            end do
+         end do
       end do
       !$omp end parallel do
+   end subroutine ladder_pack
+
+   subroutine clear_columns(y)
+      !! y = 0, each thread writing the columns whose pages it will use
+      real(dp), intent(out) :: y(:, :)
+
+      integer :: col
+
+      !$omp parallel do default(none) shared(y) private(col) schedule(static)
+      do col = 1, size(y, 2)
+         y(:, col) = 0.0_dp
+      end do
+      !$omp end parallel do
+   end subroutine clear_columns
+
+   subroutine ladder_unpack(ys, ya, no, nv, y)
+      !! y(i,j,a,b) += ys + ya and y(i,j,b,a) += ys - ya, and the same with both
+      !! pairs exchanged. `ys` and `ya` are packed as `ladder_pack` packs.
+      integer, intent(in) :: no, nv
+      real(dp), intent(in) :: ys(:, :), ya(:, :)
+      real(dp), intent(inout) :: y(no, no, nv, nv)
+
+      integer :: i, j, a, b, ij, ij_strict, ab
+      real(dp) :: even, odd
+
+      ! A pair (a,b) writes the blocks (a,b) and (b,a), which no other pair does.
+      !$omp parallel do default(none) shared(y, ys, ya, no, nv) &
+      !$omp    private(a, b, ab, i, j, ij, ij_strict, even, odd) schedule(dynamic)
+      do a = 1, nv
+         do b = 1, a
+            ab = a*(a - 1)/2 + b
+            ij = 0
+            ij_strict = 0
+            do j = 1, no
+               ij = ij + 1
+               y(j, j, a, b) = y(j, j, a, b) + ys(ij, ab)
+               if (b < a) y(j, j, b, a) = y(j, j, b, a) + ys(ij, ab)
+               do i = j + 1, no
+                  ij = ij + 1
+                  ij_strict = ij_strict + 1
+                  even = ys(ij, ab)
+                  if (b == a) then
+                     y(i, j, a, a) = y(i, j, a, a) + even
+                     y(j, i, a, a) = y(j, i, a, a) + even
+                  else
+                     odd = ya(ij_strict, ab - a + 1)
+                     y(i, j, a, b) = y(i, j, a, b) + even + odd
+                     y(j, i, b, a) = y(j, i, b, a) + even + odd
+                     y(i, j, b, a) = y(i, j, b, a) + even - odd
+                     y(j, i, a, b) = y(j, i, a, b) + even - odd
+                  end if
+               end do
+            end do
+         end do
+      end do
+      !$omp end parallel do
+   end subroutine ladder_unpack
+
+   subroutine ladder_integrals(eris, nv, naux, cd0, nb, vs, va)
+      !! (ac|bd) + (bc|ad) in `vs` and (ac|bd) - (bc|ad) in `va`, for `nb` pairs
+      !! (cd) from `cd0` on
+      !!
+      !! Both are symmetric under exchange of (ab) and (cd), so only the rows
+      !! ab >= cd0 are wanted. Rows below that are left undefined. `va` is over
+      !! the pairs with a > b and c > d alone.
+      type(rcc_eris_t), intent(in) :: eris
+      integer, intent(in) :: nv, cd0, nb
+      integer, intent(in) :: naux   !! Not read when `eris` holds `vvvv`
+      real(dp), intent(inout) :: vs(:, :), va(:, :)
+
+      real(dp), allocatable :: g(:, :), row(:)
+      integer :: col, col_strict, strict_done, a, b, c, d, c0, ab, nv2
+      logical :: fitted
+
+      fitted = allocated(eris%b_vv)
+      nv2 = nv*nv
+      strict_done = strict_pairs_before(cd0)
+      call pair_members(cd0, c0, d)
+
+      ! One (c,d) at a time: each writes its own columns of `vs` and `va`.
+      !$omp parallel default(none) &
+      !$omp    shared(eris, vs, va, nv, nv2, naux, cd0, nb, c0, strict_done, fitted) &
+      !$omp    private(col, col_strict, a, b, c, d, ab, g, row)
+      allocate (g(nv, nv), row(nv))
+      !$omp do schedule(static)
+      do col = 1, nb
+         call pair_members(cd0 + col - 1, c, d)
+
+         ! g(a,b) = (ac|bd), wherever a or b is c0 or above.
+         if (fitted) then
+            call pic_dgemm_x("N", "T", nv, nv - c0 + 1, naux, 1.0_dp, &
+                             eris%b_vv((c - 1)*nv + 1, 1), nv2, &
+                             eris%b_vv((d - 1)*nv + c0, 1), nv2, 0.0_dp, g(1, c0), nv)
+            if (c0 > 1) then
+               call pic_dgemm_x("N", "T", nv - c0 + 1, c0 - 1, naux, 1.0_dp, &
+                                eris%b_vv((c - 1)*nv + c0, 1), nv2, &
+                                eris%b_vv((d - 1)*nv + 1, 1), nv2, 0.0_dp, g(c0, 1), nv)
+            end if
+         else
+            do b = 1, nv
+               do a = merge(1, c0, b >= c0), nv
+                  g(a, b) = eris%vvvv(a, c, b, d)
+               end do
+            end do
+         end if
+
+         col_strict = strict_pairs_before(cd0 + col - 1) + 1 - strict_done
+         do a = c0, nv
+            row(1:a) = g(a, 1:a)
+            ab = a*(a - 1)/2
+            vs(ab + 1:ab + a, col) = row(1:a) + g(1:a, a)
+            if (d == c) cycle
+            ab = (a - 1)*(a - 2)/2
+            va(ab + 1:ab + a - 1, col_strict) = row(1:a - 1) - g(1:a - 1, a)
+         end do
+      end do
+      !$omp end do
+      deallocate (g, row)
+      !$omp end parallel
+   end subroutine ladder_integrals
+
+   subroutine ladder_accumulate(n_ij, n_ab, x, v, first, nb, y)
+      !! y(ij, ab) += 1/2 sum_cd x(ij, cd) v(ab, cd), over `nb` pairs (cd) from `first`
+      !!
+      !! `v` holds the rows ab >= first alone. The rest of it is the other half
+      !! of a symmetric matrix, so each row past the batch is used twice: for
+      !! y(ab) from x(cd), and for y(cd) from x(ab).
+      integer, intent(in) :: n_ij, n_ab, first, nb
+      real(dp), intent(in) :: x(n_ij, n_ab)
+      real(dp), intent(in) :: v(n_ab, nb)
+      real(dp), intent(inout) :: y(n_ij, n_ab)
+
+      real(dp), allocatable :: partial(:, :, :)
+      integer :: nchunk, width, chunk, r0, r1, col
+
+      if (n_ij < 1 .or. nb < 1) return
+
+      ! Threaded here rather than inside the product, whose result is only
+      ! n_occ^2/2 rows tall. A chunk of rows of `v` gives its own columns of `y`,
+      ! and a partial sum for the batch's columns. The partials are added in
+      ! chunk order, so a run repeats to the bit at one thread count.
+      nchunk = max(1, min(omp_get_max_threads(), n_ab - first + 1))
+      width = (n_ab - first + nchunk)/nchunk
+      allocate (partial(n_ij, nb, nchunk))
+
+      !$omp parallel default(none) &
+      !$omp    shared(x, v, y, partial, first, nb, n_ij, n_ab, nchunk, width) &
+      !$omp    private(chunk, col, r0, r1)
+      !$omp do schedule(static)
+      do chunk = 1, nchunk
+         partial(:, :, chunk) = 0.0_dp
+         r0 = first + (chunk - 1)*width
+         r1 = min(r0 + width - 1, n_ab)
+         if (r0 > r1) cycle
+         call pic_dgemm_x("N", "T", n_ij, r1 - r0 + 1, nb, 0.5_dp, x(1, first), n_ij, &
+                          v(r0, 1), n_ab, 1.0_dp, y(1, r0), n_ij)
+         r0 = max(r0, first + nb)
+         if (r0 > r1) cycle
+         call pic_dgemm_x("N", "N", n_ij, nb, r1 - r0 + 1, 0.5_dp, x(1, r0), n_ij, &
+                          v(r0, 1), n_ab, 0.0_dp, partial(1, 1, chunk), n_ij)
+      end do
+      !$omp end do
+      !$omp do schedule(static)
+      do col = 1, nb
+         do chunk = 1, nchunk
+            y(:, first + col - 1) = y(:, first + col - 1) + partial(:, col, chunk)
+         end do
+      end do
+      !$omp end do
+      !$omp end parallel
    end subroutine ladder_accumulate
+
+   pure subroutine ri_ladder_operations(no, nv, naux, assembled, direct)
+      !! Multiplications in each of the two ways through the fitted ladder
+      !!
+      !! Counted from the products `ladder_integrals`, `ladder_accumulate` and
+      !! `ri_ladder_direct` really make, the batches included: a batch forms the
+      !! integrals only for the virtuals its first pair has not passed.
+      integer, intent(in) :: no, nv, naux
+      real(dp), intent(out) :: assembled, direct
+
+      real(dp) :: n_pair, n_strict
+      integer :: cd0, c0, d0, nb
+
+      n_pair = 0.5_dp*real(nv, dp)*real(nv + 1, dp)
+      n_strict = 0.5_dp*real(nv, dp)*real(nv - 1, dp)
+      ! The contraction: every (cd) against every (ab), once for the even part
+      ! over i >= j and once for the odd over i > j.
+      assembled = 0.5_dp*real(no, dp)*(real(no + 1, dp)*n_pair**2 + real(no - 1, dp)*n_strict**2)
+      do cd0 = 1, nv*(nv + 1)/2, LADDER_BATCH
+         nb = min(LADDER_BATCH, nv*(nv + 1)/2 - cd0 + 1)
+         call pair_members(cd0, c0, d0)
+         assembled = assembled &
+                     + real(naux, dp)*real(nb, dp)*(real(nv, dp)**2 - real(c0 - 1, dp)**2)
+      end do
+      direct = real(naux, dp)*real(nv, dp)**3*real(no, dp)*real(no + 1, dp)
+   end subroutine ri_ladder_operations
 
    pure function ri_ladder_prefers_direct(no, nv, naux) result(direct)
       !! Whether to contract the fitted tensor against tau without forming (ac|bd)
       !!
-      !! Two ways to reach the same sum, and neither wins everywhere:
+      !! Two ways to reach the same sum, and neither wins everywhere. For many
+      !! virtuals the counts of `ri_ladder_operations` tend to
       !!
-      !!   assemble   naux n_vir^4 to build (ac|bd), then n_occ^2 n_vir^4 to
-      !!              contract it -- what the conventional path does too, with
-      !!              the build replacing a read
-      !!   direct     2 naux n_vir^3 n_occ^2, never forming (ac|bd) at all
+      !!   assemble   naux n_vir^4 / 4 to build (ac|bd), then n_occ^2 n_vir^4 / 4
+      !!              to contract it
+      !!   direct     naux n_vir^3 n_occ (n_occ + 1), never forming (ac|bd) at all
       !!
-      !! Direct wins when n_vir exceeds roughly 2 n_occ^2 -- a small molecule in
-      !! a large basis; assemble wins with many occupied orbitals. The ratio
-      !! spans two orders of magnitude across ordinary cases, so the choice is
-      !! made on counted operations.
-      !!
-      !! The comparison is on operation counts only. Both forms are gemms of
-      !! comparable shape, so the counts predict the ordering but not the
-      !! constant, which is why the crossover stays the full expression rather
-      !! than the `nv > 2 no^2` it reduces to when naux dominates n_occ^2.
+      !! and an assembling operation is weighted by `ASSEMBLED_COST`. Direct then
+      !! wins when n_vir exceeds roughly 2 n_occ (n_occ + 1) -- a small molecule
+      !! in a large basis; assemble wins with many occupied orbitals. The ratio
+      !! spans two orders of magnitude across ordinary cases.
       integer, intent(in) :: no, nv, naux
       logical :: direct
 
       real(dp) :: assemble_ops, direct_ops
 
-      assemble_ops = (real(naux, dp) + real(no, dp)**2)*real(nv, dp)**4
-      direct_ops = 2.0_dp*real(naux, dp)*real(nv, dp)**3*real(no, dp)**2
-      direct = (direct_ops < assemble_ops)
+      call ri_ladder_operations(no, nv, naux, assemble_ops, direct_ops)
+      direct = (direct_ops < ASSEMBLED_COST*assemble_ops)
    end function ri_ladder_prefers_direct
 
    subroutine ri_ladder_pair(nv, gp, tauij, work, accab)
@@ -1444,6 +1676,8 @@ contains
       !! pair, against the n_vir^4 of assembling the integral first. Nothing
       !! held here exceeds n_vir^2, and `G_P` is not held at all -- it is a
       !! column of `b_vv` read in place.
+      !!
+      !! Only i >= j is contracted, from `tau(i,j,c,d) = tau(j,i,d,c)`.
       type(rcc_eris_t), intent(in) :: eris
       integer, intent(in) :: no, nv, naux
       real(dp), intent(in) :: tau(no, no, nv, nv)
@@ -1462,9 +1696,10 @@ contains
       !$omp    private(i, j, a, b, c, d, p, tauij, work, accab)
       allocate (tauij(nv, nv), work(nv, nv), accab(nv, nv))
 
-      !$omp do collapse(2) schedule(static)
+      !$omp do collapse(2) schedule(dynamic)
       do j = 1, no
          do i = 1, no
+            if (i < j) cycle
             do d = 1, nv
                do c = 1, nv
                   tauij(c, d) = tau(i, j, c, d)
@@ -1479,6 +1714,12 @@ contains
             do b = 1, nv
                do a = 1, nv
                   t2n(i, j, a, b) = t2n(i, j, a, b) + accab(a, b)
+               end do
+            end do
+            if (i == j) cycle
+            do b = 1, nv
+               do a = 1, nv
+                  t2n(j, i, a, b) = t2n(j, i, a, b) + accab(b, a)
                end do
             end do
          end do
@@ -1604,30 +1845,33 @@ contains
       !!     Wvvvv(a,b,c,d) = (ac|bd) - sum_k ovvv(k,d,a,c) t1(k,b)
       !!                              - sum_k ovvv(k,c,b,d) t1(k,a)
       !!
+      !! `tau(i,j,c,d) = tau(j,i,d,c)` is required and not checked: half of it is
+      !! never read. The amplitudes and the multipliers both have it.
+      !!
       !! Only the `(ac|bd)` part is batched here. The two t1 terms are handled
       !! by `ladder_t1_dressing`, which never forms them: contracted against tau
       !! first they cost O(n_occ^3 n_vir^3) instead of the O(n_occ n_vir^4) they
       !! cost inside this loop.
       !!
-      !! `n_vir^4` is the largest thing coupled cluster asks for and it is read
-      !! exactly once, here, so a block of `(cd)` columns is built, contracted
-      !! and dropped -- the same structure and batch size as `particle_ladder`
-      !! in the spin-orbital module, without a spin map to hoist.
+      !! **The even and odd parts.** Over the pairs a >= b, c >= d and i >= j,
+      !!
+      !!     S(ij,ab) = 1/2 sum_cd [(ac|bd) + (bc|ad)] xs(ij,cd)
+      !!     A(ij,ab) = 1/2 sum_cd [(ac|bd) - (bc|ad)] xa(ij,cd)
+      !!
+      !! with `xs` and `xa` from `ladder_pack`, and the ladder is S + A at
+      !! (i,j,a,b) and S - A at (i,j,b,a). The two products together are a
+      !! quarter of the one over all of (i,j), (a,b) and (c,d), and both sets of
+      !! integrals come out of one matrix, (ac|bd) over a and b.
       !!
       !! **Where (ac|bd) comes from.** Exactly one of `vvvv` and `b_vv` is
       !! allocated. `vvvv` is the conventional path's, read at permuted indices.
       !! `b_vv` is the fitted three-index block laid out `(ab, P)`, and for a
-      !! fixed `(c,d)` the matrix `(ac|bd)` over `a` and `b` is one gemm over the
-      !! auxiliary index between two contiguous row ranges of it -- which is why
-      !! the fitted path never allocates anything of fourth order in the
-      !! virtuals at all.
+      !! fixed `(c,d)` the matrix is a gemm over the auxiliary index between two
+      !! row ranges of it. Either way a block of `(cd)` pairs is built,
+      !! contracted and dropped.
       type(rcc_eris_t), intent(in) :: eris
       integer, intent(in) :: no, nv
       real(dp), intent(in) :: t1(no, nv)   !! Not read when `dressed` is false
-      ! Explicit shape, not assumed: the accumulation below hands a column range
-      ! of `tau` and the whole of `t2n` to a rank-two dummy by sequence
-      ! association, and only an explicit-shape or allocatable actual may be
-      ! sliced that way.
       real(dp), intent(in) :: tau(no, no, nv, nv)
       real(dp), intent(inout) :: t2n(no, no, nv, nv)
       type(rcc_scratch_t), intent(inout) :: scratch  !! Work arrays kept between iterations
@@ -1635,93 +1879,56 @@ contains
          !! False leaves the two t1 terms out, so only `(ac|bd)` is contracted.
          !! Absent is true.
 
-      ! TODO(mqc): `i`, `j`, `k` and `acc` are declared and never used here --
-      ! left behind when the loop nest became a batched gemm.
-      real(dp), allocatable :: wblk(:, :, :), gvv(:, :)
-      integer :: nv2, cd0, cd1, nb, col, cd, a, b, c, d, i, j, k, naux
-      logical :: fitted, with_t1
-      real(dp) :: acc
+      integer :: n_pair, n_strict, n_ij, n_ij_strict, cd0, nb, strict0, nb_strict, naux
+      logical :: with_t1, direct
 
       with_t1 = .true.
       if (present(dressed)) with_t1 = dressed
-      nv2 = nv*nv
-      fitted = allocated(eris%b_vv)
-      if (fitted) then
+      naux = 0
+      direct = .false.
+      if (allocated(eris%b_vv)) then
          naux = size(eris%b_vv, 2)
-         ! Which way round to do the fitted ladder. See `ri_ladder_prefers_direct`.
-         if (ri_ladder_prefers_direct(no, nv, naux)) then
-            call ri_ladder_direct(eris, tau, no, nv, naux, t2n)
-            if (with_t1) call ladder_t1_dressing(eris, t1, tau, no, nv, t2n, scratch)
-            return
-         end if
+         direct = ri_ladder_prefers_direct(no, nv, naux)
       end if
 
-      call move_alloc(scratch%wblk, wblk)
-      if (.not. allocated(wblk)) allocate (wblk(nv, nv, LADDER_BATCH))
+      if (direct) then
+         call ri_ladder_direct(eris, tau, no, nv, naux, t2n)
+      else
+         n_pair = nv*(nv + 1)/2
+         n_strict = nv*(nv - 1)/2
+         n_ij = no*(no + 1)/2
+         n_ij_strict = no*(no - 1)/2
+         if (.not. allocated(scratch%vs)) then
+            allocate (scratch%vs(n_pair, min(LADDER_BATCH, n_pair)))
+            allocate (scratch%va(n_strict, min(LADDER_BATCH, n_pair)))
+            allocate (scratch%xs(n_ij, n_pair), scratch%ys(n_ij, n_pair))
+            allocate (scratch%xa(n_ij_strict, n_strict), scratch%ya(n_ij_strict, n_strict))
+         end if
 
-      do cd0 = 1, nv2, LADDER_BATCH
-         cd1 = min(cd0 + LADDER_BATCH - 1, nv2)
-         nb = cd1 - cd0 + 1
-
-         ! One column of the batch is one (c,d), and the columns are
-         ! independent: each writes its own page of `wblk` and reads nothing
-         ! another writes.
-         !
-         ! Threading the loop rather than the products inside it, because of
-         ! their shape. On the fitted path this is most of an iteration --
-         ! naux n_vir^4 of assembling (ac|bd) -- but it arrives as n_vir^2
-         ! separate products with a n_vir by n_vir result, far too small for a
-         ! threaded BLAS to split and far too many to leave serial.
-         !$omp parallel default(none) &
-         !$omp    shared(eris, wblk, nv, nb, cd0, naux, fitted) &
-         !$omp    private(col, cd, a, b, c, d, gvv)
-         if (fitted) allocate (gvv(nv, nv))
-         !$omp do schedule(static)
-         do col = 1, nb
-            cd = cd0 + col - 1
-            c = mod(cd - 1, nv) + 1
-            d = (cd - 1)/nv + 1
-
-            if (fitted) then
-               ! (ac|bd) over a and b: rows (c-1)nv+1 .. c nv of b_vv against
-               ! rows (d-1)nv+1 .. d nv, contracted over the auxiliary index.
-               call pic_gemm(eris%b_vv((c - 1)*nv + 1:c*nv, 1:naux), &
-                             eris%b_vv((d - 1)*nv + 1:d*nv, 1:naux), gvv, transb="T")
-               do b = 1, nv
-                  do a = 1, nv
-                     wblk(a, b, col) = gvv(a, b)
-                  end do
-               end do
-            else
-               do b = 1, nv
-                  do a = 1, nv
-                     wblk(a, b, col) = eris%vvvv(a, c, b, d)
-                  end do
-               end do
-            end if
-
-         end do
-         !$omp end do
-         if (allocated(gvv)) deallocate (gvv)
-         !$omp end parallel
-
-         ! One gemm for the whole batch. `tau` is (no^2, nv^2) as it lies in
-         ! memory and this batch is a contiguous column range of it, starting at
-         ! the (c,d) that opens the batch; `wblk` is (nv^2, nb) likewise. So the
-         ! accumulation is C += A B^T with nothing copied and nothing reshaped,
-         ! which is why the batch runs over the compound (cd).
-         c = mod(cd0 - 1, nv) + 1
-         d = (cd0 - 1)/nv + 1
-         call ladder_accumulate(no*no, nv*nv, nb, tau(1, 1, c, d), wblk, t2n(1, 1, 1, 1))
-      end do
-
-      call move_alloc(wblk, scratch%wblk)
+         associate (vs => scratch%vs, va => scratch%va, xs => scratch%xs, &
+                    xa => scratch%xa, ys => scratch%ys, ya => scratch%ya)
+            call ladder_pack(tau, no, nv, xs, xa)
+            call clear_columns(ys)
+            call clear_columns(ya)
+            do cd0 = 1, n_pair, LADDER_BATCH
+               nb = min(LADDER_BATCH, n_pair - cd0 + 1)
+               strict0 = strict_pairs_before(cd0) + 1
+               nb_strict = strict_pairs_before(cd0 + nb) + 1 - strict0
+               call ladder_integrals(eris, nv, naux, cd0, nb, vs, va)
+               call ladder_accumulate(n_ij, n_pair, xs, vs, cd0, nb, ys)
+               call ladder_accumulate(n_ij_strict, n_strict, xa, va, strict0, nb_strict, ya)
+            end do
+            call ladder_unpack(ys, ya, no, nv, t2n)
+         end associate
+      end if
 
       if (with_t1) call ladder_t1_dressing(eris, t1, tau, no, nv, t2n, scratch)
    end subroutine particle_ladder
 
    subroutine rcc_ladder(eris, x, no, nv, y)
       !! `y(i,j,a,b) += sum_cd (ac|bd) x(i,j,c,d)`, never holding `(ac|bd)`
+      !!
+      !! `x(i,j,c,d) = x(j,i,d,c)` is required and not checked.
       type(rcc_eris_t), intent(in) :: eris
       integer, intent(in) :: no, nv
       real(dp), intent(in) :: x(no, no, nv, nv)
