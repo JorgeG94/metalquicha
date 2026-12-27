@@ -11,17 +11,18 @@ module mqc_czt_mcscf_free_atom
    !! of the ground term. Averaged, the density is spherical, so the optimised
    !! orbitals are whole shells and are themselves the atom's minimal set.
    !!
-   !! From three p electrons on, the ns pair is filled in every component by
-   !! symmetry. The pair and the core are then one closed shell: the energy
-   !! does not change when core s is rotated into ns, so the pair is optimised
-   !! as inactive and `separate_closed_shells` tells the two apart.
-   !!
    !! With `cartesian` the atom is solved in Cartesian d and f functions, which
-   !! reproduces the paper's Table 2. **That the paper's atoms are Cartesian,
-   !! and its ethane spherical, is inferred from that table** and not stated in
-   !! its text, which defers to a supporting information not consulted here: of
-   !! the calculations tried, only this one has E, V and T of both atoms to the
-   !! digits printed.
+   !! reproduces the paper's Table 2. **That the paper's atoms are Cartesian is
+   !! inferred from that table** and not stated in its text.
+   ! From three p electrons on, the ns pair is filled in every component by
+   ! symmetry. The pair and the core are then one closed shell: the energy does
+   ! not change when core s is rotated into ns, so the pair is optimised as
+   ! inactive and `separate_closed_shells` tells the two apart.
+   !
+   ! The text of the paper defers to a supporting information not consulted
+   ! here. Of the calculations tried, only the Cartesian one has E, V and T of
+   ! both atoms to the digits printed; its ethane is spherical by the same
+   ! inference.
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
    use pic_lapack_interfaces, only: pic_syev

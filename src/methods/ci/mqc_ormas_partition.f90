@@ -2,15 +2,16 @@
 module mqc_ormas_partition
    !! An occupation-restricted space is made of the orbitals each subspace
    !! spans, and a wave function in it can lie in the space of other subspaces
-   !! as well. Hydrogen fluoride with at most one hole in its lone pairs is the
-   !! plain case. The four sigma electrons in three orbitals are a pair of
-   !! holes, a symmetric matrix `M`, and at most one hole in the lone pair `l`
-   !! is `l.M l = 0`, which a whole cone of `l` meets.
+   !! as well.
    !!
    !! `partition_leak` says which rotations between two subspaces leave the wave
    !! function in the space to first order, `leaves_the_space` whether the
    !! windows took anything from it at all, and `carry_to_partition` expands it
    !! in another partition that holds it.
+   ! Hydrogen fluoride with at most one hole in its lone pairs is the plain
+   ! case. The four sigma electrons in three orbitals are a pair of holes, a
+   ! symmetric matrix `M`, and at most one hole in the lone pair `l` is
+   ! `l.M l = 0`, which a whole cone of `l` meets.
    use, intrinsic :: iso_fortran_env, only: int64
    use pic_types, only: dp
    use pic_io, only: to_char

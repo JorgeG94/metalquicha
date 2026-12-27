@@ -12,9 +12,7 @@ module mqc_ormas_response
    !! an orbital Hessian at fixed CI coefficients leaves out.
    !!
    !! The state need not be the lowest of the space, only the lowest of its
-   !! spin. `x` has the spin of `c`, since no `V` made of integrals changes it,
-   !! so a penalty on the other spins leaves `x` what it was and makes `H - E`
-   !! positive on them. It is put on where a solve fails without it.
+   !! spin.
    !!
    !! A state may also be degenerate with another of its spin, as either
    !! component of the first singlet of O2 is. A change that keeps them so mixes
@@ -29,6 +27,9 @@ module mqc_ormas_response
    !! Ivanic's, J. Chem. Phys. 119, 9364 (2003). Folding the CI's response into
    !! the products of an orbital-only Hessian, as here, eliminates the CI block
    !! of their coupled equations. The implementation is this repository's own.
+   ! `x` has the spin of `c`, since no `V` made of integrals changes it, so a
+   ! penalty on the other spins leaves `x` what it was and makes `H - E`
+   ! positive on them. It is put on where a solve fails without it.
    use pic_types, only: dp, int64
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_determinants, only: link_table_t
@@ -71,9 +72,10 @@ module mqc_ormas_response
       !! Hartree. Two states this close are taken for degenerate
    real(dp), parameter :: TOO_LONG = 1.0e3_dp
       !! Length of a response over that of its right-hand side, per hartree,
-      !! past which something lies within a millihartree and a partner is
-      !! looked for. Two energies equal to rounding differ by some 1e-13, and
-      !! divided by that a coupling of rounding passes for solved.
+      !! past which something lies within a millihartree and a partner is looked
+      !! for.
+   ! Two energies equal to rounding differ by some 1e-13, and divided by that
+   ! a coupling of rounding passes for solved.
    real(dp), parameter :: PARTNER_COUPLING = 1.0e-5_dp
       !! Hartree per radian. A change that couples the state to a partner by
       !! more than this splits them, and the lower one then has a cusp there

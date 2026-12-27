@@ -64,9 +64,10 @@ module mqc_czt_casci
    ! of another spin goes as its square over the gap's.
 
    integer, parameter :: MAX_CI_ITERATIONS = 400
-      !! Of a Davidson over a complete space, plain or penalised. Past
-      !! dissociation a root can sit on one state for a hundred of them before
-      !! it finds the next. A restricted space has `ormas_solve`'s own limit.
+      !! Of a Davidson over a complete space, plain or penalised. A restricted
+      !! space has `ormas_solve`'s own limit.
+   ! Past dissociation a root can sit on one state for a hundred of them
+   ! before it finds the next.
 
    type :: casci_result_t
       !! What a CASCI leaves behind
@@ -276,19 +277,20 @@ contains
       !! A complete-active-space CI on converged orbitals
       !!
       !! **One root is the lowest of spin `S = |n_alpha - n_beta|/2`**, or an
-      !! error. The component `M_S = S` also holds every higher spin, and one
-      !! of those can lie below: a nitrogen atom's doublet has the quartet
-      !! under it. The first solve does not look at the spin beyond what
-      !! `symmetrize_singlet` says; its `<S^2>` is then read off `dm2`, and a
-      !! root of another spin is solved for again with a penalty on `S^2`:
+      !! error. The component `M_S = S` also holds every higher spin, and one of
+      !! those can lie below. The first solve does not look at the spin beyond
+      !! what `symmetrize_singlet` says; its `<S^2>` is then read off `dm2`, and
+      !! a root of another spin is solved for again with a penalty on `S^2`:
       !! about twice a plain solve's products where `guess` is given and up to
-      !! ten times without, when guard roots are followed as well.
-      !! Several roots (`n_roots`) are the lowest whatever their spin, and
-      !! nothing here checks it.
+      !! ten times without, when guard roots are followed as well. Several roots
+      !! (`n_roots`) are the lowest whatever their spin, and nothing here checks
+      !! it.
       !!
       !! **A solve that ran out of iterations is not an error here**: it comes
       !! back with `converged` false and its spin unchecked, for the caller to
       !! refuse or, in the middle of an orbital optimisation, to go on from.
+      ! A nitrogen atom's doublet has the quartet under it, for one.
+      !
       ! Not penalised from the start: every CI would pay for it, and most have
       ! the right spin without.
       type(czt_molecule_t), intent(in) :: mol

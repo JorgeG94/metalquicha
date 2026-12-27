@@ -28,10 +28,11 @@ contains
       !!
       !! Each of the three blocks diagonalises the average of the two spins'
       !! Fock matrices within it, in ascending order of its eigenvalues. The
-      !! energy does not decide those rotations, and two things read them:
-      !! which doubly occupied orbitals are the chemical core, and which
-      !! orbitals an active space given by counts takes. The average is the
-      !! diagonal of Roothaan's effective matrix here and in PySCF.
+      !! average is the diagonal of Roothaan's effective matrix here and in
+      !! PySCF.
+      ! The energy does not decide those rotations, and two things read them:
+      ! which doubly occupied orbitals are the chemical core, and which orbitals
+      ! an active space given by counts takes.
       type(rhf_result_t), intent(in) :: scf
          !! From `run_czt_uhf` with `restricted_open`
       real(dp), intent(in) :: overlap(:, :)              !! (n_ao, n_ao)

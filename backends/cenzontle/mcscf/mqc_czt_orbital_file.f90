@@ -271,11 +271,12 @@ contains
    subroutine compare_divisions(path, n_active, kept, wanted, error)
       !! Refuse orbitals that were divided otherwise, and note other windows
       !!
-      !! Which orbitals are the lone pairs is a matter of their order alone. Of
-      !! orbitals divided in another way the first few would be called the lone
-      !! pairs whatever they are, and the run would settle at another minimum or
-      !! none without a word. More holes in the same lone pairs is another
-      !! matter: those are a good start.
+      !! More holes in the same lone pairs is taken with a note.
+      ! Which orbitals are the lone pairs is a matter of their order alone. Of
+      ! orbitals divided in another way the first few would be called the lone
+      ! pairs whatever they are, and the run would settle at another minimum or
+      ! none without a word. With more holes they are the same lone pairs, and a
+      ! good start.
       character(len=*), intent(in) :: path
       integer, intent(in) :: n_active
       integer, intent(in) :: kept(:, :), wanted(:, :)   !! As `division`

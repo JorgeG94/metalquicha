@@ -1,19 +1,22 @@
 !! What confining quasi-atomic orbitals to subspaces costs the atoms
 module mqc_czt_confinement
    !! The no-sharing wave function is the part of a wave function in which every
-   !! atom is neutral. With the localization confined to occupation-restricted
-   !! subspaces an atom gets only the orbitals each subspace has for it, and a
-   !! partition can leave it none to be neutral with: water's occupied orbitals
-   !! apart from its virtual ones give oxygen four closed shells and the
-   !! hydrogens two empty orbitals. A few thousandths of the norm are then
-   !! still neutral, and a table resolved from them describes no atom.
+   !! atom is neutral.
    !!
-   !! The norm kept cannot tell that from a large molecule, since it falls with
-   !! every atom. What is asked here is asked of one atom at a time: how often
-   !! it is neutral in quasi-atomic orbitals confined to the subspaces, against
-   !! how often it is in freely localized ones. An ionic atom is seldom neutral
-   !! in either and passes; an atom the partition took its orbitals from is
-   !! neutral in the second alone.
+   !! What is asked here is asked of one atom at a time: how often it is neutral
+   !! in quasi-atomic orbitals confined to the subspaces, against how often it
+   !! is in freely localized ones. An ionic atom is seldom neutral in either and
+   !! passes; an atom the partition took its orbitals from is neutral in the
+   !! second alone.
+   ! With the localization confined to occupation-restricted subspaces an atom
+   ! gets only the orbitals each subspace has for it, and a partition can leave
+   ! it none to be neutral with: water's occupied orbitals apart from its
+   ! virtual ones give oxygen four closed shells and the hydrogens two empty
+   ! orbitals. A few thousandths of the norm are then still neutral, and a table
+   ! resolved from them describes no atom.
+   !
+   ! The norm kept cannot tell a partition that does this from a large molecule,
+   ! since it falls with every atom.
    use pic_types, only: dp
    use pic_io, only: to_char
    use pic_lapack_interfaces, only: pic_syev
@@ -37,15 +40,17 @@ module mqc_czt_confinement
 
    real(dp), parameter :: LEAST_NEUTRAL_SHARE = 0.1_dp
       !! How often an atom has to be neutral in confined orbitals, as a fraction
-      !! of how often it is in free ones. Of 73 molecule and basis pairs cut into
-      !! lone pairs and the rest, the 57 that leave every atom a bond give 0.41
-      !! or more, boron trifluoride the lowest; the 16 that count an atom's
-      !! only bond as another's lone pair give 0.017 or less.
+      !! of how often it is in free ones.
+   ! Of 73 molecule and basis pairs cut into lone pairs and the rest, the 57
+   ! that leave every atom a bond give 0.41 or more, boron trifluoride the
+   ! lowest; the 16 that count an atom's only bond as another's lone pair
+   ! give 0.017 or less.
    real(dp), parameter :: CHARACTER_LOSS = 0.05_dp
       !! Mean atomic character lost to the confinement above which the numbers
-      !! are printed as a warning. Those 57 lose 0.04 or less and partitions
-      !! by orbital energy 0.07 or more; the table is distorted by degrees, so
-      !! this refuses nothing.
+      !! are printed as a warning. It refuses nothing.
+   ! Of the partitions `LEAST_NEUTRAL_SHARE` was set by, those that leave
+   ! every atom a bond lose 0.04 or less and partitions by orbital energy
+   ! 0.07 or more; the table is distorted by degrees.
    integer, parameter :: MAX_ENUMERATED_SUBSPACES = 16
       !! `windows_allow_neutral` looks at every set of subspaces up to here
 
@@ -152,12 +157,12 @@ contains
                                        max_electrons) result(allowed)
       !! Whether any occupation the windows admit leaves every atom neutral
       !!
-      !! A transport problem: atom `a` spreads its electrons over its orbitals,
-      !! at most two in each, and every subspace's total has to land in its
-      !! window. By Hoffman's circulation theorem it has a solution exactly
-      !! when no set of subspaces is asked for more than the atoms can put in
-      !! it, or has to take more than its windows hold. Every set is looked
-      !! at, up to `MAX_ENUMERATED_SUBSPACES`; past that the answer is yes.
+      !! Yes without looking past `MAX_ENUMERATED_SUBSPACES` subspaces.
+      ! A transport problem: atom `a` spreads its electrons over its orbitals,
+      ! at most two in each, and every subspace's total has to land in its
+      ! window. By Hoffman's circulation theorem it has a solution exactly when
+      ! no set of subspaces is asked for more than the atoms can put in it, or
+      ! has to take more than its windows hold. Every set is looked at.
       integer, intent(in) :: orbitals(:, :)
          !! (n_atoms, n_subspaces), how many each atom has in each
       integer, intent(in) :: valence_electrons(:)   !! (n_atoms)

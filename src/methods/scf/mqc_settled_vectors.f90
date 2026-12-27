@@ -3,11 +3,12 @@ module mqc_settled_vectors
    !! A sign for every eigenvector and a basis for every degenerate set of them,
    !! chosen by a rule and not by the diagonaliser.
    !!
-   !! An eigenvector is defined up to its sign, and those of one eigenvalue up to
-   !! a rotation among themselves. What a diagonaliser returns there is decided by
-   !! the last bits of the matrix, so by the order a threaded sum was added up in.
-   !! Nothing linear in them minds. A search that adds one to another direction,
-   !! or follows one of two that are equally good, ends somewhere else.
+   !! An eigenvector is defined up to its sign, and those of one eigenvalue up
+   !! to a rotation among themselves.
+   ! What a diagonaliser returns there is decided by the last bits of the
+   ! matrix, so by the order a threaded sum was added up in. Nothing linear in
+   ! them minds. A search that adds one to another direction, or follows one of
+   ! two that are equally good, ends somewhere else.
    use pic_types, only: dp
    implicit none
    private

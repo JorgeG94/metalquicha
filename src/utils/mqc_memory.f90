@@ -140,12 +140,13 @@ contains
       !! What the control groups this process is in have left, or zero where no
       !! limit can be read
       !!
-      !! A batch system that holds a job to its memory does it with one, and
-      !! `MemAvailable` knows nothing of it. Both versions of the interface are
-      !! read. A limit binds everything below it, so every group from the
-      !! process's own up to the root is asked. What a group has left is its
-      !! limit less what it uses, file cache that the kernel would drop first
-      !! not counted.
+      !! Both versions of the interface are read. A limit binds everything below
+      !! it, so every group from the process's own up to the root is asked. What
+      !! a group has left is its limit less what it uses, file cache that the
+      !! kernel would drop first not counted.
+      ! A batch system that holds a job to its memory does it with one, and
+      ! `MemAvailable` knows nothing of it.
+      !
       ! A container is often told its path on the host, which is not there; its
       ! own limit is then at the root, which is the last place asked.
       character(len=*), intent(in), optional :: membership, root

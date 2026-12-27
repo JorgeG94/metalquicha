@@ -4,27 +4,6 @@ module mqc_ormas_coupled
    !! CI is solved again after every rotation, without solving a CI response
    !! for every rotation tried.
    !!
-   !! To second order in a rotation `k` and a change `x` of the CI vector,
-   !!
-   !!     E(k, x) = E + g.k + k.A k / 2 + 2 x.W k + x.(H - E) x
-   !!
-   !! with `A` the orbital Hessian at a fixed vector and `W k = (V_k - <V_k>) c`,
-   !! `V_k` the Hamiltonian differentiated along `k`. Minimised over all of `x`
-   !! it is the energy the CI is solved again for, whose Hessian is
-   !! `S = A - 2 W^T (H - E)^-1 W`. Here `x` is confined to a few vectors `X` and
-   !! the minimum over it taken exactly there:
-   !!
-   !!     S_X = A - 2 (W^T X) (X^T (H - E) X)^-1 (X^T W)
-   !!
-   !! over every rotation at once. `W^T x` is the orbital gradient of one
-   !! transition density. The step, or the softest mode, `k` of `S_X` leaves a
-   !! residual `r = W k + (H - E) x` in the CI equations alone, and `r` over the
-   !! diagonal of `H - E` is the next vector of `X`. A round costs two
-   !! Hamiltonian products and one density build.
-   !!
-   !! `S_X` is above `S` for any `X`, so its lowest eigenvalue is an upper bound
-   !! on the lowest curvature, and a negative one is a way down whatever `X` lacks.
-   !!
    !! Minimising over the orbitals and the CI vector as one set of variables, to
    !! second order, is Lengsfield's, J. Chem. Phys. 73, 382 (1980), and Werner
    !! and Meyer's, J. Chem. Phys. 73, 2342 (1980). That the products with the
@@ -32,6 +11,26 @@ module mqc_ormas_coupled
    !! integrals is in Siegbahn, Almlof, Heiberg and Roos, J. Chem. Phys. 74, 2384
    !! (1981), and in Werner and Knowles, J. Chem. Phys. 82, 5053 (1985). The
    !! implementation is this repository's own.
+   ! To second order in a rotation `k` and a change `x` of the CI vector,
+   !
+   !     E(k, x) = E + g.k + k.A k / 2 + 2 x.W k + x.(H - E) x
+   !
+   ! with `A` the orbital Hessian at a fixed vector and `W k = (V_k - <V_k>) c`,
+   ! `V_k` the Hamiltonian differentiated along `k`. Minimised over all of `x`
+   ! it is the energy the CI is solved again for, whose Hessian is
+   ! `S = A - 2 W^T (H - E)^-1 W`. Here `x` is confined to a few vectors `X` and
+   ! the minimum over it taken exactly there:
+   !
+   !     S_X = A - 2 (W^T X) (X^T (H - E) X)^-1 (X^T W)
+   !
+   ! over every rotation at once. `W^T x` is the orbital gradient of one
+   ! transition density. The step, or the softest mode, `k` of `S_X` leaves a
+   ! residual `r = W k + (H - E) x` in the CI equations alone, and `r` over the
+   ! diagonal of `H - E` is the next vector of `X`. A round costs two
+   ! Hamiltonian products and one density build.
+   !
+   ! `S_X` is above `S` for any `X`, so its lowest eigenvalue is an upper bound
+   ! on the lowest curvature, and a negative one is a way down whatever `X` lacks.
    use pic_types, only: dp, int64
    use pic_blas_interfaces, only: pic_gemm, pic_gemv
    use pic_lapack_interfaces, only: pic_syevd

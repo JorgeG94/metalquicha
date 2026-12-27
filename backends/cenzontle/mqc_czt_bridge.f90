@@ -6320,8 +6320,9 @@ contains
       !! The guess a deck names for the SCF before an active space, if it does
       !!
       !! A guess that cannot be built is an error here and not a change to
-      !! another, which is a warning before a Hartree-Fock run: which determinant
-      !! an active space is made from can decide the state it ends in.
+      !! another.
+      ! Before a Hartree-Fock run it is a warning. Which determinant an active
+      ! space is made from can decide the state it ends in.
       type(cuest_scf_settings_t), intent(in) :: settings
       type(czt_molecule_t), intent(in) :: mol
       integer, allocatable, intent(out) :: kind
@@ -6769,10 +6770,10 @@ contains
    pure function takes_open_shell(settings, fragment) result(taken)
       !! Whether an open-shell reference of this deck is one the bonding analysis reads
       !!
-      !! Restricted open-shell Hartree-Fock on the whole molecule. A term of
-      !! an expansion keeps the older rule, an energy and no analysis; and
-      !! restricted open-shell Kohn-Sham orbitals would go through the same
-      !! code and have not been held to a reference.
+      !! Restricted open-shell Hartree-Fock on the whole molecule. A term of an
+      !! expansion keeps the older rule, an energy and no analysis.
+      ! Restricted open-shell Kohn-Sham orbitals would go through the same code
+      ! and have not been held to a reference.
       type(cuest_scf_settings_t), intent(in) :: settings
       type(physical_fragment_t), intent(in) :: fragment
       logical :: taken

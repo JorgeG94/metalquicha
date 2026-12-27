@@ -1,15 +1,15 @@
 !! Which orbitals are the atoms' cores, and whether a wave function kept them
 module mqc_czt_core_space
    !! The quasi-atomic analysis sets the chemical core apart before it does
-   !! anything else, and every number after that takes it to be right. Core
-   !! orbitals are some twenty-five hartree below the valence shell in a
-   !! fluorine atom, so one hundredth of a lone pair in a core orbital moves
-   !! the rows of the energy of formation by hundreds of millihartree, in
-   !! opposite directions, and their sum by nothing.
+   !! anything else, and every number after that takes it to be right.
    !!
    !! `select_core_orbitals` picks the core out of a list of orbitals.
    !! `check_core_space` asks whether an optimisation of the orbitals left it
    !! where Hartree-Fock has it.
+   ! Core orbitals are some twenty-five hartree below the valence shell in a
+   ! fluorine atom, so one hundredth of a lone pair in a core orbital moves the
+   ! rows of the energy of formation by hundreds of millihartree, in opposite
+   ! directions, and their sum by nothing.
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
    use pic_lapack_interfaces, only: pic_syev, pic_gesvd
@@ -37,36 +37,39 @@ module mqc_czt_core_space
       !! It is among the inactive orbitals of an active space of another size
 
    real(dp), parameter :: CORE_WEIGHT_SLACK = 0.25_dp
-      !! How far an occupied orbital's weight in the atoms' core shells may
-      !! sit from one, for a core orbital, or from zero, for a valence one. A
-      !! core orbital carries nearly all of itself there and a valence one a
-      !! few per cent -- 0.96 and 0.03 are the worst met, in GaF -- so an
-      !! orbital between the two lines is a mixture, and the molecule's
-      !! orbitals as given have no core to set apart.
+      !! How far an occupied orbital's weight in the atoms' core shells may sit
+      !! from one, for a core orbital, or from zero, for a valence one.
+   ! A core orbital carries nearly all of itself there and a valence one a
+   ! few per cent -- 0.96 and 0.03 are the worst met, in GaF -- so an orbital
+   ! between the two lines is a mixture, and the molecule's orbitals as given
+   ! have no core to set apart.
 
    real(dp), parameter :: CORE_DEPARTURE_MAX = 0.035_dp
-      !! How much of a Hartree-Fock core orbital an optimisation may move out
-      !! of the core. A complete valence space moves some of it by right, since
-      !! its fullest orbitals are nearly closed themselves: 0.025 in AlF, 0.021
-      !! in BF, both in cc-pVTZ, and 0.015 or less in every other tried. With one
-      !! hole among the lone pairs NH2F moves 0.052 to 0.106 in four of five
-      !! basis sets, and water, HOF and H2S all of one. The amount is
-      !! continuous, so between the two this is a judgement.
+      !! How much of a Hartree-Fock core orbital an optimisation may move out of
+      !! the core.
+   ! A complete valence space moves some of it by right, since its fullest
+   ! orbitals are nearly closed themselves: 0.025 in AlF, 0.021 in BF, both
+   ! in cc-pVTZ, and 0.015 or less in every other tried. With one hole among
+   ! the lone pairs NH2F moves 0.052 to 0.106 in four of five basis sets, and
+   ! water, HOF and H2S all of one. The amount is continuous, so between the
+   ! two this is a judgement.
 
    real(dp), parameter :: MISPLACED_MAX = 1.0e-3_dp
       !! How much of one may lie in other orbitals that are full in every
       !! determinant, where the wave function is the same whichever is called
-      !! core. Stricter, since nothing justifies any of it: 1.4e-3 already
-      !! moved a row of water's energy of formation by 120 millihartree.
-      !! Inactive orbitals an optimisation leaves uncanonicalised hold 6e-4 at
-      !! most, which moved one by 4, and closed lone pairs told from the core
-      !! by their Fock matrix 5e-5.
+      !! core.
+   ! Stricter, since nothing justifies any of it: 1.4e-3 already moved a row
+   ! of water's energy of formation by 120 millihartree. Inactive orbitals an
+   ! optimisation leaves uncanonicalised hold 6e-4 at most, which moved one
+   ! by 4, and closed lone pairs told from the core by their Fock matrix
+   ! 5e-5.
 
    real(dp), parameter, public :: CORE_UNMOVED = 1.0e-8_dp
       !! Below this the core is the reference's own, which no orbital
       !! optimisation has touched, and what the energy leaves open does not
-      !! matter. Rounding leaves 1e-14, and an optimisation that did move the
-      !! core moved it by 3e-7 at the least met.
+      !! matter.
+   ! Rounding leaves 1e-14, and an optimisation that did move the core moved
+   ! it by 3e-7 at the least met.
 
    type :: core_shells_t
       !! Where each atom's core minimal-basis functions sit
@@ -184,17 +187,18 @@ contains
                                    valence_index, loud, error)
       !! Which occupied orbitals are the chemical core, by where they lie
       !!
-      !! The `n_core` occupied orbitals with the most weight in the atoms'
-      !! core minimal-basis shells, and the rest of the occupied ones. Not
-      !! the first `n_core` in the order given: that is the order of orbital
-      !! energies or of occupations, and a ligand's valence shell can lie
-      !! below a metal's outermost core shell. In KF the fluorine 2s is below
-      !! the potassium 3p, so counting from the bottom makes a fluorine 2s
-      !! core and leaves a potassium 3p in the valence space.
+      !! The `n_core` occupied orbitals with the most weight in the atoms' core
+      !! minimal-basis shells, and the rest of the occupied ones. Not the first
+      !! `n_core` in the order given.
       !!
       !! A choice among the orbitals as given, not a rotation of them, so
       !! wherever the core already comes first nothing changes, and a
       !! correlated density stays diagonal in its natural orbitals.
+      ! The order given is that of orbital energies or of occupations, and a
+      ! ligand's valence shell can lie below a metal's outermost core shell. In
+      ! KF the fluorine 2s is below the potassium 3p, so counting from the
+      ! bottom makes a fluorine 2s core and leaves a potassium 3p in the valence
+      ! space.
       real(dp), intent(in) :: projection(:, :)
          !! (n_mo, n_mbs) `< MO | A#a >`, from `mo_aambs_overlap`
       type(core_shells_t), intent(in) :: shells
@@ -247,15 +251,15 @@ contains
       !! Refuse a core that is not the molecule's
       !!
       !! The yardstick is the space of the Hartree-Fock core orbitals, which
-      !! `reference` holds, and not the atoms' own: canonical orbitals put up
-      !! to four per cent of a core orbital outside the atoms' shells in KF
-      !! and sixteen in CaO, by where the levels happen to lie, and against
-      !! that a bad core does not show. `analysed` is what the analysis is
-      !! about to set apart.
+      !! `reference` holds, and not the atoms' own. `analysed` is what the
+      !! analysis is about to set apart.
       !!
       !! More than `CORE_DEPARTURE_MAX` outside is refused unless what replaced
       !! it lies better in the atoms' core shells, and that is asked of every
       !! direction that left: see `core_was_lost`.
+      ! Canonical orbitals put up to four per cent of a core orbital outside the
+      ! atoms' shells in KF and sixteen in CaO, by where the levels happen to
+      ! lie, and against that a bad core does not show.
       real(dp), intent(in) :: overlap(:, :)   !! (n_ao, n_ao)
       type(projected_orbitals_t), intent(in) :: reference
          !! Hartree-Fock's, occupied ones first
@@ -322,9 +326,10 @@ contains
       !! quadratic form before and after, and no combination of them may have
       !! lost any. Nor may any combination of one atom's core functions have
       !! lost more than `CORE_DEPARTURE_MAX` of itself, however little any one
-      !! direction moved. Looking at the worst direction of either space instead
-      !! lets a semicore shell that gained hide a 1s that did not: in CaO the
-      !! canonical calcium 3p has up to 0.16 of an oxygen 2s to lose.
+      !! direction moved.
+      ! Looking at the worst direction of either space instead lets a semicore
+      ! shell that gained hide a 1s that did not: in CaO the canonical calcium
+      ! 3p has up to 0.16 of an oxygen 2s to lose.
       real(dp), intent(in) :: cross(:, :)
          !! (n_core, n_core), the reference's core orbitals over the analysed ones
       real(dp), intent(in) :: reference(:, :), analysed(:, :)
@@ -397,9 +402,9 @@ contains
       !! What a wrong core does to the analysis, and what to ask for instead
       !!
       !! Only what works for the calculation that got here. Freezing the core is
-      !! named for one the wave function leaves open and for no other: it is not
-      !! variational in the core, and moves the kinetic and potential parts of
-      !! an energy of formation by tens of millihartree.
+      !! named for one the wave function leaves open and for no other.
+      ! Freezing is not variational in the core, and moves the kinetic and
+      ! potential parts of an energy of formation by tens of millihartree.
       type(core_trial_t), intent(in) :: trial
       integer, intent(in) :: n_core
       logical, intent(in) :: counted_from_below

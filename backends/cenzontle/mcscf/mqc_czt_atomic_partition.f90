@@ -21,24 +21,25 @@ module mqc_czt_atomic_partition
    !! the energy. Where they may not, every choice has them full and the energy
    !! makes it, a minimum under the constraint.
    !!
-   !! **With the first rule the energy is no minimum of anything.** Two conditions
-   !! are met together: the hybrids are natural orbitals, and the energy is
-   !! stationary, with a positive curvature, as the valence space rotates and
-   !! *carries them along rigidly*, each atom's the closest to what they were
-   !! (`keep`). Carried along as the natural orbitals of each new space, they
-   !! would make the energy a function of the valence space with a minimum of
-   !! its own, elsewhere: 0.0004 to 0.006 millihartree lower in NH3, H2O and HF,
-   !! with rows of the energy of formation up to 7 millihartree away.
+   !! **With the first rule the energy is no minimum of anything.** Two
+   !! conditions are met together: the hybrids are natural orbitals, and the
+   !! energy is stationary, with a positive curvature, as the valence space
+   !! rotates and *carries them along rigidly*, each atom's the closest to what
+   !! they were (`keep`).
    !!
    !! What the hybrids ask for can also vanish where the rule leads away from,
    !! and nothing in the energy tells. `nudge_hybrids` and `shadow` are to try
    !! it, and `turn_hybrids` does not stay near such a point.
-   !!
-   !! To first order a rotation out of `V`, or of the core with it, takes the
-   !! quasi-atomic orbitals with it by the rotations between atoms that keep `c`
-   !! zero. Those are no parameters of their own: they follow the free ones
-   !! (`tangent`). To second order the constraint adds the curvature of
-   !! `-sum_ij lambda_ij c_ij`, `lambda` being its multipliers (`bend`).
+   ! Carried along as the natural orbitals of each new space, they would make
+   ! the energy a function of the valence space with a minimum of its own,
+   ! elsewhere: 0.0004 to 0.006 millihartree lower in NH3, H2O and HF, with rows
+   ! of the energy of formation up to 7 millihartree away.
+   !
+   ! To first order a rotation out of `V`, or of the core with it, takes the
+   ! quasi-atomic orbitals with it by the rotations between atoms that keep `c`
+   ! zero. Those are no parameters of their own: they follow the free ones
+   ! (`tangent`). To second order the constraint adds the curvature of
+   ! `-sum_ij lambda_ij c_ij`, `lambda` being its multipliers (`bend`).
    use pic_types, only: dp, default_int
    use pic_blas_interfaces, only: pic_gemm
    use pic_lapack_interfaces, only: pic_syev, pic_getrf, pic_getrs
@@ -83,9 +84,9 @@ module mqc_czt_atomic_partition
       !! where they were, and times that for each turn before that they were; and
       !! the angle in radians past which they are turned by what is asked for
    real(dp), parameter :: MOST_AHEAD = 4.0_dp
-      !! Times what is asked for a turn may be. More starts the memory again:
-      !! a rotation of the whole about an axis asks for nothing however far, and
-      !! what little it seems to change would be divided by.
+      !! Times what is asked for a turn may be. More starts the memory again.
+   ! A rotation of the whole about an axis asks for nothing however far, and
+   ! what little it seems to change would be divided by.
    real(dp), parameter :: RIGHT_ANGLE = 1.0e-10_dp
       !! Squared cosine between a lone pair and the orbital it should be, under
       !! which the first says nothing about the second
@@ -194,10 +195,10 @@ contains
    subroutine expect(this, orbitals, error)
       !! Hold `seat` to the number of lone pairs each atom has in these orbitals
       !!
-      !! For a run that starts from others, a file's. Lone pairs the energy chose
-      !! can be spread evenly over like atoms, and which of those has the most of
-      !! each is then rounding's choice: one atom would be given too many and
-      !! another too few, for good.
+      !! For a run that starts from others, a file's.
+      ! Lone pairs the energy chose can be spread evenly over like atoms, and
+      ! which of those has the most of each is then rounding's choice: one atom
+      ! would be given too many and another too few, for good.
       class(atomic_partition_t), intent(inout) :: this
       real(dp), intent(in) :: orbitals(:, :)   !! (n_ao, n_mo)
       type(error_t), intent(inout) :: error
@@ -514,15 +515,15 @@ contains
       !! Turn the lone pairs, by what is asked for now or by what the turns
       !! before say it will come to
       !!
-      !! The density follows the lone pairs, so a turn changes what is asked for
-      !! next: by a tenth to a third in small molecules, always in the same way.
       !! What is asked for is taken to be linear in the turns there have been,
-      !! and the next one is where it would vanish (D. G. Anderson, J. ACM 12, 547
-      !! (1965)).
+      !! and the next one is where it would vanish (D. G. Anderson, J. ACM 12,
+      !! 547 (1965)).
       !!
       !! That finds hybrids the rule leads away from as readily as those it leads
       !! to. Near the first, a turn is followed by one asked for further the same
       !! way, and then the hybrids turn along what is asked for and further.
+      ! The density follows the lone pairs, so a turn changes what is asked for
+      ! next: by a tenth to a third in small molecules, always in the same way.
       class(atomic_partition_t), intent(inout) :: this
       real(dp), intent(inout) :: orbitals(:, :)    !! (n_ao, n_mo)
       real(dp), intent(in) :: asked(:, :)          !! From `asked_turn`
@@ -624,9 +625,9 @@ contains
       !! Turn every lone pair a little into every bonding orbital of its atom,
       !! by angles that are no two the same, so that no symmetry is left
       !!
-      !! Every natural orbital of the lone pairs, and of the bonds: as they come
-      !! they are any basis, and one can have the same angle for all and none
-      !! for the combination that would leave.
+      !! Every natural orbital of the lone pairs, and of the bonds.
+      ! As they come they are any basis, and one can have the same angle for all
+      ! and none for the combination that would leave.
       class(atomic_partition_t), intent(inout) :: this   !! After `seat`
       real(dp), intent(inout) :: orbitals(:, :)          !! (n_ao, n_mo)
       real(dp), intent(in) :: density(:, :)              !! (n_active, n_active)

@@ -873,10 +873,11 @@ contains
    subroutine project_out(basis, vector, norm)
       !! Remove from a vector its part in the span of an orthonormal set
       !!
-      !! Twice, because one pass of Gram-Schmidt loses orthogonality when the
-      !! new direction is nearly in the subspace already -- which near
-      !! convergence it always is. Each pass takes every overlap from the same
-      !! vector and removes them together.
+      !! Each pass takes every overlap from the same vector and removes them
+      !! together.
+      ! Twice, because one pass of Gram-Schmidt loses orthogonality when the new
+      ! direction is nearly in the subspace already -- which near convergence it
+      ! always is.
       real(dp), intent(in) :: basis(:, :)       !! (n_determinants, n_vectors)
       real(dp), intent(inout) :: vector(:, :)   !! (n_determinants, 1)
       real(dp), intent(out) :: norm             !! Of what is left

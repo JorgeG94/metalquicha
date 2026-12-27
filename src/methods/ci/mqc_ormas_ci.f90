@@ -11,10 +11,11 @@ module mqc_ormas_ci
    !! **A subspace its window holds full is inactive, and one held empty is not
    !! there.** `ormas_solve` and `ormas_density_matrices` work over the other
    !! subspaces alone and put the closed ones back as the closed shell they are.
-   !! It is exact, and it is what makes twelve frozen lone pairs beside six
-   !! correlated bonds cost what the bonds do: otherwise the closure excites out
-   !! of every closed pair, twenty times the determinants and four times the
-   !! orbital pairs, for terms that a closed shell gives by formula.
+   !! It is exact.
+   ! Taking the closed subspaces out is what makes twelve frozen lone pairs
+   ! beside six correlated bonds cost what the bonds do. Otherwise the closure
+   ! excites out of every closed pair, twenty times the determinants and four
+   ! times the orbital pairs, for terms that a closed shell gives by formula.
    use pic_types, only: dp, int64
    use pic_io, only: to_char
    use pic_lapack_interfaces, only: pic_syev

@@ -3,18 +3,18 @@ module mqc_ormas_product
    !! `sigma = H c` and the density matrices over an occupation-restricted
    !! space, threaded and without storing anything the size of the closure.
    !!
-   !! Both are sums over the determinants `K` of the closure of products of
-   !! `<K|E_pq|c>`. A *piece* is one alpha string by a run of beta strings of
-   !! one occupation class: it is gathered, multiplied and scattered by one
-   !! thread out of its own buffers, as `sigma_paired` in `mqc_ci` does for a
-   !! complete space.
-   !!
    !! Occupation-restricted multiple active spaces are Ivanic's, J. Chem. Phys.
    !! 119, 9364 (2003). The resolution of the Hamiltonian through `E_pq E_rs` is
    !! Knowles and Handy's, Chem. Phys. Lett. 111, 315 (1984), and the strings of
    !! a restricted space sorted into classes, with the vector in blocks of them,
    !! are Olsen, Roos, Jorgensen and Jensen's, J. Chem. Phys. 89, 2185 (1988).
    !! The implementation is this repository's own.
+   ! Both are sums over the determinants `K` of the closure of products of
+   ! `<K|E_pq|c>`. A *piece* is one alpha string by a run of beta strings of one
+   ! occupation class: it is gathered, multiplied and scattered by one thread
+   ! out of its own buffers, as `sigma_paired` in `mqc_ci` does for a complete
+   ! space.
+   !
    ! What a restriction saves is orbital pairs. `<K|E_pq|c>` vanishes unless
    ! exciting `K` reaches the space, and a run is a set of beta strings that
    ! agree on every subspace but the last, so most pairs vanish for a whole

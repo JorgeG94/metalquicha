@@ -394,13 +394,13 @@ contains
    subroutine transform_restricted_ci(space, rotation, flat, transformed, error)
       !! Re-expand a restricted CI vector in rotated orbitals, inside its space
       !!
-      !! For a rotation that mixes no two subspaces, which is checked. The
-      !! string rotation is then block diagonal by occupation class, and within
-      !! a class it is the Kronecker product of one minor matrix per subspace,
-      !! so nothing here is larger than one block of the vector or one
-      !! subspace's strings squared. The subspaces are ascending ranges of
-      !! orbitals, so a string's minor is the product of its subspaces' with no
-      !! sign.
+      !! For a rotation that mixes no two subspaces, which is checked.
+      ! The string rotation is then block diagonal by occupation class, and
+      ! within a class it is the Kronecker product of one minor matrix per
+      ! subspace, so nothing here is larger than one block of the vector or one
+      ! subspace's strings squared. The subspaces are ascending ranges of
+      ! orbitals, so a string's minor is the product of its subspaces' with no
+      ! sign.
       type(ormas_space_t), intent(in) :: space
       real(dp), intent(in) :: rotation(:, :)
          !! (n_active, n_active), as `string_rotation_matrix` takes it

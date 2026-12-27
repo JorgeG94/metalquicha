@@ -138,17 +138,18 @@ module mqc_czt_bonding
       !! keeps them out of divisions.
 
    real(dp), parameter :: FULL_TOL = 1.0e-8_dp
-      !! How far a natural occupation may sit from two for its orbital to be
-      !! one that every determinant holds full. Rounding leaves 1e-15 and the
-      !! fullest orbital with a hole in it, water's lone pair, 1.3e-6.
+      !! How far a natural occupation may sit from two for its orbital to be one
+      !! that every determinant holds full.
+   ! Rounding leaves 1e-15 and the fullest orbital with a hole in it, water's
+   ! lone pair, 1.3e-6.
 
    real(dp), parameter :: UNRESTRICTED = 2.0e-4_dp
       !! Hartree. What the complete space's Hamiltonian may put outside a
-      !! restricted space for its state to be one of the complete space. Half
-      !! converged orbitals put some there: 5.7e-5 at the most at a gradient of
-      !! 1e-6 (water with three holes), 4.7e-7 at 1e-8. The least met of a state
-      !! the windows did take something from is 7.8e-4 (HF at 3.4 Angstrom). The
-      !! energy missed is of the order of its square.
+      !! restricted space for its state to be one of the complete space.
+   ! Half converged orbitals put some there: 5.7e-5 at the most at a gradient
+   ! of 1e-6 (water with three holes), 4.7e-7 at 1e-8. The least met of a
+   ! state the windows did take something from is 7.8e-4 (HF at 3.4
+   ! Angstrom). The energy missed is of the order of its square.
    integer(int64), parameter :: MAX_COMPLETE_PRODUCT = 20000000_int64
       !! Determinants of a complete space past which that is not asked: one
       !! product with its Hamiltonian. A CAS(14,14) has 11.8 million.
@@ -1704,11 +1705,11 @@ contains
    subroutine check_atom_charges(atomic_numbers, n_electrons, error, atom_charges)
       !! Refuse a no-sharing wave function whose atoms are not decided
       !!
-      !! The papers define it for a neutral molecule: the determinants with as
-      !! many electrons on each atom as its nucleus has charge. A charged
-      !! molecule has no such determinant, and which atoms carry the charge is
-      !! a choice nothing here can make, so the deck makes it. The one ion
-      !! there is a free atom for is the bare hydrogen nucleus.
+      !! The one ion there is a free atom for is the bare hydrogen nucleus.
+      ! The papers define it for a neutral molecule: the determinants with as
+      ! many electrons on each atom as its nucleus has charge. A charged
+      ! molecule has no such determinant, and which atoms carry the charge is a
+      ! choice nothing here can make, so the deck makes it.
       integer, intent(in) :: atomic_numbers(:)
       integer, intent(in) :: n_electrons
       type(error_t), intent(inout) :: error
@@ -2569,18 +2570,18 @@ contains
       !! transformation being wrong.
       !!
       !! Either way `Psi` is the **lowest state of the spin asked for**, a
-      !! singlet for a closed-shell deck: not the lowest root, which for O2
-      !! asked for as a singlet is the triplet's component, and not the lowest
-      !! root of the symmetry one determinant has, which is where a Davidson
-      !! started from one stops. A wave function the calculation offers is
-      !! taken as it converged it, if it has that spin. Of the `2S+1` components
-      !! it is the one with `M_S = S`; every number here is a spin-free
-      !! expectation value and is the same in all of them. Counting electrons
-      !! on atoms is spin-free too, so `Psi-0` has the spin of `Psi`.
+      !! singlet for a closed-shell deck. A wave function the calculation offers
+      !! is taken as it converged it, if it has that spin. Of the `2S+1`
+      !! components it is the one with `M_S = S`; every number here is a
+      !! spin-free expectation value and is the same in all of them. Counting
+      !! electrons on atoms is spin-free too, so `Psi-0` has the spin of `Psi`.
       !!
       !! The difference between the two energies is the charge-transfer
       !! stabilisation. `E(Psi-0)` must come out **above** `E(Psi)`, since a
       !! projection cannot lower a variational energy, and that is asserted.
+      ! It is not the lowest root, which for O2 asked for as a singlet is the
+      ! triplet's component, and not the lowest root of the symmetry one
+      ! determinant has, which is where a Davidson started from one stops.
       type(czt_molecule_t), intent(in) :: mol
       type(quao_result_t), intent(in) :: full_quao, valence_quao
       integer, intent(in) :: n_core, natm

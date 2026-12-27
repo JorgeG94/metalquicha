@@ -74,8 +74,9 @@ module mqc_lowest_curvature
       !! Steps a `lowering_t` goes by
    real(dp), parameter :: SHORT_STEP = 0.03_dp
       !! Largest element of a step, in radians, that says what the Hessian is
-      !! where it was taken from. Longer ones have more of the third order in
-      !! them than of what the CI vector's response is.
+      !! where it was taken from.
+   ! Longer ones have more of the third order in them than of what the CI
+   ! vector's response is.
    real(dp), parameter :: SAID_ALREADY = 1.0e-3_dp
       !! Eigenvalue of what the steps say of one another, over the largest, under
       !! which a combination of them says nothing
@@ -174,8 +175,9 @@ contains
    subroutine lowering_step_anew(this, hessian, gradient, escape, step, lowest, predicted, error)
       !! The step on the Hessian at hand alone, once one on the lowered was refused
       !!
-      !! What the steps had said is forgotten. Kept, it would have the next step
-      !! refused as well, or shape it again after this one.
+      !! What the steps had said is forgotten.
+      ! Kept, it would have the next step refused as well, or shape it again
+      ! after this one.
       class(lowering_t), intent(inout) :: this
       real(dp), intent(in) :: hessian(:, :)   !! (n_param, n_param), not lowered
       real(dp), intent(in) :: gradient(:)     !! (n_param)
@@ -192,9 +194,9 @@ contains
       !! `softest_curvature` where turning the orbitals one way is half the cost
       !!
       !! One way first, and the mode found both ways. That settles it unless one
-      !! of the two values is close to zero or on the other side of it: the search
-      !! one way ends early on a mode that it finds going down, and has not seen
-      !! the others then.
+      !! of the two values is close to zero or on the other side of it.
+      ! The search one way ends early on a mode that it finds going down, and
+      ! has not seen the others then.
       class(turned_hessian_t), intent(inout) :: hessian
       real(dp), intent(in) :: near(:, :)       !! As `softest_curvature`
       type(curvature_t), intent(out) :: found

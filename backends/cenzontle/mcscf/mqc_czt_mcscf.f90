@@ -306,9 +306,10 @@ module mqc_czt_mcscf
       !! gradient at orbitals turned a little either way
       !!
       !! Holds one CI vector and what its solves do, and no response. For lone
-      !! pairs held to their atoms. The turn at which `keep` leaves an atom's
-      !! hybrids depends on the way taken, and they have a slope, so a product is
-      !! symmetric only to that times the turn: its symmetric part is the Hessian.
+      !! pairs held to their atoms. A product is symmetric only to the turn
+      !! times the hybrids' slope: its symmetric part is the Hessian.
+      ! The turn at which `keep` leaves an atom's hybrids depends on the way
+      ! taken, and they have a slope.
       type(czt_molecule_t), pointer :: mol => null()
       real(dp), pointer, contiguous :: orbitals(:, :) => null()     !! At the point itself
       real(dp), pointer, contiguous :: eri_packed(:, :) => null()   !! `mol%eris_packed`
@@ -389,9 +390,10 @@ module mqc_czt_mcscf
    real(dp), parameter :: LESS_SLACK = 0.1_dp, LEAST_SLACK = 1.0e-3_dp
       !! What the slack of the last three and of `CI_SHARE_OF_GRADIENT` is
       !! multiplied by each time a turn did not halve what the hybrids ask for,
-      !! and the least it comes to. Where another state lies half a millihartree
-      !! above, a residual norm of 1e-3 of the angle asked for leaves the
-      !! density, and the next angle, wrong by twice that angle.
+      !! and the least it comes to.
+   ! Where another state lies half a millihartree above, a residual norm of
+   ! 1e-3 of the angle asked for leaves the density, and the next angle,
+   ! wrong by twice that angle.
    real(dp), parameter :: CI_SHARE_OF_STEP = 2.0e-2_dp
       !! Its residual norm over the square root of what the step is to gain, so
       !! that what the CI lacks does not decide whether the energy fell
@@ -430,12 +432,13 @@ contains
       !! parameter with a real gradient. Two orbitals *within* one subspace are
       !! redundant again, because a subspace is complete in itself. And a
       !! subspace whose window holds it full is inactive in all but name, as one
-      !! held empty is virtual: rotating a frozen lone pair into the core
-      !! changes nothing, and left as a parameter it mixes the two at random.
+      !! held empty is virtual.
       !!
       !! Getting this wrong is not loud: treat a real parameter as redundant and
       !! the optimiser stops somewhere that is not a stationary point, and treat
       !! a redundant one as real and the Hessian acquires a null direction.
+      ! Rotating a frozen lone pair into the core changes nothing, and left as a
+      ! parameter it mixes the two at random.
       integer, intent(in) :: p, q, n_inactive, n_active
       integer, intent(in), optional :: subspaces(:)
          !! Active orbital each subspace starts at, ascending, as
@@ -2926,12 +2929,11 @@ contains
    pure function energy_noise(energy, held) result(noise)
       !! How far a molecule's energy may be from the one its orbitals should have,
       !! in hartree
-      !!
-      !! `ENERGY_RESOLUTION` is about fifteen units in the last place of a small
-      !! molecule's, and too few for a large one. Gallium's, near 1900 hartree,
-      !! has units ten times as large. C2F4's in cc-pVDZ, -474, refused a step
-      !! worth 28 of its units on rounding, and the run stopped at a gradient of
-      !! 3e-7.
+      ! `ENERGY_RESOLUTION` is about fifteen units in the last place of a small
+      ! molecule's, and too few for a large one. Gallium's, near 1900 hartree,
+      ! has units ten times as large. C2F4's in cc-pVDZ, -474, refused a step
+      ! worth 28 of its units on rounding, and the run stopped at a gradient of
+      ! 3e-7.
       real(dp), intent(in) :: energy
       real(dp), intent(in), optional :: held
          !! `held_slope`, where lone pairs are held to their atoms: that they are
@@ -3091,12 +3093,13 @@ contains
                                   orbitals, error)
       !! Tell the inactive orbitals from those of the subspaces held full
       !!
-      !! Both are doubly occupied in every determinant, so nothing in the energy
-      !! says which is which, and where the optimisation leaves them depends on
-      !! the path it took. The eigenvectors of their Fock matrix are the
-      !! definite choice: the lowest `n_inactive` are the inactive ones, as a
-      !! closed-shell reference has them. The CI vector and both density
-      !! matrices are over closed shells and do not change.
+      !! The eigenvectors of their Fock matrix are taken: the lowest
+      !! `n_inactive` are the inactive ones, as a closed-shell reference has
+      !! them. The CI vector and both density matrices are over closed shells
+      !! and do not change.
+      ! Both are doubly occupied in every determinant, so nothing in the energy
+      ! says which is which, and where the optimisation leaves them depends on
+      ! the path it took. The Fock matrix makes the choice definite.
       type(mcscf_fock_t), intent(in) :: fock   !! At `orbitals`
       integer, intent(in) :: n_inactive, n_active
       integer, intent(in) :: n_frozen   !! Of the inactive, left as they are

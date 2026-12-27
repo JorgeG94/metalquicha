@@ -85,13 +85,13 @@ module mqc_czt_ieda_formation
       !! so what this allows is the convergence of the CI and rounding.
    real(dp), parameter :: TOL_ORTHONORMAL = 1.0e-8_dp
    real(dp), parameter :: MIN_CORRESPONDENCE = 0.5_dp
-      !! Smallest singular value the overlap of a free atom's minimal
-      !! orbitals with the atom's molecule-adapted ones may have, and that of
-      !! the atom's quasi-atomic orbitals with the space it claims. Orbitals
-      !! that correspond overlap by 0.9 or more, and 0.84 is the lowest met
-      !! in a molecule whose table made sense (CaO in def2-SVP). KF and GaF
-      !! with a valence orbital counted as core came through at 0.10 and
-      !! 0.16 and printed rows of tens of hartree that cancelled.
+      !! Smallest singular value the overlap of a free atom's minimal orbitals
+      !! with the atom's molecule-adapted ones may have, and that of the atom's
+      !! quasi-atomic orbitals with the space it claims.
+   ! Orbitals that correspond overlap by 0.9 or more, and 0.84 is the lowest
+   ! met in a molecule whose table made sense (CaO in def2-SVP). KF and GaF
+   ! with a valence orbital counted as core came through at 0.10 and 0.16 and
+   ! printed rows of tens of hartree that cancelled.
    real(dp), parameter :: KINETIC_FLOOR = 1.0e-12_dp
       !! Hartree. A kinetic energy of formation smaller than this gives no
       !! virial ratio worth printing.

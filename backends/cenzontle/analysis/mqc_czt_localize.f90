@@ -123,9 +123,9 @@ module mqc_czt_localize
    integer, parameter :: DEFAULT_MAX_NEWTON = 200
       !! Newton steps `boys_maximum` takes before it gives up
    real(dp), parameter :: BOYS_GRADIENT_TOL = 1.0e-11_dp
-      !! Largest element of the gradient of L at a maximum, bohr^2 per radian. Tight
-      !! because a soft turn's curvature is a thousandth, and what is computed
-      !! from the orbitals is first order in the angle left
+      !! Largest element of the gradient of L at a maximum, bohr^2 per radian.
+   ! Tight because a soft turn's curvature is a thousandth, and what is
+   ! computed from the orbitals is first order in the angle left.
    real(dp), parameter :: BOYS_ESCAPE = 0.1_dp
       !! Radians a saddle's downhill direction is displaced by
    real(dp), parameter :: BOYS_RESOLUTION = 1.0e-11_dp
@@ -260,13 +260,14 @@ contains
                            max_steps, steps_taken)
       !! Foster-Boys orbitals at a maximum of the functional, or an error
       !!
-      !! `boys_localize` stops at its sweep limit without saying so, and its
-      !! pairwise rotations converge linearly, thousands of sweeps along the
-      !! soft turn of three lone pairs about their bond. Here they only start
-      !! the search. Newton steps on the exact gradient and Hessian of L over
-      !! all pairs together finish it, and it ends where the gradient vanishes
-      !! **and** no rotation raises L to second order, so a saddle a symmetric
-      !! start leads to is left. A maximum, and not proved the highest one.
+      !! The sweeps of `boys_localize` start the search. Newton steps on the
+      !! exact gradient and Hessian of L over all pairs together finish it, and
+      !! it ends where the gradient vanishes **and** no rotation raises L to
+      !! second order, so a saddle a symmetric start leads to is left. A
+      !! maximum, and not proved the highest one.
+      ! `boys_localize` alone stops at its sweep limit without saying so, and
+      ! its pairwise rotations converge linearly, thousands of sweeps along the
+      ! soft turn of three lone pairs about their bond.
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: coefficients(:, :)   !! (n_ao, n_mo)
       integer, intent(in) :: n_occ                 !! Leading columns to localize

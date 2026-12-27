@@ -1,34 +1,40 @@
 !! Which lone pairs a restricted wave function has, where it does not say
 module mqc_czt_lone_pair_space
-   !! Quasi-atomic orbitals confined to occupation-restricted subspaces depend
-   !! on the orbitals each subspace spans, and those need not be a property of
-   !! the wave function: it can lie in the spaces of several partitions, or of
-   !! a continuum of them, at one energy, with the rows of the energy of
-   !! formation hartrees apart from one to another.
+   !! A wave function can lie in the spaces of several partitions into
+   !! occupation-restricted subspaces, at one energy, and quasi-atomic orbitals
+   !! confined to the subspaces depend on which is used.
    !!
    !! `settle_partition` takes the partition whose confined quasi-atomic
-   !! orbitals are the most atomic, which is the function the quasi-atomic
-   !! orbitals themselves maximise. Where a partition holds the freely localized
+   !! orbitals are the most atomic. Where one holds the freely localized
    !! orbitals it is the one found, and the orbitals are those.
    !!
    !! What it can list is this:
    !!
    !! - *two holes, two bond orbitals, one hole in the lone pairs*, which is a
-   !!   single bond between two atoms. The wave function is a symmetric matrix
-   !!   `M` over pairs of holes, and a partition holds it where `l.M l' = 0` for
-   !!   all its lone pairs. `M` has two eigenvalues of either sign, or fewer, and
-   !!   the lone pairs are its null vectors and a plane in the rest: one of the
-   !!   two closed families of planes a quadric has. Both are followed, and they
-   !!   run into one where an eigenvalue vanishes.
-   !! - *images of the partition under sign changes of natural orbitals*. One
-   !!   that leaves the two-particle density as it is takes a partition that
-   !!   holds the wave function to another, whatever its windows and however many
-   !!   subspaces it has. Reflections and an inversion are of this kind, so the
-   !!   mirror image of lone pairs that lean to one side is found. A rotation
-   !!   that mixes degenerate natural orbitals, as a threefold axis has, is not.
+   !!   single bond between two atoms: one or two closed families of partitions,
+   !!   each followed all round.
+   !! - *images of the partition under sign changes of natural orbitals*, whatever
+   !!   its windows and however many subspaces it has. Reflections and an
+   !!   inversion are of this kind. A rotation that mixes degenerate natural
+   !!   orbitals, as a threefold axis has, is not.
    !!
    !! Any other freedom is refused by name, and so are two partitions that are
    !! as atomic as each other and give the atoms different electrons.
+   ! The rows of the energy of formation can be hartrees apart from one partition
+   ! to another. The atomic character is the function the quasi-atomic orbitals
+   ! themselves maximise.
+   !
+   ! With two holes the wave function is a symmetric matrix `M` over pairs of
+   ! holes, and a partition holds it where `l.M l' = 0` for all its lone pairs.
+   ! `M` has two eigenvalues of either sign, or fewer, and the lone pairs are its
+   ! null vectors and a plane in the rest: one of the two closed families of
+   ! planes a quadric has. Both are followed, and they run into one where an
+   ! eigenvalue vanishes.
+   !
+   ! A sign change that leaves the two-particle density as it is takes a
+   ! partition that holds the wave function to another. So the mirror image of
+   ! lone pairs that lean to one side is found.
+   !
    ! TODO(mqc): an isolated partition no such sign change leads to is not found,
    ! and the table is then that of the one given, without a word.
    use pic_types, only: dp, int64
@@ -55,8 +61,9 @@ module mqc_czt_lone_pair_space
    real(dp), parameter :: NO_LEAK = 1.0e-12_dp
       !! Squared norm per radian squared under which a rotation is said to leave
       !! the wave function in its space, and squared norm outside a partition
-      !! under which that is said to hold it. Rounding leaves 1e-15; in 23
-      !! partitions of 13 molecules the softest rotation takes out 3e-7.
+      !! under which that is said to hold it.
+   ! Rounding leaves 1e-15; in 23 partitions of 13 molecules the softest
+   ! rotation takes out 3e-7.
    real(dp), parameter :: SYMMETRIC = 1.0e-6_dp
       !! How far a matrix of two holes may be from a singlet's
    real(dp), parameter :: FAINT = 1.0e-8_dp
@@ -67,33 +74,33 @@ module mqc_czt_lone_pair_space
       !! Partitions looked at around each closed family
    integer, parameter :: HALVINGS = 40
       !! How often the distance to a quarter turn is halved for more of them.
-      !! Where two eigenvalues are small, nearly all of the family is one
-      !! partition and the rest passes in a small angle about these.
+   ! Where two eigenvalues are small, nearly all of the family is one
+   ! partition and the rest passes in a small angle about these.
    integer, parameter :: MAX_BISECTIONS = 200
    real(dp), parameter :: FLAT = 1.0e-15_dp
       !! Slope of the character, per radian, that is rounding's
    real(dp), parameter :: EXACTLY = 1.0e-10_dp
       !! How far an occupation may be from two, or from none, and be that
    real(dp), parameter :: NOT_ZERO = 1.0e-6_dp
-      !! An element of the two-particle density a symmetry has to respect. What
-      !! convergence leaves of one that should vanish is under 1e-8; water with
-      !! one hole, whose wave function leans to one side, has 1e-4.
+      !! An element of the two-particle density a symmetry has to respect.
+   ! What convergence leaves of one that should vanish is under 1e-8; water
+   ! with one hole, whose wave function leans to one side, has 1e-4.
    integer, parameter :: MAX_SIGNS = 31       !! Orbitals whose signs fit an integer
    integer, parameter :: MAX_PATTERNS = 256   !! Symmetries looked at, or twice that
    real(dp), parameter :: SAME = 1.0e-9_dp
       !! Under this two characters, or two occupations, are equal
    real(dp), parameter :: SAME_POPULATION = 1.0e-4_dp
-      !! Electrons on an atom under which two partitions describe one atom. The
-      !! two families of a pair of holes all but meet where an eigenvalue is
-      !! small, and orbitals converged to 1e-6 hold the point apart by 1e-5.
+      !! Electrons on an atom under which two partitions describe one atom.
+   ! The two families of a pair of holes all but meet where an eigenvalue is
+   ! small, and orbitals converged to 1e-6 hold the point apart by 1e-5.
    real(dp), parameter :: SAME_PARTITION = 1.0e-4_dp
       !! Distance of two projectors on the lone pairs under which they are one
 
    real(dp), parameter :: FAINT_LOW = 1.0e-10_dp, FAINT_HIGH = 5.0e-4_dp
       !! Between these the fourth eigenvalue of a normalised pair of holes makes
-      !! the rows depend on how the orbitals were converged. F2 and Cl2 in STO-3G
-      !! from five starts at 1e-8: 0.01 to 0.4 millihartree between them, and
-      !! under 0.01 on either side of it.
+      !! the rows depend on how the orbitals were converged.
+   ! F2 and Cl2 in STO-3G from five starts at 1e-8: 0.01 to 0.4 millihartree
+   ! between them, and under 0.01 on either side of it.
 
    character(len=*), parameter :: LOCALIZE_FREELY = "Localize over the complete "// &
                                   "valence space with properties.bonding_analysis."// &
@@ -421,8 +428,9 @@ contains
       !! With `y_j = v_j/sqrt(q_j) + sum_a R_ja u_a/sqrt(p_a)` for the two
       !! eigenvectors `v` of one sign and `u` of the other, `y_i.M y_j = 0` for
       !! every orthogonal `R`: the rotations are one family of planes and the
-      !! reflections the other. Written from the side that has the smallest
-      !! eigenvalue nothing cancels when that vanishes.
+      !! reflections the other.
+      ! Written from the side that has the smallest eigenvalue nothing cancels
+      ! when that vanishes.
       type(planes_t), intent(in) :: planes
       integer, intent(in) :: family            !! 1 or -1, the determinant of `R`
       real(dp), intent(in) :: angle

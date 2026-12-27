@@ -380,9 +380,9 @@ contains
 
    subroutine add_mcscf(h, config)
       !! The active space, what is optimised in it and what is added on top
-      !!
-      !! Always tagged: no fingerprint of a multiconfigurational run from before
-      !! this block existed matches one made since.
+      ! Always tagged: no fingerprint of a multiconfigurational run from before
+      ! this block existed matches one made since.
+      !
       ! A checkpoint written then does not say which active space it holds, so
       ! it has to be refused rather than matched to the default one.
       type(hasher_t), intent(inout) :: h

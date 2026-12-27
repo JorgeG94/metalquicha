@@ -7,8 +7,9 @@ module mqc_ormas_memory
    !!
    !! One plan is made for a run, before its first vector, and `keep_ormas_plan`
    !! puts it in force: a CI solve or a coupled step of the same space then goes
-   !! by it (`plan_in_force`). A second plan would be made of what the run
-   !! itself has left free by then, and could refuse it after hours.
+   !! by it (`plan_in_force`).
+   ! A second plan would be made of what the run itself has left free by then,
+   ! and could refuse it after hours.
    use pic_types, only: dp, int64
    use pic_io, only: to_char
    use pic_logger, only: logger => global_logger

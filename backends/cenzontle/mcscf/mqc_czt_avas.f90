@@ -56,10 +56,10 @@ module mqc_czt_avas
       !! sensible request is bimodal, not because 0.2 is special.
    real(dp), parameter :: LONE_PAIR_WEIGHT = 0.9_dp
       !! The share of a localized orbital that has to lie on one atom for it to
-      !! be that atom's lone pair, where the deck does not count them. Lone
-      !! pairs come out above 0.97. Bonds have no such floor: C-F is near 0.70,
-      !! B-F crosses the line as it is stretched, and Al-F, Be-F, Mg-F and
-      !! Na-O lie above it.
+      !! be that atom's lone pair, where the deck does not count them.
+   ! Lone pairs come out above 0.97. Bonds have no such floor: C-F is near
+   ! 0.70, B-F crosses the line as it is stretched, and Al-F, Be-F, Mg-F and
+   ! Na-O lie above it.
    real(dp), parameter :: LONE_PAIR_MARGIN = 0.05_dp
       !! A share this close to the line is warned about: a small move of the
       !! atoms can change the partition, and the energy with it
@@ -280,25 +280,25 @@ contains
       !!
       !! The occupied valence orbitals are localized (Foster-Boys) and sorted by
       !! how much of each lies on a single atom, counted over the quasi-atomic
-      !! orbitals of the same valence space: those are orthonormal, so the
-      !! shares of one orbital add up to one, where its overlaps with the free
-      !! atoms' orbitals overlap each other and put 0.91 of an O-H bond on the
-      !! oxygen. The lone pairs make the first subspace; the bonds and every
-      !! valence-virtual orbital the second. The rotation is among doubly
-      !! occupied orbitals, so the reference determinant and the complete space
-      !! are the ones handed in.
+      !! orbitals of the same valence space. The lone pairs make the first
+      !! subspace; the bonds and every valence-virtual orbital the second. The
+      !! rotation is among doubly occupied orbitals, so the reference
+      !! determinant and the complete space are the ones handed in.
       !!
       !! Which orbitals are lone pairs is counted per atom by `lone_pairs`, or
       !! decided by `LONE_PAIR_WEIGHT`. **The second is not continuous in the
       !! geometry**: a bond whose share crosses the line changes the partition
       !! and with it the wave function, so points to be compared need the
       !! first.
-      !!
-      !! Localized rather than chosen by energy because a subspace has to hold
-      !! whole atomic orbitals: a partition by energy cuts bonds in half, and a
-      !! localization confined to such halves leaves no quasi-atoms. Here an
-      !! atom finds its lone pairs in the first subspace and all its bonding
-      !! hybrids in the second.
+      ! The quasi-atomic orbitals are orthonormal, so the shares of one orbital
+      ! add up to one. Its overlaps with the free atoms' orbitals overlap each
+      ! other and put 0.91 of an O-H bond on the oxygen.
+      !
+      ! Localized rather than chosen by energy because a subspace has to hold
+      ! whole atomic orbitals: a partition by energy cuts bonds in half, and a
+      ! localization confined to such halves leaves no quasi-atoms. Here an atom
+      ! finds its lone pairs in the first subspace and all its bonding hybrids
+      ! in the second.
       type(czt_molecule_t), intent(in) :: mol
       integer, intent(in) :: atomic_numbers(:)
       character(len=*), intent(in) :: element_symbols(:)
