@@ -6988,6 +6988,8 @@ def main():
                 mol.atoms = read_xyz(INPUTS / mol.xyz)
             else:
                 mol.xyz = f"sample_inputs/{name}.xyz"
+                if not args.dry_run:
+                    write_xyz(INPUTS / mol.xyz, mol)
         entries = composite_entries(set(), args.dry_run)
         if not args.dry_run:
             splice_entries_in_place(entries)
