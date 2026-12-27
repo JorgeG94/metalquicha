@@ -263,7 +263,7 @@ contains
       if (want_triples) then
          call clk%begin("(T) correction")
          ! They are the larger part of the memory, and the triples want room.
-         work = ucc_work_t()
+         call release_work(work)
          call ucc_triples(sp, ints, amp(1)%t1, amp(2)%t1, amp(1)%t2, amp(2)%t2, t2ab, &
                           result%e_triples)
          call clk%lap()
@@ -313,6 +313,24 @@ contains
                         "saturated by the occupied space and there is nothing to excite into")
       end if
    end subroutine check_arguments
+
+   subroutine release_work(work)
+      !! Release every intermediate, both spins' included
+      ! Not bound to the type as `destroy`: gfortran 13 then writes a module file
+      ! that it cannot read back into the bridge or the test.
+      type(ucc_work_t), intent(inout) :: work
+
+      integer :: s
+
+      do s = 1, 2
+         associate (w => work%spin(s))
+            deallocate (w%q, w%bt_oo, w%s, w%fov, w%foo, w%fvv, w%r1, w%h, w%x, w%vt, w%y, w%z, &
+                        w%hole)
+         end associate
+      end do
+      deallocate (work%r, work%x, work%y, work%hole, work%z_a, work%z_b, work%cross_t, &
+                  work%cross_x, work%cross_k, work%cross_r)
+   end subroutine release_work
 
    subroutine allocate_work(sp, work)
       !! Every intermediate, at the size it keeps
