@@ -1,0 +1,41 @@
+{
+    "schema": {
+        "name": "w2-md-efp-nve",
+        "version": "1.0"
+    },
+    "molecules": [
+        {
+            "xyz": "../../validation/inputs/sample_inputs/w2_efp_mixed.xyz",
+            "fragments": [
+                [
+                    0,
+                    1,
+                    2
+                ],
+                [
+                    3,
+                    4,
+                    5
+                ]
+            ],
+            "fragment_potentials": [
+                "../../validation/inputs/cpu/mqc/makefp/water_makefp.efp",
+                "../../validation/inputs/cpu/mqc/makefp/water_f_makefp.efp"
+            ],
+            "molecular_charge": 0,
+            "molecular_multiplicity": 1
+        }
+    ],
+    "model": {
+        "method": "efp2"
+    },
+    "keywords": {
+        "aimd": {
+            "timestep": 1.0,
+            "steps": 50,
+            "temperature": 100.0,
+            "output_frequency": 25
+        }
+    },
+    "driver": "Dynamics"
+}

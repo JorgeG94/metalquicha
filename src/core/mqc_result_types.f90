@@ -8,7 +8,8 @@ module mqc_result_types
    use mqc_ieda_formation_types, only: ieda_formation_t
    use mqc_quao_correlating_types, only: quao_correlating_t
    use mqc_rigid_gradient, only: rigid_gradient_t
-   use mqc_calculation_defaults, only: STATE_SPIN_UNKNOWN, STATE_SPIN_SINGLET, &
+   use mqc_calculation_defaults, only: N_COUPLING_TERMS, &
+                                       STATE_SPIN_UNKNOWN, STATE_SPIN_SINGLET, &
                                        STATE_SPIN_TRIPLET, STATE_SPIN_UNRESTRICTED, &
                                        STATE_SPIN_SPIN_FLIP
    implicit none
@@ -177,10 +178,27 @@ module mqc_result_types
          !! the nuclear moment's; not symmetric.
       real(dp), allocatable :: nmr_diamagnetic(:, :, :), nmr_paramagnetic(:, :, :)
          !! Its two parts, same shape. Only their sum is gauge independent.
+      real(dp), allocatable :: nmr_probes(:, :)
+         !! (3, n) Bohr: the points of `properties.nmr.probes`, when given.
+      real(dp), allocatable :: nmr_probe_shielding(:, :, :)
+         !! (3, 3, n) ppm, indexed as `nmr_shielding`: the shielding tensor
+         !! at each probe. A nucleus-independent chemical shift is the
+         !! negative of its isotropic part.
+      real(dp), allocatable :: electric_field_gradient(:, :, :)
+         !! (3, 3, natoms) the electric field gradient at each nucleus in
+         !! atomic units, when `properties.electric_field_gradient` asked.
+         !! Symmetric and traceless.
       real(dp), allocatable :: spin_spin_coupling(:, :)
          !! (n_atoms, n_atoms) reduced indirect spin-spin couplings in atomic
-         !! units, Fermi-contact term, from `properties.spin_spin_coupling`.
-         !! Symmetric, zero on the diagonal; unallocated when not asked for.
+         !! units, from `properties.spin_spin_coupling`: the sum of the terms
+         !! that were computed. Symmetric, zero on the diagonal; unallocated
+         !! when not asked for.
+      real(dp), allocatable :: spin_spin_terms(:, :, :)
+         !! (n_atoms, n_atoms, N_COUPLING_TERMS) the same, term by term,
+         !! indexed by `COUPLING_*`. Unallocated where a backend computes the
+         !! Fermi-contact term alone, which `spin_spin_coupling` then is.
+      logical :: spin_spin_has(N_COUPLING_TERMS) = .false.
+         !! Which terms `spin_spin_terms` holds; the others are zero there.
       real(dp), allocatable :: iao_charges(:)
          !! (natoms) intrinsic atomic orbital charges, when
          !! `properties.intrinsic_orbitals` asked
@@ -695,7 +713,12 @@ contains
       if (allocated(this%nmr_shielding)) deallocate (this%nmr_shielding)
       if (allocated(this%nmr_diamagnetic)) deallocate (this%nmr_diamagnetic)
       if (allocated(this%nmr_paramagnetic)) deallocate (this%nmr_paramagnetic)
+      if (allocated(this%electric_field_gradient)) deallocate (this%electric_field_gradient)
+      if (allocated(this%nmr_probes)) deallocate (this%nmr_probes)
+      if (allocated(this%nmr_probe_shielding)) deallocate (this%nmr_probe_shielding)
       if (allocated(this%spin_spin_coupling)) deallocate (this%spin_spin_coupling)
+      if (allocated(this%spin_spin_terms)) deallocate (this%spin_spin_terms)
+      this%spin_spin_has = .false.
       if (allocated(this%polarizability_derivatives)) deallocate (this%polarizability_derivatives)
       if (allocated(this%atomic_charges)) deallocate (this%atomic_charges)
       if (allocated(this%spin_populations)) deallocate (this%spin_populations)

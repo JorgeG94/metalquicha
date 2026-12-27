@@ -72,6 +72,25 @@ module mqc_calculation_defaults
    !! frequency-dependent response for a machine must not silently retune the
    !! excitation solver with it.
 
+   integer, parameter, public :: N_COUPLING_TERMS = 4
+   !! Ramsey's four contributions to an indirect nuclear spin-spin coupling.
+   integer, parameter, public :: COUPLING_FC = 1
+   !! Fermi contact: a nuclear moment against the electron spin density at
+   !! the nucleus.
+   integer, parameter, public :: COUPLING_SD = 2
+   !! Spin dipole: a nuclear moment against the electron spins around it.
+   integer, parameter, public :: COUPLING_PSO = 3
+   !! Paramagnetic spin-orbit: the orbital current one nuclear moment drives,
+   !! felt by the other. Second order, an imaginary response.
+   integer, parameter, public :: COUPLING_DSO = 4
+   !! Diamagnetic spin-orbit: the same pair of moments against the
+   !! unperturbed density. First order, an expectation value.
+   character(len=24), parameter, public :: COUPLING_TERM_NAMES(N_COUPLING_TERMS) = &
+                                           [character(len=24) :: "fermi_contact", &
+                                                                  "spin_dipole", "paramagnetic_spin_orbit", &
+                                                                  "diamagnetic_spin_orbit"]
+   !! As the output file and `properties.spin_spin_coupling.terms` spell them.
+
    integer, parameter, public :: STATE_SPIN_UNKNOWN = 0
    !! The spin of an excited state was not assigned, by whatever produced it.
    !! Not a claim about the state.

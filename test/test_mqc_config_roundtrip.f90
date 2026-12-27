@@ -24,7 +24,7 @@ module test_mqc_config_roundtrip
                                  check_adaptation_split_support, &
                                  check_bonding_analysis_support
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_GRADIENT, CALC_TYPE_HESSIAN, &
-                             CALC_TYPE_OPTIMIZE, CALC_TYPE_INTERACTION_ENERGY, &
+                             CALC_TYPE_DYNAMICS, CALC_TYPE_OPTIMIZE, CALC_TYPE_INTERACTION_ENERGY, &
                              CALC_TYPE_CONFORMERS, calc_type_to_string
    use mqc_method_types, only: METHOD_TYPE_HF, METHOD_TYPE_GFN2, METHOD_TYPE_EFP2
    use mqc_method_base, only: qc_method_t
@@ -78,7 +78,8 @@ contains
                   new_unittest("dft_settings_reach_the_method", test_dft_roundtrip), &
                   new_unittest("mcscf_active_space_reaches_the_method", test_mcscf_roundtrip), &
                   new_unittest("ormas_partition_reaches_the_method", test_ormas_roundtrip), &
-                  new_unittest("pcm_reaches_every_reference", test_pcm_reaches_every_reference) &
+                  new_unittest("pcm_reaches_every_reference", test_pcm_reaches_every_reference), &
+                  new_unittest("probes_are_in_the_unit_of_the_geometry", test_probe_units) &
                   ]
    end subroutine collect_mqc_config_roundtrip_tests
 
@@ -784,6 +785,37 @@ contains
                  err%get_message())
    end subroutine test_bonding_correlating_over_fragments
 
+   subroutine test_probe_units(error)
+      !! Probe points reach the method in Bohr whichever unit the deck is in
+      !!
+      !! A deck in ångström has its points converted with its geometry. One
+      !! that sets `schema.units` to bohr has them taken as they are: a point
+      !! one ångström above a ring would otherwise land at 1.89 ångström and
+      !! print a plausible shift for the wrong place.
+      type(error_type), allocatable, intent(out) :: error
+      type(mqc_config_t) :: config
+      type(driver_config_t) :: driver
+      real(dp), parameter :: BOHR_PER_ANGSTROM = 1.8897261254578281_dp
+
+      allocate (config%nmr_probes(3, 1))
+      config%nmr_probes(:, 1) = [0.0_dp, -0.5_dp, 1.0_dp]
+      config%nmr_shielding = .true.
+      call config_to_driver(config, driver)
+      call check(error, allocated(driver%method_config%properties%nmr_probes), &
+                 "the probes did not reach the method")
+      if (allocated(error)) return
+      call check(error, maxval(abs(driver%method_config%properties%nmr_probes(:, 1) &
+                                   - BOHR_PER_ANGSTROM*[0.0_dp, -0.5_dp, 1.0_dp])) &
+                 < 1.0e-9_dp, "probes in an angstrom deck were not converted to Bohr")
+      if (allocated(error)) return
+
+      config%units = "bohr"
+      call config_to_driver(config, driver)
+      call check(error, maxval(abs(driver%method_config%properties%nmr_probes(:, 1) &
+                                   - [0.0_dp, -0.5_dp, 1.0_dp])) < 1.0e-14_dp, &
+                 "probes in a bohr deck were converted as if they were angstrom")
+   end subroutine test_probe_units
+
    subroutine test_property_support(error)
       !! Which fragmentations may carry `properties.nmr` and
       !! `properties.spin_spin_coupling`, checked on the type directly
@@ -847,6 +879,41 @@ contains
       call check_property_support(driver, err)
       call check(error, err%has_error() .and. index(err%get_message(), "Hessian") > 0, &
                  "shieldings on a fragmented Hessian run were not refused by name")
+      if (allocated(error)) return
+      call err%clear()
+
+      ! A point in space belongs to no fragment: probes are refused over the
+      ! expansion that assembles the nuclei's own shieldings, and pass
+      ! unfragmented.
+      driver%calc_type = CALC_TYPE_ENERGY
+      allocate (driver%method_config%properties%nmr_probes(3, 1))
+      driver%method_config%properties%nmr_probes = 0.0_dp
+      call check_property_support(driver, err)
+      call check(error, err%has_error() .and. &
+                 index(err%get_message(), "properties.nmr.probes") > 0, &
+                 "probes over fragments were not refused by name")
+      if (allocated(error)) return
+      call err%clear()
+      driver%nlevel = 0
+      call check_property_support(driver, err)
+      call check(error,.not. err%has_error(), "probes on an unfragmented run must pass: "// &
+                 err%get_message())
+      if (allocated(error)) return
+
+      ! The field gradient is of the whole molecule's field: refused over
+      ! fragments by its own name, and none of this check's business without.
+      deallocate (driver%method_config%properties%nmr_probes)
+      driver%method_config%properties%nmr_shielding = .false.
+      driver%method_config%properties%electric_field_gradient = .true.
+      call check_property_support(driver, err)
+      call check(error,.not. err%has_error(), "a field gradient on an unfragmented run "// &
+                 "must pass: "//err%get_message())
+      if (allocated(error)) return
+      driver%nlevel = 2
+      call check_property_support(driver, err)
+      call check(error, err%has_error() .and. &
+                 index(err%get_message(), "properties.electric_field_gradient") > 0, &
+                 "a field gradient over fragments was not refused by name")
    end subroutine test_property_support
 
    subroutine test_efp_support(error)
@@ -874,6 +941,10 @@ contains
       driver%calc_type = CALC_TYPE_GRADIENT
       call check_efp_support(driver, err)
       call check(error,.not. err%has_error(), "an EFP gradient must be allowed")
+      if (allocated(error)) return
+      driver%calc_type = CALC_TYPE_DYNAMICS
+      call check_efp_support(driver, err)
+      call check(error,.not. err%has_error(), "EFP dynamics must be allowed")
       if (allocated(error)) return
 
       do k = 1, size(REFUSED)

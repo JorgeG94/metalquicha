@@ -66,6 +66,10 @@ which backends have gradients, not about the optimizer:
      - yes
      - Closed shell over a reference with exact integrals; see
        :doc:`capabilities`
+   * - terco (GPU ``ri-mp2``, double hybrids)
+     - yes
+     - Closed shell in vacuum, the core frozen or not, over an exact or a
+       fitted reference; no spin-component scaling of plain RI-MP2
    * - terco (GPU ``ri-ccsd``, ``ri-ccsd(t)``)
      - yes
      - As on the CPU backend, without ECPs

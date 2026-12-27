@@ -1,0 +1,45 @@
+{
+    "schema": {
+        "name": "w2-md-efp-resumed",
+        "version": "1.0"
+    },
+    "molecules": [
+        {
+            "xyz": "../../validation/inputs/sample_inputs/w2_efp_mixed.xyz",
+            "fragments": [
+                [
+                    0,
+                    1,
+                    2
+                ],
+                [
+                    3,
+                    4,
+                    5
+                ]
+            ],
+            "fragment_potentials": [
+                "../../validation/inputs/cpu/mqc/makefp/water_makefp.efp",
+                "../../validation/inputs/cpu/mqc/makefp/water_f_makefp.efp"
+            ],
+            "molecular_charge": 0,
+            "molecular_multiplicity": 1
+        }
+    ],
+    "model": {
+        "method": "efp2"
+    },
+    "keywords": {
+        "aimd": {
+            "steps": 20,
+            "output_frequency": 10,
+            "restart": "output_w2_md_efp_first_dynamics.restart",
+            "timestep": 1.0,
+            "temperature": 200.0,
+            "thermostat": "langevin",
+            "thermostat_temperature": 250.0,
+            "relaxation_time": 50.0
+        }
+    },
+    "driver": "Dynamics"
+}

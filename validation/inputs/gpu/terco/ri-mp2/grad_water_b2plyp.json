@@ -1,0 +1,39 @@
+{
+    "schema": {
+        "name": "mqc-terco-b2plyp-grad",
+        "version": "1.0"
+    },
+    "molecules": [
+        {
+            "xyz": "../../../sample_inputs/w1.xyz",
+            "molecular_charge": 0,
+            "molecular_multiplicity": 1
+        }
+    ],
+    "model": {
+        "method": "dft",
+        "functional": "b2plyp",
+        "basis": "cc-pvdz",
+        "aux_basis": "cc-pvdz-rifit"
+    },
+    "backend": "terco",
+    "keywords": {
+        "scf": {
+            "maxiter": 100,
+            "tolerance": 1e-12,
+            "guess": "sad"
+        },
+        "correlation": {
+            "freeze_core": true
+        },
+        "dft": {
+            "grid_level": 4
+        }
+    },
+    "system": {
+        "logger": {
+            "level": "Verbose"
+        }
+    },
+    "driver": "Gradient"
+}

@@ -30,6 +30,11 @@ module mqc_md_integrator
    !!     alone and constant temperature with Nose-Hoover chains
    !!   * Berendsen
    !!
+   !! Atoms in `state%bodies` move as rigid bodies. Every change of a velocity is
+   !! made atom by atom and then projected on rigid motion, which leaves the
+   !! force and torque of each body, and thermal velocities thermal. A body is
+   !! not strained, so there is no barostat with them.
+   !!
    !! The centre of mass stays at rest. Overall rotation is left alone: it is
    !! three thermal degrees of freedom of a molecule in the gas phase.
    use pic_types, only: dp
@@ -39,6 +44,7 @@ module mqc_md_integrator
                                        MD_BAROSTAT_NONE, MD_BAROSTAT_CRESCALE, &
                                        MD_BAROSTAT_MTTK, MD_BAROSTAT_BERENDSEN
    use mqc_md_random, only: md_random_t
+   use mqc_md_rigid, only: rigid_bodies_t
    use mqc_periodic_cell, only: periodic_cell_t
    use mqc_physical_constants, only: KB_HARTREE
    implicit none
@@ -53,6 +59,7 @@ module mqc_md_integrator
    public :: md_pressure
    public :: target_temperature
    public :: md_degrees_of_freedom
+   public :: md_state_freedom
 
    type :: md_state_t
       !! Where the trajectory is. All of it, but for the gradient, goes in a
@@ -87,6 +94,9 @@ module mqc_md_integrator
       real(dp), allocatable :: piston_chain(:)
          !! Velocities of those on the MTTK piston
       type(md_random_t) :: random
+      type(rigid_bodies_t) :: bodies
+         !! Set for a system of rigid fragments, and then holding every atom.
+         !! Not in a restart file.
 
       ! Only within a step, from its first half to its second.
       real(dp) :: step_strain = 0.0_dp   !! Change in the logarithm of the edges
@@ -126,6 +136,18 @@ contains
       ndof = 3*n_atoms - 3
    end function md_degrees_of_freedom
 
+   pure function md_state_freedom(state) result(ndof)
+      !! The degrees of freedom the temperature is measured over
+      type(md_state_t), intent(in) :: state
+      integer :: ndof
+
+      if (state%bodies%n > 0) then
+         ndof = state%bodies%degrees_of_freedom() - 3
+      else
+         ndof = md_degrees_of_freedom(size(state%masses))
+      end if
+   end function md_state_freedom
+
    pure function md_kinetic_energy(state) result(kinetic)
       type(md_state_t), intent(in) :: state
       real(dp) :: kinetic
@@ -144,7 +166,7 @@ contains
       real(dp) :: temperature
 
       temperature = 2.0_dp*md_kinetic_energy(state)/ &
-                    (real(md_degrees_of_freedom(size(state%masses)), dp)*KB_HARTREE)
+                    (real(md_state_freedom(state), dp)*KB_HARTREE)
    end function md_temperature
 
    pure function md_conserved_energy(state) result(conserved)
@@ -218,16 +240,37 @@ contains
       if (wanted) allocate (chain(length), source=0.0_dp)
    end subroutine fit_chain
 
+   pure subroutine drift(state, dt)
+      !! Move the coordinates over `dt` at the velocities they have
+      !!
+      !! A rigid body turns on the way, and its atoms' velocities with it.
+      type(md_state_t), intent(inout) :: state
+      real(dp), intent(in) :: dt
+
+      if (state%bodies%n > 0) then
+         call state%bodies%drift(state%coordinates, state%velocities, dt)
+      else
+         state%coordinates = state%coordinates + dt*state%velocities
+      end if
+   end subroutine drift
+
+   pure subroutine keep_rigid(state)
+      !! Leave the velocities of rigid bodies only what does not deform them
+      type(md_state_t), intent(inout) :: state
+
+      if (state%bodies%n > 0) call state%bodies%project(state%coordinates, state%velocities)
+   end subroutine keep_rigid
+
    pure subroutine remove_drift(state)
       !! Bring the centre of mass to rest
       type(md_state_t), intent(inout) :: state
 
-      real(dp) :: drift(3)
+      real(dp) :: mean(3)
       integer :: i
 
-      drift = matmul(state%velocities, state%masses)/sum(state%masses)
+      mean = matmul(state%velocities, state%masses)/sum(state%masses)
       do i = 1, size(state%masses)
-         state%velocities(:, i) = state%velocities(:, i) - drift
+         state%velocities(:, i) = state%velocities(:, i) - mean
       end do
    end subroutine remove_drift
 
@@ -251,6 +294,7 @@ contains
             state%velocities(k, i) = state%random%normal()*sqrt(KB_HARTREE*temperature/state%masses(i))
          end do
       end do
+      call keep_rigid(state)
       call remove_drift(state)
 
       drawn = md_temperature(state)
@@ -277,12 +321,12 @@ contains
       call kick(state, half)
       if (propagator%thermostat == MD_THERMOSTAT_LANGEVIN .or. &
           propagator%barostat /= MD_BAROSTAT_NONE) then
-         state%coordinates = state%coordinates + half*state%velocities
+         call drift(state, half)
          if (propagator%thermostat == MD_THERMOSTAT_LANGEVIN) call langevin_friction(state, propagator)
          if (propagator%barostat /= MD_BAROSTAT_NONE) call apply_strain(state)
-         state%coordinates = state%coordinates + half*state%velocities
+         call drift(state, half)
       else
-         state%coordinates = state%coordinates + propagator%timestep*state%velocities
+         call drift(state, propagator%timestep)
       end if
    end subroutine md_first_half
 
@@ -340,6 +384,7 @@ contains
       do i = 1, size(state%masses)
          state%velocities(:, i) = state%velocities(:, i) - dt*state%gradient(:, i)/state%masses(i)
       end do
+      call keep_rigid(state)
    end subroutine kick
 
    subroutine langevin_friction(state, propagator)
@@ -362,6 +407,7 @@ contains
             state%velocities(k, i) = decay*state%velocities(k, i) + spread*state%random%normal()
          end do
       end do
+      call keep_rigid(state)
       call remove_drift(state)
       state%thermostat_work = state%thermostat_work + md_kinetic_energy(state) - before
    end subroutine langevin_friction
@@ -381,7 +427,7 @@ contains
       before = md_kinetic_energy(state)
       if (before <= 0.0_dp) return
 
-      ndof = md_degrees_of_freedom(size(state%masses))
+      ndof = md_state_freedom(state)
       decay = exp(-propagator%timestep/propagator%relaxation_time)
       ! Mean kinetic energy per degree of freedom at the target, over the
       ! kinetic energy there is.
@@ -415,7 +461,7 @@ contains
       call remove_drift(state)
       before = md_kinetic_energy(state)
       if (before <= 0.0_dp) return
-      wanted = 0.5_dp*real(md_degrees_of_freedom(size(state%masses)), dp)*KB_HARTREE &
+      wanted = 0.5_dp*real(md_state_freedom(state), dp)*KB_HARTREE &
                *target_temperature(propagator, state%step)
       decay = exp(-propagator%timestep/propagator%relaxation_time)
       state%velocities = state%velocities*sqrt(decay + (1.0_dp - decay)*wanted/before)
@@ -423,7 +469,7 @@ contains
    end subroutine berendsen_rescale
 
    subroutine andersen_redraw(state, propagator)
-      !! Give each atom, with the chance of a collision, a new thermal velocity
+      !! Give each atom or rigid body, with the chance of a collision, a new thermal velocity
       !!
       !! The centre of mass is first given a thermal velocity of its own. All
       !! `3N` velocities are then distributed as for free atoms before the redraw
@@ -433,24 +479,46 @@ contains
       type(md_propagator_t), intent(in) :: propagator
 
       real(dp) :: before, thermal, chance
-      real(dp) :: drift(3)
-      integer :: i, k
+      real(dp) :: common(3)
+      integer :: i, j, k
 
       before = md_kinetic_energy(state)
       thermal = KB_HARTREE*target_temperature(propagator, state%step)
       chance = 1.0_dp - exp(-propagator%timestep/propagator%relaxation_time)
       do k = 1, 3
-         drift(k) = state%random%normal()*sqrt(thermal/sum(state%masses))
+         common(k) = state%random%normal()*sqrt(thermal/sum(state%masses))
       end do
       do i = 1, size(state%masses)
-         state%velocities(:, i) = state%velocities(:, i) + drift
-         if (state%random%uniform() >= chance) cycle
-         do k = 1, 3
-            state%velocities(k, i) = state%random%normal()*sqrt(thermal/state%masses(i))
-         end do
+         state%velocities(:, i) = state%velocities(:, i) + common
       end do
+      if (state%bodies%n > 0) then
+         do j = 1, state%bodies%n
+            if (state%random%uniform() >= chance) cycle
+            do i = state%bodies%first(j), state%bodies%first(j + 1) - 1
+               call redraw(state%bodies%atoms(i))
+            end do
+         end do
+         call keep_rigid(state)
+      else
+         do i = 1, size(state%masses)
+            if (state%random%uniform() < chance) call redraw(i)
+         end do
+      end if
       call remove_drift(state)
       state%thermostat_work = state%thermostat_work + md_kinetic_energy(state) - before
+
+   contains
+
+      subroutine redraw(atom)
+         integer, intent(in) :: atom
+
+         integer :: axis
+
+         do axis = 1, 3
+            state%velocities(axis, atom) = state%random%normal()*sqrt(thermal/state%masses(atom))
+         end do
+      end subroutine redraw
+
    end subroutine andersen_redraw
 
    subroutine nose_hoover(state, propagator)
@@ -463,7 +531,7 @@ contains
       thermal = KB_HARTREE*target_temperature(propagator, state%step)
       call remove_drift(state)
       before = md_kinetic_energy(state)
-      ndof = real(md_degrees_of_freedom(size(state%masses)), dp)
+      ndof = real(md_state_freedom(state), dp)
       call sweep_chain(state%chain, 2.0_dp*before, ndof, thermal, &
                        propagator%relaxation_time, 0.5_dp*propagator%timestep, factor)
       state%velocities = factor*state%velocities
@@ -602,7 +670,7 @@ contains
       type(md_state_t), intent(in) :: state
       real(dp) :: coupling
 
-      coupling = 1.0_dp + 3.0_dp/real(md_degrees_of_freedom(size(state%masses)), dp)
+      coupling = 1.0_dp + 3.0_dp/real(md_state_freedom(state), dp)
    end function piston_coupling
 
    pure subroutine kick_beside_piston(state, dt)

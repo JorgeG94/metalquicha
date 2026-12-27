@@ -204,11 +204,18 @@ is GAMESS. The work is threaded with OpenMP throughout.
 - **Nuclear magnetic shielding**: the shielding tensor of every nucleus over
   gauge-including atomic orbitals, with its isotropic value and anisotropy.
   Closed-shell Hartree-Fock, and Kohn-Sham with an LDA, a GGA or a global
-  hybrid. ``properties.nmr``; see :doc:`nmr_shielding`.
+  hybrid. ``properties.nmr``; see :doc:`nmr_shielding`. The same at points
+  with no nucleus, ``properties.nmr.probes``, whose negative is the
+  nucleus-independent chemical shift (NICS) of a ring.
 - **Spin-spin couplings**: the indirect nuclear coupling constants that split
-  an NMR line, Fermi-contact term, in hertz for the observed isotopes and as
+  an NMR line, all four of Ramsey's terms, in hertz for the observed isotopes and as
   reduced couplings. Closed-shell Hartree-Fock and Kohn-Sham.
   ``properties.spin_spin_coupling``; see :doc:`spin_spin_coupling`.
+- **Electric field gradients**: the field gradient at every nucleus, its
+  principal values and asymmetry, and the quadrupole coupling constant of
+  :sup:`2`\ H, :sup:`14`\ N, :sup:`17`\ O and the other quadrupolar isotopes
+  to chlorine. Closed-shell Hartree-Fock and Kohn-Sham.
+  ``properties.electric_field_gradient``; see :doc:`electric_field_gradient`.
 - **Static polarizability**: the dipole polarizability tensor, its isotropic
   value and its anisotropy, from the coupled-perturbed response.
   Closed-shell Hartree-Fock and Kohn-Sham with any functional, exact
@@ -261,8 +268,8 @@ is GAMESS. The work is threaded with OpenMP throughout.
      The potential has multipoles, polarizabilities, dispersion, exchange-repulsion
      and charge transfer. An EFP run evaluates the EFP2 interaction energy of a
      system made entirely of such fragments, and its gradient with respect to
-     shifting and turning each one. A mixed quantum/EFP system is not
-     supported. EFMO uses both on the fly; see the makefp page and the efmo page.
+     shifting and turning each one. Dynamics moves the fragments as rigid bodies,
+     in vacuum. A mixed quantum/EFP system is not supported. EFMO uses both on the fly; see the makefp page and the efmo page.
 
 Basis sets come from the Basis Set Exchange data shipped in ``basis_sets/``, and
 whether a set is Cartesian or spherical is taken from the file rather than assumed.
@@ -284,10 +291,13 @@ Two GPU backends, both optional and both narrower than the CPU path:
   whole Hartree-Fock or Kohn-Sham SCF, restricted or unrestricted, on the
   device, exact or density-fitted, with RI-MP2, double hybrids, closed-shell
   RI-CCSD and RI-CCSD(T) over Hartree-Fock, and C-PCM or IEF-PCM. Analytic
-  gradients run on one rank, RI-CCSD and RI-CCSD(T) included, except through
-  RI-MP2, a double hybrid or the continuum. Hartree-Fock and Kohn-Sham
-  Hessians are terco's analytic ones, with infrared intensities and Raman
-  activities for a closed shell; shieldings and Fermi-contact couplings run
+  gradients run on one rank, RI-MP2, the double hybrids, RI-CCSD and
+  RI-CCSD(T) included for a closed shell in vacuum, and not through the
+  continuum. Hartree-Fock and Kohn-Sham Hessians are terco's analytic ones,
+  with infrared intensities and Raman activities for a closed shell; so are
+  RI-MP2 and double-hybrid Hessians over a closed-shell reference with exact
+  integrals, without intensities, and over a fitted reference they are
+  differenced from gradients. Shieldings and Fermi-contact couplings run
   there too. ``keywords.scf.gdm`` is forwarded
   to terco's own geometric direct minimisation. It takes Cartesian or spherical
   shells up to the linked build's angular momentum ceiling, and has no ECPs.
@@ -1111,14 +1121,15 @@ does not apply.
    are refused there, as is MP2 across an AFO cut. PIEDA is FMO only. See :doc:`fmo`
 10. **GPU backends**: cuEST covers Hartree-Fock and Kohn-Sham energies and
     gradients. terco covers Hartree-Fock and Kohn-Sham energies and gradients,
-    density fitting, RI-MP2 and double-hybrid energies, closed-shell RI-CCSD
+    density fitting, RI-MP2 and double-hybrid energies, with their gradients
+    and analytic Hessians for a closed shell, closed-shell RI-CCSD
     and RI-CCSD(T) energies and gradients, analytic Hartree-Fock and Kohn-Sham
     Hessians with infrared intensities and Raman activities, excited states
     (singlets, triplets, unrestricted roots, spin-flip TDA), shieldings,
     Fermi-contact couplings, the static polarizability in Cartesian shells,
     continuum solvation and Fukui indices. Exact MP2, conventional coupled
-    cluster, the MP2 and double-hybrid gradients, spin-orbit coupling of
-    excited states and ECPs are CPU only. See `Ab Initio (GPU)`_ above
+    cluster, an open-shell RI-MP2 gradient, spin-orbit
+    coupling of excited states and ECPs are CPU only. See `Ab Initio (GPU)`_ above
 
 ..
    Hidden until the feature is announced:
