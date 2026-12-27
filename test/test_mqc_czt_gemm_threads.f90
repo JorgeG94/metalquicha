@@ -10,7 +10,8 @@ module test_mqc_czt_gemm_threads
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
    use pic_lapack_interfaces, only: pic_getrf, pic_getrs
-   use mqc_czt_gemm_threads, only: gemm_over_columns, gemm_over_inner, getrf_threaded
+   use mqc_czt_gemm_threads, only: gemm_over_columns, gemm_over_inner, gemm_tiled, &
+                                   getrf_threaded
    implicit none
    private
    public :: collect_mqc_czt_gemm_threads_tests
@@ -28,6 +29,8 @@ contains
       testsuite = [ &
                   new_unittest("column_split_gemm_equals_the_blas", test_columns), &
                   new_unittest("inner_split_gemm_equals_the_blas", test_inner), &
+                  new_unittest("tiled_gemm_equals_the_blas", test_tiled), &
+                  new_unittest("tiled_gemm_takes_empty_extents", test_tiled_empty), &
                   new_unittest("threaded_lu_solves_like_getrf", test_lu), &
                   new_unittest("threaded_lu_reports_a_singular_matrix", test_lu_singular) &
                   ]
@@ -91,6 +94,63 @@ contains
       call check(error, maxval(abs(c - ref)) < 1.0e-9_dp, &
                  "C = A^T B over the inner index must equal the BLAS")
    end subroutine test_inner
+
+   subroutine test_tiled(error)
+      !! Blocks inside larger arrays, both transposes, and a result with fewer
+      !! columns than threads, which is what cuts rows as well
+      type(error_type), allocatable, intent(out) :: error
+
+      integer, parameter :: M = 301, K = 150, WIDE = 97, LD = 320
+      integer, parameter :: COLUMNS(2) = [1, WIDE]
+      character(len=1), parameter :: OPS(2) = ["N", "T"]
+      real(dp) :: a(LD, LD), b(LD, LD), c(LD, WIDE), ref(LD, WIDE), left(M, K), right(K, WIDE)
+      real(dp) :: part(M, WIDE)
+      integer :: ia, ib, n
+
+      call fill(a, 21)
+      call fill(b, 22)
+      do ia = 1, 2
+         do ib = 1, 2
+            do n = 1, 2
+               call fill(c, 23)
+               ref = c
+               left = a(3:M + 2, 1:K)
+               if (OPS(ia) == "T") left = transpose(a(3:K + 2, 1:M))
+               right = b(5:K + 4, 1:WIDE)
+               if (OPS(ib) == "T") right = transpose(b(5:WIDE + 4, 1:K))
+               call pic_gemm(left, right, part)
+               associate (cols => COLUMNS(n))
+                  ref(7:M + 6, 1:cols) = 0.5_dp*ref(7:M + 6, 1:cols) - 2.0_dp*part(:, 1:cols)
+                  call gemm_tiled(OPS(ia), OPS(ib), M, cols, K, -2.0_dp, a(3, 1), LD, b(5, 1), &
+                                  LD, 0.5_dp, c(7, 1), LD)
+               end associate
+               ! The rows and columns around the block are compared too.
+               call check(error, maxval(abs(c - ref)) < TOL, &
+                          "the tiled product must equal the BLAS, op "//OPS(ia)//OPS(ib))
+               if (allocated(error)) return
+            end do
+         end do
+      end do
+   end subroutine test_tiled
+
+   subroutine test_tiled_empty(error)
+      !! An empty sum leaves beta C, an empty result leaves everything
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp) :: a(4, 4), b(4, 4), c(4, 4)
+
+      a = 1.0_dp
+      b = 1.0_dp
+      c = 3.0_dp
+      call gemm_tiled("N", "N", 4, 4, 0, 1.0_dp, a, 4, b, 4, 2.0_dp, c, 4)
+      call check(error, all(c == 6.0_dp), "an empty sum must leave beta C")
+      if (allocated(error)) return
+      call gemm_tiled("N", "N", 4, 0, 4, 1.0_dp, a, 4, b, 4, 0.0_dp, c, 4)
+      call check(error, all(c == 6.0_dp), "an empty result was written to")
+      if (allocated(error)) return
+      call gemm_tiled("N", "N", 4, 4, 0, 1.0_dp, a, 4, b, 4, 0.0_dp, c, 4)
+      call check(error, all(c == 0.0_dp), "beta of zero must clear C")
+   end subroutine test_tiled_empty
 
    subroutine test_lu(error)
       !! Three sizes: below one panel, exactly two, and two and a fraction
