@@ -665,6 +665,13 @@ The methods:
     Whether one run ends so is a matter of its last bits: FCN and NF3 do or do not by
     the SCF threshold. CF4 in 6-31G by coupled steps did at all three tried, so that
     is the validation case.
+  - *Two runs of one binary do not end on the same last digits.* That CF4 deck on
+    two threads gave -435.537710354290 and -435.537710354273, parting at the fifth
+    macro-iteration; one thread differs again. A change of 4e-11 between two commits
+    is therefore no sign that the second changed anything: compare the first
+    iterations of the logs, which are the same to the last digit where the code is,
+    or run on one thread. A merge that changed the SCF before the active space (12
+    iterations, then 11) moved the one-thread energy by as much.
 - **Nearly complete windows have many minima.** Water with two holes is within
   1.5e-6 hartree of the CASSCF, and ends between -76.0392270 and -76.0392284 by
   the start: distinct shallow minima, not one badly converged.
