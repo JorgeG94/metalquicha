@@ -73,7 +73,9 @@ contains
       !!
       !! 2 and 3 each bring their `neo/` and `pople/` subdirectories along:
       !! the nuclear basis sets, and the Pople sets the BSE lacks.
-      character(len=:), allocatable :: directories(:)
+      character(len=MAX_PATH), allocatable :: directories(:)
+      ! A fixed length: gfortran 11 lays every element of a `len=:` array result
+      ! over the first, and then no basis set is found.
 
       character(len=MAX_PATH) :: env_value
       integer, parameter :: MAX_SEARCH_DIRECTORIES = 64
@@ -128,7 +130,6 @@ contains
          collected(n) = MQC_DEFAULT_BASIS_DIR//"/pople"
       end if
 
-      allocate (character(len=MAX_PATH) :: directories(n))
       directories = collected(1:n)
    end function basis_search_path
 
