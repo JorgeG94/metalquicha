@@ -376,10 +376,9 @@ view is `mqc_docs/source/composite.rst`.
   size (`element_file`), for any driver; the other four are refused.
 - The composite energy is not stationary at the RI-MP2 minimum, so it moves to
   first order with whatever gradient the optimizer leaves.
-- One MPI rank, with threads; more are refused. On several ranks
-  `run_calculation` replaces the analytic Hessian by finite differences, and the
-  optimizer leaves the optimized geometry on rank 0 alone, so a driver that takes
-  a Hessian after it on several ranks has to broadcast the geometry first.
+- One MPI rank, with threads; more are refused, because every step is one molecule
+  taken whole. The optimizer leaves the optimized geometry on rank 0 alone, so
+  anything that follows it on several ranks has to broadcast the geometry first.
 - `frequency_scale` defaults to one because no published factor for
   MP2(FC)/cc-pVTZ was at hand to check a default against.
 

@@ -54,8 +54,8 @@ contains
       type(driver_config_t) :: step
       logical :: one_atom
 
-      ! A second rank would also turn the analytic Hessian into finite
-      ! differences spread over the ranks.
+      ! Every step is one molecule taken whole, analytic Hessian included, so a
+      ! second rank would sit idle.
       if (resources%mpi_comms%world_comm%size() > 1) then
          call error%set(ERROR_VALIDATION, 'driver "Composite" does not share its work '// &
                         "between MPI ranks. Run one rank, with threads.")

@@ -1167,8 +1167,8 @@ if(MQC_ENABLE_CZT
                     "${water_done}")
     mqc_add_mpi_run(mqc_optimize_mpi_gmbe 2 w3_gmbe_opt "${trimer_done}")
 
-    # The composite driver runs on threads. A second rank would only turn its
-    # analytic Hessian into finite differences, so it is refused.
+    # The composite driver runs on threads. A second rank would have nothing to
+    # do, so it is refused.
     mqc_add_mpi_run(
       mqc_composite_one_rank
       1
