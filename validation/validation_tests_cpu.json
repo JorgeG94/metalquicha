@@ -13814,6 +13814,149 @@
             "reference_note": "tools/ormas_reference/ormas_scf_reference.py with this deck's own keywords.mcscf.checkpoint file for its argument: the energy that PySCF's integrals and selected CI over every determinant of the windows, on this repository's basis JSON, give for the orbitals this program converged on, their lone pairs put on their atoms to 1e-12 radian. The script does not look for the orbitals itself. What it says of them is that its own gradient there is 5.6e-9 at the most and that no lone pair is more than 8.0e-10 radian from its atom's fullest natural orbitals, and that the frozen core is within 1e-11 of PySCF's own Hartree-Fock core. It takes no curvature, so it does not say that the point is a minimum. The deck asks for a gradient of 1e-8, at which a step gains less than the energy is known to."
         },
         {
+            "name": "RHF H2O 6-31g* on the hybrid integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_water_6-31g_st__hybrid.json",
+            "expected_energy": -76.010317945971,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RHF H2S 6-31g** on the hybrid integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_h2s_6-31g_st__st__hybrid.json",
+            "expected_energy": -398.674799073108,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RHF H2O cc-pvtz on the hybrid integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_water_cc-pvtz_hybrid.json",
+            "expected_energy": -76.056942737377,
+            "type": "unfragmented"
+        },
+        {
+            "name": "UHF OH cc-pvdz multiplicity 2 on the hybrid integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_oh_cc-pvdz_m2_hybrid.json",
+            "expected_energy": -75.393846033475,
+            "type": "unfragmented"
+        },
+        {
+            "name": "KS B3LYP H2O cc-pvdz grid 3 on the hybrid integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_water_cc-pvdz_b3lyp_hybrid.json",
+            "expected_energy": -76.420035465696,
+            "type": "unfragmented",
+            "requires": "libxc"
+        },
+        {
+            "name": "KS WB97X H2O cc-pvdz grid 3 on the hybrid integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_water_cc-pvdz_wb97x_hybrid.json",
+            "expected_energy": -76.400024619839,
+            "type": "unfragmented",
+            "requires": "libxc"
+        },
+        {
+            "name": "KS CAM-B3LYP H2O cc-pvdz grid 3 on the hybrid integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_water_cc-pvdz_camb3lyp_hybrid.json",
+            "expected_energy": -76.391504007376,
+            "type": "unfragmented",
+            "requires": "libxc"
+        },
+        {
+            "name": "UKS WB97X CH3 cc-pvdz grid 3 on the hybrid integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_ch3_cc-pvdz_wb97x_hybrid.json",
+            "expected_energy": -39.820521613415,
+            "type": "unfragmented",
+            "requires": "libxc"
+        },
+        {
+            "name": "RHF gradient CH4 6-31g** on the hybrid integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_ch4_6-31g_st__st__grad_hybrid.json",
+            "expected_energy": -40.20167213402,
+            "expected_gradient": [
+                [
+                    -0.0,
+                    -0.0,
+                    -0.0
+                ],
+                [
+                    0.001437398944,
+                    0.001437398944,
+                    0.001437398944
+                ],
+                [
+                    0.001437398944,
+                    -0.001437398944,
+                    -0.001437398944
+                ],
+                [
+                    -0.001437398944,
+                    0.001437398944,
+                    -0.001437398944
+                ],
+                [
+                    -0.001437398944,
+                    -0.001437398944,
+                    0.001437398944
+                ]
+            ],
+            "gradient_tolerance": 1e-08,
+            "check_translation": true,
+            "type": "unfragmented"
+        },
+        {
+            "name": "UHF gradient CH3 cc-pvdz on the hybrid integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_ch3_cc-pvdz_grad_hybrid.json",
+            "expected_energy": -39.563806767208,
+            "expected_gradient": [
+                [
+                    -0.0,
+                    -0.0,
+                    -0.0
+                ],
+                [
+                    -0.00167984256,
+                    -0.0,
+                    -0.0
+                ],
+                [
+                    0.00083992128,
+                    -0.001454786332,
+                    0.0
+                ],
+                [
+                    0.00083992128,
+                    0.001454786332,
+                    0.0
+                ]
+            ],
+            "gradient_tolerance": 1e-08,
+            "check_translation": true,
+            "type": "unfragmented"
+        },
+        {
+            "name": "B3LYP gradient H2O cc-pvdz on the hybrid integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_water_cc-pvdz_b3lyp_grad_hybrid.json",
+            "expected_energy": -76.420035465696,
+            "expected_gradient": [
+                [
+                    0.0,
+                    2.24e-10,
+                    -0.018529027149
+                ],
+                [
+                    0.0,
+                    -0.001754068653,
+                    0.009264513658
+                ],
+                [
+                    -0.0,
+                    0.00175406843,
+                    0.00926451349
+                ]
+            ],
+            "gradient_tolerance": 1e-07,
+            "check_translation": true,
+            "type": "unfragmented",
+            "requires": "libxc"
+        },
+        {
             "name": "Composite H2O cc-pvdz/cc-pvtz, CC in cc-pvdz, core in aug-cc-pwcvtz (CPU)",
             "input": "inputs/cpu/mqc/composite/cpu_water_cc-pvdz_cc-pvtz_sp.json",
             "expected_energy": -76.410220126988,
