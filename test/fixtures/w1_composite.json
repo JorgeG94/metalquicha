@@ -36,5 +36,10 @@
             "gradient_tolerance": 1e-05
         }
     },
-    "driver": "Composite"
+    "driver": "Composite",
+    "system": {
+        "logger": {
+            "level": "Verbose"
+        }
+    }
 }

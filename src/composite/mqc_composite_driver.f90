@@ -6,13 +6,11 @@ module mqc_composite_driver
    !! Like an optimization, this is a sequence of calculations and sits above
    !! `run_calculation`; `main` dispatches to it.
    !!
-   !! **MPI shape.** Every rank calls this. The optimization and the Hessian
-   !! use all of them. A single point runs on rank 0, so the energies, the
-   !! thermochemistry and the output exist there alone.
+   !! **One MPI rank, with threads.** The molecule is taken whole, so further
+   !! ranks have nothing to do; they are refused.
    use pic_types, only: dp, int32
    use pic_logger, only: logger => global_logger
    use pic_io, only: to_char
-   use pic_mpi_lib, only: bcast
    use mqc_basis_utils, only: find_basis_file
    use mqc_calc_types, only: CALC_TYPE_ENERGY, CALC_TYPE_HESSIAN, CALC_TYPE_OPTIMIZE
    use mqc_cgto, only: molecular_basis_type
@@ -54,9 +52,15 @@ contains
 
       type(composite_record_t) :: record
       type(driver_config_t) :: step
-      logical :: is_root, one_atom
+      logical :: one_atom
 
-      is_root = resources%mpi_comms%world_comm%rank() == 0
+      ! A second rank would also turn the analytic Hessian into finite
+      ! differences spread over the ranks.
+      if (resources%mpi_comms%world_comm%size() > 1) then
+         call error%set(ERROR_VALIDATION, 'driver "Composite" does not share its work '// &
+                        "between MPI ranks. Run one rank, with threads.")
+         return
+      end if
       one_atom = sys_geom%total_atoms == 1
 
       call check_system(config, sys_geom, error)
@@ -67,12 +71,11 @@ contains
 
       ! An atom has nothing to optimize and no frequencies.
       if (config%composite%optimize .and. .not. one_atom) then
-         if (is_root) call announce("geometry, "//record%geometry_level)
+         call announce("geometry, "//record%geometry_level)
          step = config
          step%calc_type = CALC_TYPE_OPTIMIZE
          call run_geometry_optimization(resources, step, sys_geom, bonds, error)
          if (error%has_error()) return
-         call share_coordinates(resources, sys_geom)
          record%optimized = .true.
       end if
 
@@ -84,25 +87,9 @@ contains
       call run_energies(resources, config, sys_geom, bonds, record, error)
       if (error%has_error()) return
 
-      if (.not. is_root) return
       call print_composite_report(record)
       if (.not. config%skip_json_output) call write_composite_json(record, sys_geom, error)
    end subroutine run_composite
-
-   subroutine share_coordinates(resources, sys_geom)
-      !! Give every rank the coordinates of rank 0
-      !!
-      !! The optimizer leaves the optimized ones on rank 0 alone, and a Hessian
-      !! over several ranks displaces each rank's own copy.
-      type(resources_t), intent(in) :: resources
-      type(system_geometry_t), intent(inout) :: sys_geom
-
-      real(dp), allocatable :: flat(:)   !! pic-mpi broadcasts rank-1 arrays only
-
-      flat = reshape(sys_geom%coordinates, [size(sys_geom%coordinates)])
-      call bcast(resources%mpi_comms%world_comm, flat, size(flat, kind=int32), 0_int32)
-      sys_geom%coordinates = reshape(flat, shape(sys_geom%coordinates))
-   end subroutine share_coordinates
 
    subroutine check_system(config, sys_geom, error)
       !! Refuse, before any step is paid for, a molecule a later step cannot take
@@ -187,26 +174,20 @@ contains
       type(calculation_result_t) :: result
       real(dp), allocatable :: all_modes(:), reduced_masses(:), force_constants(:), modes(:, :)
       integer :: n_imaginary, n_wanted
-      logical :: is_root
-
-      is_root = resources%mpi_comms%world_comm%rank() == 0
 
       if (sys_geom%total_atoms == 1) then
          allocate (record%frequencies(0))
       else
-         if (is_root) then
-            call announce("frequencies, "//record%geometry_level)
-            if (.not. record%optimized) then
-               call logger%warning("  keywords.composite.optimize is off: the frequencies "// &
-                                   "mean nothing unless this geometry is already a "// &
-                                   "stationary point of "//record%geometry_level)
-            end if
+         call announce("frequencies, "//record%geometry_level)
+         if (.not. record%optimized) then
+            call logger%warning("  keywords.composite.optimize is off: the frequencies "// &
+                                "mean nothing unless this geometry is already a "// &
+                                "stationary point of "//record%geometry_level)
          end if
          step = config
          step%calc_type = CALC_TYPE_HESSIAN
          call run_calculation(resources, step, sys_geom, bonds, result_out=result, &
                               write_output=.false.)
-         if (.not. is_root) return
          if (result%has_error .or. .not. result%has_hessian) then
             call error%set(ERROR_GENERIC, "the Hessian of the composite calculation failed")
             return
@@ -222,7 +203,6 @@ contains
          end if
          record%frequencies = pack(all_modes, abs(all_modes) >= ZERO_FREQ_CM)
       end if
-      if (.not. is_root) return
 
       call compute_thermochemistry(sys_geom%coordinates, sys_geom%element_numbers, &
                                    config%composite%frequency_scale*record%frequencies, &
@@ -295,7 +275,7 @@ contains
          label = "RI-MP2/"//trim(basis_name)
          if (method == METHOD_TYPE_CCSD_T) label = "RI-CCSD(T)/"//trim(basis_name)
          if (.not. freeze_core) label = label//", all electrons"
-         if (resources%mpi_comms%world_comm%rank() == 0) call announce(label)
+         call announce(label)
 
          step = config
          step%calc_type = CALC_TYPE_ENERGY
@@ -309,7 +289,6 @@ contains
          step%method_config%cc%include_triples = .true.
          call run_calculation(resources, step, sys_geom, bonds, result_out=result, &
                               write_output=.false.)
-         if (resources%mpi_comms%world_comm%rank() /= 0) return
          if (result%has_error .or. .not. result%has_energy) then
             call error%set(ERROR_GENERIC, "the "//label//" step of the composite energy failed")
             return

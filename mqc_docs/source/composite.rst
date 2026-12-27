@@ -28,6 +28,10 @@ basis defaults to ``cc-pvtz``. Step 1 needs a build with the optimizer
 (``-DMQC_ENABLE_DLFIND=ON``, see :doc:`geometry_optimization`), or
 ``"optimize": false`` and a geometry that is already the minimum at that level.
 
+Run it on one MPI rank and give it threads (``OMP_NUM_THREADS``). The molecule is
+taken whole and its Hessian is analytic, so there is nothing to share between
+ranks, and more than one is refused.
+
 The energy
 ----------
 
