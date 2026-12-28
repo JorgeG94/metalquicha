@@ -29,6 +29,7 @@ module test_mqc_czt_direct
                              build_fock_direct_nosym, build_fock_direct_uhf, &
                              build_fock_direct_uhf_many, schwarz_bounds, &
                              direct_stats_t, coulomb_from_blocks
+   use mqc_method_config, only: method_config_t
    use mqc_error, only: error_t
    implicit none
    private
@@ -70,12 +71,19 @@ module test_mqc_czt_direct
    real(dp), parameter :: CAM_K_LR = 0.46_dp
    real(dp), parameter :: CAM_OMEGA = 0.33_dp
 
+   character(len=:), allocatable :: default_path
+      !! The integral path in force when the program starts.
+
 contains
 
    subroutine collect_mqc_czt_direct_tests(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
 
+      ! Recorded before any test runs, since some of them switch the path.
+      default_path = eri_path_name()
       testsuite = [ &
+                  new_unittest("the_integral_path_defaults_to_hybrid", &
+                               test_default_path), &
                   new_unittest("nosym_matches_the_fast_build_on_a_symmetric_density", &
                                test_nosym_symmetric), &
                   new_unittest("the_rotated_axis_path_builds_the_same_fock_matrix", &
@@ -434,7 +442,7 @@ contains
       ! Back to the default whatever happened, for the tests after this one.
       block
          type(error_t) :: reset
-         call set_eri_path("rys", reset)
+         call set_eri_path("hybrid", reset)
       end block
       call mol%destroy()
       if (allocated(error)) return
@@ -446,6 +454,18 @@ contains
       call check(error, maxval(abs(rotaxis - rys)) < 1.0e-10_dp, &
                  "the rotated-axis and Rys Fock matrices disagree")
    end subroutine test_rotaxis_fock
+
+   subroutine test_default_path(error)
+      !! The backend and the deck's configuration start on the same path
+      type(error_type), allocatable, intent(out) :: error
+
+      type(method_config_t) :: config
+
+      call check(error, default_path == "hybrid", "the backend's default is not hybrid")
+      if (allocated(error)) return
+      call check(error, trim(config%scf%eri_path) == default_path, &
+                 "a deck without eri_path does not get the backend's default")
+   end subroutine test_default_path
 
    subroutine test_hgp_coverage(error)
       !! `HGP_MAX_L` never sends libfint a quartet it does not cover
@@ -647,7 +667,7 @@ contains
       ! Back to the default whatever happened, for the tests after this one.
       block
          type(error_t) :: reset
-         call set_eri_path("rys", reset)
+         call set_eri_path("hybrid", reset)
       end block
       call mol%destroy()
       if (allocated(error)) return
