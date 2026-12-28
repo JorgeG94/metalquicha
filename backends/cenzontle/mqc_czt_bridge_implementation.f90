@@ -40,7 +40,7 @@ submodule(mqc_czt_bridge) mqc_czt_bridge_implementation
                                   CONV_METRIC_ENERGY
    use mqc_czt_atomic_guess, only: build_atomic_guess, parse_guess_name, &
                                    guess_display_name
-   use mqc_czt_xc, only: xc_context_t, xc_context_create, XC_IN_BUILD, xc_reference_t, &
+   use mqc_czt_xc, only: xc_context_t, xc_context_create, xc_available, xc_reference_t, &
                          xc_functional_references
    use mqc_czt_ov_hessian, only: stability_result_t
    use mqc_czt_native_stability, only: native_scf_stability
@@ -2023,9 +2023,7 @@ contains
       ! functional to build one from.
       kohn_sham = len_trim(settings%functional) > 0
       if (kohn_sham) then
-         ! The constant and not `xc_available()`: nvfortran refuses to define a
-         ! module function that this submodule has called further up (S-1056).
-         if (.not. XC_IN_BUILD) then
+         if (.not. xc_available()) then
             call result%error%set(ERROR_VALIDATION, "a functional was requested ('"// &
                                   trim(settings%functional)//"') but this build has no "// &
                                   "libxc: configure with -DMQC_ENABLE_LIBXC=ON")
@@ -6595,12 +6593,12 @@ contains
       out = trim(adjustl(buffer))
    end function to_real_text
 
-   pure module function xc_available() result(available)
+   pure module function xc_backend_available() result(available)
       !! Whether this build can evaluate a functional at all
       logical :: available
 
-      available = XC_IN_BUILD
-   end function xc_available
+      available = xc_available()
+   end function xc_backend_available
 
    module function f12_backend_available() result(available)
       !! Whether libfint was built with the Slater-geminal integrals

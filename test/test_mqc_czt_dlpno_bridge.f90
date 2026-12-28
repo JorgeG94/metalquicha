@@ -8,7 +8,7 @@ module test_mqc_czt_dlpno_bridge
    !! and the canonical one are the same number whatever the reference was.
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
-   use mqc_czt_bridge, only: run_czt_hf, xc_available
+   use mqc_czt_bridge, only: run_czt_hf, xc_backend_available
    use mqc_cuest_iface, only: cuest_scf_settings_t
    use mqc_physical_fragment, only: physical_fragment_t
    use mqc_result_types, only: calculation_result_t
@@ -185,7 +185,7 @@ contains
       type(cuest_scf_settings_t) :: settings
       real(dp) :: energy
 
-      if (.not. xc_available()) return
+      if (.not. xc_backend_available()) return
       call b2plyp(settings)
       call two_routes(settings, energy, error)
    end subroutine test_double_hybrid
@@ -196,7 +196,7 @@ contains
       type(cuest_scf_settings_t) :: settings
       real(dp) :: energy
 
-      if (.not. xc_available()) return
+      if (.not. xc_backend_available()) return
       call b2plyp(settings)
       settings%density_fitting = .true.
       settings%cosx = .true.
@@ -258,7 +258,7 @@ contains
       call refused(settings, "properties.fukui", error)
       if (allocated(error)) return
 
-      if (.not. xc_available()) return
+      if (.not. xc_backend_available()) return
       settings = base
       settings%run_mp2 = .false.
       settings%functional = "pbe"
@@ -305,7 +305,7 @@ contains
       type(calculation_result_t) :: from_shared, from_own
       integer :: threads
 
-      if (.not. xc_available()) return
+      if (.not. xc_backend_available()) return
       call water(fragment)
       call b2plyp(shared)
       own = shared

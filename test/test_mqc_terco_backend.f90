@@ -20,7 +20,7 @@ module test_mqc_terco_backend
    use mqc_cuest_iface, only: parse_backend_name, cuest_scf_settings_t, &
                               BACKEND_AUTO, BACKEND_CUEST, BACKEND_CZT, BACKEND_TERCO
    use mqc_terco_bridge, only: run_terco_scf, terco_backend_available
-   use mqc_czt_bridge, only: run_czt_hf, xc_available
+   use mqc_czt_bridge, only: run_czt_hf, xc_backend_available
    use mqc_physical_fragment, only: physical_fragment_t
    use mqc_result_types, only: calculation_result_t, STATE_SPIN_SINGLET, STATE_SPIN_TRIPLET, &
                                STATE_SPIN_UNRESTRICTED, STATE_SPIN_SPIN_FLIP
@@ -304,7 +304,7 @@ contains
       integer, parameter :: OXYGEN = 2
 
       if (.not. terco_backend_available()) return
-      if (.not. xc_available()) return
+      if (.not. xc_backend_available()) return
 
       call bent_water(fragment)
       call rimp2_settings(settings)
@@ -342,7 +342,7 @@ contains
       call rimp2_settings(settings)
       call check_correlated_hessian(error, settings, "RI-MP2/cc-pVDZ")
       if (allocated(error)) return
-      if (.not. xc_available()) return
+      if (.not. xc_backend_available()) return
       call rimp2_settings(settings)
       settings%run_mp2 = .false.
       settings%functional = "b2plyp"
@@ -1078,7 +1078,7 @@ contains
       type(cuest_scf_settings_t) :: settings
       type(physical_fragment_t) :: fragment
 
-      if (.not. terco_backend_available() .or. .not. xc_available()) return
+      if (.not. terco_backend_available() .or. .not. xc_backend_available()) return
 
       call bent_water(fragment)
       call excited_settings(settings, "tda")
@@ -1302,7 +1302,7 @@ contains
       settings%basis_set = "sto-3g"
       call check_polarizability_against_cpu(error, settings, 1.0e-6_dp, "RHF/STO-3G")
       if (allocated(error)) return
-      if (.not. xc_available()) return
+      if (.not. xc_backend_available()) return
       call polarizability_settings(settings)
       settings%functional = "b3lyp"
       settings%grid_level = 3
@@ -1430,7 +1430,7 @@ contains
       if (allocated(error)) return
 
       ! The triplet kernel of a functional is not its singlet one.
-      if (.not. xc_available()) return
+      if (.not. xc_backend_available()) return
       settings%functional = "b3lyp"
       settings%grid_level = 3
       call check_roots_against_cpu(error, settings, fragment, 1.0e-7_dp, "both", &
@@ -1485,7 +1485,7 @@ contains
                  "a root of an unrestricted reference is not labelled one")
       if (allocated(error)) return
 
-      if (.not. xc_available()) return
+      if (.not. xc_backend_available()) return
       settings%excited%method = "tda"
       settings%functional = "b3lyp"
       settings%grid_level = 3
@@ -1567,7 +1567,7 @@ contains
       settings%basis_set = "cc-pvdz"
       call check_shieldings_against_cpu(error, settings, 1.0e-5_dp, "RHF/cc-pVDZ")
       if (allocated(error)) return
-      if (.not. xc_available()) return
+      if (.not. xc_backend_available()) return
       call property_settings(settings)
       settings%nmr_shielding = .true.
       settings%functional = "b3lyp"
@@ -1668,7 +1668,7 @@ contains
       settings%spin_spin_terms_named = .true.
       call check_couplings_against_cpu(error, settings, 1.0e-6_dp, "RHF/6-31G*")
       if (allocated(error)) return
-      if (.not. xc_available()) return
+      if (.not. xc_backend_available()) return
       settings%functional = "b3lyp"
       settings%grid_level = 3
       call check_couplings_against_cpu(error, settings, 1.0e-5_dp, "B3LYP/6-31G*")
@@ -1761,7 +1761,7 @@ contains
       settings%basis_set = "cc-pvdz"
       call check_hessian_against_cpu(error, settings, 1.0e-6_dp, 1.0e-6_dp, "RHF/cc-pVDZ")
       if (allocated(error)) return
-      if (.not. xc_available()) return
+      if (.not. xc_backend_available()) return
       call property_settings(settings)
       settings%functional = "b3lyp"
       settings%grid_level = 3
@@ -1827,7 +1827,7 @@ contains
       settings%raman = .true.
       call check_raman_against_cpu(error, settings, 1.0e-5_dp, "RHF/6-31G*")
       if (allocated(error)) return
-      if (.not. xc_available()) return
+      if (.not. xc_backend_available()) return
       settings%functional = "b3lyp"
       settings%grid_level = 3
       call check_raman_against_cpu(error, settings, 1.0e-4_dp, "B3LYP/6-31G*")

@@ -44,7 +44,7 @@ module mqc_czt_bridge
    public :: run_czt_sapt0
    public :: run_czt_sapt2
    public :: czt_backend_available
-   public :: xc_available
+   public :: xc_backend_available
    public :: f12_backend_available
    public :: ecp_backend_available
    public :: czt_set_eri_path
@@ -484,11 +484,13 @@ module mqc_czt_bridge
          logical :: available
       end function czt_backend_available
 
-      pure module function xc_available() result(available)
+      pure module function xc_backend_available() result(available)
          !! Whether this build can evaluate a functional at all
+         ! Not `xc_available`, which `mqc_czt_xc` has: nvfortran takes the two for one
+         ! in the submodule and refuses its definition (S-1056).
          implicit none
          logical :: available
-      end function xc_available
+      end function xc_backend_available
 
       module function f12_backend_available() result(available)
          !! Whether libfint was built with the Slater-geminal integrals
