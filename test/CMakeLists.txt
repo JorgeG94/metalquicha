@@ -566,6 +566,12 @@ if(MQC_ENABLE_CZT)
   addtest(mqc_czt_rcc)
   target_link_libraries(test_mqc_czt_rcc PRIVATE ${MQC_INTEGRALS_LIBS})
 
+  # Unrestricted RI-CCSD(T) in spatial orbitals: against a brute-force
+  # spin-orbital calculation over the same fitted integrals on open shells, and
+  # against the spin-adapted module above on a closed one.
+  addtest(mqc_czt_ucc)
+  target_link_libraries(test_mqc_czt_ucc PRIVATE ${MQC_INTEGRALS_LIBS})
+
   # The Lambda amplitudes, by what does not depend on the sign of an orbital:
   # their norms and their overlaps with the amplitudes, against PySCF's.
   addtest(mqc_czt_rcc_lambda)

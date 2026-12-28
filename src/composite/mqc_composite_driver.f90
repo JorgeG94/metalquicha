@@ -102,7 +102,7 @@ contains
       n_electrons = sum(sys_geom%element_numbers) - sys_geom%charge
       if (sys_geom%multiplicity /= 1 .or. mod(n_electrons, 2) /= 0) then
          call error%set(ERROR_VALIDATION, 'driver "Composite" is implemented for closed '// &
-                        "shells only: RI-CCSD(T) has no unrestricted form here")
+                        "shells only")
          return
       end if
 

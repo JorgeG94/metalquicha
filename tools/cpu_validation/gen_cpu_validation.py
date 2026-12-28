@@ -5119,6 +5119,92 @@ def ump2_entries(written, dry_run):
     return entries
 
 
+# Fitted coupled cluster over an unrestricted reference: (molecule, basis,
+# method, frozen, multiplicity, auxiliary). `frozen` is orbitals per spin. The
+# reference stays unfitted, which is the only kind the program takes here. O2
+# is the case with the triples to notice an error in them.
+URI_CC_CASES = [
+    ("oh", "cc-pvdz", "ri-ccsd", 0, 2, "cc-pvdz-rifit"),
+    ("oh", "cc-pvdz", "ri-ccsd(t)", 1, 2, "cc-pvdz-rifit"),
+    ("ch3", "cc-pvdz", "ri-ccsd", 1, 2, "cc-pvdz-rifit"),
+    ("ch3", "cc-pvdz", "ri-ccsd(t)", 0, 2, "cc-pvdz-rifit"),
+    ("o2", "cc-pvdz", "ri-ccsd(t)", 2, 3, "cc-pvdz-rifit"),
+]
+
+
+def pyscf_uri_cc(atoms, basis, aux, frozen, multiplicity, charge=0):
+    """UHF, RI-UCCSD correlation and (T) energies, from pyscf.cc.dfuccsd.
+
+    Over an exact mean field, for the reason `pyscf_ri_cc` gives. The two parts
+    of the correlation energy come back apart so `uri_ccsd_reference.py` can
+    compare each.
+    """
+    from pyscf import gto, scf
+    from pyscf.cc import dfuccsd
+
+    symbols = {a[0] for a in atoms}
+    mol = gto.Mole()
+    mol.atom = [(s, (x, y, z)) for s, x, y, z in atoms]
+    mol.unit = "Angstrom"
+    mol.basis = {s: bse_to_pyscf(basis, s) for s in symbols}
+    mol.charge = charge
+    mol.spin = multiplicity - 1
+    mol.cart = molecule_form(basis, symbols) == CARTESIAN
+    mol.verbose = 0
+    mol.build()
+    mf = scf.UHF(mol)
+    mf.conv_tol = 1e-13
+    mf.conv_tol_grad = 1e-9
+    mf.max_cycle = 200
+    mf.kernel()
+    if not mf.converged:
+        raise SystemExit(f"PySCF UHF did not converge for {basis}")
+    mycc = dfuccsd.UCCSD(mf, frozen=frozen)
+    mycc.conv_tol = 1e-12
+    mycc.conv_tol_normt = 1e-8
+    mycc.max_cycle = 200
+    mycc.with_df = mycc.with_df.__class__(
+        mol, auxbasis={s: bse_to_pyscf(aux, s) for s in symbols})
+    mycc.kernel()
+    if not mycc.converged:
+        raise SystemExit(f"PySCF RI-UCCSD did not converge for {basis}")
+    return float(mf.e_tot), float(mycc.e_corr), float(mycc.ccsd_t()), mol.nao
+
+
+def uri_cc_entries(written, dry_run):
+    """Write the unrestricted RI-CCSD decks and return their manifest entries.
+
+    A function for the reason `cosx_entries` is: it is also what splices these
+    cases into an existing manifest without regenerating the rest.
+    """
+    entries = []
+    for name, basis, method, frozen, mult, aux in URI_CC_CASES:
+        mol = MOLECULES[name]
+        escf, ccsd, triples, nao = pyscf_uri_cc(mol.atoms, basis, aux, frozen, mult)
+        energy = escf + ccsd + (triples if method.endswith("(t)") else 0.0)
+        slug = method.replace("-", "").replace("(", "").replace(")", "")
+        tag = f"{normalize_basis_name(basis)}_{slug}_f{frozen}_m{mult}"
+        deck = deck_for(f"{CPU_MQC}/uri-ccsd", f"cpu_{name}_{tag}")
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            d = deck_json(xyz_for(mol), basis, method=method, aux=aux, aux_only=True,
+                          multiplicity=mult,
+                          correlation={"freeze_core": frozen > 0,
+                                       "n_frozen_core": frozen},
+                          cc={"tolerance": 1e-10})
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        entries.append({
+            "name": f"{method.upper()} over UHF/{aux} {mol.label} {basis} "
+                    f"multiplicity {mult} frozen {frozen} (CPU)",
+            "input": deck,
+            "expected_energy": round(energy, 12),
+            "type": "unfragmented",
+        })
+        print(f"{mol.label:6s} {basis:12s} U{method:11s} frozen={frozen} mult={mult} "
+              f"nao={nao:4d} E={energy:.12f}", flush=True)
+    return entries
+
+
 # Density-fitted unrestricted references: (molecule, basis, auxiliary,
 # functional, multiplicity, driver). PySCF fits J and K with the same auxiliary
 # basis, so these are held to the suite's ordinary bounds rather than to a
@@ -6681,6 +6767,10 @@ def main():
                     help="write only the unrestricted MP2 decks and splice "
                          "their entries into the existing manifest, leaving "
                          "every other entry and deck untouched")
+    ap.add_argument("--only-uri-cc", action="store_true",
+                    help="write only the unrestricted RI-CCSD decks and splice "
+                         "their entries into the existing manifest, leaving "
+                         "every other entry and deck untouched")
     ap.add_argument("--only-nevpt2", action="store_true",
                     help="write only the SC-NEVPT2 decks and splice their "
                          "entries into the existing manifest, leaving every "
@@ -6903,6 +6993,24 @@ def main():
             else:
                 mol.xyz = f"sample_inputs/{name}.xyz"
         entries = ump2_entries(set(), args.dry_run)
+        if args.dry_run:
+            return 0
+        manifest = json.loads(MANIFEST.read_text())
+        new_inputs = {e["input"] for e in entries}
+        manifest["tests"] = [t for t in manifest["tests"]
+                             if t["input"] not in new_inputs] + entries
+        MANIFEST.write_text(json.dumps(manifest, indent=4) + "\n")
+        print(f"\nspliced {len(entries)} entries into {MANIFEST}")
+        return 0
+
+    if args.only_uri_cc:
+        for name in {c[0] for c in URI_CC_CASES}:
+            mol = MOLECULES[name]
+            if mol.xyz:
+                mol.atoms = read_xyz(INPUTS / mol.xyz)
+            else:
+                mol.xyz = f"sample_inputs/{name}.xyz"
+        entries = uri_cc_entries(set(), args.dry_run)
         if args.dry_run:
             return 0
         manifest = json.loads(MANIFEST.read_text())
@@ -8243,6 +8351,7 @@ def main():
     tests.extend(df_unrestricted_entries(written, args.dry_run))
     tests.extend(rohf_entries(written, args.dry_run))
     tests.extend(ump2_entries(written, args.dry_run))
+    tests.extend(uri_cc_entries(written, args.dry_run))
     tests.extend(ump2_gradient_entries(written, args.dry_run))
     tests.extend(ri_hessian_entries(written, args.dry_run))
     tests.extend(df_ri_hessian_entries(written, args.dry_run))

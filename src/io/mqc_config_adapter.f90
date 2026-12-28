@@ -2028,7 +2028,7 @@ contains
       else if (n_fragments > 0) then
          why = "is not implemented for a fragmented system"
       else if (mqc_config%unrestricted .or. mqc_config%restricted_open) then
-         why = "is implemented for closed shells only: RI-CCSD(T) has no unrestricted form here"
+         why = "is implemented for closed shells only"
       else if (.not. mqc_config%corr_freeze_core .or. mqc_config%corr_n_frozen_core >= 0) then
          why = "freezes the ordinary core and adds its correlation as a term of its own "// &
                "(keywords.composite.core_valence): drop keywords.correlation.freeze_core "// &

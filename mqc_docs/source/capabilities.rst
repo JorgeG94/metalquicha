@@ -165,8 +165,8 @@ is GAMESS. The work is threaded with OpenMP throughout.
   is on by default. An open shell runs over an unrestricted reference, exact
   or density-fitted, as an energy: same-spin is then the alpha-alpha and
   beta-beta blocks together and opposite-spin the mixed one, and frozen
-  orbitals are counted per spin. The gradient and the Hessian need a
-  restricted reference.
+  orbitals are counted per spin. Over an unrestricted reference only RI-MP2 has
+  a gradient, and only with the reference unfitted.
 - **Composite energies**: ``"driver": "Composite"`` optimizes a closed-shell
   molecule with RI-MP2, takes its thermal corrections, and adds RI-MP2 at the
   basis set limit, RI-CCSD(T) in a small basis and the correlation of the core
@@ -177,11 +177,12 @@ is GAMESS. The work is threaded with OpenMP throughout.
   (``keywords.cc.spin_adapted: false``) -- which are exact for each other and
   agree to machine precision, so the choice is how a number is computed and not
   which number; spatial is the default because it is roughly sixteen times
-  smaller. An open-shell reference takes the spin-orbital path necessarily,
-  since the spin-adapted equations are derived for a closed shell. Density
-  fitting is available for the restricted case only: the fitted three-index
-  block has no spin blocks, so an unrestricted deck asking for it is refused
-  rather than quietly given the restricted answer.
+  smaller. Over an open shell RI-CCSD and RI-CCSD(T) also run in spatial
+  orbitals, one set for each spin, at up to about twice the time of a
+  closed-shell iteration of the same size and three to four times that of its
+  (T); with conventional integrals an open shell takes the spin-orbital path.
+  Open-shell coupled cluster is an energy only, over an unfitted unrestricted
+  reference.
 - **Kohn-Sham DFT**: the whole ladder -- LDA, GGA, hybrid, meta-GGA,
   range-separated hybrid and double hybrid -- restricted and unrestricted, over
   `libxc <https://libxc.gitlab.io/>`_, so most of what libxc carries is available
@@ -1077,8 +1078,8 @@ does not apply.
    methyl radicals and triplet oxygen. Conventional unrestricted MP2, RI-MP2
    over a fitted unrestricted reference, the spin-scaled variants and the
    double hybrids still need a restricted reference for their derivatives. Coupled
-   cluster takes an unrestricted reference, but density-fitted coupled cluster
-   does not. An unrestricted SCF can be density-fitted, Hartree-Fock or
+   cluster over an unrestricted reference, density-fitted or not, is an energy
+   only, and is not implemented over a restricted open-shell one. An unrestricted SCF can be density-fitted, Hartree-Fock or
    Kohn-Sham, energy and gradient; MP2 runs over that fitted reference, and
    coupled cluster and a double hybrid do not. An open-shell double hybrid has
    an energy and no gradient
@@ -1158,10 +1159,7 @@ Planned Features
 1. **Additional QC methods**:
 
    - Coupled-cluster gradients over conventional integrals
-   - Density-fitted unrestricted coupled cluster. The conventional path takes an
-     unrestricted reference; the fitted one does not, because its three-index
-     block carries no spin blocks, and a deck asking for both is refused rather
-     than given the restricted answer built from the alpha orbitals
+   - The gradient of coupled cluster over an unrestricted reference
    - The unrestricted gradient of conventional MP2, of RI-MP2 over a fitted
      reference, and of a double hybrid. RI-MP2 over an exact unrestricted
      reference has one

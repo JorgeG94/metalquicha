@@ -58,6 +58,7 @@ module mqc_czt_rcc
    public :: ri_ladder_prefers_direct  !! Exported so a test can assert which ladder ran
    public :: rcc_state_t
    public :: rcc_ladder
+   public :: copy_flat
 
    integer, parameter :: LADDER_BATCH = 256
       !! Pairs (cd), c >= d, assembled per pass of the ladder. Same role as

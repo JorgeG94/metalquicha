@@ -567,11 +567,9 @@ Kohn-Sham DFT, on the CPU through libfint and libxc:
   solved in.
 
 The F12 methods are energies over a closed shell; see `Explicitly correlated
-methods`_. Unrestricted MP2 and unrestricted coupled cluster are refused
-rather than quietly run restricted: both transforms take one set of orbitals and
-an occupied count, so an open-shell reference needs separate alpha and beta
-transforms. That also rules out the double hybrids on an open shell, since their
-perturbative term is an MP2.
+methods`_. MP2, coupled cluster, their ``ri-`` forms and the double hybrids also
+run over an unrestricted reference, as energies; which of them have a gradient
+there is in :doc:`capabilities`.
 
 Unrestricted **Kohn-Sham** does work, over a spin-polarised functional
 evaluation, and needs nothing said in the deck: a multiplicity above one or an
@@ -1652,11 +1650,13 @@ What only an iterative correlation method needs.
 
 **Open-shell systems** need no keyword. A multiplicity other than 1, an odd
 electron count, or ``model.unrestricted`` puts the reference in an
-unrestricted SCF, and coupled cluster follows it there -- ``spin_adapted`` is
-ignored, since those equations are derived for a closed shell and have no beta
-orbitals to be given. Density fitting is the one combination refused: the fitted
-three-index block has no spin blocks, so ``ri-ccsd`` over an open shell errors
-rather than returning the alpha-only answer.
+unrestricted SCF, and coupled cluster follows it there. ``spin_adapted`` is then
+ignored: ``ri-ccsd`` and ``ri-ccsd(t)`` run in the spatial orbitals of each spin,
+and ``ccsd`` and ``ccsd(t)`` in spin orbitals, at sixteen times the storage. Use
+the fitted methods for anything but a small molecule. These are energies: a
+gradient is refused, and so are a density-fitted reference
+(``keywords.scf.density_fitting``) and a restricted open-shell one
+(``model.restricted_open``).
 
 Active Space Options
 ^^^^^^^^^^^^^^^^^^^^
