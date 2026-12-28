@@ -30,7 +30,7 @@ module mqc_czt_gradient
    use mqc_czt_integrals, only: czt_molecule_t, shell_dim, max_block, atom_ao_blocks, &
                                 build_df_shell_table, three_centre, two_centre, &
                                 metric_inverse_sqrt, eri_shell_table_t, &
-                                eri_shell_table, eri_schwarz_collapse, &
+                                eri_shell_table, eri_cutoff, eri_schwarz_collapse, &
                                 eri_grad_dispatch_t, build_eri_grad_dispatch, &
                                 two_electron_ip1_block, eri_path, ERI_PATH_RYS
    use mqc_czt_ao, only: eval_ao_block, AO_POINT_BLOCK, AO_HESS_COMP, &
@@ -115,6 +115,10 @@ module mqc_czt_gradient
       !! Measured on a 74-atom 6-31G* Hartree-Fock gradient, this value
       !! reproduces the unscreened result to 1e-9 Hartree/Bohr, which is what
       !! the older loop gave at its own default; 1e-10 here would be 1e-7.
+
+   real(dp), parameter :: PRIMITIVE_MARGIN = 0.1_dp
+      !! Fraction of the tolerance below which `two_electron_gradient` drops a
+      !! primitive integral
 
    abstract interface
       subroutine gamma_fill_i(p_lo, p_hi, gamma)
@@ -2886,7 +2890,7 @@ contains
       integer, allocatable :: dims(:), offs(:), atom_of(:), pair_i(:), pair_j(:), order(:)
       real(dp) :: kx, jx, tol, coef, deg, schwarz, gmax, weight, amax
       real(dp) :: f(3, 3), f4(3, 4)
-      real(dp) :: jcd, xbc, xbd, ybc, ybd, kspin
+      real(dp) :: jcd, xbc, xbd, ybc, ybd, kspin, cutoff
       logical :: four_centre
       type(libcint_grad4_pairs_t) :: pairs
       logical :: cross
@@ -3055,7 +3059,7 @@ contains
       !$omp           pair_i, pair_j, order, npair, gradient) &
       !$omp    private(itask, ij, kl, s1, s2, s3, s4, d1, d2, d3, d4, o1, o2, o3, o4, &
       !$omp            a, b, c, d, ia, ib, ic, id, idx, comp, ret, n, shls, deg, schwarz, &
-      !$omp            gmax, weight, coef, jcd, xbc, xbd, ybc, ybd, f, f4, have1, have2, have3, same_bra, same_pair, &
+      !$omp            gmax, weight, cutoff, coef, jcd, xbc, xbd, ybc, ybd, f, f4, have1, have2, have3, same_bra, same_pair, &
       !$omp            buf1, buf2, buf3, gam, gam2, gam3, g_local)
       allocate (buf1(mx**4*3), buf2(mx**4*3), buf3(mx**4*3))
       allocate (gam(mx**4), gam2(mx**4), gam3(mx**4))
@@ -3151,12 +3155,13 @@ contains
                         end do
                      end do
                   end do
+                  cutoff = eri_cutoff(deg*gmax, PRIMITIVE_MARGIN*tol)
                   if (mol%cartesian) then
                      ret = libcint_2e_grad4_cart(f4, gam, shls, mol%atm, mol%natm, tab%bas, nbas, env_use, &
-                                                 pairs)
+                                                 pairs, cutoff)
                   else
                      ret = libcint_2e_grad4_sph(f4, gam, shls, mol%atm, mol%natm, tab%bas, nbas, env_use, &
-                                                pairs)
+                                                pairs, cutoff)
                   end if
                   if (ret == 0) cycle
                   coef = 0.5_dp*deg

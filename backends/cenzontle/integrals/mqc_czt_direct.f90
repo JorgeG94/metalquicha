@@ -34,7 +34,7 @@ module mqc_czt_direct
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_czt_integrals, only: czt_molecule_t, shell_dim, &
                                 two_electron_block, two_electron_optimizer, &
-                                eri_shell_table_t, eri_shell_table, eri_pair_table, &
+                                eri_shell_table_t, eri_shell_table, eri_pair_table, eri_cutoff, &
                                 eri_schwarz_collapse
    use libcint_fortran, only: libcint_del_optimizer, LIBCINT_PTR_RANGE_OMEGA
    implicit none
@@ -57,6 +57,9 @@ module mqc_czt_direct
    public :: DEFAULT_SCREEN_TOL
 
    real(dp), parameter :: DEFAULT_SCREEN_TOL = 1.0e-11_dp
+   real(dp), parameter :: PRIMITIVE_MARGIN = 1.0e-3_dp
+      !! Primitive integrals are dropped below this fraction of the screening
+      !! tolerance, because many of them add up in one Fock element
    integer, parameter :: GEMM_SETS = 16
       !! Batches at least this wide contract each quartet through the BLAS
       !! rather than element by element. Below it the products are too thin to
@@ -467,6 +470,7 @@ contains
       real(dp), allocatable :: dsh(:, :)
       real(dp), allocatable :: env_local(:)
       real(dp), allocatable :: bq(:, :)
+      real(dp) :: weight   !! Largest density the quartet meets
       type(eri_shell_table_t) :: tab
       real(dp) :: jf
       type(c_ptr) :: opt
@@ -596,7 +600,7 @@ contains
       !$omp parallel default(none) &
       !$omp    shared(mol, tab, bq, dsh, d_half, g, dims, offs, pair_i, pair_j, order, npair, tol, opt, n, &
       !$omp           block_max, kq, jf, env_local, weight_density) &
-      !$omp    private(itask, ij, kl, s1, s2, s3, s4, d1, d2, d3, d4, o1, o2, o3, o4, &
+      !$omp    private(weight, itask, ij, kl, s1, s2, s3, s4, d1, d2, d3, d4, o1, o2, o3, o4, &
       !$omp            shls, f1, f2, f3, f4, b1, b2, b3, b4, idx, ret, deg, value, scaled, schwarz, &
       !$omp            buf, g_local, thread_clock, t_thread) &
       !$omp    reduction(+:n_total, n_computed, n_screened, n_schwarz, n_density) &
@@ -633,8 +637,10 @@ contains
             ! the decision.
             deg = pair_degeneracy(s1, s2, s3, s4)
             schwarz = bq(s1, s2)*bq(s3, s4)
+            weight = huge(1.0_dp)
             if (weight_density) then
-               if (schwarz*density_weight(dsh, s1, s2, s3, s4, jf, kq, deg) < tol) then
+               weight = density_weight(dsh, s1, s2, s3, s4, jf, kq, deg)
+               if (schwarz*weight < tol) then
                   n_screened = n_screened + 1_int64
                   if (schwarz < tol) then
                      n_schwarz = n_schwarz + 1_int64
@@ -653,7 +659,8 @@ contains
 
             shls = [s1 - 1, s2 - 1, s3 - 1, s4 - 1]
             ret = two_electron_block(mol%cartesian, buf, shls, mol%atm, mol%natm, &
-                                     tab%bas, tab%nbas, env_local, opt, tab%pairs)
+                                     tab%bas, tab%nbas, env_local, opt, tab%pairs, &
+                                     eri_cutoff(weight, PRIMITIVE_MARGIN*tol))
             if (ret == 0) then
                n_screened = n_screened + 1_int64
                cycle
@@ -1077,6 +1084,7 @@ contains
       integer :: w12(4), w34(4), w13(4), w24(4), w14(4), w23(4)
       real(dp) :: qq, kq, fold
       logical :: weight_density, anti
+      real(dp) :: weight   !! Largest density the quartet meets
       type(eri_shell_table_t) :: tab
       type(c_ptr) :: opt
       integer :: s1, s2, s3, s4
@@ -1263,7 +1271,7 @@ contains
       !$omp    shared(kx, jxm, fold, env_many, mol, tab, bq, dsh, weight_density, d_half, g, dims, offs, &
       !$omp           tile_first, tile_last, tp_p, tp_q, tp_r, ntp, tol, opt, n, block_max, n_set, &
       !$omp           focks, h, dsh_all, kq, locks, fo, tw, tw_max) &
-      !$omp    private(itask, ij, kl, tp, tq, tr, ts, s1, s2, s3, s4, d1, d2, d3, d4, o1, o2, o3, o4, &
+      !$omp    private(weight, itask, ij, kl, tp, tq, tr, ts, s1, s2, s3, s4, d1, d2, d3, d4, o1, o2, o3, o4, &
       !$omp            shls, f1, f2, f3, f4, b1, b2, b3, b4, idx, ret, deg, value, scaled, &
       !$omp            jscaled, kscaled, buf, iset, active, na, ia, qq, &
       !$omp            p12, p34, p13, p24, p14, p23, dd12, dd34, dd13, dd24, dd14, dd23, &
@@ -1352,9 +1360,10 @@ contains
                            cycle
                         end if
                         deg = pair_degeneracy(s1, s2, s3, s4)
+                        weight = huge(1.0_dp)
                         if (weight_density) then
-                           if (bq(s1, s2)*bq(s3, s4)*density_weight(dsh, s1, s2, s3, s4, jxm, &
-                                                                    kx*0.25_dp, deg) < tol) then
+                           weight = density_weight(dsh, s1, s2, s3, s4, jxm, kx*0.25_dp, deg)
+                           if (bq(s1, s2)*bq(s3, s4)*weight < tol) then
                               n_screened = n_screened + 1_int64
                               cycle
                            end if
@@ -1366,7 +1375,8 @@ contains
                         ! call reads the unattenuated one gives full-range integrals scaled
                         ! by `k_scale` -- a long-range pass that is not long-range at all.
                         ret = two_electron_block(mol%cartesian, buf, shls, mol%atm, mol%natm, &
-                                                 tab%bas, tab%nbas, env_many, opt, tab%pairs)
+                                                 tab%bas, tab%nbas, env_many, opt, tab%pairs, &
+                                                 eri_cutoff(weight, PRIMITIVE_MARGIN*tol))
                         if (ret == 0) then
                            n_screened = n_screened + 1_int64
                            cycle
@@ -2216,6 +2226,7 @@ contains
       real(dp), allocatable :: dsh(:, :)
       real(dp), allocatable :: env_local(:)
       real(dp), allocatable :: bq(:, :)
+      real(dp) :: weight   !! Largest density the quartet meets
       type(eri_shell_table_t) :: tab
       real(dp) :: kq, jf
       type(c_ptr) :: opt
@@ -2329,7 +2340,7 @@ contains
       !$omp    shared(mol, tab, bq, dsh, d_coul, d_alpha, d_beta, ga, gb, dims, offs, pair_i, pair_j, &
       !$omp            order, &
       !$omp            npair, tol, opt, n, block_max, kq, env_local) &
-      !$omp    private(itask, ij, kl, s1, s2, s3, s4, d1, d2, d3, d4, o1, o2, o3, o4, &
+      !$omp    private(weight, itask, ij, kl, s1, s2, s3, s4, d1, d2, d3, d4, o1, o2, o3, o4, &
       !$omp            shls, f1, f2, f3, f4, b1, b2, b3, b4, idx, ret, deg, value, scaled, schwarz, &
       !$omp            buf, ga_local, gb_local) &
       !$omp    reduction(+:n_total, n_computed, n_screened, n_schwarz, n_density)
@@ -2368,7 +2379,8 @@ contains
             ! the decision.
             deg = pair_degeneracy(s1, s2, s3, s4)
             schwarz = bq(s1, s2)*bq(s3, s4)
-            if (schwarz*density_weight(dsh, s1, s2, s3, s4, 1.0_dp, kq, deg) < tol) then
+            weight = density_weight(dsh, s1, s2, s3, s4, 1.0_dp, kq, deg)
+            if (schwarz*weight < tol) then
                n_screened = n_screened + 1_int64
                if (schwarz < tol) then
                   n_schwarz = n_schwarz + 1_int64
@@ -2380,7 +2392,8 @@ contains
 
             shls = [s1 - 1, s2 - 1, s3 - 1, s4 - 1]
             ret = two_electron_block(mol%cartesian, buf, shls, mol%atm, mol%natm, &
-                                     tab%bas, tab%nbas, env_local, opt, tab%pairs)
+                                     tab%bas, tab%nbas, env_local, opt, tab%pairs, &
+                                     eri_cutoff(weight, PRIMITIVE_MARGIN*tol))
             if (ret == 0) then
                n_screened = n_screened + 1_int64
                cycle
@@ -2518,6 +2531,7 @@ contains
       real(dp), allocatable :: d_coul(:, :, :), da(:, :, :), db(:, :, :)
       real(dp), allocatable :: dsh(:, :), dsh_set(:, :)
       real(dp), allocatable :: env_local(:), bq(:, :)
+      real(dp) :: weight   !! Largest density the quartet meets
       type(eri_shell_table_t) :: tab
       real(dp) :: kq, jf, fold
       type(c_ptr) :: opt
@@ -2645,7 +2659,7 @@ contains
       !$omp    shared(mol, tab, bq, dsh, weight_density, d_coul, da, db, ga, gb, &
       !$omp           dims, offs, pair_i, pair_j, order, npair, tol, opt, n, &
       !$omp           block_max, kq, jf, env_local, n_set) &
-      !$omp    private(itask, ij, kl, s1, s2, s3, s4, d1, d2, d3, d4, o1, o2, o3, o4, &
+      !$omp    private(weight, itask, ij, kl, s1, s2, s3, s4, d1, d2, d3, d4, o1, o2, o3, o4, &
       !$omp            shls, f1, f2, f3, f4, b1, b2, b3, b4, idx, ret, deg, value, &
       !$omp            scaled, schwarz, buf, ga_local, gb_local) &
       !$omp    reduction(+:n_total, n_computed, n_screened, n_schwarz, n_density)
@@ -2676,9 +2690,11 @@ contains
 
             deg = pair_degeneracy(s1, s2, s3, s4)
             schwarz = bq(s1, s2)*bq(s3, s4)
+            weight = huge(1.0_dp)
             if (weight_density) then
                ! One for the Coulomb weight: `jf` is already inside `dsh`.
-               if (schwarz*density_weight(dsh, s1, s2, s3, s4, 1.0_dp, kq, deg) < tol) then
+               weight = density_weight(dsh, s1, s2, s3, s4, 1.0_dp, kq, deg)
+               if (schwarz*weight < tol) then
                   n_screened = n_screened + 1_int64
                   if (schwarz < tol) then
                      n_schwarz = n_schwarz + 1_int64
@@ -2695,7 +2711,8 @@ contains
 
             shls = [s1 - 1, s2 - 1, s3 - 1, s4 - 1]
             ret = two_electron_block(mol%cartesian, buf, shls, mol%atm, mol%natm, &
-                                     tab%bas, tab%nbas, env_local, opt, tab%pairs)
+                                     tab%bas, tab%nbas, env_local, opt, tab%pairs, &
+                                     eri_cutoff(weight, PRIMITIVE_MARGIN*tol))
             if (ret == 0) then
                n_screened = n_screened + 1_int64
                cycle
