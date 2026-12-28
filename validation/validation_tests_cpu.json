@@ -12714,7 +12714,8 @@
             "name": "KS B3LYP H2O 6-311g** grid 3 (CPU)",
             "input": "inputs/cpu/mqc/dft/cpu_water_6-311g_st__st__b3lyp.json",
             "expected_energy": -76.447163238221,
-            "type": "unfragmented"
+            "type": "unfragmented",
+            "requires": "libxc"
         },
         {
             "name": "RHF H2O 6-311g** on the Rys integral path (CPU)",
