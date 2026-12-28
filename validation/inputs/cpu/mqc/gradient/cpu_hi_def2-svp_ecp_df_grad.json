@@ -20,7 +20,8 @@
         "scf": {
             "maxiter": 100,
             "tolerance": 1e-12,
-            "density_fitting": true
+            "density_fitting": true,
+            "gradient_tolerance": 1e-09
         }
     },
     "system": {

@@ -153,6 +153,10 @@ operators (no picture change), as in PySCF.
 The methods:
 
 - `HF` - restricted and unrestricted; direct, in-core, or density-fitted
+  **Apply `J^-1` as `J^-1/2` twice; never form it.** The product carries the
+  metric's whole condition number into the answer: HI in def2-sv(p)-jkfit had a
+  gradient off by up to 7e-9 hartree/bohr, a different amount for each BLAS
+  kernel, which looked like a bad reference. Applied twice it is 2e-11.
   The unrestricted fitted build is `build_fock_df_uhf`: the restricted
   `build_fock_df` called once for J on the total density and once per spin
   for K, with each spin density's eigenvectors standing in for orbitals, so

@@ -1146,7 +1146,8 @@ SCF Options
   unrecognised name is refused rather than run as DIIS. See :ref:`accelerators`
   for when the energy-based pair are worth doing and how to tell it happened.
 - ``eri_path``: Which four-centre integral path the CPU backend takes
-  (default: ``rys``). ``rotaxis`` evaluates every quartet of s, p and L shells
+  (default: ``hybrid``). ``rys`` evaluates every quartet by Rys quadrature;
+  ``rotaxis`` evaluates every quartet of s, p and L shells
   by the rotated-axis McMurchie-Davidson path libfint carries and the rest by
   Rys; ``hgp`` evaluates every quartet up to d by libfint's Obara-Saika path
   with the Head-Gordon-Pople contract-then-transfer split, and the rest by Rys;

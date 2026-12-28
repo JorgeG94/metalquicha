@@ -7486,7 +7486,7 @@
                     0.003016730138
                 ]
             ],
-            "gradient_tolerance": 1e-08,
+            "gradient_tolerance": 1e-09,
             "check_translation": true,
             "type": "unfragmented",
             "requires": "ecp"
@@ -13844,60 +13844,60 @@
             "type": "unfragmented"
         },
         {
-            "name": "RHF H2O 6-31g* on the hybrid integral path (CPU)",
-            "input": "inputs/cpu/mqc/eri_path/cpu_water_6-31g_st__hybrid.json",
+            "name": "RHF H2O 6-31g* on the Rys integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_water_6-31g_st__rys.json",
             "expected_energy": -76.010317945971,
             "type": "unfragmented"
         },
         {
-            "name": "RHF H2S 6-31g** on the hybrid integral path (CPU)",
-            "input": "inputs/cpu/mqc/eri_path/cpu_h2s_6-31g_st__st__hybrid.json",
+            "name": "RHF H2S 6-31g** on the Rys integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_h2s_6-31g_st__st__rys.json",
             "expected_energy": -398.674799073108,
             "type": "unfragmented"
         },
         {
-            "name": "RHF H2O cc-pvtz on the hybrid integral path (CPU)",
-            "input": "inputs/cpu/mqc/eri_path/cpu_water_cc-pvtz_hybrid.json",
+            "name": "RHF H2O cc-pvtz on the Rys integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_water_cc-pvtz_rys.json",
             "expected_energy": -76.056942737377,
             "type": "unfragmented"
         },
         {
-            "name": "UHF OH cc-pvdz multiplicity 2 on the hybrid integral path (CPU)",
-            "input": "inputs/cpu/mqc/eri_path/cpu_oh_cc-pvdz_m2_hybrid.json",
+            "name": "UHF OH cc-pvdz multiplicity 2 on the Rys integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_oh_cc-pvdz_m2_rys.json",
             "expected_energy": -75.393846033475,
             "type": "unfragmented"
         },
         {
-            "name": "KS B3LYP H2O cc-pvdz grid 3 on the hybrid integral path (CPU)",
-            "input": "inputs/cpu/mqc/eri_path/cpu_water_cc-pvdz_b3lyp_hybrid.json",
+            "name": "KS B3LYP H2O cc-pvdz grid 3 on the Rys integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_water_cc-pvdz_b3lyp_rys.json",
             "expected_energy": -76.420035465696,
             "type": "unfragmented",
             "requires": "libxc"
         },
         {
-            "name": "KS WB97X H2O cc-pvdz grid 3 on the hybrid integral path (CPU)",
-            "input": "inputs/cpu/mqc/eri_path/cpu_water_cc-pvdz_wb97x_hybrid.json",
+            "name": "KS WB97X H2O cc-pvdz grid 3 on the Rys integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_water_cc-pvdz_wb97x_rys.json",
             "expected_energy": -76.400024619839,
             "type": "unfragmented",
             "requires": "libxc"
         },
         {
-            "name": "KS CAM-B3LYP H2O cc-pvdz grid 3 on the hybrid integral path (CPU)",
-            "input": "inputs/cpu/mqc/eri_path/cpu_water_cc-pvdz_camb3lyp_hybrid.json",
+            "name": "KS CAM-B3LYP H2O cc-pvdz grid 3 on the Rys integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_water_cc-pvdz_camb3lyp_rys.json",
             "expected_energy": -76.391504007376,
             "type": "unfragmented",
             "requires": "libxc"
         },
         {
-            "name": "UKS WB97X CH3 cc-pvdz grid 3 on the hybrid integral path (CPU)",
-            "input": "inputs/cpu/mqc/eri_path/cpu_ch3_cc-pvdz_wb97x_hybrid.json",
+            "name": "UKS WB97X CH3 cc-pvdz grid 3 on the Rys integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_ch3_cc-pvdz_wb97x_rys.json",
             "expected_energy": -39.820521613415,
             "type": "unfragmented",
             "requires": "libxc"
         },
         {
-            "name": "RHF gradient CH4 6-31g** on the hybrid integral path (CPU)",
-            "input": "inputs/cpu/mqc/eri_path/cpu_ch4_6-31g_st__st__grad_hybrid.json",
+            "name": "RHF gradient CH4 6-31g** on the Rys integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_ch4_6-31g_st__st__grad_rys.json",
             "expected_energy": -40.20167213402,
             "expected_gradient": [
                 [
@@ -13931,8 +13931,8 @@
             "type": "unfragmented"
         },
         {
-            "name": "UHF gradient CH3 cc-pvdz on the hybrid integral path (CPU)",
-            "input": "inputs/cpu/mqc/eri_path/cpu_ch3_cc-pvdz_grad_hybrid.json",
+            "name": "UHF gradient CH3 cc-pvdz on the Rys integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_ch3_cc-pvdz_grad_rys.json",
             "expected_energy": -39.563806767208,
             "expected_gradient": [
                 [
@@ -13961,8 +13961,8 @@
             "type": "unfragmented"
         },
         {
-            "name": "B3LYP gradient H2O cc-pvdz on the hybrid integral path (CPU)",
-            "input": "inputs/cpu/mqc/eri_path/cpu_water_cc-pvdz_b3lyp_grad_hybrid.json",
+            "name": "B3LYP gradient H2O cc-pvdz on the Rys integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_water_cc-pvdz_b3lyp_grad_rys.json",
             "expected_energy": -76.420035465696,
             "expected_gradient": [
                 [
