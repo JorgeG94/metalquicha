@@ -1332,6 +1332,9 @@ GRADIENT_FRAGMENTED_TOLERANCE = 1.0e-7
 # Loosen this to 1e-7 and they still pass, and the signal is gone.
 GRADIENT_TOLERANCE = 1.0e-8
 GRADIENT_DFT_TOLERANCE = 1.0e-7
+# HI's fitting set is close to linearly dependent, and forming the inverse of its
+# metric put up to 7e-9 of rounding in this gradient. Agreement is 2e-11.
+GRADIENT_DF_ECP_TOLERANCE = 1.0e-9
 
 # Range separated *and* fitted needs its own bound, and the reason is not slop.
 # Both codes are internally consistent -- our analytic gradient matches finite
@@ -3151,12 +3154,16 @@ def ecp_gradient_entries(written, dry_run):
     for name, basis, method, functional, aux, frozen in GRADIENT_ECP_CASES:
         mol = MOLECULES[name]
         correlation = None
+        scf_extra = None
         aux_only = False
         if method in ("hf", "dft"):
             energy, gradient, nao = pyscf_gradient(mol.atoms, basis, aux=aux,
                                                    functional=functional, ecp=ECP_SET,
                                                    tight=True)
             tolerance = _gradient_tolerance(functional, aux)
+            if aux and not functional:
+                tolerance = GRADIENT_DF_ECP_TOLERANCE
+                scf_extra = {"gradient_tolerance": 1e-9}
             theory = functional.upper() if functional else "RHF"
         else:
             correlation = {"freeze_core": frozen > 0, "n_frozen_core": frozen}
@@ -3189,7 +3196,8 @@ def ecp_gradient_entries(written, dry_run):
         written.add(str((VALIDATION / deck).relative_to(INPUTS)))
         if not dry_run:
             d = deck_json(xyz_for(mol), basis, aux=aux, method=method,
-                          correlation=correlation, aux_only=aux_only, ecp=ECP_SET)
+                          correlation=correlation, aux_only=aux_only, ecp=ECP_SET,
+                          scf_extra=scf_extra)
             if functional:
                 d["model"]["functional"] = functional
                 d["keywords"]["dft"] = {"grid_level": GRADIENT_GRID_LEVEL}

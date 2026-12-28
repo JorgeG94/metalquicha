@@ -1503,7 +1503,7 @@ contains
       type(error_t), intent(inout) :: error
       real(dp), intent(in), optional :: k_scale
 
-      real(dp), allocatable :: jinv(:, :), y(:, :), s(:, :), gamma(:, :, :)
+      real(dp), allocatable :: y(:, :), s(:, :), gamma(:, :, :)
       real(dp), allocatable :: omega(:, :), gt(:, :, :)
       real(dp), allocatable :: ip1(:, :, :, :), ip2(:, :, :, :), j1(:, :, :)
       real(dp), allocatable :: rho_a(:), rho_b(:), work(:, :)
@@ -1543,13 +1543,13 @@ contains
       n = mol%nao
       naux = aux%nao
 
-      allocate (jinv(naux, naux))
-      call pic_gemm(jm12, jm12, jinv)
-
       ! `Y^P = sum_Q J^-1_PQ M^Q`, wanted by both halves of the exchange term
-      ! and by the two `rho` vectors, which are `<Y^P, D>`.
-      allocate (y(n*n, naux))
-      call pic_gemm(three, jinv, y)
+      ! and by the two `rho` vectors, which are `<Y^P, D>`. `J^-1/2` twice, for
+      ! the reason in `df_two_electron_gradient`.
+      allocate (y(n*n, naux), work(n*n, naux))
+      call pic_gemm(three, jm12, work)
+      call pic_gemm(work, jm12, y)
+      deallocate (work)
 
       allocate (rho_a(naux), rho_b(naux))
       rho_a = matmul(reshape(dm_a, [n*n]), y)
@@ -3274,8 +3274,8 @@ contains
       !! two unrestricted ones. That the ratio between the two terms is the
       !! same either way is why one routine covers both.
       !!
-      !! **The pseudo-inverse must be the SCF's.** `J^-1` is formed as
-      !! `J^-1/2 J^-1/2` from `metric_inverse_sqrt`, the same routine and the
+      !! **The pseudo-inverse must be the SCF's.** `J^-1` is applied as
+      !! `J^-1/2` twice, from `metric_inverse_sqrt`, the same routine and the
       !! same eigenvalue threshold `build_df_tensor` uses. A fitting set is
       !! near-linearly-dependent by construction, so a `J^-1` keeping different
       !! modes would differentiate a slightly different energy from the one that
@@ -3308,7 +3308,7 @@ contains
          !! other leaves a piece of a Coulomb energy that the second pass never
          !! contained, and it is the same size as the answer.
 
-      real(dp), allocatable :: three(:, :), metric(:, :), half(:, :), jinv(:, :)
+      real(dp), allocatable :: three(:, :), metric(:, :), half(:, :)
       real(dp), allocatable :: g(:), rho(:)
       real(dp), allocatable :: gamma(:, :, :), omega(:, :)
       real(dp), allocatable :: ip1(:, :, :, :), ip2(:, :, :, :), d2c(:, :, :)
@@ -3344,16 +3344,15 @@ contains
       call metric_inverse_sqrt(metric, half, error)
       if (error%has_error()) return
 
-      ! J^-1 from the square root, for the reason in the header.
-      allocate (jinv(naux, naux))
-      jinv = 0.0_dp
-      call pic_gemm(half, half, jinv)
-
       allocate (g(naux), rho(naux))
       do ip = 1, naux
          g(ip) = sum(reshape(three(:, ip), [nao, nao])*total_density)
       end do
-      rho = matmul(jinv, g)
+      ! `J^-1/2` twice and never `J^-1` itself: a product formed first carries
+      ! rounding of the size of its largest element, and the cancellation that
+      ! should remove it is then lost. HI in def2-sv(p)-jkfit moved by up to
+      ! 1e-8 hartree/bohr with the BLAS that way.
+      rho = matmul(half, matmul(half, g))
       if (.not. coulomb) rho = 0.0_dp
 
       allocate (gamma(nao, nao, naux), omega(naux, naux))
@@ -3381,16 +3380,16 @@ contains
       ! the `Z^P` back-transform to add nothing.
       if (kf /= 0.0_dp) then
          if (unrestricted) then
-            call add_exchange_channel(three, jinv, orbitals, n_occupied, kf, gamma, omega)
-            call add_exchange_channel(three, jinv, orbitals_beta, n_occupied_beta, kf, &
+            call add_exchange_channel(three, half, orbitals, n_occupied, kf, gamma, omega)
+            call add_exchange_channel(three, half, orbitals_beta, n_occupied_beta, kf, &
                                       gamma, omega)
          else
-            call add_exchange_channel(three, jinv, orbitals, n_occupied, 2.0_dp*kf, &
+            call add_exchange_channel(three, half, orbitals, n_occupied, 2.0_dp*kf, &
                                       gamma, omega)
          end if
       end if
 
-      deallocate (three, metric, half, jinv, g, rho)
+      deallocate (three, metric, half, g, rho)
 
       if (present(rs_omega)) then
          call three_centre_deriv(orb, aux, 1, ip1, omega=rs_omega)
@@ -3438,35 +3437,32 @@ contains
 
    end subroutine df_two_electron_gradient
 
-   subroutine add_exchange_channel(three, jinv, orbitals, n_occ, weight, gamma, omega)
+   subroutine add_exchange_channel(three, half, orbitals, n_occ, weight, gamma, omega)
       !! One spin channel's exchange contribution to Gamma and Omega
       !!
       !! `weight` is two for a closed shell, where the single channel carries
       !! both spins, and one for each channel of an unrestricted reference. The
       !! metric term takes half of it, which is what makes the restricted and
       !! unrestricted expressions agree when the two spins are identical.
-      ! TODO(mqc): the `f = J^-1 e` and metric loops below are naux^2 * n_occ^2
-      ! written out by hand, where every other contraction in this module goes
-      ! through `pic_gemm`. They dominate a fitted exchange gradient.
       real(dp), intent(in) :: three(:, :)     !! (nao*nao, naux)
-      real(dp), intent(in) :: jinv(:, :)      !! (naux, naux)
+      real(dp), intent(in) :: half(:, :)      !! J^-1/2, (naux, naux)
       real(dp), intent(in) :: orbitals(:, :)
       integer, intent(in) :: n_occ
       real(dp), intent(in) :: weight
       real(dp), intent(inout) :: gamma(:, :, :)   !! (nao, nao, naux)
       real(dp), intent(inout) :: omega(:, :)      !! (naux, naux)
 
-      real(dp), allocatable :: c_occ(:, :), e(:, :, :), f(:, :, :)
-      real(dp), allocatable :: tmp(:, :), block(:, :), zp(:, :)
-      integer :: nao, naux, ip, iq
+      real(dp), allocatable :: c_occ(:, :), e(:, :), f(:, :)
+      real(dp), allocatable :: tmp(:, :), block(:, :), zp(:, :), pair(:, :)
+      integer :: nao, naux, ip
 
       nao = size(orbitals, 1)
-      naux = size(jinv, 1)
+      naux = size(half, 1)
 
       if (n_occ <= 0) return
 
       allocate (c_occ(nao, n_occ), source=orbitals(:, 1:n_occ))
-      allocate (e(n_occ, n_occ, naux), f(n_occ, n_occ, naux))
+      allocate (e(n_occ*n_occ, naux), f(n_occ*n_occ, naux), pair(n_occ, n_occ))
       allocate (tmp(nao, n_occ), block(nao, nao), zp(nao, nao))
 
       ! e^P_ij = C^T (uv|P) C, one auxiliary function at a time.
@@ -3474,35 +3470,31 @@ contains
          block = reshape(three(:, ip), [nao, nao])
          tmp = 0.0_dp
          call pic_gemm(block, c_occ, tmp)
-         e(:, :, ip) = 0.0_dp
-         call pic_gemm(c_occ, tmp, e(:, :, ip), transa="T")
+         pair = 0.0_dp
+         call pic_gemm(c_occ, tmp, pair, transa="T")
+         e(:, ip) = reshape(pair, [n_occ*n_occ])
       end do
 
-      ! f = J^-1 e, over the auxiliary index for every occupied pair.
+      ! f = J^-1 e for every occupied pair, as J^-1/2 twice for the reason in
+      ! `df_two_electron_gradient`. J^-1/2 is symmetric.
       f = 0.0_dp
-      do ip = 1, naux
-         do iq = 1, naux
-            if (jinv(ip, iq) == 0.0_dp) cycle
-            f(:, :, ip) = f(:, :, ip) + jinv(ip, iq)*e(:, :, iq)
-         end do
-      end do
+      call pic_gemm(e, half, f)
+      e = 0.0_dp
+      call pic_gemm(f, half, e)
+      call move_alloc(e, f)
 
       ! Z^P = C f^P C^T, back in the AO basis, subtracted from Gamma.
       do ip = 1, naux
          tmp = 0.0_dp
-         call pic_gemm(c_occ, f(:, :, ip), tmp)
+         pair = reshape(f(:, ip), [n_occ, n_occ])
+         call pic_gemm(c_occ, pair, tmp)
          zp = 0.0_dp
          call pic_gemm(tmp, c_occ, zp, transb="T")
          gamma(:, :, ip) = gamma(:, :, ip) - weight*zp
       end do
 
       ! The metric term, sum_ij f^P_ij f^Q_ij.
-      do iq = 1, naux
-         do ip = 1, naux
-            omega(ip, iq) = omega(ip, iq) &
-                            + 0.5_dp*weight*sum(f(:, :, ip)*f(:, :, iq))
-         end do
-      end do
+      call pic_gemm(f, f, omega, transa="T", alpha=0.5_dp*weight, beta=1.0_dp)
 
    end subroutine add_exchange_channel
 
