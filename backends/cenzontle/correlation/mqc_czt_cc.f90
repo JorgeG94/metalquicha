@@ -705,9 +705,10 @@ contains
          ! assume alpha and beta share a spatial orbital. Run that way it would
          ! not fail -- it would converge, to the restricted answer for the alpha
          ! orbitals, which is a wrong number that looks like a right one.
-         call error%set(ERROR_VALIDATION, "UCCSD: density fitting is not available "// &
-                        "over an unrestricted reference. Run without an auxiliary "// &
-                        "basis, or use a restricted reference.")
+         ! `run_czt_uccsd` is the fitted one.
+         call error%set(ERROR_VALIDATION, "UCCSD: this spin-orbital path has no density "// &
+                        "fitting over an unrestricted reference; run_czt_uccsd does. "// &
+                        "Run it, or leave out the auxiliary basis here.")
          return
       end if
       if (unrestricted) then

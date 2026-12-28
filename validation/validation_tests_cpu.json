@@ -12326,6 +12326,36 @@
             "requires": "f12"
         },
         {
+            "name": "RI-CCSD over UHF/cc-pvdz-rifit OH cc-pvdz multiplicity 2 frozen 0 (CPU)",
+            "input": "inputs/cpu/mqc/uri-ccsd/cpu_oh_cc-pvdz_riccsd_f0_m2.json",
+            "expected_energy": -75.559476984008,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RI-CCSD(T) over UHF/cc-pvdz-rifit OH cc-pvdz multiplicity 2 frozen 1 (CPU)",
+            "input": "inputs/cpu/mqc/uri-ccsd/cpu_oh_cc-pvdz_riccsdt_f1_m2.json",
+            "expected_energy": -75.559385825207,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RI-CCSD over UHF/cc-pvdz-rifit CH3 cc-pvdz multiplicity 2 frozen 1 (CPU)",
+            "input": "inputs/cpu/mqc/uri-ccsd/cpu_ch3_cc-pvdz_riccsd_f1_m2.json",
+            "expected_energy": -39.713311729854,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RI-CCSD(T) over UHF/cc-pvdz-rifit CH3 cc-pvdz multiplicity 2 frozen 0 (CPU)",
+            "input": "inputs/cpu/mqc/uri-ccsd/cpu_ch3_cc-pvdz_riccsdt_f0_m2.json",
+            "expected_energy": -39.718275644635,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RI-CCSD(T) over UHF/cc-pvdz-rifit O2 cc-pvdz multiplicity 3 frozen 2 (CPU)",
+            "input": "inputs/cpu/mqc/uri-ccsd/cpu_o2_cc-pvdz_riccsdt_f2_m3.json",
+            "expected_energy": -149.986046746012,
+            "type": "unfragmented"
+        },
+        {
             "name": "RHF H2O 6-31g* on the Rys integral path (CPU)",
             "input": "inputs/cpu/mqc/eri_path/cpu_water_6-31g_st__rys.json",
             "expected_energy": -76.010317945971,

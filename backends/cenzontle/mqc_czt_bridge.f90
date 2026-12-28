@@ -81,6 +81,7 @@ module mqc_czt_bridge
                           run_czt_ump2, run_czt_uri_mp2
    use mqc_czt_cc, only: cc_result_t, run_czt_ccsd
    use mqc_czt_rcc, only: rcc_eris_t, rcc_result_t, rcc_state_t, run_czt_rccsd
+   use mqc_czt_ucc, only: ucc_result_t, run_czt_uccsd
    use mqc_czt_rcc_lambda, only: rcc_lambda_t, run_czt_rccsd_lambda
    use mqc_czt_rcc_triples_terms, only: rcc_triples_terms_t, rccsd_triples_terms
    use mqc_czt_ri_ccsd_gradient, only: czt_ri_ccsd_gradient
@@ -1819,19 +1820,6 @@ contains
          call result%error%set(ERROR_VALIDATION, "coupled cluster over a density-fitted "// &
                                "unrestricted reference is not implemented. Run the "// &
                                "reference without keywords.scf.density_fitting.")
-         result%has_error = .true.
-         return
-      end if
-
-      ! An unrestricted reference reaches the spin-orbital path, which carries
-      ! its own alpha and beta transform; the fitted route does not, because
-      ! `b_vv` has no spin blocks and would return the restricted answer built
-      ! from the alpha orbitals alone.
-      if (settings%run_cc .and. unrestricted .and. settings%corr_density_fitting) then
-         call result%error%set(ERROR_VALIDATION, "density-fitted coupled cluster needs "// &
-                               "a restricted reference: the fitted three-index block has "// &
-                               "no spin blocks. Run unrestricted coupled cluster without "// &
-                               "an auxiliary basis, or use a closed-shell system.")
          result%has_error = .true.
          return
       end if
@@ -4042,6 +4030,7 @@ contains
          block
             type(cc_result_t) :: cc
             type(rcc_result_t) :: rcc
+            type(ucc_result_t) :: ucc
             type(rcc_state_t) :: cc_state
             type(rcc_lambda_t) :: cc_lambda
             type(rcc_triples_terms_t), allocatable :: cc_triples_terms
@@ -4078,7 +4067,8 @@ contains
             f12_variant = f12_variant_from_name(settings%cc_f12_variant)
             ! Not a preference when the reference is unrestricted. The
             ! spin-adapted formulation is derived for a closed shell and has no
-            ! beta orbitals to be given; the spin-orbital one takes them.
+            ! beta orbitals to be given. Fitted, `run_czt_uccsd` takes them;
+            ! with conventional integrals the spin-orbital one does.
             if (unrestricted) spin_adapted = .false.
             ! The same split the unrestricted SCF made: the excess spin is
             ! alpha, so multiplicity 2S+1 puts S more electrons there.
@@ -4140,6 +4130,13 @@ contains
                                      settings%cc_tolerance, settings%cc_triples, &
                                      settings%verbose, rcc, error, &
                                      diis_vectors=settings%cc_diis_size, aux=corr_aux)
+               else if (unrestricted) then
+                  call run_czt_uccsd(mol, corr_aux, scf%orbitals, scf%orbitals_beta, &
+                                     scf%orbital_energies, scf%orbital_energies_beta, &
+                                     n_alpha, n_beta, frozen, settings%cc_max_iter, &
+                                     settings%cc_tolerance, settings%cc_triples, &
+                                     settings%verbose, ucc, error, &
+                                     diis_vectors=settings%cc_diis_size)
                else
                   call run_czt_ccsd(mol, scf%orbitals, scf%orbital_energies, &
                                     nelec/2, frozen, settings%cc_max_iter, &
@@ -4179,7 +4176,7 @@ contains
                return
             end if
 
-            ! The two result types carry the same components under the same
+            ! The three result types carry the same components under the same
             ! names, so everything below this line is written once.
             if (spin_adapted) then
                cc_mp2 = rcc%e_mp2
@@ -4188,6 +4185,13 @@ contains
                cc_triples = rcc%e_triples
                cc_iterations = rcc%iterations
                cc_converged = rcc%converged
+            else if (unrestricted .and. settings%corr_density_fitting) then
+               cc_mp2 = ucc%e_mp2
+               cc_singles = ucc%e_singles
+               cc_doubles = ucc%e_doubles
+               cc_triples = ucc%e_triples
+               cc_iterations = ucc%iterations
+               cc_converged = ucc%converged
             else
                cc_mp2 = cc%e_mp2
                cc_singles = cc%e_singles
@@ -4208,6 +4212,8 @@ contains
                ! machine precision, so nothing in the numbers below reveals it.
                if (spin_adapted) then
                   call logger%info("  CCSD: spin-adapted (spatial orbitals)")
+               else if (unrestricted .and. settings%corr_density_fitting) then
+                  call logger%info("  CCSD: unrestricted (spatial orbitals of each spin)")
                else
                   call logger%info("  CCSD: spin orbitals")
                end if

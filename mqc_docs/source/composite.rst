@@ -117,7 +117,7 @@ aug-cc-pVXZ fitting set either, so they are refused with the default pair.
 What is refused
 ---------------
 
-- **Open shells.** There is no unrestricted RI-CCSD(T) here. Most atoms are
+- **Open shells.** The recipe is not set up for one. Most atoms are
   open shells, so an atomization energy or a heat of formation from one
   cannot be had yet; reaction energies between closed-shell molecules can.
 - Fragmented and periodic systems, continuum solvent, effective core
