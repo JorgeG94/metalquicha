@@ -13814,6 +13814,36 @@
             "reference_note": "tools/ormas_reference/ormas_scf_reference.py with this deck's own keywords.mcscf.checkpoint file for its argument: the energy that PySCF's integrals and selected CI over every determinant of the windows, on this repository's basis JSON, give for the orbitals this program converged on, their lone pairs put on their atoms to 1e-12 radian. The script does not look for the orbitals itself. What it says of them is that its own gradient there is 5.6e-9 at the most and that no lone pair is more than 8.0e-10 radian from its atom's fullest natural orbitals, and that the frozen core is within 1e-11 of PySCF's own Hartree-Fock core. It takes no curvature, so it does not say that the point is a minimum. The deck asks for a gradient of 1e-8, at which a step gains less than the energy is known to."
         },
         {
+            "name": "RI-CCSD over UHF/cc-pvdz-rifit OH cc-pvdz multiplicity 2 frozen 0 (CPU)",
+            "input": "inputs/cpu/mqc/uri-ccsd/cpu_oh_cc-pvdz_riccsd_f0_m2.json",
+            "expected_energy": -75.559476984008,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RI-CCSD(T) over UHF/cc-pvdz-rifit OH cc-pvdz multiplicity 2 frozen 1 (CPU)",
+            "input": "inputs/cpu/mqc/uri-ccsd/cpu_oh_cc-pvdz_riccsdt_f1_m2.json",
+            "expected_energy": -75.559385825207,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RI-CCSD over UHF/cc-pvdz-rifit CH3 cc-pvdz multiplicity 2 frozen 1 (CPU)",
+            "input": "inputs/cpu/mqc/uri-ccsd/cpu_ch3_cc-pvdz_riccsd_f1_m2.json",
+            "expected_energy": -39.713311729854,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RI-CCSD(T) over UHF/cc-pvdz-rifit CH3 cc-pvdz multiplicity 2 frozen 0 (CPU)",
+            "input": "inputs/cpu/mqc/uri-ccsd/cpu_ch3_cc-pvdz_riccsdt_f0_m2.json",
+            "expected_energy": -39.718275644635,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RI-CCSD(T) over UHF/cc-pvdz-rifit O2 cc-pvdz multiplicity 3 frozen 2 (CPU)",
+            "input": "inputs/cpu/mqc/uri-ccsd/cpu_o2_cc-pvdz_riccsdt_f2_m3.json",
+            "expected_energy": -149.986046746012,
+            "type": "unfragmented"
+        },
+        {
             "name": "RHF H2O 6-31g* on the hybrid integral path (CPU)",
             "input": "inputs/cpu/mqc/eri_path/cpu_water_6-31g_st__hybrid.json",
             "expected_energy": -76.010317945971,
@@ -14003,6 +14033,68 @@
             "tolerance": 1e-06,
             "requires": "dlfind",
             "reference_note": "the two geometries differ by about 1e-5 Bohr, because the program fits the Z-vector operator of its RI-MP2 gradient and the reference does not (see GRADIENT_RI_MP2_TOLERANCE). The terms move by 2e-7 with it."
+        },
+        {
+            "name": "Composite CH3 cc-pvdz/cc-pvtz, CC in cc-pvdz, core in aug-cc-pwcvtz (CPU)",
+            "input": "inputs/cpu/mqc/composite/cpu_ch3_cc-pvdz_cc-pvtz_sp.json",
+            "expected_energy": -39.821367454734,
+            "expected_output": {
+                "composite.hf.cc-pvdz": -39.563806767208,
+                "composite.hf.cc-pvtz": -39.577474166599,
+                "composite.hf.limit": -39.578603409182,
+                "composite.mp2_correlation.cc-pvdz": -0.126565943623,
+                "composite.mp2_correlation.cc-pvtz": -0.158150312021,
+                "composite.mp2_correlation.limit": -0.171448993452,
+                "composite.ccsd_t_correction.value": -0.025533547468,
+                "composite.core_valence_correction.value": -0.045781504632
+            },
+            "output_tolerance": 1e-08,
+            "type": "unfragmented"
+        },
+        {
+            "name": "Composite OH cc-pvdz/cc-pvtz, CC in cc-pvdz, RI-MP2/cc-pvdz geometry and frequencies (CPU)",
+            "input": "inputs/cpu/mqc/composite/cpu_oh_cc-pvdz_cc-pvtz_opt.json",
+            "expected_energy": -75.658871504094,
+            "expected_output": {
+                "composite.hf.cc-pvdz": -75.393696019536,
+                "composite.hf.cc-pvtz": -75.419043628183,
+                "composite.hf.limit": -75.421137925586,
+                "composite.mp2_correlation.cc-pvdz": -0.149146251129,
+                "composite.mp2_correlation.cc-pvtz": -0.199795281693,
+                "composite.mp2_correlation.limit": -0.221121189298,
+                "composite.ccsd_t_correction.value": -0.01661238921,
+                "composite.thermochemistry.zero_point_energy": 0.008204572961,
+                "composite.thermochemistry.energy_0k": -75.650666931133,
+                "composite.thermochemistry.enthalpy": -75.647362284722,
+                "composite.thermochemistry.gibbs_energy": -75.667594191181,
+                "composite.thermochemistry.harmonic_frequencies_cm1": {
+                    "value": [
+                        3790.938
+                    ],
+                    "tolerance": 0.1
+                }
+            },
+            "output_tolerance": 1e-06,
+            "type": "unfragmented",
+            "tolerance": 1e-06,
+            "requires": "dlfind",
+            "reference_note": "the bond length and the force constant of the reference come from a polynomial through energies"
+        },
+        {
+            "name": "Composite H cc-pvdz/cc-pvtz, CC in cc-pvdz, core in aug-cc-pwcvtz (CPU)",
+            "input": "inputs/cpu/mqc/composite/cpu_h_cc-pvdz_cc-pvtz_sp.json",
+            "expected_energy": -0.499853717856,
+            "expected_output": {
+                "composite.hf.cc-pvdz": -0.49927840342,
+                "composite.hf.cc-pvtz": -0.499809811302,
+                "composite.hf.limit": -0.499853717856,
+                "composite.mp2_correlation.cc-pvdz": 0.0,
+                "composite.mp2_correlation.cc-pvtz": 0.0,
+                "composite.mp2_correlation.limit": 0.0,
+                "composite.ccsd_t_correction.value": 0.0
+            },
+            "output_tolerance": 1e-08,
+            "type": "unfragmented"
         }
     ]
 }

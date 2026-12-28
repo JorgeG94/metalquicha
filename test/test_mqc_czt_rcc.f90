@@ -23,7 +23,8 @@ module test_mqc_czt_rcc
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf
    use mqc_czt_mp2, only: mp2_result_t, run_czt_mp2
    use mqc_czt_cc, only: cc_result_t, run_czt_ccsd
-   use mqc_czt_rcc, only: rcc_result_t, run_czt_rccsd, ri_ladder_prefers_direct
+   use mqc_czt_rcc, only: rcc_result_t, run_czt_rccsd, ri_ladder_prefers_direct, &
+                          rcc_eris_t, rcc_ladder
    use omp_lib, only: omp_get_max_threads, omp_set_num_threads
    implicit none
    private
@@ -42,6 +43,7 @@ contains
                   new_unittest("spatial_ccsd_matches_pyscf_cc_pvdz", test_pyscf_reference), &
                   new_unittest("fitted_path_agrees_with_spin_orbital", test_fitted_identity), &
                   new_unittest("direct_ri_ladder_agrees_with_assembled", test_ri_ladder_direct), &
+                  new_unittest("ladder_equals_the_sum_it_stands_for", test_ladder_brute_force), &
                   new_unittest("frozen_core_agrees_between_formulations", test_frozen_identity), &
                   new_unittest("spatial_triples_equal_spin_orbital_triples", test_triples_identity), &
                   new_unittest("spatial_ccsd_does_not_depend_on_thread_count", test_thread_count) &
@@ -330,10 +332,10 @@ contains
       !!
       !! `ri_ladder_prefers_direct` chooses between assembling (ac|bd) and
       !! contracting the fitted tensor against tau without ever forming it, on
-      !! measured operation counts. Every other fitted case in this file lands
+      !! weighted operation counts. Every other molecule in this file lands
       !! on the assembling side -- water has five occupied orbitals and the
-      !! crossover needs roughly n_vir > 2 n_occ^2 -- so without this the whole
-      !! direct path would be dead code as far as the suite is concerned.
+      !! crossover needs roughly n_vir > 2 n_occ (n_occ + 1) -- so without this no
+      !! converged energy would go through the direct path at all.
       !!
       !! H2 in cc-pVDZ has one occupied orbital and nine virtual, which selects
       !! direct by a wide margin and costs almost nothing to run.
@@ -400,6 +402,130 @@ contains
       call mol%destroy()
       call aux%destroy()
    end subroutine test_ri_ladder_direct
+
+   subroutine test_ladder_brute_force(error)
+      !! `rcc_ladder` against sum_cd (ac|bd) x(i,j,c,d) with (ac|bd) held whole
+      !!
+      !! The ladder works on the even and odd parts of `x` over packed pairs, in
+      !! batches, and uses each integral twice. A slip in any of that -- a
+      !! diagonal weight, a strict pair counted from the wrong place, the first
+      !! pair of a second batch -- is a wrong number for some shapes and not for
+      !! others, so the shapes are chosen for what they exercise: 23, 25 and 33
+      !! virtuals make 276, 325 and 561 pairs against a batch of 256, and one
+      !! occupied or one virtual orbital leaves the odd part empty.
+      !!
+      !! `y` starts from random numbers and not from zero, because the ladder
+      !! adds to what it is given.
+      type(error_type), allocatable, intent(out) :: error
+
+      ! ---- Fitted, assembling (ac|bd) -----------------------------------
+      call check(error,.not. ri_ladder_prefers_direct(3, 6, 20) &
+                 .and. .not. ri_ladder_prefers_direct(6, 23, 40) &
+                 .and. .not. ri_ladder_prefers_direct(6, 25, 40) &
+                 .and. .not. ri_ladder_prefers_direct(7, 33, 40) &
+                 .and. .not. ri_ladder_prefers_direct(3, 1, 5), &
+                 "these shapes must select the assembled ladder")
+      if (allocated(error)) return
+      call compare_ladder(error, 3, 6, 20, .true., "assembled, one batch")
+      if (allocated(error)) return
+      call compare_ladder(error, 6, 23, 40, .true., "assembled, a short second batch")
+      if (allocated(error)) return
+      call compare_ladder(error, 6, 25, 40, .true., "assembled, two batches")
+      if (allocated(error)) return
+      call compare_ladder(error, 7, 33, 40, .true., "assembled, three batches")
+      if (allocated(error)) return
+      call compare_ladder(error, 3, 1, 5, .true., "assembled, one virtual")
+      if (allocated(error)) return
+
+      ! ---- Fitted, never forming (ac|bd) --------------------------------
+      call check(error, ri_ladder_prefers_direct(2, 25, 40) &
+                 .and. ri_ladder_prefers_direct(1, 12, 30) &
+                 .and. ri_ladder_prefers_direct(1, 1, 5), &
+                 "these shapes must select the direct ladder")
+      if (allocated(error)) return
+      call compare_ladder(error, 2, 25, 40, .true., "direct")
+      if (allocated(error)) return
+      call compare_ladder(error, 1, 12, 30, .true., "direct, one occupied")
+      if (allocated(error)) return
+      call compare_ladder(error, 1, 1, 5, .true., "direct, one of each")
+      if (allocated(error)) return
+
+      ! ---- From a stored (vv|vv) ----------------------------------------
+      call compare_ladder(error, 4, 7, 40, .false., "conventional, one batch")
+      if (allocated(error)) return
+      call compare_ladder(error, 2, 33, 40, .false., "conventional, three batches")
+      if (allocated(error)) return
+      call compare_ladder(error, 1, 25, 40, .false., "conventional, one occupied")
+      if (allocated(error)) return
+      call compare_ladder(error, 3, 1, 5, .false., "conventional, one virtual")
+      if (allocated(error)) return
+      call compare_ladder(error, 1, 1, 5, .false., "conventional, one of each")
+   end subroutine test_ladder_brute_force
+
+   subroutine compare_ladder(error, no, nv, naux, fitted, label)
+      !! One shape of `test_ladder_brute_force`, on one thread and on three
+      type(error_type), allocatable, intent(out) :: error
+      integer, intent(in) :: no, nv, naux
+      logical, intent(in) :: fitted   !! Hand over `b_vv`, and `vvvv` otherwise
+      character(len=*), intent(in) :: label
+
+      type(rcc_eris_t) :: eris
+      real(dp), allocatable :: b_vv(:, :), vvvv(:, :, :, :), x(:, :, :, :)
+      real(dp), allocatable :: start(:, :, :, :), expected(:, :, :, :), y(:, :, :, :)
+      integer :: a, b, c, d, i, j, threads_before, pass
+      character(len=:), allocatable :: where_from
+
+      ! (ac|bd) needs the fitted tensor symmetric in its two orbitals, and the
+      ! ladder needs x(i,j,c,d) = x(j,i,d,c). Nothing else is assumed.
+      allocate (b_vv(nv*nv, naux), x(no, no, nv, nv), start(no, no, nv, nv))
+      call random_number(b_vv)
+      b_vv = b_vv - 0.5_dp
+      do b = 1, nv
+         do a = 1, b - 1
+            b_vv((b - 1)*nv + a, :) = b_vv((a - 1)*nv + b, :)
+         end do
+      end do
+      call random_number(start)
+      do d = 1, nv
+         do c = 1, nv
+            do j = 1, no
+               do i = 1, no
+                  x(i, j, c, d) = start(i, j, c, d) + start(j, i, d, c) - 1.0_dp
+               end do
+            end do
+         end do
+      end do
+
+      vvvv = reshape(matmul(b_vv, transpose(b_vv)), [nv, nv, nv, nv])
+      expected = start
+      do d = 1, nv
+         do c = 1, nv
+            do b = 1, nv
+               do a = 1, nv
+                  expected(:, :, a, b) = expected(:, :, a, b) + vvvv(a, c, b, d)*x(:, :, c, d)
+               end do
+            end do
+         end do
+      end do
+
+      if (fitted) then
+         call move_alloc(b_vv, eris%b_vv)
+      else
+         call move_alloc(vvvv, eris%vvvv)
+      end if
+
+      threads_before = omp_get_max_threads()
+      do pass = 1, 2
+         call omp_set_num_threads(merge(1, 3, pass == 1))
+         where_from = label//merge(" on one thread   ", " on three threads", pass == 1)
+         y = start
+         call rcc_ladder(eris, x, no, nv, y)
+         call omp_set_num_threads(threads_before)
+         call check(error, maxval(abs(y - expected)) < 1.0e-11_dp, &
+                    "the ladder is not its sum: "//where_from)
+         if (allocated(error)) return
+      end do
+   end subroutine compare_ladder
 
    subroutine test_frozen_identity(error)
       !! And they must still agree with a core orbital frozen

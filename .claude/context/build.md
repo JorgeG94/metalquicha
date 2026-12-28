@@ -65,10 +65,29 @@ target does not build them.
 |----------|--------|
 | gfortran 11+ | Full support |
 | Intel ifort | Full support |
-| Intel ifx | Full support |
+| Intel ifx | Full support, built with 2026.2; 2025.0 and 2025.1 stop with an internal error on `mqc_json_config_reader.f90` |
 | nvfortran | Partial (no tblite) |
-| LLVM Flang | Partial (no tblite) |
+| LLVM Flang | Partial (no tblite); 22, not 20, and the Makefile generator |
 | LFortran 0.66 | Library only, serial build; see "Building serially" |
+
+`.github/workflows/compilers.yml` builds gfortran 11 and 15, ifx and flang on
+every pull request. What that took:
+
+- **gfortran 11 miscompiles a function returning an allocatable `len=:`
+  array**: every element lands on the first. It shows as "basis set file not
+  found". Give such a result a fixed length.
+- **flang under Ninja loses submodule dependencies.** Its preprocessor folds a
+  long line, CMake scans the folded text, and a submodule is compiled before
+  its parent. The Makefile generator scans the source itself.
+- **flang 20 miscompiles json-fortran**: every deck ends in a segmentation
+  fault before anything is printed. json-fortran on its own shows it, at any
+  optimisation; 22 is right.
+- conda-forge's flang ships no `omp_lib`.
+- **An absent optional `allocatable` may not be passed on to an optional dummy
+  that is not `allocatable`.** gfortran and ifx let it through; flang reads a
+  null descriptor and crashes. Give the inner dummy the attribute, or test
+  `present` before the call.
+- conda-forge's ifx needs `-latomic`.
 
 ## Dependencies
 
@@ -95,9 +114,9 @@ cmake -DCMAKE_BUILD_TYPE=Coverage-mqc -B build && cmake --build build && cmake -
 
 ## CI: what runs when, and the dependency cache
 
-- Only lint (`check-precommit.yml`) runs on a push, for now, and the docs deploy on `main`. The builds, tests and coverage are started by hand, from the Actions tab or with `gh workflow run <file> --ref <branch>`. The `LONG` tests run on `main`, and elsewhere only when the `long_tests` box is ticked. Start the matrix on `main` after a pin moves, or the cache stays empty.
+- A pull request runs lint (`check-precommit.yml`), the compiler builds (`compilers.yml`) and LFortran. `main` runs those, nvfortran and the docs deploy. The feature matrix with its tests, and coverage, are started by hand for now, from the Actions tab or with `gh workflow run <file> --ref <branch>`. The `LONG` tests run on `main`, and elsewhere only when the `long_tests` box is ticked. Start the matrix on `main` after a pin moves, or the cache stays empty.
 - Lint runs first. The matrix and coverage call `check-precommit.yml` as their first job and wait for it, because `needs` cannot reach another workflow. On `main` they do not wait.
-- nvfortran takes an hour and a half. If the others go back to running on a push, keep it to `main`.
+- nvfortran takes forty minutes to an hour for the executable alone, so it runs on `main` only. Start it by hand on a branch that might trouble it.
 - The matrix and nvfortran cache `build/_deps`, built by the target `mqc_dependencies`. Only `main` saves, branches read. The configure is always from scratch and this project's own objects are never in it.
 - The key carries the CPU, because Release is `-march=native` and hosted runners are not all the same machine; the compilers, because `environment.yml` does not pin them; and the hash of `cmake/**`, so moving a pin misses. A miss costs only the old build time.
 - Object timestamps are what makes it work: the archive keeps them, so the restored objects are newer than the restored sources. Anything that touches `_deps/*-src` at configure time makes the cache useless without breaking anything; the number of `Building` lines in "Build the dependencies" shows it.

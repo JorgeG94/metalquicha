@@ -27,10 +27,11 @@
 # needs beside it.
 name: lfortran build
 
-# By hand only, for now: the runners could not keep up with a run per push.
-# Actions tab, "Run workflow", pick the branch; or
-# `gh workflow run lfortran-build.yml --ref <branch>`.
+# On every pull request: it takes five minutes.
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 concurrency:

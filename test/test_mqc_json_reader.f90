@@ -6394,7 +6394,7 @@ contains
       type(driver_config_t) :: driver_config
       type(error_t) :: parse_error
 
-      call write_deck('"method": "ri-mp2"', "Composite", "", "", two_atoms())
+      call write_deck('"method": "ri-mp2", "unrestricted": true', "Composite", "", "", two_atoms())
       call read_deck(config, parse_error)
       call check(error,.not. parse_error%has_error(), parse_error%get_message())
       if (allocated(error)) return
@@ -6469,6 +6469,7 @@ contains
       call refuse(RI_MP2//', "aux_basis": "def2-universal-jkfit"', "Composite", &
                   '"scf": {"density_fitting": true}, "correlation": {"aux_basis": "cc-pvtz-rifit"}', &
                   "exact Hartree-Fock")
+      call refuse(RI_MP2//', "restricted_open": true', "Composite", "", "unrestricted reference")
 
    contains
 

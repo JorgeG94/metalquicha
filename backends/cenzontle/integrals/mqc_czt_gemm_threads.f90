@@ -17,6 +17,7 @@ module mqc_czt_gemm_threads
 
    public :: gemm_over_columns
    public :: gemm_over_inner
+   public :: gemm_tiled
    public :: getrf_threaded
 
    integer, parameter :: LU_PANEL = 256
@@ -28,6 +29,9 @@ module mqc_czt_gemm_threads
 
    integer(int64), parameter :: PARTIAL_LIMIT = 2_int64*1024_int64**3
       !! Bytes all threads' partial products of `gemm_over_inner` may hold together
+
+   real(dp), parameter :: TILE_ABOVE = 1.0e6_dp
+      !! `gemm_tiled` opens a parallel region for more multiplications than this
 
 contains
 
@@ -128,6 +132,71 @@ contains
       deallocate (part)
       !$omp end parallel
    end subroutine gemm_over_inner
+
+   subroutine gemm_tiled(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+      !! C = alpha op(A) op(B) + beta C, with C cut into tiles across threads
+      !!
+      !! The BLAS's own argument list, so an operand may be a block of rows of a
+      !! larger array, named by its first element, and nothing is copied. C is
+      !! cut into columns, and into rows as well when it has fewer columns than
+      !! there are threads. `transa` and `transb` are "N" or "T". For calls from
+      !! outside a parallel region.
+      !!
+      !! No extent has to be positive: an empty result returns at once and an
+      !! empty sum leaves `beta C`.
+      character(len=1), intent(in) :: transa, transb
+      integer, intent(in) :: m, n, k, lda, ldb, ldc
+      real(dp), intent(in) :: alpha, beta
+      real(dp), intent(in) :: a(int(lda, int64)*(merge(k, m, transa == "N") - 1) + merge(m, k, transa == "N"))
+      real(dp), intent(in) :: b(int(ldb, int64)*(merge(n, k, transb == "N") - 1) + merge(k, n, transb == "N"))
+      real(dp), intent(inout) :: c(int(ldc, int64)*(n - 1) + m)
+
+      integer :: threads, col_tiles, row_tiles, tile, row_tile, col_tile, r0, r1, c0, c1, col
+      integer(int64) :: at_a, at_b, at_c
+
+      if (m < 1 .or. n < 1) return
+      if (k < 1) then
+         do col = 1, n
+            at_c = int(ldc, int64)*(col - 1)
+            if (beta == 0.0_dp) then   ! C may be undefined, as for the BLAS
+               c(at_c + 1:at_c + m) = 0.0_dp
+            else
+               c(at_c + 1:at_c + m) = beta*c(at_c + 1:at_c + m)
+            end if
+         end do
+         return
+      end if
+
+      threads = max(1, omp_get_max_threads())
+      if (real(m, dp)*real(n, dp)*real(k, dp) < TILE_ABOVE) threads = 1
+      if (threads == 1) then
+         call pic_dgemm_x(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+         return
+      end if
+      col_tiles = min(threads, n)
+      row_tiles = min((threads + col_tiles - 1)/col_tiles, m)
+
+      !$omp parallel do default(none) &
+      !$omp    shared(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc, &
+      !$omp           col_tiles, row_tiles) &
+      !$omp    private(tile, row_tile, col_tile, r0, r1, c0, c1, at_a, at_b, at_c) &
+      !$omp    schedule(static)
+      do tile = 0, row_tiles*col_tiles - 1
+         col_tile = tile/row_tiles
+         row_tile = tile - col_tile*row_tiles
+         c0 = int(int(col_tile, int64)*n/col_tiles)
+         c1 = int(int(col_tile + 1, int64)*n/col_tiles)
+         r0 = int(int(row_tile, int64)*m/row_tiles)
+         r1 = int(int(row_tile + 1, int64)*m/row_tiles)
+         if (r1 <= r0 .or. c1 <= c0) cycle
+         at_a = merge(int(r0, int64), int(lda, int64)*r0, transa == "N") + 1
+         at_b = merge(int(ldb, int64)*c0, int(c0, int64), transb == "N") + 1
+         at_c = int(ldc, int64)*c0 + r0 + 1
+         call pic_dgemm_x(transa, transb, r1 - r0, c1 - c0, k, alpha, a(at_a), lda, &
+                          b(at_b), ldb, beta, c(at_c), ldc)
+      end do
+      !$omp end parallel do
+   end subroutine gemm_tiled
 
    subroutine getrf_threaded(n, a, ipiv, info, threads)
       !! LU with partial pivoting, the trailing updates split across threads

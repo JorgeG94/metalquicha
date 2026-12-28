@@ -11,6 +11,9 @@ target_sources(
           mqc_czt_cc.f90
           mqc_czt_rcc_f12.f90
           mqc_czt_rcc.f90
+          mqc_czt_ucc_blocks.f90
+          mqc_czt_ucc_triples.f90
+          mqc_czt_ucc.f90
           mqc_czt_rcc_triples_terms.f90
           mqc_czt_rcc_lambda.f90
           mqc_czt_rcc_density.f90

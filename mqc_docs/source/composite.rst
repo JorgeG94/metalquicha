@@ -29,8 +29,7 @@ basis defaults to ``cc-pvtz``. Step 1 needs a build with the optimizer
 ``"optimize": false`` and a geometry that is already the minimum at that level.
 
 Run it on one MPI rank and give it threads (``OMP_NUM_THREADS``). The molecule is
-taken whole and its Hessian is analytic, so there is nothing to share between
-ranks, and more than one is refused.
+taken whole, so more than one rank is refused.
 
 The energy
 ----------
@@ -56,6 +55,31 @@ numbers are :math:`L`:
 
 the first from Karton and Martin [KartonMartin2006]_, the second from Halkier
 and co-workers [Halkier1998]_.
+
+Open shells and atoms
+---------------------
+
+An open shell needs only its ``molecular_multiplicity``. Every step then runs over
+an unrestricted Hartree-Fock reference. The Hessian is differenced from analytic
+gradients, which costs more than the analytic one of a closed shell.
+
+An atom skips the geometry and has no frequencies, so an atomization energy is one
+run for the molecule and one for each kind of atom:
+
+.. math::
+
+   D_0 = \sum_\mathrm{atoms} E - E_0(\mathrm{molecule})
+
+with ``total_energy`` for the atoms, whose ``energy_0k`` is the same number, and
+``energy_0k`` for the molecule. Two things to know:
+
+- **Read** ``<S^2>`` **in the log.** RI-MP2 is unreliable over a reference that mixes
+  in higher spin states, and so are the geometry and the frequencies taken from it.
+  The CN radical has 1.03 where a doublet has 0.75, and RI-MP2/cc-pVDZ puts its
+  stretch at 2843 cm\ :sup:`-1`, near 40 % too high.
+- **Nothing is added for spin-orbit splitting.** The ground level of an atom such as
+  carbon, oxygen or fluorine lies below the average the calculation gives, by a few
+  tenths of a kcal/mol, and by more in the second row.
 
 This is not G3, and not ccCA either. It has G3's shape, without
 G3's basis sets and without its *higher level correction*, a term fitted to
@@ -117,9 +141,7 @@ aug-cc-pVXZ fitting set either, so they are refused with the default pair.
 What is refused
 ---------------
 
-- **Open shells.** There is no unrestricted RI-CCSD(T) here. Most atoms are
-  open shells, so an atomization energy or a heat of formation from one
-  cannot be had yet; reaction energies between closed-shell molecules can.
+- A restricted open-shell reference (``model.restricted_open``).
 - Fragmented and periodic systems, continuum solvent, effective core
   potentials, relativistic Hamiltonians and quantum nuclei.
 - A fitted or COSX Hartree-Fock reference, spin-scaled or local MP2.
