@@ -593,7 +593,8 @@ that is *not* the JSON path:
    ``settings%mcscf`` (a ``cuest_scf_settings_t``'s ``mcscf_config_t``,
    ``mqc_cuest_iface.f90``) field by field from ``this%options``, and **does
    not copy** ``n_states``/``state_weights`` into it -- add that copy.
-6. ``run_czt_mcscf`` in ``backends/cenzontle/mqc_czt_bridge.f90`` must refuse
+6. ``run_czt_mcscf`` in
+   ``backends/cenzontle/mqc_czt_bridge_implementation.f90`` must refuse
    ``settings%mcscf%n_states > 1`` combined with
    ``allocated(settings%mcscf%ormas_subspaces)`` by name (SA + ORMAS is out of
    scope; there is no transition-density machinery for a restricted space and

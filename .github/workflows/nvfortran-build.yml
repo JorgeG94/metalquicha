@@ -16,13 +16,18 @@ name: nvfortran build
 
 # On main only: the library and the executable alone take forty minutes to an
 # hour, too long to hold a pull request for. The test programs are built only
-# when this is started by hand, which is also how to try a branch before it
-# merges: Actions tab, "Run workflow"; or
+# when this is started by hand with the box left ticked. That is also how to try
+# a branch before it merges: Actions tab, "Run workflow"; or
 # `gh workflow run nvfortran-build.yml --ref <branch>`.
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      tests:
+        description: Build the test programs too
+        type: boolean
+        default: true
 
 # One build per branch, superseding the one before it. `github.ref` and not the
 # workflow name, or every branch cancels every other one.
@@ -151,4 +156,4 @@ jobs:
         # The runner has four cores and 16 GB.
         run: |
           cmake --build build -j 4 \
-            ${{ github.event_name != 'workflow_dispatch' && '--target mqc' || '' }}
+            ${{ !inputs.tests && '--target mqc' || '' }}

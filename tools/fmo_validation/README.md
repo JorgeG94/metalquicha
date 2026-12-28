@@ -91,7 +91,7 @@ Hartree-Fock. Frozen core is `core_orbital_count` per group (1 for a monomer,
 
 RI-MP2 disagrees with canonical MP2 by ~5e-5 Eh here -- larger than a proper
 `-rifit` correlation basis would give. That is expected and is not a bug in
-this script: `correlation_aux_basis` in `mqc_czt_bridge.f90` itself warns
+this script: `correlation_aux_basis` in `mqc_czt_bridge_implementation.f90` itself warns
 that a JKFIT set is "not a correlation-fitting (RIFIT) set" whenever nothing
 better is named, and uses it anyway, which is exactly the default this script
 reproduces.
