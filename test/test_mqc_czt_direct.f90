@@ -19,7 +19,7 @@ module test_mqc_czt_direct
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
    use mqc_czt_integrals, only: czt_molecule_t, build_czt_molecule, set_eri_path, &
-                                eri_path_name, quartet_on_rotaxis, &
+                                eri_path_name, quartet_on_rotaxis, quartet_prefers_rotaxis, &
                                 rotaxis_libfint_covers, quartet_on_hgp, &
                                 hgp_libfint_covers, eri_grad_dispatch_t, &
                                 build_eri_grad_dispatch, rotaxis_grad_cached, &
@@ -84,6 +84,8 @@ contains
       testsuite = [ &
                   new_unittest("the_integral_path_defaults_to_hybrid", &
                                test_default_path), &
+                  new_unittest("hybrid_takes_rotaxis_on_contracted_shells", &
+                               test_hybrid_rule), &
                   new_unittest("nosym_matches_the_fast_build_on_a_symmetric_density", &
                                test_nosym_symmetric), &
                   new_unittest("the_rotated_axis_path_builds_the_same_fock_matrix", &
@@ -466,6 +468,43 @@ contains
       call check(error, trim(config%scf%eri_path) == default_path, &
                  "a deck without eri_path does not get the backend's default")
    end subroutine test_default_path
+
+   subroutine test_hybrid_rule(error)
+      !! `hybrid` takes the rotated axis on contracted quartets with two p shells
+      !!
+      !! Water in STO-3G is three primitives everywhere: O s, s, p, then H s, H s.
+      !! In 6-31G the last shell of all is a single primitive.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(czt_molecule_t) :: contracted, split
+      type(error_t) :: err
+      real(dp) :: c(3, 3)
+
+      c = reshape([0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.4_dp, 1.1_dp, 0.0_dp, -1.4_dp, 1.1_dp], [3, 3])
+      call build_czt_molecule([8, 1, 1], ["O ", "H ", "H "], c, "sto-3g", contracted, err)
+      if (.not. err%has_error()) then
+         call build_czt_molecule([8, 1, 1], ["O ", "H ", "H "], c, "6-31g", split, err)
+      end if
+      if (err%has_error()) then
+         call check(error, .false., "setup failed: "//err%get_message())
+         return
+      end if
+
+      call check(error, quartet_prefers_rotaxis([2, 0, 2, 0], contracted%bas), &
+                 "(ps|ps) of contracted shells must take the rotated axis")
+      if (.not. allocated(error)) then
+         call check(error,.not. quartet_prefers_rotaxis([2, 0, 0, 0], contracted%bas), &
+                    "(ps|ss) must not take the rotated axis")
+      end if
+      if (.not. allocated(error)) then
+         call check(error,.not. any([quartet_prefers_rotaxis([2, 2, 2, split%nbas - 1], split%bas), &
+                                     quartet_prefers_rotaxis([3, 3, 3, split%nbas - 1], split%bas), &
+                                     quartet_prefers_rotaxis([4, 4, 4, split%nbas - 1], split%bas)]), &
+                    "a quartet with a single-primitive shell must not take the rotated axis")
+      end if
+      call contracted%destroy()
+      call split%destroy()
+   end subroutine test_hybrid_rule
 
    subroutine test_hgp_coverage(error)
       !! `HGP_MAX_L` never sends libfint a quartet it does not cover

@@ -287,6 +287,8 @@ SWEEPS = [
     # at all, and so the one that exercises the undecided form.
     ("6-31g*", ALL),
     ("6-31g**", ALL),
+    # Many single-primitive shells beside contracted ones, with spherical d.
+    ("6-311g**", ["ch4", "nh3", "water", "hf", "h2s", "hcl"]),
 ]
 
 # Density fitting, as (molecule, orbital basis, auxiliary basis). A separate
@@ -307,6 +309,7 @@ SWEEPS = [
 OPEN_SHELL = [
     ("oh", "sto-3g", 2),
     ("oh", "cc-pvdz", 2),
+    ("oh", "6-311g**", 2),
     # The case that found the DIIS start delay. Extrapolating from the first
     # iteration converged it to a sigma-hole state 158 mHartree above the
     # pi-hole ground state, with the pi pair still degenerate to six digits --
@@ -734,6 +737,7 @@ DFT_CASES = [
     ("water", "cc-pvdz", "svwn", 3),
     ("water", "cc-pvdz", "pbe", 3),
     ("water", "cc-pvdz", "b3lyp", 3),
+    ("water", "6-311g**", "b3lyp", 3),
     ("water", "cc-pvdz", "pbe0", 3),
     ("water", "cc-pvdz", "tpss", 3),
     ("water", "cc-pvdz", "m06-l", 3),
@@ -1070,6 +1074,8 @@ GRADIENT_CASES = [
     ("ch4", "6-31g**", "", "", 1),       # Cartesian d functions
     ("nh3", "cc-pvdz", "", "", 1),
     ("ch3", "cc-pvdz", "", "", 2),       # unrestricted
+    ("nh3", "6-311g**", "", "", 1),
+    ("ch3", "6-311g**", "", "", 2),
     ("water", "cc-pvdz", "cc-pvdz-rifit", "", 1),   # density fitted
     ("water", "cc-pvdz", "", "svwn", 1),            # LDA
     ("water", "cc-pvdz", "", "pbe", 1),             # GGA
@@ -6156,8 +6162,8 @@ def minimal_basis_entries(written, dry_run):
     return entries
 
 
-#: Cases run a second time with `keywords.scf.eri_path` set to `rys`, named by
-#: the deck they repeat. Every other deck leaves the key out and runs on the
+#: Cases run again with `keywords.scf.eri_path` set, named by the deck they
+#: repeat: ERI_PATH_CASES on `rys`, ERI_EVERY_PATH_CASES on each named path. Every other deck leaves the key out and runs on the
 #: default, `hybrid`, which reaches the kernels of both `rotaxis` and `hgp`. A
 #: path no deck names goes untested: `hybrid` once ignored the range-separation
 #: parameter with this suite green.
@@ -6176,10 +6182,16 @@ ERI_PATH_CASES = [
     "gradient/cpu_ch3_cc-pvdz_grad",
     "gradient/cpu_water_cc-pvdz_b3lyp_grad",
 ]
+ERI_EVERY_PATH_CASES = [
+    "rhf/cpu_water_6-311g_st__st_",
+    "uhf/cpu_oh_6-311g_st__st__m2",
+    "gradient/cpu_nh3_6-311g_st__st__grad",
+]
+ERI_PATH_LABELS = {"rys": "Rys", "rotaxis": "rotated-axis", "hgp": "Head-Gordon-Pople"}
 
 
 def eri_path_entries(tests, written, dry_run):
-    """The cases of ERI_PATH_CASES, on the Rys integral path.
+    """The cases of ERI_PATH_CASES and ERI_EVERY_PATH_CASES, on their paths.
 
     Derived from `tests`, the entries already made: same deck but for the one
     key, same reference. The path is not part of the physics, so PySCF's number
@@ -6187,16 +6199,18 @@ def eri_path_entries(tests, written, dry_run):
     """
     by_input = {t["input"]: t for t in tests}
     entries = []
-    for case in ERI_PATH_CASES:
+    for case, path in ([(case, "rys") for case in ERI_PATH_CASES]
+                       + [(case, path) for case in ERI_EVERY_PATH_CASES
+                          for path in ERI_PATH_LABELS]):
         source = by_input[deck_for(CPU_MQC, case)]
-        deck = deck_for(f"{CPU_MQC}/eri_path", case.split("/")[1] + "_rys")
+        deck = deck_for(f"{CPU_MQC}/eri_path", case.split("/")[1] + f"_{path}")
         written.add(str((VALIDATION / deck).relative_to(INPUTS)))
         if not dry_run:
             d = json.loads((VALIDATION / source["input"]).read_text())
-            d["keywords"]["scf"]["eri_path"] = "rys"
+            d["keywords"]["scf"]["eri_path"] = path
             _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
         entry = dict(source)
-        entry["name"] = source["name"].replace(" (CPU)", " on the Rys integral path (CPU)")
+        entry["name"] = source["name"].replace(" (CPU)", f" on the {ERI_PATH_LABELS[path]} integral path (CPU)")
         entry["input"] = deck
         entries.append(entry)
         print(f"{entry['name']}: reference of {source['input']}", flush=True)
@@ -6920,7 +6934,7 @@ def main():
                          "into the existing manifest, leaving every other "
                          "entry and deck untouched")
     ap.add_argument("--only-eri-path", action="store_true",
-                    help="write only the decks on the Rys integral path and "
+                    help="write only the decks that name an integral path and "
                          "splice their entries into the existing manifest, "
                          "leaving every other entry and deck untouched")
     ap.add_argument("--only-x2c", action="store_true",
