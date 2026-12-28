@@ -29,58 +29,42 @@ contains
                   new_unittest("simplex_min_stays_on_the_simplex", test_simplex), &
                   new_unittest("adiis_keeps_the_newest_at_its_own_minimum", test_adiis_zero), &
                   new_unittest("energy_schemes_interpolate_where_diis_does_not", test_hull), &
-                  new_unittest("ediis_adiis_match_pyscf_coefficients", test_vs_pyscf), &
+                  new_unittest("adiis_matches_pyscf_coefficients", test_vs_pyscf), &
+                  new_unittest("ediis_is_exact_for_a_linear_fock", test_ediis_exact), &
                   new_unittest("energy_based_push_without_a_density_is_rejected", &
                                test_push_needs_density) &
                   ]
    end subroutine collect_mqc_diis
 
    subroutine test_vs_pyscf(error)
-      !! Both energy models against `pyscf.scf.diis`, coefficient by coefficient
+      !! ADIIS against `pyscf.scf.diis`, coefficient by coefficient
       !!
-      !! This is the test that decides whether the port is right, and it exists
-      !! because the arithmetic has one place where the literature and the
-      !! reference implementation disagree: the published EDIIS functional
-      !! carries a 1/2 on its correction term and `ediis_minimize` does not.
-      !! Following PySCF is a choice, so it has to be checked against PySCF and
-      !! not against the paper.
+      !! Not EDIIS: `ediis_minimize` has a factor of 4 too much on its correction
+      !! term, see `test_ediis_exact`.
       !!
       !! The history below is synthetic and chosen for two properties a real
       !! one would not reliably have. `df` is markedly **non-symmetric**, so an
       !! implementation that mirrored one triangle onto the other -- the
       !! tempting thing, since the neighbouring DIIS overlap cache is symmetric
-      !! -- gives different numbers here. And both answers put a **zero** on the
+      !! -- gives different numbers here. And the answer puts a **zero** on the
       !! middle entry, which sits on the boundary of the simplex where the
       !! `x^2 / sum x^2` parameterisation is singular; a minimiser that cannot
       !! reach the boundary lands somewhere else.
       !!
-      !! Reference values from pyscf 2.14, `ediis_minimize` and
-      !! `adiis_minimize` on the same `df` and energies.
+      !! Reference values from pyscf 2.14, `adiis_minimize` on the same `df`.
       type(error_type), allocatable, intent(out) :: error
 
       real(dp), parameter :: DF(3, 3) = reshape([ &
                                                 0.990_dp, 0.930_dp, 0.765_dp, &
                                                 0.650_dp, 0.635_dp, 0.550_dp, &
                                                 0.355_dp, 0.4175_dp, 0.430_dp], [3, 3])
-      real(dp), parameter :: ES(3) = [-1.00_dp, -1.20_dp, -1.25_dp]
-      real(dp), parameter :: EDIIS_REF(3) = [0.291666666804_dp, 0.0_dp, 0.708333333196_dp]
       real(dp), parameter :: ADIIS_REF(3) = [0.249999999908_dp, 0.0_dp, 0.750000000092_dp]
       real(dp), parameter :: TOL = 1.0e-6_dp
-         !! Far tighter than the factor of two the 1/2 would introduce, and
-         !! loose enough for two different minimisers reaching the same point.
+         !! Loose enough for two different minimisers reaching the same point.
 
       real(dp), allocatable :: c(:)
       logical :: ok
       integer :: i
-
-      call ediis_coefficients(ES, DF, 3, c, ok)
-      call check(error, ok, "EDIIS should produce coefficients")
-      if (allocated(error)) return
-      do i = 1, 3
-         call check(error, abs(c(i) - EDIIS_REF(i)) < TOL, "EDIIS coefficient disagrees with pyscf")
-         if (allocated(error)) return
-      end do
-      deallocate (c)
 
       call adiis_coefficients(DF, 3, c, ok)
       call check(error, ok, "ADIIS should produce coefficients")
@@ -91,6 +75,59 @@ contains
       end do
       deallocate (c)
    end subroutine test_vs_pyscf
+
+   subroutine test_ediis_exact(error)
+      !! For `F = h + G D`, as in Hartree-Fock, the model is the energy of the mixed
+      !! density itself
+      !!
+      !! So no other mixture may have a lower energy, computed here without the
+      !! model, and ADIIS, which is exact for the same reason, must agree.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: H(2) = [-1.0_dp, -0.4_dp]
+      real(dp), parameter :: G(2, 2) = reshape([0.9_dp, 0.3_dp, 0.3_dp, 0.5_dp], [2, 2])
+      real(dp), parameter :: D(2, 3) = reshape([2.0_dp, 0.1_dp, 0.3_dp, 1.6_dp, 0.1_dp, 0.2_dp], [2, 3])
+      integer, parameter :: STEPS = 50
+
+      real(dp), allocatable :: c(:), c_adiis(:)
+      real(dp) :: df(3, 3), energies(3), lowest
+      logical :: ok
+      integer :: i, j
+
+      do j = 1, 3
+         energies(j) = mixed_energy(real([merge(1, 0, j == 1), merge(1, 0, j == 2), merge(1, 0, j == 3)], dp))
+         do i = 1, 3
+            df(i, j) = dot_product(D(:, i), H + matmul(G, D(:, j)))
+         end do
+      end do
+      lowest = huge(1.0_dp)
+      do i = 0, STEPS
+         do j = 0, STEPS - i
+            lowest = min(lowest, mixed_energy(real([i, j, STEPS - i - j], dp)/STEPS))
+         end do
+      end do
+
+      call ediis_coefficients(energies, df, 3, c, ok)
+      call check(error, ok, "EDIIS should produce coefficients")
+      if (allocated(error)) return
+      call check(error, count(c > 1.0e-3_dp) > 1, "the test needs a mixture as the answer")
+      if (allocated(error)) return
+      call check(error, mixed_energy(c) < lowest + 1.0e-10_dp, "EDIIS missed the lowest energy")
+      if (allocated(error)) return
+      call adiis_coefficients(df, 3, c_adiis, ok)
+      call check(error, maxval(abs(c - c_adiis)) < 1.0e-5_dp, "EDIIS and ADIIS should agree")
+
+   contains
+
+      pure real(dp) function mixed_energy(c) result(energy)
+         real(dp), intent(in) :: c(3)
+         real(dp) :: mix(2)
+
+         mix = matmul(D, c)
+         energy = dot_product(mix, H + 0.5_dp*matmul(G, mix))
+      end function mixed_energy
+
+   end subroutine test_ediis_exact
 
    subroutine test_push_needs_density(error)
       !! An energy-based push with no density is refused, and changes nothing

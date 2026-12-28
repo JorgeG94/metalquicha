@@ -103,9 +103,9 @@ other way far looser.
 
    **The energy metric can stop early, and silently.** An accelerator that
    *interpolates* rather than extrapolates can hold ``dE`` still while the
-   commutator stays large: EDIIS on water/6-31G sits at ``dE`` of 5.7e-13 with
-   a commutator of 1.1e-2, and an energy-only test stops there -- 5.8e-5
-   hartree from the answer. Selecting ``energy`` alongside ``ediis`` or
+   commutator stays large: an earlier EDIIS, whose model had a wrong
+   factor, sat at ``dE`` of 5.7e-13 with a commutator of 1.1e-2 on water/6-31G,
+   and an energy-only test stopped there -- 5.8e-5 hartree from the answer. Selecting ``energy`` alongside ``ediis`` or
    ``adiis`` prints a warning for this reason. Prefer ``commutator`` if you
    want one measure, or ``standard`` if you want the safe default.
 
@@ -113,12 +113,11 @@ other way far looser.
 stopped moving. They do not say it stopped at a stationary point, and an SCF can
 hold both small while :math:`FDS - SDF` is nowhere near zero. Any scheme that
 *interpolates* rather than extrapolates will do it, because a stalled
-interpolation moves the density hardly at all. EDIIS on water/6-31G pins at a
-commutator of 1.2e-2 for seven iterations while ``dE`` sits at 1e-12 and ``dD``
-at 1e-11; without the commutator the SCF stops there, 5.9e-5 Hartree from the
-answer. On water/def2-SVP the same failure has been seen at 0.11 Hartree. That
-stall is a property of the scheme rather than an accident -- see
-:ref:`accelerators`, which is where the schemes that cause it are described.
+interpolation moves the density hardly at all. An EDIIS with a wrong factor in
+its model pinned water/6-31G at a commutator of 1.2e-2 for seven iterations
+while ``dE`` sat at 1e-12 and ``dD`` at 1e-11; without the commutator the SCF
+stopped there, 5.9e-5 Hartree from the answer. The factor is corrected, but any
+interpolation can stall. See :ref:`accelerators` for the schemes.
 
 .. _gradient-tolerance:
 
@@ -337,30 +336,11 @@ to check that the keyword took effect.** Two things do say so: an invalid name
 is refused, and a non-default accelerator prints a line naming itself when the
 SCF starts.
 
-**EDIIS can stall just above the switch.** Because the threshold is a fixed
-number and the stall is a property of the system, an SCF can settle at a
-commutator slightly the wrong side of it and stay there, running the slower
-algorithm precisely where it has stopped helping. Water / 6-31G / RHF, with
-``accelerator: ediis``:
+**For Hartree-Fock, EDIIS and ADIIS are the same method.** Both models are then
+the exact energy of the mixed density, so the two runs agree to rounding while
+they are active. With a density functional they differ.
 
-.. code-block:: text
-
-    iter          energy        dD          commutator
-       3   -75.983865252943   1.334E-03      1.975E-02
-       4   -75.984014411771   2.563E-12      1.191E-02
-       5   -75.984014411771   3.520E-04      1.191E-02
-       6   -75.984037428504   1.059E-03      9.313E-03
-
-It sits at ``1.191E-02`` against a switch of ``1e-2``, with the density
-momentarily not moving at all, and only then falls through and grinds down.
-The same molecule takes 8 iterations under DIIS and 12 under EDIIS. The symptom
-a user sees is "EDIIS is slower"; the cause is that it is stuck just the wrong
-side of a threshold. How long it lasts varies with the system -- runs of two and
-of seven iterations have both been observed.
-
-``ACCEL_SWITCH`` is a compile-time parameter. There is no keyword for it, so
-when this happens the available answer is to use ``diis``, not to move the
-threshold.
+``ACCEL_SWITCH`` is a compile-time parameter. There is no keyword for it.
 
 When to reach for one
 ^^^^^^^^^^^^^^^^^^^^^
