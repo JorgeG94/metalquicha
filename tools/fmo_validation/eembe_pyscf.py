@@ -157,7 +157,7 @@ add it:
     else ``cuest_scf_settings_t%aux_basis_set``'s own default,
     ``"def2-universal-jkfit"`` (`mqc_cuest_iface.f90`) -- the *same* default
     used for SCF density fitting; ``correlation_aux_basis`` in
-    ``mqc_czt_bridge.f90`` warns (but does not refuse) that a JKFIT set is
+    ``mqc_czt_bridge_implementation.f90`` warns (but does not refuse) that a JKFIT set is
     not a correlation-fitting (RIFIT) set, and uses it anyway when nothing
     else was named. That is the default this script uses too, read out of
     this repository's own ``basis_sets/def2-universal-jkfit.json`` file

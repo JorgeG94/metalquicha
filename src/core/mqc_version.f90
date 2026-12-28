@@ -25,7 +25,7 @@ contains
       !! Asked of the backends rather than of preprocessor symbols: each call
       !! resolves to a real module or to its stub at link time, so the answer
       !! describes the binary that exists.
-      use mqc_czt_bridge, only: czt_backend_available, xc_available, ecp_backend_available, &
+      use mqc_czt_bridge, only: czt_backend_available, xc_backend_available, ecp_backend_available, &
                                 f12_backend_available
       use mqc_method_factory, only: method_backend_built
       use mqc_method_types, only: METHOD_TYPE_GFN2
@@ -40,7 +40,7 @@ contains
       ! factory, which is preprocessed and knows whether the xTB method type
       ! has a branch to reach.
       call logger%info("features: libcint="//available(czt_backend_available())// &
-                       " libxc="//available(xc_available())// &
+                       " libxc="//available(xc_backend_available())// &
                        " tblite="//available(method_backend_built(METHOD_TYPE_GFN2))// &
                        " cuest="//available(cuest_backend_available())// &
                        " terco="//available(terco_backend_available())// &
