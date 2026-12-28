@@ -73,6 +73,13 @@ module mqc_czt_xc
       !! main grid's, which costs the full product, and this is one step down.
       !! A deck can raise it back.
 
+#ifdef MQC_WITH_LIBXC
+   logical, parameter, public :: XC_IN_BUILD = .true.
+#else
+   logical, parameter, public :: XC_IN_BUILD = .false.
+#endif
+      !! Whether this build can evaluate a functional at all
+
    public :: xc_context_t
    public :: xc_context_create
    public :: xc_reference_t
@@ -420,11 +427,8 @@ contains
    pure function xc_available() result(available)
       !! Whether this build can evaluate a functional at all
       logical :: available
-#ifdef MQC_WITH_LIBXC
-      available = .true.
-#else
-      available = .false.
-#endif
+
+      available = XC_IN_BUILD
    end function xc_available
 
    subroutine xc_functional_references(ctx, refs)

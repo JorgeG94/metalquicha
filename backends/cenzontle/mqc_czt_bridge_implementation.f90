@@ -40,7 +40,7 @@ submodule(mqc_czt_bridge) mqc_czt_bridge_implementation
                                   CONV_METRIC_ENERGY
    use mqc_czt_atomic_guess, only: build_atomic_guess, parse_guess_name, &
                                    guess_display_name
-   use mqc_czt_xc, only: xc_context_t, xc_context_create, xc_in_build => xc_available, xc_reference_t, &
+   use mqc_czt_xc, only: xc_context_t, xc_context_create, XC_IN_BUILD, xc_reference_t, &
                          xc_functional_references
    use mqc_czt_ov_hessian, only: stability_result_t
    use mqc_czt_native_stability, only: native_scf_stability
@@ -6597,7 +6597,7 @@ contains
       !! Whether this build can evaluate a functional at all
       logical :: available
 
-      available = xc_in_build()
+      available = XC_IN_BUILD
    end function xc_available
 
    module function f12_backend_available() result(available)
