@@ -2023,7 +2023,9 @@ contains
       ! functional to build one from.
       kohn_sham = len_trim(settings%functional) > 0
       if (kohn_sham) then
-         if (.not. xc_available()) then
+         ! The constant and not `xc_available()`: nvfortran refuses to define a
+         ! module function that this submodule has called further up (S-1056).
+         if (.not. XC_IN_BUILD) then
             call result%error%set(ERROR_VALIDATION, "a functional was requested ('"// &
                                   trim(settings%functional)//"') but this build has no "// &
                                   "libxc: configure with -DMQC_ENABLE_LIBXC=ON")
