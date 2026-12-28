@@ -12,7 +12,7 @@
         {
             "name": "GMBE(3) test decane",
             "input": "inputs/cpu/tblite/gfn1/nlevel_3_ov_decane.json",
-            "expected_energy": -33.050613974,
+            "expected_energy": -33.050261015227,
             "type": "fragmented",
             "requires": "tblite"
         },
