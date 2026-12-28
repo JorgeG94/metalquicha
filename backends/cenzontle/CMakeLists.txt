@@ -42,7 +42,11 @@ add_subdirectory(sapt)
 add_subdirectory(neo)
 add_subdirectory(stability)
 
-target_sources(${main_lib} PRIVATE mqc_czt_bridge.f90)
+# The module is interfaces only and its submodule holds the code, so a caller
+# neither waits for the backend to compile nor loads its modules. nvfortran
+# reads every module a file reaches, and spent minutes on small files that way.
+target_sources(${main_lib} PRIVATE mqc_czt_bridge.f90
+                                   mqc_czt_bridge_implementation.f90)
 
 # The validation and benchmark programs that exercise this backend. Registered
 # from here rather than from the top-level file so that a build without CPU

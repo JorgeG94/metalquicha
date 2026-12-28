@@ -33,7 +33,7 @@ module test_mqc_czt_ri_hessian_bridge
    use testdrive, only: new_unittest, unittest_type, error_type, check
    use pic_types, only: dp
    use pic_logger, only: logger => global_logger, info_level, performance_level
-   use mqc_czt_bridge, only: run_czt_hf, xc_available
+   use mqc_czt_bridge, only: run_czt_hf, xc_backend_available
    use mqc_cuest_iface, only: cuest_scf_settings_t
    use mqc_physical_fragment, only: physical_fragment_t
    use mqc_result_types, only: calculation_result_t
@@ -273,7 +273,7 @@ contains
       type(physical_fragment_t) :: fragment
       integer :: threads
 
-      if (.not. xc_available()) return
+      if (.not. xc_backend_available()) return
       threads = omp_get_max_threads()
       call omp_set_num_threads(1)
       call water_fragment(fragment)
@@ -398,7 +398,7 @@ contains
       real(dp) :: rel, diff
       integer :: threads
 
-      if (.not. xc_available()) return
+      if (.not. xc_backend_available()) return
       threads = omp_get_max_threads()
       call omp_set_num_threads(1)
       call dh_run(REAL_AUX, .true., fitted)
