@@ -12545,6 +12545,68 @@
             "tolerance": 1e-06,
             "requires": "dlfind",
             "reference_note": "the two geometries differ by about 1e-5 Bohr, because the program fits the Z-vector operator of its RI-MP2 gradient and the reference does not (see GRADIENT_RI_MP2_TOLERANCE). The terms move by 2e-7 with it."
+        },
+        {
+            "name": "Composite CH3 cc-pvdz/cc-pvtz, CC in cc-pvdz, core in aug-cc-pwcvtz (CPU)",
+            "input": "inputs/cpu/mqc/composite/cpu_ch3_cc-pvdz_cc-pvtz_sp.json",
+            "expected_energy": -39.821367454734,
+            "expected_output": {
+                "composite.hf.cc-pvdz": -39.563806767208,
+                "composite.hf.cc-pvtz": -39.577474166599,
+                "composite.hf.limit": -39.578603409182,
+                "composite.mp2_correlation.cc-pvdz": -0.126565943623,
+                "composite.mp2_correlation.cc-pvtz": -0.158150312021,
+                "composite.mp2_correlation.limit": -0.171448993452,
+                "composite.ccsd_t_correction.value": -0.025533547468,
+                "composite.core_valence_correction.value": -0.045781504632
+            },
+            "output_tolerance": 1e-08,
+            "type": "unfragmented"
+        },
+        {
+            "name": "Composite OH cc-pvdz/cc-pvtz, CC in cc-pvdz, RI-MP2/cc-pvdz geometry and frequencies (CPU)",
+            "input": "inputs/cpu/mqc/composite/cpu_oh_cc-pvdz_cc-pvtz_opt.json",
+            "expected_energy": -75.658871504094,
+            "expected_output": {
+                "composite.hf.cc-pvdz": -75.393696019536,
+                "composite.hf.cc-pvtz": -75.419043628183,
+                "composite.hf.limit": -75.421137925586,
+                "composite.mp2_correlation.cc-pvdz": -0.149146251129,
+                "composite.mp2_correlation.cc-pvtz": -0.199795281693,
+                "composite.mp2_correlation.limit": -0.221121189298,
+                "composite.ccsd_t_correction.value": -0.01661238921,
+                "composite.thermochemistry.zero_point_energy": 0.008204572961,
+                "composite.thermochemistry.energy_0k": -75.650666931133,
+                "composite.thermochemistry.enthalpy": -75.647362284722,
+                "composite.thermochemistry.gibbs_energy": -75.667594191181,
+                "composite.thermochemistry.harmonic_frequencies_cm1": {
+                    "value": [
+                        3790.938
+                    ],
+                    "tolerance": 0.1
+                }
+            },
+            "output_tolerance": 1e-06,
+            "type": "unfragmented",
+            "tolerance": 1e-06,
+            "requires": "dlfind",
+            "reference_note": "the bond length and the force constant of the reference come from a polynomial through energies"
+        },
+        {
+            "name": "Composite H cc-pvdz/cc-pvtz, CC in cc-pvdz, core in aug-cc-pwcvtz (CPU)",
+            "input": "inputs/cpu/mqc/composite/cpu_h_cc-pvdz_cc-pvtz_sp.json",
+            "expected_energy": -0.499853717856,
+            "expected_output": {
+                "composite.hf.cc-pvdz": -0.49927840342,
+                "composite.hf.cc-pvtz": -0.499809811302,
+                "composite.hf.limit": -0.499853717856,
+                "composite.mp2_correlation.cc-pvdz": 0.0,
+                "composite.mp2_correlation.cc-pvtz": 0.0,
+                "composite.mp2_correlation.limit": 0.0,
+                "composite.ccsd_t_correction.value": 0.0
+            },
+            "output_tolerance": 1e-08,
+            "type": "unfragmented"
         }
     ]
 }

@@ -2421,6 +2421,12 @@ contains
       n_l = size(c_left, 2)
       n_r = size(c_right, 2)
 
+      ! An open shell can have a spin with nothing to correlate.
+      if (min(n_l, n_r) == 0) then
+         allocate (b(n_l*n_r, naux))
+         return
+      end if
+
       if (present(b_ao_in)) then
          allocate (b(n_l*n_r, naux))
          call transform_pair_index(b_ao_in, c_left, c_right, b, nao, n_l, n_r)
