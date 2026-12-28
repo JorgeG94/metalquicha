@@ -113,8 +113,8 @@ module mqc_method_config
       character(len=32) :: eri_path = "hybrid"
          !! `keywords.scf.eri_path`: which four-centre integral path the CPU
          !! backend takes. 'hybrid' (the default) for Head-Gordon-Pople up
-         !! to d, the rotated-axis path on contracted s, p and L shell quartets
-         !! and Rys on the rest; 'rys' for every quartet by Rys; 'rotaxis' for
+         !! to d and Rys above, with the rotated-axis path on part of the
+         !! gradient quartets; 'rys' for every quartet by Rys; 'rotaxis' for
          !! the rotated-axis McMurchie-Davidson path up to L, Rys on the rest;
          !! 'hgp' for the Obara-Saika path with the Head-Gordon-Pople
          !! contract-then-transfer split up to d, Rys on the rest; 'auto' is

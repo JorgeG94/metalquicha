@@ -6163,10 +6163,10 @@ def minimal_basis_entries(written, dry_run):
 
 
 #: Cases run again with `keywords.scf.eri_path` set, named by the deck they
-#: repeat: ERI_PATH_CASES on `rys`, ERI_EVERY_PATH_CASES on each named path. Every other deck leaves the key out and runs on the
-#: default, `hybrid`, which reaches the kernels of both `rotaxis` and `hgp`. A
-#: path no deck names goes untested: `hybrid` once ignored the range-separation
-#: parameter with this suite green.
+#: repeat: ERI_PATH_CASES on `rys`, ERI_EVERY_PATH_CASES on each named path.
+#: Every other deck leaves the key out and runs on the default, `hybrid`, which
+#: reaches `rotaxis` only in gradients. A path no deck names goes untested:
+#: `hybrid` once ignored the range-separation parameter with this suite green.
 ERI_PATH_CASES = [
     "rhf/cpu_water_6-31g_st_",          # L shells and Cartesian d
     "rhf/cpu_h2s_6-31g_st__st_",        # second row, deep contractions
