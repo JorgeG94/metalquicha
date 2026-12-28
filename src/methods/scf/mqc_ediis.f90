@@ -13,7 +13,10 @@ module mqc_ediis
    !!
    !! **EDIIS** (Kudin, Scuseria, Cances, JCP 116, 8255 (2002)):
    !!
-   !!     E(c) = sum_i c_i E_i - 1/2 sum_ij c_i c_j <D_i - D_j | F_i - F_j>
+   !!     E(c) = sum_i c_i E_i - 1/4 sum_ij c_i c_j <D_i - D_j | F_i - F_j>
+   !!
+   !! with `D` the density of all electrons. The paper has 1/2, for the density of
+   !! one spin of a closed shell.
    !!
    !! **ADIIS** (Hu, Yang, JCP 132, 054109 (2010)), built on the augmented
    !! Roothaan-Hall energy function, measured against the newest entry `n`:
@@ -51,16 +54,15 @@ contains
    subroutine ediis_coefficients(energies, df, n, coefficients, ok)
       !! EDIIS weights, oldest first
       !!
-      !!     E(c) = sum_i c_i E_i - sum_ij c_i c_j <D_i - D_j | F_i - F_j>
+      !!     E(c) = sum_i c_i E_i - 1/4 sum_ij c_i c_j <D_i - D_j | F_i - F_j>
       !!
       !! with the bracket expanded from `df` as
       !! `df_ii + df_jj - df_ij - df_ji`, so this is `b . c + c^T A c` with
-      !! `b = E` and `A = -(df_ii + df_jj - df_ij - df_ji)`.
+      !! `b = E` and `A = -(df_ii + df_jj - df_ij - df_ji)/4`.
       !!
-      !! **The published functional carries a 1/2 on that sum and this does
-      !! not**, following `pyscf/scf/diis.py:ediis_minimize`. The factor is not
-      !! cosmetic: it reweights the energies against the correction and moves
-      !! where the minimum sits.
+      !! With the 1/4 this is the Hartree-Fock energy of the mixed density, and so
+      !! the same function as ADIIS up to a constant. `ediis_minimize` of PySCF
+      !! 2.15 has 1 in its place, which overrates the mixture and stalls.
       !!
       !! The quadratic term is *not* positive definite, so the minimisation is
       !! a descent method on the simplex rather than a solve.
@@ -80,7 +82,7 @@ contains
       do i = 1, n
          b(i) = energies(i)
          do j = 1, n
-            a(i, j) = -(df(i, i) + df(j, j) - df(i, j) - df(j, i))
+            a(i, j) = -0.25_dp*(df(i, i) + df(j, j) - df(i, j) - df(j, i))
          end do
       end do
 
