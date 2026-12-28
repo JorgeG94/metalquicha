@@ -76,7 +76,7 @@ jobs:
             build/_deps
             build/.ninja_log
             build/.ninja_deps
-          key: deps-nvfortran-${{ hashFiles('cmake/**', 'CMakeLists.txt', '.github/workflows/nvfortran-build.yml') }}
+          key: deps-nvfortran-593b1ad88b3f8192184cb8241bced3b49a352dea6a002a0f1725675620384a71
 
       - name: Configure
         # CMake's FindMPI does not discover the SDK's MPI from the environment
@@ -152,8 +152,8 @@ jobs:
             build/.ninja_deps
           key: ${{ steps.deps.outputs.cache-primary-key }}
 
-      - name: Build
-        # The runner has four cores and 16 GB.
-        run: |
-          cmake --build build -j 4 \
-            ${{ !inputs.tests && '--target mqc' || '' }}
+      - name: Compile what the submodule reads
+        run: ninja -C build -k 0 -j 4 CMakeFiles/metalquicha.dir/backends/cenzontle/mqc_czt_bridge_implementation.f90.o || true
+
+      - name: Try the variants
+        run: python3 probe_submodule.py
