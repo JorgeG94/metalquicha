@@ -1040,7 +1040,7 @@ Specifies the calculation type:
 - ``Dynamics``: Propagate the nuclei in time at constant energy or temperature,
   one gradient per step. ``MolecularDynamics``, ``MD`` and ``AIMD`` are accepted
   for the same thing. See :doc:`molecular_dynamics`.
-- ``Composite``: A G3-like recipe for one closed-shell molecule: RI-MP2 geometry
+- ``Composite``: A G3-like recipe for one molecule: RI-MP2 geometry
   and frequencies, then RI-MP2 at the basis set limit corrected with RI-CCSD(T).
   Set up in ``keywords.composite``. See :doc:`composite`.
 
@@ -1124,7 +1124,8 @@ SCF Options
   unrecognised name is refused rather than run as DIIS. See :ref:`accelerators`
   for when the energy-based pair are worth doing and how to tell it happened.
 - ``eri_path``: Which four-centre integral path the CPU backend takes
-  (default: ``rys``). ``rotaxis`` evaluates every quartet of s, p and L shells
+  (default: ``hybrid``). ``rys`` evaluates every quartet by Rys quadrature;
+  ``rotaxis`` evaluates every quartet of s, p and L shells
   by the rotated-axis McMurchie-Davidson path libfint carries and the rest by
   Rys; ``hgp`` evaluates every quartet up to d by libfint's Obara-Saika path
   with the Head-Gordon-Pople contract-then-transfer split, and the rest by Rys;

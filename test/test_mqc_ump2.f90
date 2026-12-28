@@ -44,6 +44,7 @@ contains
 
       testsuite = [ &
                   new_unittest("ump2_reproduces_rmp2_on_a_closed_shell", closed_shell_limit), &
+                  new_unittest("a_spin_with_nothing_to_correlate", empty_spin), &
                   new_unittest("cation_correlation_is_negative", cation_is_negative), &
                   new_unittest("refuses_mismatched_orbital_counts", refuses_mismatch), &
                   new_unittest("uri_mp2_reproduces_ri_mp2_on_a_closed_shell", ri_closed_shell_limit) &
@@ -110,6 +111,52 @@ contains
 
       call mol_r%destroy(); call mol_u%destroy()
    end subroutine closed_shell_limit
+
+   subroutine empty_spin(error)
+      !! Triplet H2 and the hydrogen atom, neither with a beta electron
+      !!
+      !! The first correlates its two alpha electrons, the second nothing.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: BOND = 1.2_dp/0.52917721067_dp   !! Bohr
+      real(dp), parameter :: E_TRIPLET = -0.001582716939775_dp
+         !! PySCF's UMP2 in cc-pVDZ
+      type(czt_molecule_t) :: mol, aux
+      type(rhf_result_t) :: uhf
+      type(mp2_result_t) :: ump2, fitted
+      type(error_t) :: err
+      integer :: n
+
+      do n = 1, 2
+         associate (z => [1, 1], symbols => ["H ", "H "], &
+                    xyz => reshape([0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, BOND], [3, 2]))
+            call build_czt_molecule(z(:n), symbols(:n), xyz(:, :n), "cc-pvdz", mol, err)
+            if (.not. err%has_error()) then
+               call build_czt_molecule(z(:n), symbols(:n), xyz(:, :n), "cc-pvdz-rifit", aux, err)
+            end if
+         end associate
+         if (.not. err%has_error()) then
+            call run_czt_uhf(mol, n, n + 1, 100, 1.0e-12_dp, 1.0e-9_dp, .false., uhf, err)
+         end if
+         call check(error,.not. err%has_error(), "the reference failed")
+         if (allocated(error)) return
+
+         call run_czt_ump2(mol, uhf%orbitals, uhf%orbitals_beta, uhf%orbital_energies, &
+                           uhf%orbital_energies_beta, n, 0, uhf%energy, ump2, err)
+         call run_czt_uri_mp2(mol, aux, uhf%orbitals, uhf%orbitals_beta, uhf%orbital_energies, &
+                              uhf%orbital_energies_beta, n, 0, uhf%energy, fitted, err)
+         call check(error,.not. err%has_error(), "an empty spin was refused")
+         if (allocated(error)) return
+         call check(error, ump2%correlation, merge(0.0_dp, E_TRIPLET, n == 1), thr=1.0e-9_dp)
+         if (allocated(error)) return
+         call check(error, fitted%correlation, ump2%correlation, thr=1.0e-4_dp, &
+                    message="the fitted energy is not the conventional one")
+         if (allocated(error)) return
+         call check(error, ump2%opposite_spin, 0.0_dp, thr=1.0e-14_dp)
+         if (allocated(error)) return
+         call mol%destroy(); call aux%destroy()
+      end do
+   end subroutine empty_spin
 
    subroutine cation_is_negative(error)
       !! A doublet correlates, and both channels contribute

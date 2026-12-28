@@ -6,8 +6,10 @@ module mqc_composite_driver
    !! Like an optimization, this is a sequence of calculations and sits above
    !! `run_calculation`; `main` dispatches to it.
    !!
+   !! An open shell runs over an unrestricted reference in every step.
+   !!
    !! **One MPI rank, with threads.** The molecule is taken whole, so further
-   !! ranks have nothing to do; they are refused.
+   !! ranks are refused.
    use pic_types, only: dp, int32
    use pic_logger, only: logger => global_logger
    use pic_io, only: to_char
@@ -54,8 +56,8 @@ contains
       type(driver_config_t) :: step
       logical :: one_atom
 
-      ! Every step is one molecule taken whole, analytic Hessian included, so a
-      ! second rank would sit idle.
+      ! Every step is one molecule taken whole. A second rank could share only
+      ! the differenced Hessian of an open shell.
       if (resources%mpi_comms%world_comm%size() > 1) then
          call error%set(ERROR_VALIDATION, 'driver "Composite" does not share its work '// &
                         "between MPI ranks. Run one rank, with threads.")
@@ -96,15 +98,6 @@ contains
       type(driver_config_t), intent(in) :: config
       type(system_geometry_t), intent(in) :: sys_geom
       type(error_t), intent(inout) :: error
-
-      integer :: n_electrons
-
-      n_electrons = sum(sys_geom%element_numbers) - sys_geom%charge
-      if (sys_geom%multiplicity /= 1 .or. mod(n_electrons, 2) /= 0) then
-         call error%set(ERROR_VALIDATION, 'driver "Composite" is implemented for closed '// &
-                        "shells only")
-         return
-      end if
 
       associate (s => config%composite)
          call check_basis_pair(sys_geom, trim(s%cbs_basis(1)), error)

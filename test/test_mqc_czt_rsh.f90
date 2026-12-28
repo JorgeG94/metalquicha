@@ -250,7 +250,7 @@ contains
          end do
       end do outer
       ! Back to the default whatever happened, for the tests after this one.
-      call set_eri_path("rys", reset)
+      call set_eri_path("hybrid", reset)
    end subroutine test_every_path
 
    subroutine path_matrices(path, omega, k, g, error)

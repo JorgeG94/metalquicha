@@ -108,7 +108,7 @@ module mqc_czt_integrals
       !! s, p, L and d, which is what libfint's kernels cover. Held to
       !! `hgp_supported` by `test_mqc_czt_direct`, the same way `ROTAXIS_MAX_L`
       !! is.
-   integer, protected, public :: eri_path = ERI_PATH_RYS
+   integer, protected, public :: eri_path = ERI_PATH_HYBRID
       !! Which path `two_electron_block` takes, for the whole run. Set once
       !! by `set_eri_path`, before any quartet is evaluated, and read from
       !! inside the threaded quartet loops after; never written there.
@@ -130,11 +130,11 @@ module mqc_czt_integrals
       !!       6     893.68   186.67   588.27     4.79
       !!
       !! Choosing on angular momentum alone made `hybrid` the *worst* of the
-      !! three on adenine/6-311G -- 0.87x Rys, where Rys is the default -- since
-      !! that basis carries single-primitive L shells the rotated-axis path
-      !! cannot amortise. At one primitive neither specialised path is worth
-      !! much (HGP 1.03x Rys, rotated-axis 0.72x), so the rule is to leave that
-      !! case alone rather than to win it.
+      !! three on adenine/6-311G -- 0.87x Rys -- since that basis carries
+      !! single-primitive L shells the rotated-axis path cannot amortise.
+      !! At one primitive neither specialised path is worth much (HGP 1.03x Rys,
+      !! rotated-axis 0.72x), so the rule is to leave that case alone rather
+      !! than to win it.
       !!
       !! The quantity is the *pair* product `nprim_i * nprim_j`, not a per-shell
       !! count, and only the bra pair: the derivative is on the first centre, so
@@ -812,11 +812,12 @@ contains
    subroutine set_eri_path(name, error)
       !! Choose the four-centre integral path for the run, by name
       !!
-      !! 'rys' is the default; 'rotaxis' takes the rotated-axis path on every quartet within
-      !! `ROTAXIS_MAX_L` and Rys on the rest; 'hgp' takes the
-      !! Head-Gordon-Pople path within `HGP_MAX_L` and Rys on the rest;
-      !! 'hybrid' takes rotated-axis where it reaches, Head-Gordon-Pople where
-      !! it does not and Rys above both; 'auto' is 'rotaxis'. Case-insensitive.
+      !! 'hybrid', the default, takes rotated-axis where it reaches,
+      !! Head-Gordon-Pople where it does not and Rys above both; 'rys' takes Rys
+      !! on every quartet; 'rotaxis' takes the rotated-axis path on every quartet
+      !! within `ROTAXIS_MAX_L` and Rys on the rest; 'hgp' takes the
+      !! Head-Gordon-Pople path within `HGP_MAX_L` and Rys on the rest; 'auto' is
+      !! 'rotaxis'. Case-insensitive.
       character(len=*), intent(in) :: name
       type(error_t), intent(inout) :: error
 
@@ -2419,6 +2420,12 @@ contains
       naux = aux%nao
       n_l = size(c_left, 2)
       n_r = size(c_right, 2)
+
+      ! An open shell can have a spin with nothing to correlate.
+      if (min(n_l, n_r) == 0) then
+         allocate (b(n_l*n_r, naux))
+         return
+      end if
 
       if (present(b_ao_in)) then
          allocate (b(n_l*n_r, naux))

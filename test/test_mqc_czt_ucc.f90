@@ -610,7 +610,8 @@ contains
 
       call fitted_ccsd(settings)
       settings%run_f12 = .true.
-      call expect_refusal(error, settings, .false., "an open shell")
+      ! In both messages: with F12 compiled in, and without.
+      call expect_refusal(error, settings, .false., "over a closed-shell")
    end subroutine test_bridge_refusals
 
 end module test_mqc_czt_ucc

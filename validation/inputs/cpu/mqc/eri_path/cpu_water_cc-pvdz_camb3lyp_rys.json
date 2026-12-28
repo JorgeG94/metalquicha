@@ -5,20 +5,24 @@
     },
     "molecules": [
         {
-            "xyz": "../../../sample_inputs/ch3.xyz",
+            "xyz": "../../../sample_inputs/w1.xyz",
             "molecular_charge": 0,
-            "molecular_multiplicity": 2
+            "molecular_multiplicity": 1
         }
     ],
     "model": {
-        "method": "hf",
-        "basis": "cc-pvdz"
+        "method": "dft",
+        "basis": "cc-pvdz",
+        "functional": "cam-b3lyp"
     },
     "keywords": {
         "scf": {
             "maxiter": 100,
             "tolerance": 1e-12,
-            "eri_path": "hybrid"
+            "eri_path": "rys"
+        },
+        "dft": {
+            "grid_level": 3
         }
     },
     "system": {
@@ -26,5 +30,5 @@
             "level": "Verbose"
         }
     },
-    "driver": "Gradient"
+    "driver": "Energy"
 }

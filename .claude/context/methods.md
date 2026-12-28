@@ -383,15 +383,19 @@ The methods:
 `src/composite/` runs above `run_calculation`, like the optimizer; the user's
 view is `mqc_docs/source/composite.rst`.
 
-- Closed shells only, because RI-CCSD(T) is. Until there is an unrestricted
-  one there are no atoms, so no atomization energies.
+- An open shell runs over UHF throughout: `czt_uri_mp2_gradient`, its Hessian
+  differenced, `run_czt_uri_mp2` and `run_czt_uccsd`. A hydrogen atom has no
+  beta electron, which the MP2 transforms take as an empty block.
+- The default recipe put the atomization energies (0 K, unscaled frequencies) of
+  H2O, N2, OH, O2 and CH3 within 2 kcal/mol of experiment. CN, whose UHF has
+  <S^2> 1.03 for 0.75, gets a stretch of 2843 cm-1 where 2069 is measured.
 - aug-cc-pwCVTZ and its fitting set ship without H and He, and without Li, Be,
   Na and Mg. The basis reader takes H and He from the valence set of the same
   size (`element_file`), for any driver; the other four are refused.
 - The composite energy is not stationary at the RI-MP2 minimum, so it moves to
   first order with whatever gradient the optimizer leaves.
 - One MPI rank, with threads; more are refused, because every step is one molecule
-  taken whole. The optimizer leaves the optimized geometry on rank 0 alone, so
+  taken whole; only the Hessian of an open shell could be shared. The optimizer leaves the optimized geometry on rank 0 alone, so
   anything that follows it on several ranks has to broadcast the geometry first.
 - `frequency_scale` defaults to one because no published factor for
   MP2(FC)/cc-pVTZ was at hand to check a default against.
