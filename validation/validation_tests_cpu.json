@@ -7486,7 +7486,7 @@
                     0.003016730138
                 ]
             ],
-            "gradient_tolerance": 1e-08,
+            "gradient_tolerance": 1e-09,
             "check_translation": true,
             "type": "unfragmented",
             "requires": "ecp"
