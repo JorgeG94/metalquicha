@@ -1129,8 +1129,9 @@ SCF Options
   by the rotated-axis McMurchie-Davidson path libfint carries and the rest by
   Rys; ``hgp`` evaluates every quartet up to d by libfint's Obara-Saika path
   with the Head-Gordon-Pople contract-then-transfer split, and the rest by Rys;
-  ``hybrid`` takes ``rotaxis`` up to L, ``hgp`` for the quartets that touch d,
-  and Rys above; ``auto`` is ``rotaxis``. The paths agree to about 1e-12 scaled
+  ``hybrid`` takes ``hgp`` up to d, except ``rotaxis`` for quartets of s, p and L
+  shells that all have three primitives or more, two of them p or L, and Rys
+  above d; ``auto`` is ``rotaxis``. The paths agree to about 1e-12 scaled
   and are not bit-identical.
 - ``density_fitting``: Fit J and K in the reference (default: false). Asked for
   explicitly rather than inferred from ``aux_basis`` being present.

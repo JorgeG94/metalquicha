@@ -99,10 +99,8 @@ module mqc_czt_integrals
       !! with the Head-Gordon-Pople contract-then-transfer split,
       !! `libcint_2e_hgp_*`; anything above stays on Rys.
    integer, parameter, public :: ERI_PATH_HYBRID = 4
-      !! Rotated-axis where it reaches, Head-Gordon-Pople where it does not,
-      !! Rys above both. Each quartet takes the narrowest path that covers it,
-      !! on the measured expectation that a specialised kernel beats a general
-      !! one at its own angular momentum.
+      !! Head-Gordon-Pople up to d and Rys above, except for the quartets
+      !! `quartet_prefers_rotaxis` names, which take the rotated-axis path.
    integer, parameter, public :: HGP_MAX_L = 2
       !! The highest angular momentum sent down the Head-Gordon-Pople path:
       !! s, p, L and d, which is what libfint's kernels cover. Held to
@@ -113,6 +111,9 @@ module mqc_czt_integrals
       !! by `set_eri_path`, before any quartet is evaluated, and read from
       !! inside the threaded quartet loops after; never written there.
 
+   integer, parameter, public :: HYBRID_ROTAXIS_MIN_PRIMS = 3
+      !! Primitives every shell of a quartet must have before `hybrid` takes the
+      !! rotated-axis path. With fewer, Head-Gordon-Pople is faster.
    integer, parameter, public :: HYBRID_ROTAXIS_MIN_PAIR = 2
       !! Primitives in a bra pair below which the hybrid gradient does not take
       !! the rotated-axis path
@@ -187,6 +188,7 @@ module mqc_czt_integrals
    public :: set_eri_path
    public :: eri_path_name
    public :: quartet_on_rotaxis
+   public :: quartet_prefers_rotaxis
    public :: rotaxis_libfint_covers
    public :: quartet_on_hgp
    public :: hgp_libfint_covers
@@ -458,10 +460,7 @@ contains
             return
          end if
       case (ERI_PATH_HYBRID)
-         ! Narrowest path that covers the quartet, which is the order the
-         ! measurements put them in: rotated-axis wins at s, p and L, and
-         ! Head-Gordon-Pople from d up.
-         if (quartet_on_rotaxis(shls, bas)) then
+         if (quartet_prefers_rotaxis(shls, bas)) then
             if (cartesian) then
                ret = libcint_2e_rotaxis_cart(buf, shls, atm, natm, bas, nbas, env)
             else
@@ -508,6 +507,21 @@ contains
 
       covered = all(bas(LIBCINT_ANG_OF, shls + 1) <= ROTAXIS_MAX_L)
    end function quartet_on_rotaxis
+
+   pure function quartet_prefers_rotaxis(shls, bas) result(prefers)
+      !! Whether `hybrid` sends a quartet down the rotated-axis path
+      !!
+      !! Four contracted s, p or L shells, at least two of them p or L.
+      !! `shls` is 0-based.
+      integer, intent(in) :: shls(4)
+      integer, intent(in) :: bas(:, :)
+      logical :: prefers
+
+      prefers = quartet_on_rotaxis(shls, bas)
+      if (.not. prefers) return
+      prefers = all(bas(LIBCINT_NPRIM_OF, shls + 1) >= HYBRID_ROTAXIS_MIN_PRIMS) .and. &
+                count(bas(LIBCINT_ANG_OF, shls + 1) > 0) >= 2
+   end function quartet_prefers_rotaxis
 
    subroutine grad_dispatch_destroy(this)
       !! Release the per-shell kind map
@@ -812,8 +826,8 @@ contains
    subroutine set_eri_path(name, error)
       !! Choose the four-centre integral path for the run, by name
       !!
-      !! 'hybrid', the default, takes rotated-axis where it reaches,
-      !! Head-Gordon-Pople where it does not and Rys above both; 'rys' takes Rys
+      !! 'hybrid', the default, takes Head-Gordon-Pople up to d, rotated-axis for
+      !! contracted s, p and L quartets and Rys above d; 'rys' takes Rys
       !! on every quartet; 'rotaxis' takes the rotated-axis path on every quartet
       !! within `ROTAXIS_MAX_L` and Rys on the rest; 'hgp' takes the
       !! Head-Gordon-Pople path within `HGP_MAX_L` and Rys on the rest; 'auto' is
