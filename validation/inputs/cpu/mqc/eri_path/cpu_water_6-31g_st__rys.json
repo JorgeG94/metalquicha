@@ -11,18 +11,14 @@
         }
     ],
     "model": {
-        "method": "dft",
-        "basis": "cc-pvdz",
-        "functional": "cam-b3lyp"
+        "method": "hf",
+        "basis": "6-31g*"
     },
     "keywords": {
         "scf": {
             "maxiter": 100,
             "tolerance": 1e-12,
-            "eri_path": "hybrid"
-        },
-        "dft": {
-            "grid_level": 3
+            "eri_path": "rys"
         }
     },
     "system": {

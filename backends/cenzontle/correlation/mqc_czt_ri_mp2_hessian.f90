@@ -559,6 +559,9 @@ contains
       integer, intent(out) :: n_dropped
       type(error_t), intent(inout) :: error
 
+      ! TODO(mqc): applying this product instead of `J^-1/2` twice loses digits
+      ! when the fitting set is nearly dependent; `df_two_electron_gradient` was
+      ! off by 7e-9 hartree/bohr that way. Not measured here.
       real(dp), allocatable :: half(:, :)
 
       call metric_inverse_sqrt(metric, half, error, n_dropped=n_dropped)
