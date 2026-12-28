@@ -442,7 +442,9 @@ contains
       !! The shape checks both unrestricted routines need, in one place
       !!
       !! Checked per spin rather than once: a doublet has a different occupied
-      !! count in each, and the beta channel is the one that runs out first.
+      !! count in each, and the beta channel is the one that runs out first. One
+      !! spin may have nothing to correlate, as in a hydrogen atom: its blocks are
+      !! empty and add nothing.
       type(czt_molecule_t), intent(in) :: mol
       real(dp), intent(in) :: coeff_a(:, :), coeff_b(:, :)
       real(dp), intent(in) :: eps_a(:), eps_b(:)
@@ -466,9 +468,9 @@ contains
                         "coefficient matrices")
          return
       end if
-      if (frozen < 0 .or. frozen >= n_occ_a .or. frozen >= n_occ_b) then
-         call error%set(ERROR_VALIDATION, "UMP2: the frozen core must leave at least "// &
-                        "one occupied orbital in each spin to correlate")
+      if (frozen < 0 .or. frozen > min(n_occ_a, n_occ_b) .or. frozen >= max(n_occ_a, n_occ_b)) then
+         call error%set(ERROR_VALIDATION, "UMP2: the frozen core must be occupied in both "// &
+                        "spins and leave at least one electron to correlate")
          return
       end if
 
@@ -631,6 +633,12 @@ contains
       n3 = size(c3, 2)
       n4 = size(c4, 2)
       n_pair = n_ao*(n_ao + 1)/2
+
+      ! A spin with nothing to correlate.
+      if (min(n1, n2, n3, n4) == 0) then
+         allocate (out(n1, n2, n3, n4))
+         return
+      end if
 
       ! First half: every packed bra pair transformed to (12), leaving (12|rs).
       ! Held with the packed index first so the second half reads columns.

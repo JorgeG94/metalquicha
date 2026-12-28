@@ -167,8 +167,8 @@ is GAMESS. The work is threaded with OpenMP throughout.
   beta-beta blocks together and opposite-spin the mixed one, and frozen
   orbitals are counted per spin. Over an unrestricted reference only RI-MP2 has
   a gradient, and only with the reference unfitted.
-- **Composite energies**: ``"driver": "Composite"`` optimizes a closed-shell
-  molecule with RI-MP2, takes its thermal corrections, and adds RI-MP2 at the
+- **Composite energies**: ``"driver": "Composite"`` optimizes a
+  molecule, closed or open shell, with RI-MP2, takes its thermal corrections, and adds RI-MP2 at the
   basis set limit, RI-CCSD(T) in a small basis and the correlation of the core
   into one energy. See :doc:`composite`.
 - **Coupled cluster**: CCSD and CCSD(T) over a restricted or an unrestricted
