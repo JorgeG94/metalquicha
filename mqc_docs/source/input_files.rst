@@ -1131,7 +1131,7 @@ SCF Options
   with the Head-Gordon-Pople contract-then-transfer split, and the rest by Rys;
   ``hybrid`` takes ``hgp`` up to d, except ``rotaxis`` for quartets of s, p and L
   shells that all have three primitives or more, two of them p or L, and Rys
-  above d; ``auto`` is ``rotaxis``. The paths agree to about 1e-12 scaled
+  above d (direct Fock builds take ``hgp`` for those quartets as well); ``auto`` is ``rotaxis``. The paths agree to about 1e-12 scaled
   and are not bit-identical.
 - ``density_fitting``: Fit J and K in the reference (default: false). Asked for
   explicitly rather than inferred from ``aux_basis`` being present.

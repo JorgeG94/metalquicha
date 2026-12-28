@@ -34,7 +34,7 @@ module mqc_czt_direct
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_czt_integrals, only: czt_molecule_t, shell_dim, &
                                 two_electron_block, two_electron_optimizer, &
-                                eri_shell_table_t, eri_shell_table, &
+                                eri_shell_table_t, eri_shell_table, eri_pair_table, &
                                 eri_schwarz_collapse
    use libcint_fortran, only: libcint_del_optimizer, LIBCINT_PTR_RANGE_OMEGA
    implicit none
@@ -505,6 +505,7 @@ contains
       ! are collapsed to match. Dimensions and offsets are copied out up front:
       ! both are read inside the parallel region.
       call eri_shell_table(mol, tab)
+      call eri_pair_table(mol, tab)
       call eri_schwarz_collapse(mol, bounds, bq)
       dims = tab%dims
       offs = tab%offs(1:tab%nbas)
@@ -652,7 +653,7 @@ contains
 
             shls = [s1 - 1, s2 - 1, s3 - 1, s4 - 1]
             ret = two_electron_block(mol%cartesian, buf, shls, mol%atm, mol%natm, &
-                                     tab%bas, tab%nbas, env_local, opt)
+                                     tab%bas, tab%nbas, env_local, opt, tab%pairs)
             if (ret == 0) then
                n_screened = n_screened + 1_int64
                cycle
@@ -1113,6 +1114,7 @@ contains
       ! are collapsed to match. Dimensions and offsets are copied out up front:
       ! both are read inside the parallel region.
       call eri_shell_table(mol, tab)
+      call eri_pair_table(mol, tab)
       call eri_schwarz_collapse(mol, bounds, bq)
       dims = tab%dims
       offs = tab%offs(1:tab%nbas)
@@ -1364,7 +1366,7 @@ contains
                         ! call reads the unattenuated one gives full-range integrals scaled
                         ! by `k_scale` -- a long-range pass that is not long-range at all.
                         ret = two_electron_block(mol%cartesian, buf, shls, mol%atm, mol%natm, &
-                                                 tab%bas, tab%nbas, env_many, opt)
+                                                 tab%bas, tab%nbas, env_many, opt, tab%pairs)
                         if (ret == 0) then
                            n_screened = n_screened + 1_int64
                            cycle
@@ -2008,6 +2010,7 @@ contains
       ! are collapsed to match. Dimensions and offsets are copied out up front:
       ! both are read inside the parallel region.
       call eri_shell_table(mol, tab)
+      call eri_pair_table(mol, tab)
       call eri_schwarz_collapse(mol, bounds, bq)
       dims = tab%dims
       offs = tab%offs(1:tab%nbas)
@@ -2091,7 +2094,7 @@ contains
 
             shls = [s1 - 1, s2 - 1, s3 - 1, s4 - 1]
             ret = two_electron_block(mol%cartesian, buf, shls, mol%atm, mol%natm, &
-                                     tab%bas, tab%nbas, env_nosym, opt)
+                                     tab%bas, tab%nbas, env_nosym, opt, tab%pairs)
             if (ret == 0) then
                n_screened = n_screened + 1_int64
                cycle
@@ -2244,6 +2247,7 @@ contains
       ! are collapsed to match. Dimensions and offsets are copied out up front:
       ! both are read inside the parallel region.
       call eri_shell_table(mol, tab)
+      call eri_pair_table(mol, tab)
       call eri_schwarz_collapse(mol, bounds, bq)
       dims = tab%dims
       offs = tab%offs(1:tab%nbas)
@@ -2376,7 +2380,7 @@ contains
 
             shls = [s1 - 1, s2 - 1, s3 - 1, s4 - 1]
             ret = two_electron_block(mol%cartesian, buf, shls, mol%atm, mol%natm, &
-                                     tab%bas, tab%nbas, env_local, opt)
+                                     tab%bas, tab%nbas, env_local, opt, tab%pairs)
             if (ret == 0) then
                n_screened = n_screened + 1_int64
                cycle
@@ -2551,6 +2555,7 @@ contains
 
       ! The fused-sp view where the molecule carries one, as everywhere here.
       call eri_shell_table(mol, tab)
+      call eri_pair_table(mol, tab)
       call eri_schwarz_collapse(mol, bounds, bq)
       dims = tab%dims
       offs = tab%offs(1:tab%nbas)
@@ -2690,7 +2695,7 @@ contains
 
             shls = [s1 - 1, s2 - 1, s3 - 1, s4 - 1]
             ret = two_electron_block(mol%cartesian, buf, shls, mol%atm, mol%natm, &
-                                     tab%bas, tab%nbas, env_local, opt)
+                                     tab%bas, tab%nbas, env_local, opt, tab%pairs)
             if (ret == 0) then
                n_screened = n_screened + 1_int64
                cycle
