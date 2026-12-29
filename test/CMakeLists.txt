@@ -387,6 +387,12 @@ if(MQC_ENABLE_CZT)
   target_link_libraries(test_mqc_czt_efp_f_functions
                         PRIVATE ${MQC_INTEGRALS_LIBS})
 
+  # A potential's quadrupole polarizabilities against the same response with its
+  # operators taken about each orbital's centroid.
+  addtest(mqc_czt_efp_potential)
+  target_link_libraries(test_mqc_czt_efp_potential
+                        PRIVATE ${MQC_INTEGRALS_LIBS})
+
   # That the deck's SCF settings reach the one SCF a MakeFP run performs. Six of
   # them used to be dropped between the config and the call, which no deck test
   # can see -- the symptom is that the numbers are a default run's.

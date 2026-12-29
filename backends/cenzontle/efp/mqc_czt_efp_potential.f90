@@ -18,12 +18,10 @@ module mqc_czt_efp_potential
    !! What is checked is that GAMESS accepts the file and agrees with the energies
    !! it computes from it; `tools/efp_validation/dimer_energy.py` asks that.
    !!
-   !! **`LMOQQPOL` is the one block validated by its energy rather than its
-   !! values.** Its per-orbital tensors differ from GAMESS's written ones, in the
-   !! part antisymmetric under exchanging the two index pairs, which cancels on
-   !! summing: the response summed over orbitals reproduces GAMESS's own
-   !! *molecular* quadrupole-quadrupole polarizability more closely than its own
-   !! written per-orbital block does.
+   !! **The two quadrupole blocks are not the ones the original GAMESS writes.**
+   !! It moves them to the centroids as if one orbital's polarizabilities were
+   !! symmetric, which only their sum over the orbitals is, so its dipole-quadrupole
+   !! tensors have a trace and its `E7` and `E8` are wrong.
    use pic_types, only: dp
    use pic_blas_interfaces, only: pic_gemm
    use mqc_error, only: error_t, ERROR_VALIDATION
@@ -172,10 +170,6 @@ module mqc_czt_efp_potential
       real(dp), allocatable :: centroids(:, :)        !! (3, n_lmo)
       real(dp), allocatable :: static_pol(:, :, :)    !! (3, 3, n_lmo)
       real(dp), allocatable :: dynamic_pol(:, :, :, :)  !! (3, 3, n_lmo, n_freq)
-      real(dp), allocatable :: dipquad_pre(:, :, :, :, :)
-         !! The dipole-quadrupole tensor *before* the translation, which the
-         !! quadrupole-quadrupole translation takes as an input -- so it has to
-         !! be kept, not just the shifted form the file carries.
       real(dp), allocatable :: quadquad(:, :, :, :, :, :)
          !! `(3, 3, 3, 3, n_lmo, n_freq)`, after the write-time translation.
       real(dp), allocatable :: dipquad(:, :, :, :, :)
@@ -218,7 +212,6 @@ contains
       if (allocated(self%dynamic_pol)) deallocate (self%dynamic_pol)
       if (allocated(self%dipquad)) deallocate (self%dipquad)
       if (allocated(self%quadquad)) deallocate (self%quadquad)
-      if (allocated(self%dipquad_pre)) deallocate (self%dipquad_pre)
       if (allocated(self%frequencies)) deallocate (self%frequencies)
       if (allocated(self%fock_lmo)) deallocate (self%fock_lmo)
       if (allocated(self%orbitals)) deallocate (self%orbitals)
@@ -827,21 +820,16 @@ contains
                                       pot, hessian, error, progress, aux, &
                                       max_iter, tol, route, allow_unconverged, batch, &
                                       static_response, b_ao)
-      !! `DIPOLE-QUADRUPOLE DYNAMIC POLARIZABLE POINTS`, ready to write
-      !!
-      !! Three conventions here were established by
-      !! `validation/check_dipquad_sumrule`, which pins them by structure rather
-      !! than by fitting. **Getting any one of them wrong leaves a tensor that
-      !! passes every internal check and disagrees with GAMESS.**
+      !! `DIPOLE-QUADRUPOLE DYNAMIC POLARIZABLE POINTS`, ready to write,
+      !! and `LMOQQPOL`, each orbital's tensors about its own centroid
       !!
       !!   * **The quadrupole measures and the dipole drives**, both expanded about
       !!     the centre of mass, and the quadrupole is the traceless Buckingham
       !!     form. Per orbital that is not the same as the reverse assignment,
       !!     because the projector onto the localized set does not commute with the
       !!     response operator; summed over orbitals they agree.
-      !!   * **The write-time translation to each centroid** takes the
-      !!     dipole-dipole tensor **transposed** in its `R_c` and `delta_bc`
-      !!     terms: `alpha(a,d)`, not `alpha(d,a)` as the `R_b` term reads.
+      !!   * **One orbital's tensors are not symmetric**, so the translation to
+      !!     its centroid keeps measured and driving index apart in every term.
       !!   * **The dipole-dipole tensor in the shift is the dynamic one at the same
       !!     frequency**, not the static one.
       type(czt_molecule_t), intent(in) :: mol
@@ -877,7 +865,8 @@ contains
       real(dp), allocatable :: both(:, :, :), all_blocks(:, :, :, :)
       real(dp), allocatable :: drives(:, :, :), solved(:, :, :, :)
       integer :: drive_of(N_CART_PAIR)
-      real(dp), allocatable :: raw(:, :, :, :), centroids(:, :), qq(:, :, :, :)
+      real(dp), allocatable :: raw(:, :, :, :), reverse(:, :, :, :)
+      real(dp), allocatable :: centroids(:, :), qq(:, :, :, :)
       real(dp) :: com(3), r(3), alpha(3, 3)
       real(dp) :: mass_total
       integer :: i, a, d, k, f, n_freq, n_both
@@ -1025,26 +1014,21 @@ contains
       ! below is <<mu_d; mu_e>>, measured index first, at the same frequency.
       allocate (raw(size(buck, 3), 3, pot%n_lmo, n_freq))
       raw = all_blocks(4:n_both, 1:3, :, 1:n_freq)
+      allocate (reverse(3, size(buck, 3), pot%n_lmo, n_freq))
+      reverse = all_blocks(1:3, 4:n_both, :, 1:n_freq)
       allocate (pot%dipquad(3, 3, 3, pot%n_lmo, n_freq))
-      allocate (pot%dipquad_pre(3, 3, 3, pot%n_lmo, n_freq))
       do f = 1, n_freq
          do k = 1, pot%n_lmo
             r = pot%centroids(:, k) - com
             alpha = pot%dynamic_pol(:, :, k, f)
             do a = 1, 3
                ! raw's quadrupole slot is (b - 1)*3 + c, so a row-major fill
-               ! puts it at (b, c).
-               pot%dipquad_pre(a, :, :, k, f) = reshape(raw(:, a, k, f), [3, 3], &
-                                                        order=[2, 1])
-               ! The R_b term is the substitution above. The R_c and trace
-               ! terms read alpha transposed -- row `a` rather than column `a`.
-               ! For a symmetric alpha the two coincide; a distributed alpha is
-               ! not symmetric, and this mixed form is the convention the
-               ! written potentials carry -- see the docstring above.
-               pot%dipquad(a, :, :, k, f) = pot%dipquad_pre(a, :, :, k, f) &
+               ! puts it at (b, c). The field along `a` drives, so every term
+               ! reads column `a` of alpha.
+               pot%dipquad(a, :, :, k, f) = reshape(raw(:, a, k, f), [3, 3], order=[2, 1]) &
                                             - 1.5_dp*(outer(r, alpha(:, a)) &
-                                                      + outer(alpha(a, :), r)) &
-                                            + dot_product(r, alpha(a, :))*IDENTITY_3
+                                                      + outer(alpha(:, a), r)) &
+                                            + dot_product(r, alpha(:, a))*IDENTITY_3
             end do
          end do
       end do
@@ -1060,46 +1044,39 @@ contains
       allocate (pot%quadquad(3, 3, 3, 3, pot%n_lmo, n_freq))
       do f = 1, n_freq
          do k = 1, pot%n_lmo
-            call qq_shift(qq(:, :, k, f), pot%dipquad_pre(:, :, :, k, f), &
+            call qq_shift(qq(:, :, k, f), raw(:, :, k, f), reverse(:, :, k, f), &
                           pot%dynamic_pol(:, :, k, f), pot%centroids(:, k) - com, &
                           pot%quadquad(:, :, :, :, k, f))
          end do
       end do
       pot%quadquad = pot%quadquad/3.0_dp
 
-      deallocate (dip, quad, buck, raw, qq, centroids)
+      deallocate (dip, quad, buck, raw, reverse, qq, centroids)
    end subroutine dipole_quadrupole_block
 
-   pure subroutine qq_shift(qq, dq, alpha, r, shifted)
+   pure subroutine qq_shift(qq, qd, dq, alpha, r, shifted)
       !! The quadrupole-quadrupole polarizability moved to a new expansion point
       !!
       !! With the quadrupole operator shifted as `Theta' = Theta + M mu` (see
       !! `dipole_quadrupole_block`), and the nine `(a, b)` pairs as one index,
       !!
-      !!     C' = C + D M^T + M D^T + M alpha M^T
+      !!     C' = C + D M^T + M E + M alpha M^T
       !!
-      !! where `C = <<Theta; Theta>>` and `D = <<Theta; mu>>`.
+      !! where `C = <<Theta; Theta>>`, `D = <<Theta; mu>>` and `E = <<mu; Theta>>`.
+      !! For one localized orbital `E` is not the transpose of `D`.
       real(dp), intent(in) :: qq(N_CART_PAIR, N_CART_PAIR)
          !! `C` about the old point, pair index `(a - 1)*3 + b`
-      real(dp), intent(in) :: dq(3, 3, 3)
-         !! `D` about the old point, as `(dipole, quadrupole pair)`
+      real(dp), intent(in) :: qd(N_CART_PAIR, 3)   !! `D` about the old point
+      real(dp), intent(in) :: dq(3, N_CART_PAIR)   !! `E` about the old point
       real(dp), intent(in) :: alpha(3, 3)     !! Dipole-dipole, measured index first
       real(dp), intent(in) :: r(3)            !! New point minus old, Bohr
       real(dp), intent(out) :: shifted(3, 3, 3, 3)
          !! `C'`, as `(a, b, c, e)`
 
-      real(dp) :: m(N_CART_PAIR, 3), d(N_CART_PAIR, 3), c_new(N_CART_PAIR, N_CART_PAIR)
-      integer :: a, b, pair_ab
+      real(dp) :: m(N_CART_PAIR, 3), c_new(N_CART_PAIR, N_CART_PAIR)
 
       m = quadrupole_shift_map(r)
-      do a = 1, 3
-         do b = 1, 3
-            pair_ab = (a - 1)*3 + b
-            d(pair_ab, :) = dq(:, a, b)
-         end do
-      end do
-
-      c_new = qq + matmul(d, transpose(m)) + matmul(m, transpose(d)) &
+      c_new = qq + matmul(qd, transpose(m)) + matmul(m, dq) &
               + matmul(m, matmul(alpha, transpose(m)))
 
       ! Unpack with the pair index row-major, so (a, b) and (c, e) come back

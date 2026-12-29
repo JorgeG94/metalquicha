@@ -320,7 +320,7 @@ contains
       e = dispersion_e7_damped(a, b, [0.0_dp, 0.0_dp, 0.0_dp], SEP, err)
       call check(error,.not. err%has_error(), "damped E7 failed: "//err%get_full_trace())
       if (allocated(error)) return
-      call check(error, e, 0.0000598618_dp, thr=1.0e-10_dp, &
+      call check(error, e, 0.0000590211_dp, thr=1.0e-10_dp, &
                  message="damped E7 disagrees with GAMESS")
       if (allocated(error)) return
 
@@ -344,7 +344,7 @@ contains
       !!
       !! The value to beat is *not* `E6/3`. GAMESS has such a branch and it is off for
       !! a pair of file-based fragments; it would put E8 at -1.72e-04 rather than the
-      !! -1.14e-04 it actually prints.
+      !! -1.15e-04 it actually prints.
       type(error_type), allocatable, intent(out) :: error
 
       type(efp_fragment_t) :: a, b
@@ -359,11 +359,10 @@ contains
                                [3.0_dp*ANG, 0.0_dp, 0.0_dp], err)
       call check(error,.not. err%has_error(), "damped E8 failed: "//err%get_full_trace())
       if (allocated(error)) return
-      ! Ours is -1.1433371035e-04, so this agrees to 1.0e-11 -- all of the residual is
-      ! GAMESS rounding its own number to the ten decimals it prints. The bound is
+      ! What GAMESS computes from the file this potential writes. The bound is
       ! 1e-10 rather than the 1e-9 its neighbours use because that is what "every digit
       ! GAMESS prints" is worth here.
-      call check(error, e, -0.0001143337_dp, thr=1.0e-10_dp, &
+      call check(error, e, -0.0001145306_dp, thr=1.0e-10_dp, &
                  message="damped E8 disagrees with GAMESS")
       call a%destroy()
       call b%destroy()

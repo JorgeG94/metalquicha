@@ -194,7 +194,7 @@ Agreement with GAMESS
 
 For a water dimer built from one potential, against GAMESS's own MAKEFP output for
 the same molecule and basis, comparing the energies GAMESS itself computes from each
-file:
+file. The ``E7`` and ``E8`` rows need a GAMESS with the correction described below:
 
 .. list-table::
    :header-rows: 1
@@ -211,11 +211,21 @@ file:
    * - Dispersion ``E6``
      - ``2e-09``
    * - Dispersion ``E7``
-     - ``4e-10``
+     - ``5e-10``
    * - Dispersion ``E8``
-     - ``2e-07``
+     - ``8e-10``
    * - Charge transfer
      - exact
+
+**Potentials with wrong E7 and E8.** The original GAMESS moves the
+dipole-quadrupole and quadrupole-quadrupole polarizabilities to the orbital
+centroids as if those of one orbital were symmetric, which only their sum over the
+orbitals is. This program did the same until December 2026. Potentials written
+by either with these blocks (``DISP7`` and ``DISP8`` in GAMESS) have to be made
+again; everything else in them is right. For the water dimer above ``E7`` changes
+by 1.4 per cent and ``E8`` by 0.2 per cent. Such a file can be recognised: its
+dipole-quadrupole tensors have a trace over the quadrupole's two indices, and
+correct ones have none. Files are read as they are, without that check.
 
 The two terms that agree exactly are the ones the file only carries data for rather
 than computing, so GAMESS forms them itself from identical inputs.

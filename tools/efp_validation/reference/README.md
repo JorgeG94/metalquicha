@@ -105,9 +105,9 @@ GAMESS's -- as an all-EFP job and compares the energy terms GAMESS reports.
 | electrostatics | 1.0e-10 | with `--screen-from-gamess` |
 | polarization | 1.2e-09 | |
 | dispersion E6 | 1.7e-09 | |
-| dispersion E7 | 4.0e-10 | |
-| dispersion E8 | 2.0e-07 | |
-| dispersion total | 2.0e-07 | |
+| dispersion E7 | 5e-10 | against a corrected GAMESS, see below |
+| dispersion E8 | 8e-10 | the same |
+| dispersion total | 1.2e-09 | the same |
 | electrostatics | 4.4e-05 | with our own screening fit |
 
 All seventeen sections GAMESS's reader recognises are written, so every EFP energy
@@ -177,11 +177,12 @@ it is the same class of problem noted for the PySCF ab initio references: feedin
 code a basis table that differs in the tenth digit looks exactly like a bug in
 whichever code you are checking.
 
-**The one term this does not explain is `E8`, at 2.0e-07.** That is three orders
-above this floor. It is the per-orbital pair-antisymmetric difference in `LMOQQPOL`
-described in `backends/cenzontle/mqc_czt_efp_potential.f90`, which is structural rather
-than numerical -- worth keeping distinct, because "it is just the basis" is a
-comfortable and wrong explanation for it.
+**`E7` and `E8` of the `.efp` files here are wrong.** They come from an original
+GAMESS, whose `DQSHIFT`, `QQSHIFT` and `UNFOLD` take one orbital's polarizabilities
+as symmetric. In a corrected GAMESS every per-orbital tensor agrees with ours to
+7e-5, the convergence of its response. Its `LMOQQPOL` has the two index pairs the
+other way round: the induced quadrupole is the last pair there and the first one in
+our files. `E8` takes an isotropic average, which does not see the order.
 
 
 ## Does it describe the same *surface*
