@@ -217,10 +217,9 @@ contains
       case ("r2scan50")
          alias = "r2scan50"
       case ("wb97x")
-         ! wB97X-D4, dftd4's own entry under this name. Not wB97X-V below, and
-         ! not the same fit as s-dftd3's `wb97x` either -- which is exactly why
-         ! the two tables are separate even where the spellings agree.
-         alias = "wb97x"
+         ! The functional of 2008. dftd4's plain `wb97x` is wB97X-D4, which is
+         ! wB97X-V with D4 in place of VV10, and binds far more strongly.
+         alias = "wb97x-2008"
       case ("hf")
          ! HF-D4-ATM: dftd4 4.2.0 loads s8=1.6168, a1=0.4496, a2=3.3574,
          ! s9=1 for "hf" (its `-f hf`). PIEDA's Edi asks for this.
