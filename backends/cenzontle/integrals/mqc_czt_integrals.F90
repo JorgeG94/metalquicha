@@ -209,6 +209,7 @@ module mqc_czt_integrals
    public :: eri_shell_table_t
    public :: eri_shell_table
    public :: eri_pair_table
+   public :: eri_cutoff
    public :: eri_schwarz_collapse
    public :: two_electron_block
    public :: two_electron_optimizer
@@ -419,7 +420,8 @@ contains
       end if
    end function total_shell_dim
 
-   function two_electron_block(cartesian, buf, shls, atm, natm, bas, nbas, env, opt, pairs) result(ret)
+   function two_electron_block(cartesian, buf, shls, atm, natm, bas, nbas, env, opt, pairs, &
+                               cutoff) result(ret)
       !! One (ij|kl) shell quartet, in the given convention
       !!
       !! `buf` is assumed-shape where the libcint interface declares
@@ -436,14 +438,17 @@ contains
       type(c_ptr), intent(in), optional :: opt
       type(libcint_pairs_t), intent(in), optional :: pairs
          !! From `eri_pair_table`, for the same `atm`, `bas` and `env`
+      real(dp), intent(in), optional :: cutoff
+         !! With `pairs`: primitive integrals below `exp(-cutoff)` are left out,
+         !! see `eri_cutoff`
       integer :: ret
 
       if (present(pairs) .and. (eri_path == ERI_PATH_HYBRID .or. eri_path == ERI_PATH_HGP)) then
          if (quartet_on_hgp(shls, bas)) then
             if (cartesian) then
-               ret = libcint_2e_hgp_pairs_cart(buf, shls, atm, natm, bas, nbas, env, pairs)
+               ret = libcint_2e_hgp_pairs_cart(buf, shls, atm, natm, bas, nbas, env, pairs, cutoff)
             else
-               ret = libcint_2e_hgp_pairs_sph(buf, shls, atm, natm, bas, nbas, env, pairs)
+               ret = libcint_2e_hgp_pairs_sph(buf, shls, atm, natm, bas, nbas, env, pairs, cutoff)
             end if
             return
          end if
@@ -1572,6 +1577,20 @@ contains
          tab%block_max = max(tab%block_max, tab%dims(ish))
       end do
    end subroutine eri_shell_table
+
+   pure function eri_cutoff(weight, tol) result(cutoff)
+      !! `ln(weight/tol)`, rounded up by at most 2 ln 2: the cutoff that drops
+      !! the primitive integrals contributing less than `tol`
+      real(dp), intent(in) :: weight  !! Largest density the quartet meets
+      real(dp), intent(in) :: tol     !! Zero or less drops nothing
+      real(dp) :: cutoff
+
+      real(dp), parameter :: LN_2 = 0.6931471805599453_dp
+
+      cutoff = huge(1.0_dp)
+      ! The binary exponents rather than a logarithm, for once per quartet
+      if (tol > 0.0_dp) cutoff = LN_2*real(exponent(weight) - exponent(tol) + 1, dp)
+   end function eri_cutoff
 
    subroutine eri_pair_table(mol, tab)
       !! Fill the shell-pair data of `tab`, for the loops that visit every quartet
