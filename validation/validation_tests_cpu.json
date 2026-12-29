@@ -14095,6 +14095,241 @@
             },
             "output_tolerance": 1e-08,
             "type": "unfragmented"
+        },
+        {
+            "name": "RHF CH4 6-311g** (CPU)",
+            "input": "inputs/cpu/mqc/rhf/cpu_ch4_6-311g_st__st_.json",
+            "expected_energy": -40.208991283695,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RHF NH3 6-311g** (CPU)",
+            "input": "inputs/cpu/mqc/rhf/cpu_nh3_6-311g_st__st_.json",
+            "expected_energy": -56.210066904661,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RHF H2O 6-311g** (CPU)",
+            "input": "inputs/cpu/mqc/rhf/cpu_water_6-311g_st__st_.json",
+            "expected_energy": -76.04614980598,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RHF HF 6-311g** (CPU)",
+            "input": "inputs/cpu/mqc/rhf/cpu_hf_6-311g_st__st_.json",
+            "expected_energy": -100.046360121438,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RHF H2S 6-311g** (CPU)",
+            "input": "inputs/cpu/mqc/rhf/cpu_h2s_6-311g_st__st_.json",
+            "expected_energy": -398.70113762189,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RHF HCl 6-311g** (CPU)",
+            "input": "inputs/cpu/mqc/rhf/cpu_hcl_6-311g_st__st_.json",
+            "expected_energy": -460.094906547204,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RHF gradient NH3 6-311g** (CPU)",
+            "input": "inputs/cpu/mqc/gradient/cpu_nh3_6-311g_st__st__grad.json",
+            "expected_energy": -56.210066904661,
+            "expected_gradient": [
+                [
+                    0.0,
+                    -0.0,
+                    -0.011913455737
+                ],
+                [
+                    0.00890023937,
+                    0.0,
+                    0.003971151912
+                ],
+                [
+                    -0.004450119685,
+                    0.007707833395,
+                    0.003971151912
+                ],
+                [
+                    -0.004450119685,
+                    -0.007707833395,
+                    0.003971151912
+                ]
+            ],
+            "gradient_tolerance": 1e-08,
+            "check_translation": true,
+            "type": "unfragmented"
+        },
+        {
+            "name": "UHF gradient CH3 6-311g** (CPU)",
+            "input": "inputs/cpu/mqc/gradient/cpu_ch3_6-311g_st__st__grad.json",
+            "expected_energy": -39.572848557158,
+            "expected_gradient": [
+                [
+                    -0.0,
+                    -0.0,
+                    0.0
+                ],
+                [
+                    0.00409917376,
+                    0.0,
+                    -0.0
+                ],
+                [
+                    -0.00204958688,
+                    0.00354998861,
+                    -0.0
+                ],
+                [
+                    -0.00204958688,
+                    -0.00354998861,
+                    0.0
+                ]
+            ],
+            "gradient_tolerance": 1e-08,
+            "check_translation": true,
+            "type": "unfragmented"
+        },
+        {
+            "name": "UHF OH 6-311g** multiplicity 2 (CPU)",
+            "input": "inputs/cpu/mqc/uhf/cpu_oh_6-311g_st__st__m2.json",
+            "expected_energy": -75.410400772672,
+            "type": "unfragmented"
+        },
+        {
+            "name": "KS B3LYP H2O 6-311g** grid 3 (CPU)",
+            "input": "inputs/cpu/mqc/dft/cpu_water_6-311g_st__st__b3lyp.json",
+            "expected_energy": -76.447163238221,
+            "type": "unfragmented",
+            "requires": "libxc"
+        },
+        {
+            "name": "RHF H2O 6-311g** on the Rys integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_water_6-311g_st__st__rys.json",
+            "expected_energy": -76.04614980598,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RHF H2O 6-311g** on the rotated-axis integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_water_6-311g_st__st__rotaxis.json",
+            "expected_energy": -76.04614980598,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RHF H2O 6-311g** on the Head-Gordon-Pople integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_water_6-311g_st__st__hgp.json",
+            "expected_energy": -76.04614980598,
+            "type": "unfragmented"
+        },
+        {
+            "name": "UHF OH 6-311g** multiplicity 2 on the Rys integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_oh_6-311g_st__st__m2_rys.json",
+            "expected_energy": -75.410400772672,
+            "type": "unfragmented"
+        },
+        {
+            "name": "UHF OH 6-311g** multiplicity 2 on the rotated-axis integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_oh_6-311g_st__st__m2_rotaxis.json",
+            "expected_energy": -75.410400772672,
+            "type": "unfragmented"
+        },
+        {
+            "name": "UHF OH 6-311g** multiplicity 2 on the Head-Gordon-Pople integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_oh_6-311g_st__st__m2_hgp.json",
+            "expected_energy": -75.410400772672,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RHF gradient NH3 6-311g** on the Rys integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_nh3_6-311g_st__st__grad_rys.json",
+            "expected_energy": -56.210066904661,
+            "expected_gradient": [
+                [
+                    0.0,
+                    -0.0,
+                    -0.011913455737
+                ],
+                [
+                    0.00890023937,
+                    0.0,
+                    0.003971151912
+                ],
+                [
+                    -0.004450119685,
+                    0.007707833395,
+                    0.003971151912
+                ],
+                [
+                    -0.004450119685,
+                    -0.007707833395,
+                    0.003971151912
+                ]
+            ],
+            "gradient_tolerance": 1e-08,
+            "check_translation": true,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RHF gradient NH3 6-311g** on the rotated-axis integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_nh3_6-311g_st__st__grad_rotaxis.json",
+            "expected_energy": -56.210066904661,
+            "expected_gradient": [
+                [
+                    0.0,
+                    -0.0,
+                    -0.011913455737
+                ],
+                [
+                    0.00890023937,
+                    0.0,
+                    0.003971151912
+                ],
+                [
+                    -0.004450119685,
+                    0.007707833395,
+                    0.003971151912
+                ],
+                [
+                    -0.004450119685,
+                    -0.007707833395,
+                    0.003971151912
+                ]
+            ],
+            "gradient_tolerance": 1e-08,
+            "check_translation": true,
+            "type": "unfragmented"
+        },
+        {
+            "name": "RHF gradient NH3 6-311g** on the Head-Gordon-Pople integral path (CPU)",
+            "input": "inputs/cpu/mqc/eri_path/cpu_nh3_6-311g_st__st__grad_hgp.json",
+            "expected_energy": -56.210066904661,
+            "expected_gradient": [
+                [
+                    0.0,
+                    -0.0,
+                    -0.011913455737
+                ],
+                [
+                    0.00890023937,
+                    0.0,
+                    0.003971151912
+                ],
+                [
+                    -0.004450119685,
+                    0.007707833395,
+                    0.003971151912
+                ],
+                [
+                    -0.004450119685,
+                    -0.007707833395,
+                    0.003971151912
+                ]
+            ],
+            "gradient_tolerance": 1e-08,
+            "check_translation": true,
+            "type": "unfragmented"
         }
     ]
 }

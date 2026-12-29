@@ -68,7 +68,8 @@ cc-pVTZ differs by 1.06e-9 between one thread and four, so that entry carries
 **A deck that leaves `eri_path` out tests the default, `hybrid`, and nothing
 else.** While the default was `rys`, the other integral paths ignored range
 separation, 6.4 hartree on water in wB97X, and all 547 cases passed.
-`ERI_PATH_CASES` repeats a few decks on `rys` against the same PySCF reference
+`ERI_PATH_CASES` repeats a few decks on `rys` against the same PySCF reference,
+and `ERI_EVERY_PATH_CASES` repeats 6-311G** ones on every named path
 (`--only-eri-path`); a change to a path needs a case that runs it.
 
 **A case that pins only the energy says nothing about a property.** What

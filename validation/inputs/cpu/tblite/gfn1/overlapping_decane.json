@@ -28,8 +28,18 @@
                     1
                 ],
                 [
+                    13,
+                    16,
+                    1
+                ],
+                [
                     16,
                     19,
+                    1
+                ],
+                [
+                    19,
+                    22,
                     1
                 ],
                 [
@@ -132,6 +142,7 @@
         "fragmentation": {
             "method": "gmbe",
             "level": 1,
+            "cap_scale": 0.71,
             "embedding": "none",
             "cutoff_method": "distance",
             "distance_metric": "min"

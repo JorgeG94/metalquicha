@@ -114,9 +114,9 @@ module mqc_method_config
          !! The deck named it, as `scf_numerics_t` has it
       character(len=32) :: eri_path = "hybrid"
          !! `keywords.scf.eri_path`: which four-centre integral path the CPU
-         !! backend takes. 'hybrid' (the default) for the rotated-axis path on
-         !! s, p and L shell quartets, Head-Gordon-Pople on those that touch d
-         !! and Rys on the rest; 'rys' for every quartet by Rys; 'rotaxis' for
+         !! backend takes. 'hybrid' (the default) for Head-Gordon-Pople up
+         !! to d and Rys above, with the rotated-axis path on part of the
+         !! gradient quartets; 'rys' for every quartet by Rys; 'rotaxis' for
          !! the rotated-axis McMurchie-Davidson path up to L, Rys on the rest;
          !! 'hgp' for the Obara-Saika path with the Head-Gordon-Pople
          !! contract-then-transfer split up to d, Rys on the rest; 'auto' is

@@ -58,6 +58,8 @@ module mqc_czt_integrals
                               libcint_rotaxis_supported, &
                               libcint_2e_hgp_sph, libcint_2e_hgp_cart, &
                               libcint_hgp_supported, &
+                              libcint_pairs_t, libcint_pairs_init, &
+                              libcint_2e_hgp_pairs_sph, libcint_2e_hgp_pairs_cart, &
                               libcint_2e_ip1_rotaxis_sph, libcint_2e_ip1_rotaxis_cart, &
                               libcint_rotaxis_grad_supported, &
                               libcint_2e_ip1_hgp_sph, libcint_2e_ip1_hgp_cart, &
@@ -99,10 +101,8 @@ module mqc_czt_integrals
       !! with the Head-Gordon-Pople contract-then-transfer split,
       !! `libcint_2e_hgp_*`; anything above stays on Rys.
    integer, parameter, public :: ERI_PATH_HYBRID = 4
-      !! Rotated-axis where it reaches, Head-Gordon-Pople where it does not,
-      !! Rys above both. Each quartet takes the narrowest path that covers it,
-      !! on the measured expectation that a specialised kernel beats a general
-      !! one at its own angular momentum.
+      !! The fastest path for each quartet: Head-Gordon-Pople up to d, Rys
+      !! above. Gradients also take the rotated-axis path, see `HYBRID_ROTAXIS_MIN_PAIR`.
    integer, parameter, public :: HGP_MAX_L = 2
       !! The highest angular momentum sent down the Head-Gordon-Pople path:
       !! s, p, L and d, which is what libfint's kernels cover. Held to
@@ -208,6 +208,8 @@ module mqc_czt_integrals
    ! chances to hand a fused shell to a driver that cannot read one.
    public :: eri_shell_table_t
    public :: eri_shell_table
+   public :: eri_pair_table
+   public :: eri_cutoff
    public :: eri_schwarz_collapse
    public :: two_electron_block
    public :: two_electron_optimizer
@@ -354,6 +356,7 @@ module mqc_czt_integrals
       real(dp), allocatable :: env(:)
       integer, allocatable :: offs(:)          !! (nbas+1) first AO per shell, 0-based
       integer, allocatable :: dims(:)          !! (nbas) functions per shell
+      type(libcint_pairs_t) :: pairs           !! Shell-pair data, once `eri_pair_table` ran
    end type eri_shell_table_t
 
    integer, parameter :: MAX_RADI_POWER = 6
@@ -417,7 +420,8 @@ contains
       end if
    end function total_shell_dim
 
-   function two_electron_block(cartesian, buf, shls, atm, natm, bas, nbas, env, opt) result(ret)
+   function two_electron_block(cartesian, buf, shls, atm, natm, bas, nbas, env, opt, pairs, &
+                               cutoff) result(ret)
       !! One (ij|kl) shell quartet, in the given convention
       !!
       !! `buf` is assumed-shape where the libcint interface declares
@@ -432,7 +436,23 @@ contains
       integer, intent(in) :: nbas
       real(dp), intent(in) :: env(:)
       type(c_ptr), intent(in), optional :: opt
+      type(libcint_pairs_t), intent(in), optional :: pairs
+         !! From `eri_pair_table`, for the same `atm`, `bas` and `env`
+      real(dp), intent(in), optional :: cutoff
+         !! With `pairs`: primitive integrals below `exp(-cutoff)` are left out,
+         !! see `eri_cutoff`
       integer :: ret
+
+      if (present(pairs) .and. (eri_path == ERI_PATH_HYBRID .or. eri_path == ERI_PATH_HGP)) then
+         if (quartet_on_hgp(shls, bas)) then
+            if (cartesian) then
+               ret = libcint_2e_hgp_pairs_cart(buf, shls, atm, natm, bas, nbas, env, pairs, cutoff)
+            else
+               ret = libcint_2e_hgp_pairs_sph(buf, shls, atm, natm, bas, nbas, env, pairs, cutoff)
+            end if
+            return
+         end if
+      end if
 
       ! The rotated-axis path covers shells up to `ROTAXIS_MAX_L` and
       ! error-stops on anything else rather than falling back, so the choice
@@ -458,17 +478,6 @@ contains
             return
          end if
       case (ERI_PATH_HYBRID)
-         ! Narrowest path that covers the quartet, which is the order the
-         ! measurements put them in: rotated-axis wins at s, p and L, and
-         ! Head-Gordon-Pople from d up.
-         if (quartet_on_rotaxis(shls, bas)) then
-            if (cartesian) then
-               ret = libcint_2e_rotaxis_cart(buf, shls, atm, natm, bas, nbas, env)
-            else
-               ret = libcint_2e_rotaxis_sph(buf, shls, atm, natm, bas, nbas, env)
-            end if
-            return
-         end if
          if (quartet_on_hgp(shls, bas)) then
             if (cartesian) then
                ret = libcint_2e_hgp_cart(buf, shls, atm, natm, bas, nbas, env)
@@ -812,8 +821,8 @@ contains
    subroutine set_eri_path(name, error)
       !! Choose the four-centre integral path for the run, by name
       !!
-      !! 'hybrid', the default, takes rotated-axis where it reaches,
-      !! Head-Gordon-Pople where it does not and Rys above both; 'rys' takes Rys
+      !! 'hybrid', the default, takes Head-Gordon-Pople up to d and Rys above, with
+      !! rotated-axis for part of the gradient quartets; 'rys' takes Rys
       !! on every quartet; 'rotaxis' takes the rotated-axis path on every quartet
       !! within `ROTAXIS_MAX_L` and Rys on the rest; 'hgp' takes the
       !! Head-Gordon-Pople path within `HGP_MAX_L` and Rys on the rest; 'auto' is
@@ -1568,6 +1577,29 @@ contains
          tab%block_max = max(tab%block_max, tab%dims(ish))
       end do
    end subroutine eri_shell_table
+
+   pure function eri_cutoff(weight, tol) result(cutoff)
+      !! `ln(weight/tol)`, rounded up by at most 2 ln 2: the cutoff that drops
+      !! the primitive integrals contributing less than `tol`
+      real(dp), intent(in) :: weight  !! Largest density the quartet meets
+      real(dp), intent(in) :: tol     !! Zero or less drops nothing
+      real(dp) :: cutoff
+
+      real(dp), parameter :: LN_2 = 0.6931471805599453_dp
+
+      cutoff = huge(1.0_dp)
+      ! The binary exponents rather than a logarithm, for once per quartet
+      if (tol > 0.0_dp) cutoff = LN_2*real(exponent(weight) - exponent(tol) + 1, dp)
+   end function eri_cutoff
+
+   subroutine eri_pair_table(mol, tab)
+      !! Fill the shell-pair data of `tab`, for the loops that visit every quartet
+      type(czt_molecule_t), intent(in) :: mol
+      type(eri_shell_table_t), intent(inout) :: tab
+
+      if (eri_path /= ERI_PATH_HYBRID .and. eri_path /= ERI_PATH_HGP) return
+      call libcint_pairs_init(tab%pairs, mol%atm, mol%natm, tab%bas, tab%nbas, tab%env)
+   end subroutine eri_pair_table
 
    subroutine eri_schwarz_collapse(mol, bounds, collapsed)
       !! Schwarz bounds re-blocked onto the eri view's shells

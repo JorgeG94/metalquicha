@@ -426,7 +426,7 @@ GMBE(3) Test (Higher-Order)
 
 - **System**: Decane molecule with overlapping fragments
 - **Method**: GMBE(3) (trimers)
-- **Expected energy**: -33.0506139740 Ha
+- **Expected energy**: -33.0502610152 Ha
 - **Purpose**: Validates higher-order GMBE calculations
 
 Standard MBE(2) Test
