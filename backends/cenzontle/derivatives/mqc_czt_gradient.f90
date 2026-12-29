@@ -50,6 +50,7 @@ module mqc_czt_gradient
                               libcint_2c2e_ip1_sph, libcint_2c2e_ip1_cart, &
                               libcint_2e_ip1_sph_optimizer, libcint_2e_ip1_cart_optimizer, &
                               libcint_2e_grad4_sph, libcint_2e_grad4_cart, libcint_grad4_supported, &
+                              libcint_grad4_pairs_t, libcint_grad4_pairs_init, &
                               libcint_del_optimizer, LIBCINT_PTR_RINV_ORIG, &
                               LIBCINT_PTR_RANGE_OMEGA, LIBCINT_PTR_EXP, &
                               LIBCINT_NPRIM_OF, LIBCINT_ATOM_OF
@@ -2885,7 +2886,9 @@ contains
       integer, allocatable :: dims(:), offs(:), atom_of(:), pair_i(:), pair_j(:), order(:)
       real(dp) :: kx, jx, tol, coef, deg, schwarz, gmax, weight, amax
       real(dp) :: f(3, 3), f4(3, 4)
+      real(dp) :: jcd, xbc, xbd, ybc, ybd, kspin
       logical :: four_centre
+      type(libcint_grad4_pairs_t) :: pairs
       logical :: cross
       logical :: do_j, unrestricted, have1, have2, have3, same_bra, same_pair
       type(c_ptr) :: opt
@@ -2980,6 +2983,10 @@ contains
       if (present(omega)) env_use(LIBCINT_PTR_RANGE_OMEGA + 1) = omega
 
       four_centre = eri_path /= ERI_PATH_RYS
+      if (four_centre) call libcint_grad4_pairs_init(pairs, mol%atm, mol%natm, tab%bas, nbas, env_use)
+      ! A closed shell's two spins are one array, taken twice
+      kspin = kx
+      if (.not. unrestricted) kspin = 2.0_dp*kx
 
       opt = c_null_ptr
       if (mol%cartesian) then
@@ -3043,11 +3050,12 @@ contains
       !$omp parallel default(none) &
       !$omp    shared(mol, tab, density, da, db, opt, mx, nbas, disp, cross, &
       !$omp           r, ra, rb, p, pa, pb, rsh, rsa, rsb, psh, psa, psb, &
-      !$omp           dims, offs, atom_of, bq, dfac, dsh, dsa, dsb, tol, env_use, jx, kx, four_centre, &
+      !$omp           dims, offs, atom_of, bq, dfac, dsh, dsa, dsb, tol, env_use, jx, kx, kspin, &
+      !$omp           four_centre, pairs, unrestricted, &
       !$omp           pair_i, pair_j, order, npair, gradient) &
       !$omp    private(itask, ij, kl, s1, s2, s3, s4, d1, d2, d3, d4, o1, o2, o3, o4, &
       !$omp            a, b, c, d, ia, ib, ic, id, idx, comp, ret, n, shls, deg, schwarz, &
-      !$omp            gmax, weight, coef, f, f4, have1, have2, have3, same_bra, same_pair, &
+      !$omp            gmax, weight, coef, jcd, xbc, xbd, ybc, ybd, f, f4, have1, have2, have3, same_bra, same_pair, &
       !$omp            buf1, buf2, buf3, gam, gam2, gam3, g_local)
       allocate (buf1(mx**4*3), buf2(mx**4*3), buf3(mx**4*3))
       allocate (gam(mx**4), gam2(mx**4), gam3(mx**4))
@@ -3110,26 +3118,45 @@ contains
                   do d = o4 + 1, o4 + d4
                      do c = o3 + 1, o3 + d3
                         do b = o2 + 1, o2 + d2
+                           jcd = jx*p(c, d)
+                           xbd = kspin*pa(b, d)
+                           xbc = kspin*pa(b, c)
                            do a = 1, d1
-                              gam(idx + a) = jx*density(o1 + a, b)*p(c, d) &
-                                             - kx*(da(o1 + a, c)*pa(b, d) + da(o1 + a, d)*pa(b, c) &
-                                                   + db(o1 + a, c)*pb(b, d) + db(o1 + a, d)*pb(b, c))
+                              gam(idx + a) = jcd*density(o1 + a, b) - xbd*da(o1 + a, c) - xbc*da(o1 + a, d)
                            end do
-                           if (cross) then
+                           if (unrestricted) then
+                              ybd = kx*pb(b, d)
+                              ybc = kx*pb(b, c)
                               do a = 1, d1
-                                 gam(idx + a) = gam(idx + a) + jx*r(o1 + a, b)*density(c, d) &
-                                                - kx*(ra(o1 + a, c)*da(b, d) + ra(o1 + a, d)*da(b, c) &
-                                                      + rb(o1 + a, c)*db(b, d) + rb(o1 + a, d)*db(b, c))
+                                 gam(idx + a) = gam(idx + a) - ybd*db(o1 + a, c) - ybc*db(o1 + a, d)
                               end do
+                           end if
+                           if (cross) then
+                              jcd = jx*density(c, d)
+                              xbd = kspin*da(b, d)
+                              xbc = kspin*da(b, c)
+                              do a = 1, d1
+                                 gam(idx + a) = gam(idx + a) + jcd*r(o1 + a, b) &
+                                                - xbd*ra(o1 + a, c) - xbc*ra(o1 + a, d)
+                              end do
+                              if (unrestricted) then
+                                 ybd = kx*db(b, d)
+                                 ybc = kx*db(b, c)
+                                 do a = 1, d1
+                                    gam(idx + a) = gam(idx + a) - ybd*rb(o1 + a, c) - ybc*rb(o1 + a, d)
+                                 end do
+                              end if
                            end if
                            idx = idx + d1
                         end do
                      end do
                   end do
                   if (mol%cartesian) then
-                     ret = libcint_2e_grad4_cart(f4, gam, shls, mol%atm, mol%natm, tab%bas, nbas, env_use)
+                     ret = libcint_2e_grad4_cart(f4, gam, shls, mol%atm, mol%natm, tab%bas, nbas, env_use, &
+                                                 pairs)
                   else
-                     ret = libcint_2e_grad4_sph(f4, gam, shls, mol%atm, mol%natm, tab%bas, nbas, env_use)
+                     ret = libcint_2e_grad4_sph(f4, gam, shls, mol%atm, mol%natm, tab%bas, nbas, env_use, &
+                                                pairs)
                   end if
                   if (ret == 0) cycle
                   coef = 0.5_dp*deg
