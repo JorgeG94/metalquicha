@@ -49,6 +49,9 @@ module test_mqc_dispersion
    real(dp), parameter :: REFERENCE_D4_NEUTRAL = -1.3026602525034437e-3_dp
    real(dp), parameter :: REFERENCE_D4_CATION = -8.9746522145494213e-4_dp
    real(dp), parameter :: REFERENCE_D4_ANION = -1.9709218164021248e-3_dp
+   real(dp), parameter :: REFERENCE_D4_WB97X = -0.00012423050589863247_dp
+      !! The neutral geometry with method="wb97x-2008". dftd4's "wb97x", which is
+      !! wB97X-V with D4 in place of VV10, gives ten times as much here.
 
 contains
 
@@ -323,6 +326,10 @@ contains
       call d4_functional_alias("wb97x", alias, err)
       call check(error,.not. err%has_error(), "wb97x has D4 parameters of its own")
       if (allocated(error)) return
+      ! dftd4's plain "wb97x" is wB97X-V without VV10, a different functional from
+      ! the hyb_gga_xc_wb97x that `xc_spec_from_name` builds.
+      call check(error, trim(alias), "wb97x-2008")
+      if (allocated(error)) return
 
       call d4_functional_alias("scan0", alias, err)
       call check(error, err%has_error(), "scan0 has no D4 parameters and must be refused")
@@ -406,6 +413,13 @@ contains
       if (allocated(error)) return
       call check(error, abs(energy - REFERENCE_D4_ANION) < 1.0e-14_dp, &
                  "the anion D4 energy does not match dftd4's own bindings")
+      if (allocated(error)) return
+
+      call dispersion_d4_correction("d4", "wb97x", 0.0_dp, numbers, coordinates, energy, error=err)
+      call check(error,.not. err%has_error(), "wb97x-D4 should evaluate: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, abs(energy - REFERENCE_D4_WB97X) < 1.0e-14_dp, &
+                 "the wb97x D4 energy does not match dftd4's wb97x-2008")
    end subroutine test_d4_energy
 
    subroutine test_d4_charge(error)
