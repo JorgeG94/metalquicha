@@ -25,7 +25,7 @@ module mqc_czt_gradient
    use pic_types, only: dp
    use mqc_nuclear_repulsion, only: add_nuclear_repulsion_gradient
    use mqc_error, only: error_t, ERROR_VALIDATION
-   use mqc_czt_ecp, only: ecp_deriv_matrix, ecp_on_atom
+   use mqc_czt_ecp, only: ecp_deriv_matrix, ecp_gradient, ecp_on_atom
    use mqc_czt_x2c, only: sfx2c1e_hcore_gradient
    use mqc_czt_integrals, only: czt_molecule_t, shell_dim, max_block, atom_ao_blocks, &
                                 build_df_shell_table, three_centre, two_centre, &
@@ -84,18 +84,20 @@ module mqc_czt_gradient
       !! gradients, which put a relaxed density through the two-electron
       !! term, and for a derivative of the gradient itself, which contracts
       !! the Hellmann-Feynman term with a response density.
+   public :: core_potential_gradient
    public :: iprinv_deriv_at
    public :: nuclear_attraction_deriv_at
    public :: xc_potential_gradient
    public :: xc_kernel_gradient
    public :: vv10_gradient_fixed_grid     !! The VV10 Hessian differences this
    public :: fitted_reference_gradient
-   public :: DERIV_OVLP, DERIV_KIN, DERIV_NUC
+   public :: DERIV_OVLP, DERIV_KIN, DERIV_NUC, DERIV_CHARGES
 
    ! Which one-electron derivative `one_electron_deriv` should build.
    integer, parameter :: DERIV_OVLP = 1
    integer, parameter :: DERIV_KIN = 2
    integer, parameter :: DERIV_NUC = 3
+   integer, parameter :: DERIV_CHARGES = 4   !! `DERIV_NUC` without any effective core potential
 
    real(dp), parameter :: DERIV_SCREEN_TOL = 1.0e-10_dp
       !! Contribution below which a differentiated shell quartet is dropped.
@@ -2033,7 +2035,7 @@ contains
             real(dp), allocatable :: ecp(:, :, :)
             allocate (ecp(mol%nao, mol%nao, 3))
             call ecp_deriv_matrix(mol%nbas, mol%natm, mol%cartesian, mol%atm, &
-                                  mol%bas_with_ecp, mol%env, mol%shell_offset, &
+                                  mol%bas_with_ecp, mol%env, &
                                   mol%necpbas, 0, ecp)
             matrix = matrix + ecp
          end block
@@ -2045,7 +2047,8 @@ contains
       !!
       !! `V_A` is `-Z_A/|r - R_A|` plus the atom's effective core potential when
       !! it has one, with `Z_A` the charge the ECP leaves. Summed over atoms it
-      !! is `one_electron_deriv` with `DERIV_NUC`.
+      !! is `one_electron_deriv` with `DERIV_NUC`. Both leave out an ECP's rows
+      !! on its own atom, which cancel between them: see `ecp_deriv_matrix`.
       type(czt_molecule_t), intent(in) :: mol
       integer, intent(in) :: iatom
       real(dp), intent(out) :: matrix(:, :, :)
@@ -2059,7 +2062,7 @@ contains
 
       allocate (ecp(mol%nao, mol%nao, 3))
       call ecp_deriv_matrix(mol%nbas, mol%natm, mol%cartesian, mol%atm, &
-                            mol%bas_with_ecp, mol%env, mol%shell_offset, &
+                            mol%bas_with_ecp, mol%env, &
                             mol%necpbas, iatom, ecp)
       matrix = matrix + ecp
    end subroutine nuclear_attraction_deriv_at
@@ -2152,11 +2155,12 @@ contains
       ! pass over the shell pairs for every atom at once. Moving atom A also
       ! moves the basis functions centred on it, which is the `h1` block.
       call hellmann_feynman_gradient(mol, symmetric, gradient)
+      call core_potential_gradient(mol, symmetric, gradient)
 
       ! Minus, because libcint's nabla is on the bra and the derivative with
       ! respect to the atom the bra sits on is minus that.
       call one_electron_deriv(mol, kin, DERIV_KIN)
-      call one_electron_deriv(mol, h1, DERIV_NUC)
+      call one_electron_deriv(mol, h1, DERIV_CHARGES)
       h1 = -(kin + h1)
       deallocate (kin)
       allocate (offsets(mol%natm), counts(mol%natm))
@@ -2175,6 +2179,9 @@ contains
 
    subroutine hellmann_feynman_gradient(mol, density, gradient)
       !! The Hellmann-Feynman term of dE/dR, added into `gradient`
+      !!
+      !! The point charges only; `core_potential_gradient` has all there is of
+      !! an effective core potential.
       !!
       !! `-2 Z_A sum_ij D_ij (nabla i|1/|r-R_A||j)` for every atom A: the force
       !! of the electrons on a nucleus that moves while the basis stays put.
@@ -2242,27 +2249,20 @@ contains
       !$omp end critical
       deallocate (buf, env, g_local)
       !$omp end parallel
-
-      ! An effective core potential moves with its atom as the point charge
-      ! does, and its term has the same shape with the opposite sign: the
-      ! charge enters as `-Z/r`, the potential as itself.
-      if (mol%necpbas > 0) then
-         block
-            real(dp), allocatable :: ecp(:, :, :)
-            allocate (ecp(mol%nao, mol%nao, 3))
-            do iatom = 1, mol%natm
-               if (.not. ecp_on_atom(mol%nbas, mol%necpbas, mol%bas_with_ecp, iatom)) cycle
-               call ecp_deriv_matrix(mol%nbas, mol%natm, mol%cartesian, mol%atm, &
-                                     mol%bas_with_ecp, mol%env, mol%shell_offset, &
-                                     mol%necpbas, iatom, ecp)
-               do comp = 1, 3
-                  gradient(comp, iatom) = gradient(comp, iatom) &
-                                          + 2.0_dp*sum(ecp(:, :, comp)*density)
-               end do
-            end do
-         end block
-      end if
    end subroutine hellmann_feynman_gradient
+
+   subroutine core_potential_gradient(mol, density, gradient)
+      !! Add `sum_ij D_ij dU_ij/dR` for the effective core potentials, if any
+      !!
+      !! All of it, the basis functions' motion included, so it goes with
+      !! `one_electron_deriv` over `DERIV_CHARGES` and not over `DERIV_NUC`.
+      type(czt_molecule_t), intent(in) :: mol
+      real(dp), intent(in) :: density(:, :)       !! Symmetric, the total density
+      real(dp), intent(inout) :: gradient(:, :)   !! (3, natm), added to
+
+      call ecp_gradient(mol%nbas, mol%natm, mol%cartesian, mol%atm, mol%bas_with_ecp, &
+                        mol%env, mol%necpbas, density, gradient)
+   end subroutine core_potential_gradient
 
    subroutine two_electron_deriv(mol, density, vhf, error, exchange_density, exx_fraction, &
                                  screen_tol, omega, with_coulomb)

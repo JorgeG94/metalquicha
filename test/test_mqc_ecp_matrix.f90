@@ -26,7 +26,7 @@ module test_mqc_ecp_matrix
    use mqc_error, only: error_t
    use mqc_json_basis_reader, only: build_molecular_basis_json
    use mqc_json_ecp_reader, only: build_molecular_ecp_json
-   use mqc_czt_ecp, only: ecp_matrix, ecp_deriv_matrix, ecp_on_atom
+   use mqc_czt_ecp, only: ecp_matrix, ecp_deriv_matrix, ecp_gradient, ecp_on_atom
    use mqc_czt_integrals, only: czt_molecule_t, atom_ao_blocks, build_czt_molecule
    use pic_types, only: dp
    implicit none
@@ -63,6 +63,8 @@ contains
                   new_unittest("ecp_derivative_matches_differences", test_derivative), &
                   new_unittest("ecp_derivative_splits_by_atom", test_derivative_by_atom), &
                   new_unittest("ecp_is_found_on_a_late_atom", test_late_atom), &
+                  new_unittest("ecp_gradient_matches_differences", test_gradient), &
+                  new_unittest("ecp_radial_power_out_of_range_is_refused", test_radial_power), &
                   new_unittest("valence_basis_without_its_ecp_is_refused", test_missing_ecp) &
                   ]
    end subroutine collect_mqc_ecp_matrix_tests
@@ -152,7 +154,7 @@ contains
       if (allocated(error)) return
 
       call ecp_matrix(mol%nao, mol%nbas, mol%natm, mol%cartesian, mol%atm, &
-                      mol%bas_with_ecp, mol%env, mol%shell_offset, mol%necpbas, m)
+                      mol%bas_with_ecp, mol%env, mol%necpbas, m)
 
       got_max = maxval(abs(m))
       got_trace = sum([(m(i, i), i=1, mol%nao)])
@@ -177,7 +179,7 @@ contains
       if (allocated(error)) return
 
       call ecp_matrix(mol%nao, mol%nbas, mol%natm, mol%cartesian, mol%atm, &
-                      mol%bas_with_ecp, mol%env, mol%shell_offset, mol%necpbas, m)
+                      mol%bas_with_ecp, mol%env, mol%necpbas, m)
 
       call check(error, maxval(abs(m - transpose(m))) < 1.0e-12_dp, &
                  "the ECP operator is symmetric and this matrix is not")
@@ -226,7 +228,7 @@ contains
       call build_hydrogen_iodide(coordinates, basis, ecp, mol, error)
       if (allocated(error)) return
       call ecp_matrix(mol%nao, mol%nbas, mol%natm, mol%cartesian, mol%atm, &
-                      mol%bas_with_ecp, mol%env, mol%shell_offset, mol%necpbas, m)
+                      mol%bas_with_ecp, mol%env, mol%necpbas, m)
    end subroutine ecp_at
 
    subroutine test_derivative(error)
@@ -266,7 +268,7 @@ contains
       allocate (offsets(mol%natm), counts(mol%natm))
       call atom_ao_blocks(mol, offsets, counts)
       call ecp_deriv_matrix(mol%nbas, mol%natm, mol%cartesian, mol%atm, &
-                            mol%bas_with_ecp, mol%env, mol%shell_offset, mol%necpbas, &
+                            mol%bas_with_ecp, mol%env, mol%necpbas, &
                             0, whole)
       scale = maxval(abs(whole))
       call check(error, scale > 1.0_dp, "the derivative integrals are suspiciously small")
@@ -277,7 +279,7 @@ contains
          p0 = offsets(iatom) + 1
          p1 = offsets(iatom) + counts(iatom)
          call ecp_deriv_matrix(mol%nbas, mol%natm, mol%cartesian, mol%atm, &
-                               mol%bas_with_ecp, mol%env, mol%shell_offset, mol%necpbas, &
+                               mol%bas_with_ecp, mol%env, mol%necpbas, &
                                iatom, one)
          do comp = 1, 3
             analytic = one(:, :, comp) + transpose(one(:, :, comp))
@@ -326,17 +328,17 @@ contains
 
       allocate (whole(mol%nao, mol%nao, 3), one(mol%nao, mol%nao, 3))
       call ecp_deriv_matrix(mol%nbas, mol%natm, mol%cartesian, mol%atm, &
-                            mol%bas_with_ecp, mol%env, mol%shell_offset, mol%necpbas, &
+                            mol%bas_with_ecp, mol%env, mol%necpbas, &
                             0, whole)
       call ecp_deriv_matrix(mol%nbas, mol%natm, mol%cartesian, mol%atm, &
-                            mol%bas_with_ecp, mol%env, mol%shell_offset, mol%necpbas, &
+                            mol%bas_with_ecp, mol%env, mol%necpbas, &
                             1, one)
       call check(error, maxval(abs(one - whole)) < 1.0e-12_dp*maxval(abs(whole)), &
                  "iodine carries the only potential, and its share is not the whole")
       if (allocated(error)) return
 
       call ecp_deriv_matrix(mol%nbas, mol%natm, mol%cartesian, mol%atm, &
-                            mol%bas_with_ecp, mol%env, mol%shell_offset, mol%necpbas, &
+                            mol%bas_with_ecp, mol%env, mol%necpbas, &
                             2, one)
       call check(error, all(one == 0.0_dp), &
                  "hydrogen has no potential and was given a derivative of one")
@@ -398,10 +400,10 @@ contains
 
       allocate (whole(mol%nao, mol%nao, 3), one(mol%nao, mol%nao, 3))
       call ecp_deriv_matrix(mol%nbas, mol%natm, mol%cartesian, mol%atm, &
-                            mol%bas_with_ecp, mol%env, mol%shell_offset, mol%necpbas, &
+                            mol%bas_with_ecp, mol%env, mol%necpbas, &
                             0, whole)
       call ecp_deriv_matrix(mol%nbas, mol%natm, mol%cartesian, mol%atm, &
-                            mol%bas_with_ecp, mol%env, mol%shell_offset, mol%necpbas, &
+                            mol%bas_with_ecp, mol%env, mol%necpbas, &
                             N_ATOMS, one)
       call check(error, maxval(abs(whole)) > 1.0_dp, &
                  "the derivative integrals are suspiciously small")
@@ -409,6 +411,121 @@ contains
       call check(error, maxval(abs(one - whole)) < 1.0e-12_dp*maxval(abs(whole)), &
                  "iodine carries the only potential, and its share is not the whole")
    end subroutine test_late_atom
+
+   subroutine build_two_potentials(coordinates, ecp_shift, mol, err)
+      !! Two potentials and an atom without one: I, H, Rb in def2-SVP
+      !!
+      !! `ecp_shift` is added to the first r exponent of iodine's local channel.
+      real(dp), intent(in) :: coordinates(3, 3)
+      integer, intent(in) :: ecp_shift
+      type(czt_molecule_t), intent(out) :: mol
+      type(error_t), intent(inout) :: err
+      type(molecular_basis_type) :: basis
+      type(molecular_ecp_type) :: ecp
+      character(len=:), allocatable :: basis_file, ecp_file
+      character(len=8) :: symbols(3)
+
+      symbols = ["I ", "H ", "Rb"]
+      call find_basis_file("def2-svp", basis_file, err)
+      if (err%has_error()) return
+      call find_basis_file("def2-ecp", ecp_file, err)
+      if (err%has_error()) return
+      call build_molecular_basis_json(basis_file, symbols, basis, err)
+      if (err%has_error()) return
+      call build_molecular_ecp_json(ecp_file, symbols, ecp, err)
+      if (err%has_error()) return
+      ecp%atoms(1)%local%radial_powers(1) = ecp%atoms(1)%local%radial_powers(1) + ecp_shift
+      call mol%build([53, 1, 37], coordinates, basis, err, ecp=ecp)
+   end subroutine build_two_potentials
+
+   subroutine test_gradient(error)
+      !! The contracted gradient against `sum_ij D_ij U_ij` differenced, and
+      !! against the derivative matrices put together as the Hessian does it.
+      !! Two potentials, so that each acts on functions of the other's atom.
+      type(error_type), allocatable, intent(out) :: error
+      real(dp), parameter :: STEP = 5.0e-3_dp
+      type(error_t) :: err
+      type(czt_molecule_t) :: mol
+      real(dp) :: at_rest(3, 3), moved(3, 3), gradient(3, 3), assembled(3, 3), differenced(3, 3)
+      real(dp) :: value(-2:2)
+      real(dp), allocatable :: density(:, :), whole(:, :, :), one(:, :, :), m(:, :)
+      integer, allocatable :: offsets(:), counts(:)
+      integer :: iatom, comp, i, j, k, p0, p1
+
+      at_rest = reshape([0.0_dp, 0.0_dp, 0.0_dp, 0.6_dp, -0.4_dp, 2.9_dp, &
+                         -1.1_dp, 3.7_dp, 4.4_dp], [3, 3])
+      call build_two_potentials(at_rest, 0, mol, err)
+      call check(error,.not. err%has_error(), "could not build the molecule")
+      if (allocated(error)) return
+
+      allocate (density(mol%nao, mol%nao))
+      do j = 1, mol%nao
+         do i = 1, mol%nao
+            density(i, j) = cos(real(i*j, dp)) + cos(real(i + j, dp))
+         end do
+      end do
+
+      gradient = 0.0_dp
+      call ecp_gradient(mol%nbas, mol%natm, mol%cartesian, mol%atm, mol%bas_with_ecp, &
+                        mol%env, mol%necpbas, density, gradient)
+
+      allocate (whole(mol%nao, mol%nao, 3), one(mol%nao, mol%nao, 3))
+      allocate (offsets(mol%natm), counts(mol%natm))
+      call atom_ao_blocks(mol, offsets, counts)
+      call ecp_deriv_matrix(mol%nbas, mol%natm, mol%cartesian, mol%atm, &
+                            mol%bas_with_ecp, mol%env, mol%necpbas, 0, whole)
+      do iatom = 1, mol%natm
+         p0 = offsets(iatom) + 1
+         p1 = offsets(iatom) + counts(iatom)
+         call ecp_deriv_matrix(mol%nbas, mol%natm, mol%cartesian, mol%atm, &
+                               mol%bas_with_ecp, mol%env, mol%necpbas, iatom, one)
+         do comp = 1, 3
+            assembled(comp, iatom) = 2.0_dp*sum(one(:, :, comp)*density) &
+                                     - 2.0_dp*sum(whole(p0:p1, :, comp)*density(p0:p1, :))
+         end do
+      end do
+      call check(error, maxval(abs(assembled)) > 1.0_dp, "the gradient is suspiciously small")
+      if (allocated(error)) return
+      call check(error, maxval(abs(gradient - assembled)) < 1.0e-10_dp*maxval(abs(assembled)), &
+                 "the contracted ECP gradient and the derivative matrices disagree")
+      if (allocated(error)) return
+
+      do iatom = 1, 3
+         do comp = 1, 3
+            do k = -2, 2
+               if (k == 0) cycle
+               moved = at_rest
+               moved(comp, iatom) = at_rest(comp, iatom) + real(k, dp)*STEP
+               call build_two_potentials(moved, 0, mol, err)
+               call check(error,.not. err%has_error(), "could not build the moved molecule")
+               if (allocated(error)) return
+               call ecp_matrix(mol%nao, mol%nbas, mol%natm, mol%cartesian, mol%atm, &
+                               mol%bas_with_ecp, mol%env, mol%necpbas, m)
+               value(k) = sum(m*density)
+            end do
+            differenced(comp, iatom) = (8.0_dp*(value(1) - value(-1)) &
+                                        - (value(2) - value(-2)))/(12.0_dp*STEP)
+         end do
+      end do
+      call check(error, maxval(abs(gradient - differenced)) < 1.0e-7_dp*maxval(abs(gradient)), &
+                 "the ECP gradient disagrees with the differenced matrix")
+   end subroutine test_gradient
+
+   subroutine test_radial_power(error)
+      !! A power the integrals do not take is refused, not dropped
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      type(czt_molecule_t) :: mol
+      real(dp) :: coordinates(3, 3)
+
+      coordinates = reshape([0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 3.0_dp, &
+                             0.0_dp, 4.0_dp, 4.0_dp], [3, 3])
+      call build_two_potentials(coordinates, 3, mol, err)
+      call check(error, err%has_error(), "an r exponent of 5 must be refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "r exponent") > 0, &
+                 "the refusal must name the r exponent: "//err%get_message())
+   end subroutine test_radial_power
 
    subroutine test_missing_ecp(error)
       !! def2-SVP iodine without its potential is refused, by name.
