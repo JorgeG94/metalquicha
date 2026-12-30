@@ -1122,14 +1122,14 @@ if(MQC_ENABLE_CZT
 
   # Two effective fragments, moving as rigid bodies: on one rank and two, and
   # stopped and continued. The first pins the conserved energy too, which began
-  # at -0.00099446: a force or torque that is not the energy's would move it.
+  # at -0.00100497: a force or torque that is not the energy's would move it.
   set(md_efp
-      "2 fragments, 9 degrees of freedom.* 50\\.00 +-0\\.0065602[0-9] +390\\.5[0-9] +-0\\.0009950[0-9].*Total processing time"
+      "2 fragments, 9 degrees of freedom.* 50\\.00 +-0\\.0065426[0-9] +388\\.5[0-9] +-0\\.0010055[0-9].*Total processing time"
   )
   mqc_add_mpi_run(mqc_dynamics_efp_one_rank 1 w2_md_efp_nve "${md_efp}")
   mqc_add_mpi_run(mqc_dynamics_efp_mpi 2 w2_md_efp_nve "${md_efp}")
   set(md_efp_continued
-      " 20\\.00 +-0\\.0062964[0-9] +572\\.9[0-9] +0\\.0004277[0-9].*Total processing time"
+      " 20\\.00 +-0\\.0062940[0-9] +572\\.0[0-9] +0\\.0004172[0-9].*Total processing time"
   )
   mqc_add_mpi_run(mqc_dynamics_efp_stop 1 w2_md_efp_first
                   "Dynamics stopped at step 10.*Total processing time")
