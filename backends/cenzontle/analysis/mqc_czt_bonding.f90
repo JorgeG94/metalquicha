@@ -2249,8 +2249,11 @@ contains
                                        "nothing")
             return
          end if
-         if (n_strings(offered%n_active, offered%n_alpha)* &
-             n_strings(offered%n_active, offered%n_beta) > MAX_COMPLETE_PRODUCT) then
+         ! In floating point, as in `check_complete_valence_space`: the product
+         ! of two string counts passes an integer from 35 active orbitals.
+         if (real(n_strings(offered%n_active, offered%n_alpha), dp)* &
+             real(n_strings(offered%n_active, offered%n_beta), dp) > &
+             real(MAX_COMPLETE_PRODUCT, dp)) then
             if (loud) call logger%info("    complete space              too large to ask "// &
                                        "whether the subspaces took anything from the state")
             return

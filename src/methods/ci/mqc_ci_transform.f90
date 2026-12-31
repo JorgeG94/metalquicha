@@ -284,17 +284,23 @@ contains
       integer(int64) :: n_full_alpha, n_full_beta, address
       integer :: n_orb, ia, ib, fa, fb, ga, gb
       real(dp) :: before, after
+      real(dp) :: rectangle   !! Determinants of the complete space
+      character(len=16) :: text
 
       if (error%has_error()) return
 
       n_orb = space%n_active_orbitals
       n_full_alpha = n_strings(n_orb, space%n_alpha)
       n_full_beta = n_strings(n_orb, space%n_beta)
-      if (n_full_alpha*n_full_beta > MAX_RECTANGLE) then
+      ! In floating point: the product of two string counts passes an integer
+      ! from 35 active orbitals, and a negative one is under any bound.
+      rectangle = real(n_full_alpha, dp)*real(n_full_beta, dp)
+      if (rectangle > real(MAX_RECTANGLE, dp)) then
+         write (text, "(es9.2)") rectangle
          call error%set(ERROR_VALIDATION, "the restricted space holds "// &
                         to_char(space%n_determinants)//" determinants, but the "// &
                         "complete space it would have to be written out over holds "// &
-                        to_char(n_full_alpha*n_full_beta)//", which is past what this "// &
+                        trim(adjustl(text))//", which is past what this "// &
                         "can allocate. The restriction makes the wave function "// &
                         "affordable to solve for and not to rotate.")
          return

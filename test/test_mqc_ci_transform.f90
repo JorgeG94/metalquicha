@@ -510,7 +510,9 @@ contains
 
       type(error_t) :: err
       real(dp), allocatable :: matrix(:, :), other(:, :), transformed(:, :)
+      real(dp), allocatable :: scattered(:, :)
       real(dp) :: stretched(3, 3), rotation(5, 5), ci(10, 10)
+      type(ormas_space_t) :: vast
 
       ! A rotation that is not orthogonal does not relate two orthonormal
       ! determinant bases, so its minors transform nothing. Caught here rather
@@ -538,6 +540,23 @@ contains
       call transform_ci_vector(other, other, ci, transformed, err)
       call check(error, err%has_error(), &
                  "a transformation of the wrong size should be refused")
+      if (allocated(error)) return
+      call err%clear()
+
+      ! A complete space whose size is past an integer. Nineteen electrons of
+      ! each spin in 38 orbitals have 3.5e10 strings a spin, and the product of
+      ! the two counts wraps to -5.1e18, which is under any bound: the
+      ! rectangle was then allocated. Only the counts are read before the
+      ! refusal, so they are all this space is given.
+      vast%n_active_orbitals = 38
+      vast%n_alpha = 19
+      vast%n_beta = 19
+      vast%n_determinants = 1
+      call scatter_restricted_ci(vast, [1.0_dp], scattered, err)
+      call check(error, err%has_error(), &
+                 "a complete space past an integer should be refused")
+      if (allocated(error)) return
+      call check(error, index(err%get_message(), "1.25E+21") > 0, err%get_message())
       if (allocated(error)) return
       call err%clear()
    end subroutine refusals
