@@ -44,7 +44,8 @@ contains
                   new_unittest("avas_on_a_doublet", avas_doublet), &
                   new_unittest("a_named_guess_is_where_it_starts", named_guess_closed), &
                   new_unittest("a_named_guess_for_an_open_shell", named_guess_open), &
-                  new_unittest("a_guess_it_has_not_is_refused", named_guess_refused) &
+                  new_unittest("a_guess_it_has_not_is_refused", named_guess_refused), &
+                  new_unittest("a_checkpoint_for_a_term_is_refused", checkpoint_of_a_term) &
                   ]
    end subroutine collect_mqc_cas_spin_tests
 
@@ -362,6 +363,7 @@ contains
       type(physical_fragment_t) :: fragment
       character(len=:), allocatable :: guess
       real(dp) :: none, energy
+      real(dp) :: apart   !! The furthest a named guess ended from where no name does
       character(len=5), parameter :: NAMES(5) = ["core ", "sac  ", "sad  ", "sap  ", "minao"]
       integer :: k
 
@@ -377,7 +379,13 @@ contains
       end do
 
       ! N2's at 1.6 Angstrom is not, so there it shows that the guess arrives.
-      ! `gwh` ends 43 millihartree above `sad`.
+      ! Its SCF has several solutions, and which of them a guess ends in changes
+      ! with the integral library: `sad` ended 43 millihartree below `gwh` with
+      ! one libfint and where `gwh` does with the next, when `sap` took its
+      ! place. So no name is asked for its own solution, only that the names do
+      ! not all end where no name does. With that libfint `gwh`, `sad` and
+      ! `minao` end on -108.5553937160, `sap` on -108.5982279132, `core` on
+      ! -108.5012168128 and `sac` on -108.3846708540.
       deallocate (guess)
       call diatomic(7, 7, to_bohr(1.6_dp), 3, fragment)
       call two_configurations(fragment, 2, guess, none, error)
@@ -387,10 +395,14 @@ contains
       if (allocated(error)) return
       call check(error, energy, none, thr=1.0e-8_dp, more="gwh is what no name means")
       if (allocated(error)) return
-      guess = "sad"
-      call two_configurations(fragment, 2, guess, energy, error)
-      if (allocated(error)) return
-      call check(error, energy < none - 0.03_dp, "sad did not lead to the lower determinant")
+      apart = 0.0_dp
+      do k = 1, size(NAMES)
+         guess = trim(NAMES(k))
+         call two_configurations(fragment, 2, guess, energy, error)
+         if (allocated(error)) return
+         apart = max(apart, abs(energy - none))
+      end do
+      call check(error, apart > 0.01_dp, "every named guess ended where no name does")
    end subroutine named_guess_open
 
    subroutine named_guess_refused(error)
@@ -419,6 +431,33 @@ contains
          call result%destroy()
       end do
    end subroutine named_guess_refused
+
+   subroutine checkpoint_of_a_term(error)
+      !! A term of a fragment expansion asks for the orbital file every other
+      !! term would write too, and is refused by the key's name
+      !!
+      !! The deck's reader refuses it where the deck has the fragments. A
+      !! session started from Python or C names them later, so the bridge is the
+      !! one place every term passes. A fragment is a term when it maps its atoms
+      !! back to a system's.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(physical_fragment_t) :: fragment
+      type(cuest_scf_settings_t) :: settings
+      type(calculation_result_t) :: result
+
+      call diatomic(7, 7, 2.1_dp, 1, fragment)
+      fragment%local_to_global = [1, 2]
+      call tight_settings(settings)
+      settings%mcscf%full_valence = .true.
+      settings%mcscf%checkpoint = "test_mqc_cas_spin_term.orb"
+      call run_czt_mcscf(settings, fragment, result)
+      call check(error, result%has_error, "a term's orbital file was let pass")
+      if (allocated(error)) return
+      call check(error, index(result%error%get_message(), "keywords.mcscf.checkpoint") > 0, &
+                 result%error%get_message())
+      call result%destroy()
+   end subroutine checkpoint_of_a_term
 
    subroutine avas_triplet(error)
       !! O2 and NH, whose singly occupied orbitals AVAS has to count once
