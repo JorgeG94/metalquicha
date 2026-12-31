@@ -393,8 +393,15 @@ contains
       !! by symmetry alone: the smallest turn of them grows. The thresholds and
       !! distances are ones at which it was reported as converged, or nothing
       !! was. `ormas_scf_reference.py` ends on the other from both.
+      !!
+      !! Leaving that state and coming back to the other takes 33 to 87
+      !! macro-iterations, and how many varies from run to run on more than one
+      !! thread: 2.55 Angstrom stepped with the CI vector took 65, 67, 68 and 87
+      !! on four. Under the 100 that `optimise` allows, two runs of three on
+      !! another machine ended unsettled, so these have 300.
       type(error_type), allocatable, intent(out) :: error
 
+      integer, parameter :: MOST_CYCLES = 300
       real(dp), parameter :: DISTANCE(4) = [2.35_dp, 2.4_dp, 1.95_dp, 2.55_dp]
       real(dp), parameter :: THRESHOLD(4) = [1.0e-6_dp, 1.0e-5_dp, 1.0e-8_dp, 1.0e-6_dp]
       real(dp), parameter :: REFERENCE(4) = [-198.722254159081_dp, -198.721878889136_dp, &
@@ -410,7 +417,8 @@ contains
       do trial = 1, 2*size(DISTANCE)
          k = modulo(trial - 1, size(DISTANCE)) + 1
          call stretched_fluorine(this, DISTANCE(k), err)
-         call optimise(this, .true., held, err, tol=THRESHOLD(k), coupled=trial == k)
+         call optimise(this, .true., held, err, tol=THRESHOLD(k), cycles=MOST_CYCLES, &
+                       coupled=trial == k)
          call check(error, held%apart .neqv. trial == k, "the other kind of step was taken")
          if (allocated(error)) return
          call check(error,.not. err%has_error() .and. held%converged, &

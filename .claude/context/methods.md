@@ -567,6 +567,11 @@ The methods:
     turns all hybrids a little at convergence and has to see them return
     (`nudge_hybrids`), and extrapolates only from turns that were followed by
     less asked for.
+    - *How long the way back takes varies from run to run.* The eight stretched
+      F2 runs of `test_mqc_atomic_partition` take 33 to 87 macro-iterations, and
+      on four threads the same one took 65, 67, 68 and 87. Capped at 100, two
+      runs of three ended unsettled on CI's machines and none of twelve here.
+      The test has 300; a deck's `max_macro_iter` defaults to 100.
     - *The nudge has to be in natural orbitals and lopsided.* In whatever basis
       the hybrids had, it happened to have none of the direction that grows; with
       angles alike on both atoms it had little of the gerade one, and F2 at 2.6 A
