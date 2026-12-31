@@ -279,6 +279,9 @@ contains
 
          if (step%rounds <= explore) then
             do k = 1, min(size(gradient), EXPLORED)
+               ! No room is left where more rounds explore than the smallest
+               ! basis holds; what follows makes it before it extends.
+               if (basis%n == size(basis%vectors, 2)) exit
                rotation = step%model%modes(:, k) + &
                           generic_direction(size(gradient), EXPLORED*(step%rounds - 1) + k)
                rotation = rotation/norm2(rotation)
