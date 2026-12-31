@@ -20,6 +20,7 @@ module mqc_czt_integrals
    !! calculation and nothing larger. Direct and density-fitted assembly live in
    !! `mqc_czt_direct` and in `build_df_tensor` below.
    use pic_types, only: dp
+   use pic_io, only: to_char
    use mqc_nuclear_repulsion, only: nuclear_repulsion
    use pic_blas_interfaces, only: pic_gemm, pic_gemv, pic_trsm
    use pic_logger, only: logger => global_logger
@@ -28,7 +29,7 @@ module mqc_czt_integrals
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_cgto, only: molecular_basis_type, atomic_basis_type
    use mqc_ecp, only: molecular_ecp_type, ecp_shell_type
-   use mqc_czt_ecp, only: ecp_matrix
+   use mqc_czt_ecp, only: ecp_matrix, ECP_MAX_RADIAL_POWER
    use mqc_json_ecp_reader, only: build_molecular_ecp_json
    use mqc_basis_utils, only: find_basis_file
    use mqc_elements, only: element_number_to_symbol
@@ -358,15 +359,6 @@ module mqc_czt_integrals
       integer, allocatable :: dims(:)          !! (nbas) functions per shell
       type(libcint_pairs_t) :: pairs           !! Shell-pair data, once `eri_pair_table` ran
    end type eri_shell_table_t
-
-   integer, parameter :: MAX_RADI_POWER = 6
-      !! Highest r exponent an ECP row can carry.
-      !!
-      !! A limit of the loops that walk the powers here rather than of the
-      !! integrals -- libfint handles any power through its general branch. No
-      !! ECP set in common use goes above 2, and a primitive above this is
-      !! dropped rather than mis-assigned, which `molecule_build` catches as a
-      !! row-count mismatch.
 
    ! Slots 18 and 19 are PySCF's extension to libcint's env layout, inside the
    ! reserved region below PTR_ENV_START that libcint itself never writes;
@@ -1132,6 +1124,17 @@ contains
          end if
       end if
 
+      if (present(ecp)) then
+         do iatom = 1, min(this%natm, ecp%natoms)
+            if (.not. ecp%atoms(iatom)%has_ecp) cycle
+            call refuse_radial_powers(ecp%atoms(iatom)%local, iatom, error)
+            do ishell = 1, ecp%atoms(iatom)%n_projected
+               call refuse_radial_powers(ecp%atoms(iatom)%projected(ishell), iatom, error)
+            end do
+         end do
+         if (error%has_error()) return
+      end if
+
       ! The ECP shells, and the env each needs: one exponent and one coefficient
       ! per primitive. Counted before the orbital shells only so `env_size` can
       ! be settled in one place.
@@ -1341,6 +1344,20 @@ contains
       call build_sp_view(this)
    end subroutine molecule_build
 
+   subroutine refuse_radial_powers(shell, iatom, error)
+      !! Refuse an ECP channel with a power of r the integrals do not take
+      type(ecp_shell_type), intent(in) :: shell
+      integer, intent(in) :: iatom   !! 1-based
+      type(error_t), intent(inout) :: error
+
+      if (shell%nprim <= 0) return
+      if (all(shell%radial_powers(1:shell%nprim) >= 0 .and. &
+              shell%radial_powers(1:shell%nprim) <= ECP_MAX_RADIAL_POWER)) return
+      call error%set(ERROR_VALIDATION, "the effective core potential of atom "// &
+                     to_char(iatom)//" has an r exponent outside 0 to "// &
+                     to_char(ECP_MAX_RADIAL_POWER)//", which is not implemented")
+   end subroutine refuse_radial_powers
+
    pure subroutine count_ecp_rows(shell, nrows, nenv)
       !! How many ecpbas rows and env slots one channel needs
       !!
@@ -1351,16 +1368,15 @@ contains
       integer, intent(inout) :: nrows, nenv
 
       integer :: k, p
-      integer :: seen(0:MAX_RADI_POWER)
+      integer :: seen(0:ECP_MAX_RADIAL_POWER)
 
       if (shell%nprim <= 0) return
       seen = 0
       do k = 1, shell%nprim
          p = shell%radial_powers(k)
-         if (p < 0 .or. p > MAX_RADI_POWER) cycle
          seen(p) = seen(p) + 1
       end do
-      do p = 0, MAX_RADI_POWER
+      do p = 0, ECP_MAX_RADIAL_POWER
          if (seen(p) == 0) cycle
          nrows = nrows + 1
          nenv = nenv + 2*seen(p)      ! exponents and coefficients, one each
@@ -1390,7 +1406,7 @@ contains
 
       if (shell%nprim <= 0) return
 
-      do p = 0, MAX_RADI_POWER
+      do p = 0, ECP_MAX_RADIAL_POWER
          n = count(shell%radial_powers(1:shell%nprim) == p)
          if (n == 0) cycle
 
@@ -1672,8 +1688,7 @@ contains
       call one_electron(this, v, 3)   ! nuclear attraction
       h = h + v
       call ecp_matrix(this%nao, this%nbas, this%natm, this%cartesian, &
-                      this%atm, this%bas_with_ecp, this%env, &
-                      this%shell_offset, this%necpbas, v)
+                      this%atm, this%bas_with_ecp, this%env, this%necpbas, v)
       h = h + v
    end subroutine molecule_core_hamiltonian
 

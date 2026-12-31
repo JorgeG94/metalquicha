@@ -24,7 +24,10 @@ under libcint's own spelling, and sources under `backends/cenzontle/` `use` it
 directly. Those spellings are libfint's export names and are left alone; only our
 own names are `czt`. libfint's own test suite checks it against libcint value for
 value, so this repository does not build against libcint. ECP integrals exist
-only in libfint.
+only in libfint. `mqc_czt_ecp` calls the whole-molecule ones
+(`libcint_ecp_mol_*`), 30 to 160 times faster than libfint's shell-pair ones;
+they take r exponents 0 to 4 as a file tabulates them, and the molecule builder
+refuses the rest.
 
 **A libcint shell is not one contraction.** Consecutive columns of a basis over
 the same exponents become one shell with `NCTR_OF` > 1, and `shell_dim` counts
@@ -44,15 +47,19 @@ bundle later needs the same look.
 
 **An ECP has an analytic gradient and no analytic Hessian.** Its first
 derivative enters every gradient through `mqc_czt_gradient` and nowhere
-else: `one_electron_deriv` with `DERIV_NUC` adds `<nabla mu|U|nu>` over every
+else, in one of two ways that must not be mixed. With matrices,
+`one_electron_deriv` with `DERIV_NUC` adds `<nabla mu|U|nu>` over every
 centre, and `nuclear_attraction_deriv_at` adds one atom's potential to that
-atom's `-Z/r` (`hellmann_feynman_gradient` does the same for the SCF, without
-storing the matrix). A gradient that builds its
-core-Hamiltonian derivative from those two carries the potential with nothing
-further; one that calls `iprinv_deriv_at` directly does not. The Hessian's
+atom's `-Z/r`. Rows of functions on the potential's own atom are missing from
+both, and cancel when a derivative is put together from the two; neither is
+right alone. Contracted, `core_potential_gradient` adds everything for a
+density, and goes with `DERIV_CHARGES` and `hellmann_feynman_gradient`, which
+know no potential. A gradient that calls `iprinv_deriv_at` directly carries
+none. The Hessian's
 first-order pieces go through them too (`add_hcore_deriv` in
 `mqc_czt_hessian`), and `nuclear_repulsion_hessian` takes the molecule's
-charges, not atomic numbers. Second derivatives are not in libfint, so every analytic
+charges, not atomic numbers. libfint has second derivatives
+(`libcint_ecp_mol_hessian`) and no Hessian here calls them yet, so every analytic
 Hessian is skipped when `mol%necpbas > 0` and the semi-numerical path
 differences the gradient instead; `ecp_refuses_derivatives` is the backstop
 inside each Hessian routine. MCSCF, SAPT, EFP, MakeFP, FMO and EFMO refuse a
