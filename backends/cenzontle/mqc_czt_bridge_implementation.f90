@@ -5480,6 +5480,17 @@ contains
          return
       end if
 
+      ! The reader refuses this for a deck with fragments. A session's fragments
+      ! are in no deck, and every term would write the one file.
+      if (allocated(settings%mcscf%checkpoint) .and. is_expansion_term(fragment)) then
+         call result%error%set(ERROR_VALIDATION, "keywords.mcscf.checkpoint is one file, "// &
+                               "and a fragmented run has orbitals for every term. It is "// &
+                               "for a run without fragments; system.checkpoint keeps the "// &
+                               "energies of the terms.")
+         result%has_error = .true.
+         return
+      end if
+
       if (settings%pcm%enabled) then
          call result%error%set(ERROR_VALIDATION, "continuum solvation (keywords.pcm) is "// &
                                "not implemented for multiconfigurational methods on the "// &
