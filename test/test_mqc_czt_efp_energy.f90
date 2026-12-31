@@ -119,13 +119,13 @@ contains
       call check(error, e%dispersion_e6, -0.0005163981_dp, thr=1.0e-9_dp, &
                  message="dispersion E6")
       if (allocated(error)) return
-      call check(error, e%dispersion_e7, 0.0000598618_dp, thr=1.0e-9_dp, &
+      call check(error, e%dispersion_e7, 0.0000590211_dp, thr=1.0e-9_dp, &
                  message="dispersion E7")
       if (allocated(error)) return
-      call check(error, e%dispersion_e8, -0.0001143337_dp, thr=1.0e-9_dp, &
+      call check(error, e%dispersion_e8, -0.0001145306_dp, thr=1.0e-9_dp, &
                  message="dispersion E8")
       if (allocated(error)) return
-      call check(error, e%dispersion, -0.000570870_dp, thr=1.0e-8_dp, &
+      call check(error, e%dispersion, -0.000571908_dp, thr=1.0e-8_dp, &
                  message="dispersion total")
       if (allocated(error)) return
       call check(error, e%charge_transfer, 0.000081783_dp, thr=1.0e-8_dp, &

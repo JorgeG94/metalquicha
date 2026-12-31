@@ -430,6 +430,10 @@ driver it cannot answer.
 - The stored polarizabilities are not symmetric, so `-1/2 mu.F` is not
   variational in the induced dipoles, and the gradient needs a second solve with
   the transposed ones. With `mu` alone it is wrong in the second figure.
+- **Nor are the dipole-quadrupole and quadrupole-quadrupole ones**, and a sum over
+  the orbitals hides it. The original GAMESS shifts them to the centroids as if
+  they were, and matching its files copied the error here. Check a shift
+  against operators taken about the centroid (`test_mqc_czt_efp_potential`).
 - Hold an analytic term to 1e-10, and test it on a close cluster: the dimer in
   the decks has gradients of only 1e-4.
 - **Exchange repulsion is not smooth**: `S^2 sqrt(-ln|S|)` has no third

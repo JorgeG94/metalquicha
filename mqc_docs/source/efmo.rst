@@ -511,8 +511,10 @@ GAMESS runs this method as ``$FMO IEFMO=1``, and its ``RESDIM`` is the same
   the same pairs effective.
 * **The fragment sum and the quantum dimer corrections agree to 2e-8 Hartree**,
   which is GAMESS's printed precision. So does **exchange repulsion**, to 5e-8.
-* **Dispersion agrees to 0.7 per cent** once GAMESS is asked for the same model
-  (``MODEFM(3)=32``, damped :math:`E_6+E_7+E_8`); its default ``MODEFM(3)=1`` is
+* **Dispersion agrees to 3e-8 Hartree** once GAMESS is asked for the same model
+  (``MODEFM(3)=32``, damped :math:`E_6+E_7+E_8`) and has its :math:`E_7` and
+  :math:`E_8` corrected (see :doc:`makefp`), measured on the prism at
+  :math:`R_{\rm cut} = 0.3`; its default ``MODEFM(3)=1`` is
   :math:`E_6 + \tfrac{1}{3}E_6`, a different quantity.
 
 Two terms differ on purpose, and neither is a disagreement about the same number:
@@ -556,8 +558,8 @@ Two terms differ on purpose, and neither is a disagreement about the same number
        - -0.025407237
        - -0.025869694
      * - total
-       - -456.004182669
-       - -456.003761000
+       - -456.004184014
+       - -456.003762345
        - -456.004043215
 
   So the damping is real and it *overshoots*: undamped we sit 2.4 per cent
