@@ -5,8 +5,10 @@ module mqc_czt_ecp
    !! fitted to reproduce a relativistic calculation. Below about the fourth
    !! row the second matters more than the first.
    !!
-   !! **The integrals are libfint's own.** libcint has no ECP code at all; libfint
-   !! translated these from PySCF's `pyscf/lib/gto/nr_ecp.c`.
+   !! **The integrals are libfint's own.** libcint has no ECP code at all. The
+   !! `libcint_ecp_mol_*` routines take the whole molecule at once, which lets
+   !! the shell pairs share their functions and radial grids; the shell-pair
+   !! entry points give the same numbers and take many times longer.
    !!
    !! **How the potential reaches the library.** Not as an argument. libcint's
    !! entry points take `atm`, `bas`, `nbas` and `env` and nothing else, so
@@ -30,19 +32,28 @@ module mqc_czt_ecp
    ! rather than a hand-written `bind(C)` interface. The marshalling -- the env
    ! extent, the `bas` extent past `nbas`, the dims -- lives once in the shim
    ! instead of once per caller.
-   use libcint_fortran, only: libcint_ecp_sph, libcint_ecp_cart, &
-                              libcint_ecp_ipnuc_sph, libcint_ecp_ipnuc_cart, &
-                              libcint_ecp_iprinv_sph, libcint_ecp_iprinv_cart, &
-                              LIBCINT_AS_RINV_ORIG_ATOM, LIBCINT_ATOM_OF
+   use libcint_fortran, only: libcint_ecp_mol_t, libcint_ecp_mol_init, &
+                              libcint_ecp_mol_parts, libcint_ecp_mol_matrix, &
+                              libcint_ecp_mol_gradient, &
+                              libcint_ecp_mol_atom_parts, &
+                              libcint_ecp_mol_row_derivatives, &
+                              LIBCINT_ATOM_OF
    use mqc_error, only: error_t, ERROR_VALIDATION
    implicit none
    private
 
    public :: ecp_matrix
    public :: ecp_deriv_matrix
+   public :: ecp_gradient
    public :: ecp_on_atom
    public :: ecp_refuses_derivatives
    public :: ecp_refuses_auto_frozen_core
+   public :: ECP_MAX_RADIAL_POWER
+
+   integer, parameter :: ECP_MAX_RADIAL_POWER = 4
+      !! Highest r exponent the integrals take, as an ECP file tabulates it: the
+      !! potential itself carries r to this less two. `czt_molecule_t` refuses
+      !! anything above it. No set in the bundle goes higher.
 
 contains
 
@@ -77,11 +88,11 @@ contains
    function ecp_refuses_derivatives(core_electrons, what, error) result(refused)
       !! Refuse an analytic second derivative when an ECP is present
       !!
-      !! First derivatives of the potential are implemented (`ecp_deriv_matrix`)
-      !! and every analytic gradient carries them. Second derivatives are not:
-      !! libfint has the energy and gradient integrals and not PySCF's
-      !! `ipipnuc` and `ipnucip` forms, so an analytic Hessian would be missing
-      !! a term.
+      !! First derivatives of the potential are implemented (`ecp_gradient` and
+      !! `ecp_deriv_matrix`) and every analytic gradient carries them. Second
+      !! derivatives are not, although libfint has them
+      !! (`libcint_ecp_mol_hessian`), so an analytic Hessian would be missing a
+      !! term.
       !!
       !! **Why refuse rather than omit.** Every check a user can make passes: the
       !! SCF converges, the energy and the gradient agree with PySCF, and the
@@ -104,8 +115,23 @@ contains
                      "Hessian by differences of the gradient carries it in full.")
    end function ecp_refuses_derivatives
 
-   subroutine ecp_matrix(nao, nbas, natm, cartesian, atm, bas, env, &
-                         shell_offset, necpbas, matrix)
+   subroutine ecp_table(nbas, natm, cartesian, atm, bas, env, table)
+      !! What libfint wants to know about the molecule before any ECP integral
+      integer, intent(in) :: nbas, natm
+      logical, intent(in) :: cartesian
+      integer, intent(in) :: atm(:, :)
+      integer, intent(in) :: bas(:, :)     !! (BAS_SLOTS, nbas + necpbas)
+      real(dp), intent(in) :: env(:)
+      type(libcint_ecp_mol_t), intent(out) :: table
+
+      logical :: ok
+
+      call libcint_ecp_mol_init(table, atm, natm, bas, nbas, env,.not. cartesian, ok)
+      ! Only a radial power out of range, and the molecule was refused for that.
+      if (.not. ok) error stop "an ECP with an unsupported radial power reached its integrals"
+   end subroutine ecp_table
+
+   subroutine ecp_matrix(nao, nbas, natm, cartesian, atm, bas, env, necpbas, matrix)
       !! The ECP contribution to the core Hamiltonian, (nao, nao)
       !!
       !! Comes back zero when `necpbas` is zero, rather than refusing: the
@@ -118,61 +144,76 @@ contains
       !!
       !! `bas` is the table *with* the ECP rows appended, while `nbas` is the
       !! orbital count alone. Those disagreeing is the whole convention.
-      !!
-      !! The loop mirrors `one_electron` in `mqc_czt_integrals`, but shell
-      !! extents come from `shell_offset` differences rather than `shell_dim`.
       integer, intent(in) :: nao, nbas, natm
       logical, intent(in) :: cartesian
       integer, intent(in) :: atm(:, :)
       integer, intent(in) :: bas(:, :)     !! (BAS_SLOTS, nbas + necpbas)
       real(dp), intent(in) :: env(:)
-      integer, intent(in) :: shell_offset(:)  !! (nbas + 1), first AO per shell
       integer, intent(in) :: necpbas
       real(dp), allocatable, intent(out) :: matrix(:, :)
 
-      real(dp), allocatable :: buf(:)
-      integer :: shls(2)
-      integer :: ish, jsh, di, dj, i, j, io, jo, ret, nmax
+      type(libcint_ecp_mol_t) :: table
+      real(dp), allocatable :: mine(:, :)
+      integer :: part
 
       allocate (matrix(nao, nao))
       matrix = 0.0_dp
       if (necpbas <= 0) return
 
-      ! A block is di*dj, so the bound is the square of the largest shell and
-      ! not the largest shell -- the distinction only shows up once a shell
-      ! beyond s is present, by which time it is heap corruption.
-      nmax = 0
-      do ish = 1, nbas
-         nmax = max(nmax, shell_offset(ish + 1) - shell_offset(ish))
+      call ecp_table(nbas, natm, cartesian, atm, bas, env, table)
+
+      !$omp parallel default(none) shared(table, matrix, nao) private(part, mine)
+      allocate (mine(nao, nao))
+      mine = 0.0_dp
+      !$omp do schedule(dynamic)
+      do part = 1, libcint_ecp_mol_parts(table)
+         call libcint_ecp_mol_matrix(table, mine, part)
       end do
-      allocate (buf(nmax*nmax))
-
-      do ish = 1, nbas
-         di = shell_offset(ish + 1) - shell_offset(ish)
-         io = shell_offset(ish)
-         do jsh = 1, nbas
-            dj = shell_offset(jsh + 1) - shell_offset(jsh)
-            jo = shell_offset(jsh)
-            shls = [ish - 1, jsh - 1]
-            buf(1:di*dj) = 0.0_dp
-
-            if (cartesian) then
-               ret = libcint_ecp_cart(buf, shls, atm, natm, bas, nbas, env)
-            else
-               ret = libcint_ecp_sph(buf, shls, atm, natm, bas, nbas, env)
-            end if
-            ! Zero means the overlap screen rejected the pair and the library
-            ! zeroed the block; skipping the copy is an optimisation.
-            if (ret == 0) cycle
-
-            do j = 1, dj
-               do i = 1, di
-                  matrix(io + i, jo + j) = buf(i + (j - 1)*di)
-               end do
-            end do
-         end do
-      end do
+      !$omp end do nowait
+      !$omp critical(ecp_matrix_sum)
+      matrix = matrix + mine
+      !$omp end critical(ecp_matrix_sum)
+      deallocate (mine)
+      !$omp end parallel
    end subroutine ecp_matrix
+
+   subroutine ecp_gradient(nbas, natm, cartesian, atm, bas, env, necpbas, &
+                           density, gradient)
+      !! Add `sum_ij D_ij dU_ij/dR` for every atom, at a fixed density
+      !!
+      !! The whole derivative: an atom moves the functions on it and its own
+      !! potential. Contracting inside the library stores no derivative matrix.
+      integer, intent(in) :: nbas, natm
+      logical, intent(in) :: cartesian
+      integer, intent(in) :: atm(:, :)
+      integer, intent(in) :: bas(:, :)     !! (BAS_SLOTS, nbas + necpbas)
+      real(dp), intent(in) :: env(:)
+      integer, intent(in) :: necpbas
+      real(dp), intent(in) :: density(:, :)       !! (nao, nao), symmetric
+      real(dp), intent(inout) :: gradient(:, :)   !! (3, natm), hartree/bohr, added to
+
+      type(libcint_ecp_mol_t) :: table
+      real(dp), allocatable :: mine(:, :)
+      integer :: part
+
+      if (necpbas <= 0) return
+
+      call ecp_table(nbas, natm, cartesian, atm, bas, env, table)
+
+      !$omp parallel default(none) shared(table, density, gradient, natm) private(part, mine)
+      allocate (mine(3, natm))
+      mine = 0.0_dp
+      !$omp do schedule(dynamic)
+      do part = 1, libcint_ecp_mol_parts(table)
+         call libcint_ecp_mol_gradient(table, density, mine, part)
+      end do
+      !$omp end do nowait
+      !$omp critical(ecp_gradient_sum)
+      gradient = gradient + mine
+      !$omp end critical(ecp_gradient_sum)
+      deallocate (mine)
+      !$omp end parallel
+   end subroutine ecp_gradient
 
    pure function ecp_on_atom(nbas, necpbas, bas, atom) result(present_here)
       !! Whether `atom` (1-based) carries any of the ECP rows
@@ -191,13 +232,19 @@ contains
    end function ecp_on_atom
 
    subroutine ecp_deriv_matrix(nbas, natm, cartesian, atm, bas, env, &
-                               shell_offset, necpbas, atom, matrix)
+                               necpbas, atom, matrix)
       !! `<nabla mu| U |nu>`, the ECP's first-derivative integrals, (nao, nao, 3)
       !!
       !! `atom` zero takes `U` over every ECP centre; a 1-based atom takes that
       !! atom's potential alone, which is zero for an atom without one. The
       !! nabla acts on the electron, as in libcint's `ip` integrals, so the
       !! derivative with respect to the centre of `mu` is minus this.
+      !!
+      !! **Rows of functions on the potential's own atom are left out**, for
+      !! that potential: the two move together, so the derivative by that atom
+      !! subtracts from its potential's rows exactly what its functions' rows
+      !! add. Both forms leave out the same numbers, so a derivative put
+      !! together from the two is complete, and one form alone is not.
       !!
       !! Arguments are `ecp_matrix`'s without `nao`, which `matrix` already
       !! carries, and plain arrays for its reason.
@@ -206,67 +253,42 @@ contains
       integer, intent(in) :: atm(:, :)
       integer, intent(in) :: bas(:, :)     !! (BAS_SLOTS, nbas + necpbas)
       real(dp), intent(in) :: env(:)
-      integer, intent(in) :: shell_offset(:)  !! (nbas + 1), first AO per shell
       integer, intent(in) :: necpbas
       integer, intent(in) :: atom
       real(dp), intent(out) :: matrix(:, :, :)
 
-      real(dp), allocatable :: buf(:), env_at(:)
-      integer :: shls(2)
-      integer :: ish, jsh, di, dj, i, j, comp, io, jo, ret, nmax
+      type(libcint_ecp_mol_t) :: table
+      real(dp), allocatable :: mine(:, :, :)
+      integer :: centre, part, first, last
 
       matrix = 0.0_dp
       if (necpbas <= 0) return
+      first = 1
+      last = natm
       if (atom > 0) then
          if (.not. ecp_on_atom(nbas, necpbas, bas, atom)) return
+         first = atom
+         last = atom
       end if
 
-      ! A copy, because the atom a one-atom integral refers to lives in `env`
-      ! and the molecule's is shared.
-      allocate (env_at(size(env)), source=env)
-      if (atom > 0) env_at(LIBCINT_AS_RINV_ORIG_ATOM + 1) = real(atom - 1, dp)
+      call ecp_table(nbas, natm, cartesian, atm, bas, env, table)
 
-      nmax = 0
-      do ish = 1, nbas
-         nmax = max(nmax, shell_offset(ish + 1) - shell_offset(ish))
-      end do
-
-      ! Threaded over the bra shell: each block lands in its own rows.
-      !$omp parallel default(none) &
-      !$omp    shared(matrix, nbas, natm, cartesian, atm, bas, env_at, shell_offset, atom, nmax) &
-      !$omp    private(ish, jsh, di, dj, io, jo, i, j, comp, ret, shls, buf)
-      allocate (buf(3*nmax*nmax))
-      !$omp do schedule(dynamic)
-      do ish = 1, nbas
-         di = shell_offset(ish + 1) - shell_offset(ish)
-         io = shell_offset(ish)
-         do jsh = 1, nbas
-            dj = shell_offset(jsh + 1) - shell_offset(jsh)
-            jo = shell_offset(jsh)
-            shls = [ish - 1, jsh - 1]
-
-            if (atom > 0 .and. cartesian) then
-               ret = libcint_ecp_iprinv_cart(buf, shls, atm, natm, bas, nbas, env_at)
-            else if (atom > 0) then
-               ret = libcint_ecp_iprinv_sph(buf, shls, atm, natm, bas, nbas, env_at)
-            else if (cartesian) then
-               ret = libcint_ecp_ipnuc_cart(buf, shls, atm, natm, bas, nbas, env_at)
-            else
-               ret = libcint_ecp_ipnuc_sph(buf, shls, atm, natm, bas, nbas, env_at)
-            end if
-            if (ret == 0) cycle
-
-            do comp = 1, 3
-               do j = 1, dj
-                  do i = 1, di
-                     matrix(io + i, jo + j, comp) = buf(i + di*(j - 1 + dj*(comp - 1)))
-                  end do
-               end do
-            end do
+      !$omp parallel default(none) shared(table, matrix, first, last) &
+      !$omp    private(centre, part, mine)
+      allocate (mine(size(matrix, 1), size(matrix, 2), 3))
+      mine = 0.0_dp
+      do centre = first, last
+         !$omp do schedule(dynamic)
+         do part = 1, libcint_ecp_mol_atom_parts(table, centre)
+            call libcint_ecp_mol_row_derivatives(table, centre, mine, part)
          end do
+         !$omp end do nowait
       end do
-      !$omp end do
-      deallocate (buf)
+      ! Minus: the library differentiates by the centre of the row.
+      !$omp critical(ecp_deriv_matrix_sum)
+      matrix = matrix - mine
+      !$omp end critical(ecp_deriv_matrix_sum)
+      deallocate (mine)
       !$omp end parallel
    end subroutine ecp_deriv_matrix
 

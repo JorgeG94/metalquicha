@@ -40,8 +40,9 @@ module mqc_czt_raman
    use mqc_czt_response_product, only: response_mean_field
    use mqc_czt_gradient, only: czt_scf_gradient, one_electron_deriv, &
                                two_electron_deriv_many, hellmann_feynman_gradient, &
+                               core_potential_gradient, &
                                xc_potential_gradient, xc_kernel_gradient, &
-                               DERIV_OVLP, DERIV_KIN, DERIV_NUC
+                               DERIV_OVLP, DERIV_KIN, DERIV_CHARGES
    use mqc_czt_multipole, only: multipole_matrices, dipole_integral_derivatives
    use mqc_czt_xc, only: xc_context_t, xc_context_create, xc_kernel2_apply
    use mqc_cuest_iface, only: cuest_scf_settings_t
@@ -638,7 +639,7 @@ contains
       call one_electron_deriv(mol, s1, DERIV_OVLP)
       s1 = -s1
       call one_electron_deriv(mol, kin, DERIV_KIN)
-      call one_electron_deriv(mol, h1, DERIV_NUC)
+      call one_electron_deriv(mol, h1, DERIV_CHARGES)
       h1 = -(kin + h1)
       deallocate (kin)
       allocate (offsets(natm), counts(natm))
@@ -674,6 +675,7 @@ contains
          second = 0.0_dp
 
          call hellmann_feynman_gradient(mol, d2(:, :, c), second)
+         call core_potential_gradient(mol, d2(:, :, c), second)
          do iatom = 1, natm
             if (counts(iatom) == 0) cycle
             p0 = offsets(iatom) + 1

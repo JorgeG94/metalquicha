@@ -919,7 +919,9 @@ The integration grid, and how the quadrature walks it:
   correction is refused with the list of those that have them -- the two
   libraries are asked separately, since a D3 parametrisation does not imply a
   D4 one -- and so is a ``-V`` functional -- wB97X-V, wB97M-V, B97M-V -- whose
-  own non-local correlation already accounts for dispersion. Asking for a
+  own non-local correlation already accounts for dispersion. ``wb97x`` with D4
+  is the functional of 2008 with the parameters dftd4 calls ``wb97x-2008``, not
+  the later wB97X-D4, which is wB97X-V with D4 in place of VV10. Asking for a
   Hessian with dispersion on takes the finite-difference path, since neither
   library supplies second derivatives this code could add.
 
