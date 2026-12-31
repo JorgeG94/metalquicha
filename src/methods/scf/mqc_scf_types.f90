@@ -106,6 +106,9 @@ module mqc_scf_types
          !! neutral's converged density at all. This one says how a density is
          !! built when it starts from nothing. The two are one level apart in
          !! the deck and spelled the same.
+      logical :: guess_set = .false.
+         !! The deck named `guess`. The SCF before a CASSCF or CASCI starts from
+         !! 'gwh' where it did not.
       type(guess_step_t), allocatable :: guess_steps(:)
          !! The basis ladder for 'basis_set_projection', one entry per
          !! preliminary SCF in order.

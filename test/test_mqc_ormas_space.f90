@@ -33,7 +33,8 @@ module test_mqc_ormas_space
    use mqc_determinants, only: generate_strings
    use mqc_ormas_space, only: ormas_space_t, build_ormas_space, &
                               determinant_address, describes_a_cas, &
-                              ormas_strings, ormas_string_address
+                              ormas_strings, ormas_string_address, &
+                              ormas_closure_t, build_ormas_closure, closure_address
    implicit none
    private
 
@@ -57,6 +58,7 @@ contains
                   new_unittest("dead_classes_pair_with_nothing", test_outside), &
                   new_unittest("unreachable_classes_are_dropped", test_pruning), &
                   new_unittest("the_worked_determinant_list", test_worked_determinants), &
+                  new_unittest("addresses_past_two_to_the_31", test_large_space), &
                   new_unittest("refusals", test_refusals) &
                   ]
    end subroutine collect_mqc_ormas_space_tests
@@ -762,6 +764,67 @@ contains
       call space%destroy()
    end subroutine test_pruning
 
+   subroutine test_large_space(error)
+      !! Twelve lone pairs with three and four holes beside twelve electrons in
+      !! twelve orbitals, which is tetrafluoroethylene's valence space
+      !!
+      !! Four holes are 2,927,242,164 determinants and three have as many in
+      !! their closure, past a default integer. The counts are sums of products
+      !! of binomials, worked out apart from this code. Every row of the
+      !! alpha-major order has to begin where the one before it ends, and the
+      !! last determinant has to be the last address.
+      type(error_type), allocatable, intent(out) :: error
+
+      type(ormas_space_t) :: space
+      type(ormas_closure_t) :: closure
+      type(error_t) :: err
+      integer(int64), parameter :: COUNTS(2) = [879551904_int64, 2927242164_int64]
+      integer(int64), parameter :: WIDENED(2) = [2927242164_int64, 6728252916_int64]
+      integer(int64) :: expected
+      integer :: k, ia, gb, last_beta
+
+      do k = 1, 2
+         call build_ormas_space([1, 13], 24, 18, 18, [24 - (k + 2), 0], [24, 24], space, err)
+         call check(error,.not. err%has_error(), err%get_message())
+         if (allocated(error)) return
+         call check(error, space%n_determinants == COUNTS(k), "the determinants of the space")
+         if (allocated(error)) return
+         call build_ormas_closure(space, closure, err)
+         call check(error,.not. err%has_error(), err%get_message())
+         if (allocated(error)) return
+         call check(error, closure%n_determinants == WIDENED(k), "the determinants one "// &
+                    "excitation reaches")
+         if (allocated(error)) return
+
+         expected = 0_int64
+         last_beta = 0
+         do ia = 1, size(space%alpha_string_class)
+            do gb = 1, space%n_beta_classes
+               if (.not. space%compatible(gb, space%alpha_string_class(ia))) cycle
+               last_beta = int(space%beta_offset(gb + 1))
+               call check(error, determinant_address(space, ia, int(space%beta_offset(gb)) + 1) &
+                          == expected + 1_int64, "a block does not begin after the last one")
+               if (allocated(error)) return
+               expected = expected + space%beta_class_size(gb)
+               call check(error, determinant_address(space, ia, last_beta) == expected, &
+                          "a block does not end at its last string")
+               if (allocated(error)) return
+            end do
+         end do
+         call check(error, expected == COUNTS(k), "the last address is the count")
+         if (allocated(error)) return
+         ia = size(space%alpha_string_class)
+         do gb = space%n_beta_classes, 1, -1
+            if (closure%present(gb, space%alpha_string_class(ia))) exit
+         end do
+         call check(error, closure_address(closure, space, ia, int(space%beta_offset(gb + 1))) &
+                    == WIDENED(k), "the last address of the closure")
+         if (allocated(error)) return
+         call space%destroy()
+         call closure%destroy()
+      end do
+   end subroutine test_large_space
+
    subroutine test_refusals(error)
       !! The partitions that describe nothing, and are said so
       type(error_type), allocatable, intent(out) :: error
@@ -807,6 +870,15 @@ contains
       call err%clear()
       call build_ormas_space([2, 3], 4, 2, 2, [0, 0], [4, 4], space, err)
       call check(error, err%has_error(), "a partition with a gap was accepted")
+      if (allocated(error)) return
+      call space%destroy()
+
+      ! 2.4e16 determinants, which 64 bits would still number.
+      call err%clear()
+      call build_ormas_space([1, 16], 30, 15, 15, [0, 0], [30, 29], space, err)
+      call check(error, index(err%get_message(), "determinants") > 0 .and. &
+                 index(err%get_message(), "1099511627776") > 0, &
+                 "a space past the limit was not refused with it: "//err%get_message())
       if (allocated(error)) return
       call space%destroy()
    end subroutine test_refusals

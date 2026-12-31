@@ -74,7 +74,8 @@ module mqc_aambs
       integer :: n_mbs = 0        !! Minimal-basis orbitals, summed over atoms
       integer :: n_core = 0       !! Chemical-core orbitals, summed over atoms
       integer :: n_valence = 0    !! `n_mbs - n_core`
-      integer :: n_occupied = 0   !! Doubly occupied molecular orbitals
+      integer :: n_occupied = 0
+         !! Occupied molecular orbitals, singly occupied ones included
       integer :: n_valocc = 0     !! Occupied that are not core, `n_occupied - n_core`
       integer :: n_vvo = 0        !! Valence-virtual orbitals to recover, `n_mbs - n_occupied`
    end type aambs_dimensions_t
@@ -477,7 +478,7 @@ contains
       end if
    end subroutine aambs_element_counts
 
-   subroutine aambs_dimensions(atomic_numbers, n_electrons, dims, error, set)
+   subroutine aambs_dimensions(atomic_numbers, n_electrons, dims, error, set, multiplicity)
       !! The orbital-space dimensions of a molecule in the minimal basis
       !!
       !! A molecule with more occupied orbitals than its minimal basis has room
@@ -489,12 +490,23 @@ contains
       type(error_t), intent(inout) :: error
       character(len=*), intent(in), optional :: set
          !! Which minimal basis; absent is the default set
+      integer, intent(in), optional :: multiplicity
+         !! `2S+1` of a high-spin reference whose singly occupied orbitals are
+         !! counted with the occupied ones. Absent is a closed shell.
 
-      integer :: iatom, core, valence
+      integer :: iatom, core, valence, unpaired
 
       if (error%has_error()) return
+      unpaired = 0
+      if (present(multiplicity)) unpaired = multiplicity - 1
 
-      if (mod(n_electrons, 2) /= 0) then
+      if (unpaired < 0 .or. unpaired > n_electrons .or. &
+          (unpaired > 0 .and. mod(n_electrons - unpaired, 2) /= 0)) then
+         call error%set(ERROR_VALIDATION, to_char(n_electrons)//" electrons cannot "// &
+                        "have multiplicity "//to_char(unpaired + 1)//".")
+         return
+      end if
+      if (unpaired == 0 .and. mod(n_electrons, 2) /= 0) then
          call error%set(ERROR_VALIDATION, "the quasi-atomic analysis is closed shell: "// &
                         to_char(n_electrons)//" electrons is odd. Paper I derives the "// &
                         "construction for a single-determinant restricted reference.")
@@ -509,7 +521,7 @@ contains
       end do
 
       dims%n_valence = dims%n_mbs - dims%n_core
-      dims%n_occupied = n_electrons/2
+      dims%n_occupied = (n_electrons + unpaired)/2
       dims%n_valocc = dims%n_occupied - dims%n_core
       dims%n_vvo = dims%n_mbs - dims%n_occupied
 

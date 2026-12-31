@@ -58,7 +58,7 @@ module mqc_json_config_reader
    use mqc_config_types, only: mqc_config_t, input_fragment_t, bond_t
    use mqc_cube_config, only: CUBE_NONE, CUBE_OCCUPIED, CUBE_ALL, CUBE_LISTED
    use mqc_xyz_reader, only: read_xyz_file
-   use mqc_json_schema, only: ensure_valid_json
+   use mqc_json_schema, only: ensure_valid_json, json_type_name, json_type_fits
    use mqc_dispersion_names, only: dispersion_kind_is_known, DISPERSION_KINDS
    use mqc_dispersion_apply, only: dispersion_kind_available, dispersion_kind_option
    ! `json_integer` and `json_string` are imported here and not inside
@@ -76,7 +76,24 @@ module mqc_json_config_reader
    public :: read_json_config_file  !! Parse a JSON input file into mqc_config_t
    public :: read_json_config_text  !! Parse settings from a JSON string, no molecules
 
+   type, extends(json_file) :: deck_file_t
+      !! A deck, and what was wrong with the first value of the wrong type
+      character(len=:), allocatable :: wrong_type
+         !! The whole message; unallocated while every value read had its type
+   contains
+      procedure :: destroy => deck_file_destroy
+   end type deck_file_t
+
 contains
+
+   subroutine deck_file_destroy(me, destroy_core)
+      !! Give back the document and what was found wrong with it
+      class(deck_file_t), intent(inout) :: me
+      logical, intent(in), optional :: destroy_core   !! As `json_file%destroy` takes it
+
+      if (allocated(me%wrong_type)) deallocate (me%wrong_type)
+      call me%json_file%destroy(destroy_core)
+   end subroutine deck_file_destroy
 
    subroutine read_json_config_file(filename, config, error)
       !! Read and parse a JSON format input file
@@ -84,7 +101,7 @@ contains
       type(mqc_config_t), intent(out) :: config
       type(error_t), intent(out) :: error
 
-      type(json_file) :: json
+      type(deck_file_t) :: json
       logical :: file_exists
 
       inquire (file=filename, exist=file_exists)
@@ -103,10 +120,12 @@ contains
 
       ! Validate before reading, so a misspelled key is reported as itself
       ! rather than silently taking the default of the key it was meant to be.
-      call ensure_valid_json(json, error)
+      call ensure_valid_json(json%json_file, error)
       if (.not. error%has_error()) then
          call populate_config(json, directory_of(filename), config, error)
       end if
+      ! Before any other error: that one may be of the default left in place.
+      if (allocated(json%wrong_type)) call error%set(ERROR_VALIDATION, json%wrong_type)
       call json%destroy()
 
       if (error%has_error()) call error%add_context("mqc_json_config_reader:"//trim(filename))
@@ -127,7 +146,7 @@ contains
       type(mqc_config_t), intent(out) :: config
       type(error_t), intent(out) :: error
 
-      type(json_file) :: json
+      type(deck_file_t) :: json
 
       call json%initialize()
       call json%deserialize(text)
@@ -137,12 +156,13 @@ contains
          return
       end if
 
-      call ensure_valid_json(json, error, settings_only=.true.)
+      call ensure_valid_json(json%json_file, error, settings_only=.true.)
       if (.not. error%has_error()) then
          ! No base directory: an xyz path is only ever reached through a
          ! molecules block, which this mode does not have.
          call populate_config(json, "", config, error, settings_only=.true.)
       end if
+      if (allocated(json%wrong_type)) call error%set(ERROR_VALIDATION, json%wrong_type)
       call json%destroy()
 
       if (error%has_error()) call error%add_context("mqc_json_config_reader:settings")
@@ -150,7 +170,7 @@ contains
 
    subroutine populate_config(json, base_dir, config, error, settings_only)
       !! Fill every section of the config from an already-loaded document
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: base_dir  !! Directory holding the JSON, for xyz paths
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(out) :: error
@@ -167,9 +187,9 @@ contains
       config%fragment_breakdown = "csv"
 
       ! ---- schema ----------------------------------------------------------
-      call require_string(json, "schema.name", config%schema_name, error)
+      call require_label(json, "schema.name", config%schema_name, error)
       if (error%has_error()) return
-      call require_string(json, "schema.version", config%schema_version, error)
+      call require_label(json, "schema.version", config%schema_version, error)
       if (error%has_error()) return
       call optional_int(json, "schema.index_base", config%index_base)
       call optional_string(json, "schema.units", config%units)
@@ -257,7 +277,7 @@ contains
       block
          character(len=:), allocatable :: density_text
          logical :: density_named
-         call json%get("properties.density", density_text, density_named)
+         call get_string(json, "properties.density", density_text, density_named)
          if (density_named .and. allocated(density_text)) then
             density_text = to_lower(trim(density_text))
             select case (density_text)
@@ -313,6 +333,13 @@ contains
       end if
       call optional_logical(json, "properties.bonding_analysis.adaptation_split", &
                             config%bonding_adaptation_split)
+      call optional_string(json, "properties.bonding_analysis.free_atom", &
+                           config%bonding_free_atom)
+      if (allocated(config%bonding_free_atom)) then
+         config%bonding_free_atom = to_lower(trim(adjustl(config%bonding_free_atom)))
+      end if
+      call read_atom_charges(json, config%bonding_atom_charges, error)
+      if (error%has_error()) return
       call optional_logical(json, "properties.bonding_analysis.restrict_localization", &
                             config%bonding_restrict_localization)
       call optional_int(json, "properties.bonding_analysis.orientation_max_sweeps", &
@@ -388,7 +415,8 @@ contains
       ! whenever one is absent, since `optional_string` leaves its target alone
       ! rather than clearing it.
       call optional_string(json, "system.logger.level", config%log_level)
-      call optional_real(json, "system.memory_gb", config%memory_gb)
+      call read_memory_budget(json, config, error)
+      if (error%has_error()) return
       call optional_logical_seen(json, "system.gpu", config%gpu, config%gpu_set)
       call optional_logical(json, "system.skip_json_output", config%skip_json_output)
       call optional_logical(json, "system.unchecked_input", config%unchecked_input)
@@ -503,8 +531,9 @@ contains
       call optional_int(json, "keywords.mcscf.n_inactive_orbitals", &
                         config%mcscf_n_inactive_orbitals)
       call optional_int(json, "keywords.mcscf.max_macro_iter", config%mcscf_max_macro_iter)
-      call optional_real(json, "keywords.mcscf.orbital_convergence", &
-                         config%mcscf_orbital_convergence)
+      call optional_real_seen(json, "keywords.mcscf.orbital_convergence", &
+                              config%mcscf_orbital_convergence, &
+                              config%mcscf_orbital_convergence_set)
       ! Plain `optional_logical` rather than the `_seen` variant the triples
       ! use: the field already holds what the method spelling implied, so
       ! "present wins over the name, absent loses to it" falls out without a
@@ -512,6 +541,9 @@ contains
       ! in the adapter, one hop after the spelling has been discarded.
       call optional_logical(json, "keywords.mcscf.optimize_orbitals", &
                             config%mcscf_optimize_orbitals)
+      call optional_logical(json, "keywords.mcscf.freeze_core", config%mcscf_freeze_core)
+      call optional_int(json, "keywords.mcscf.n_frozen_core", config%mcscf_n_frozen_core)
+      call optional_string(json, "keywords.mcscf.checkpoint", config%mcscf_checkpoint)
       call read_mcscf_state_averaging(json, config, error)
       if (error%has_error()) return
       call read_mcscf_pt2(json, config, error)
@@ -530,7 +562,7 @@ contains
          ! Read into a deferred-length local, since the config field is fixed
          ! width and `optional_string` takes an allocatable.
          character(len=:), allocatable :: backend_text
-         call json%get("backend", backend_text, backend_named)
+         call get_string(json, "backend", backend_text, backend_named)
          if (backend_named .and. allocated(backend_text)) config%backend = backend_text
       end block
       ! The continuum is switched on by the presence of the block rather than by
@@ -543,7 +575,7 @@ contains
          ! width and `optional_string` takes an allocatable.
          character(len=:), allocatable :: pcm_method_text
          logical :: pcm_method_named
-         call json%get("keywords.pcm.method", pcm_method_text, pcm_method_named)
+         call get_string(json, "keywords.pcm.method", pcm_method_text, pcm_method_named)
          if (pcm_method_named .and. allocated(pcm_method_text)) then
             config%pcm_method = pcm_method_text
          end if
@@ -551,7 +583,7 @@ contains
       block
          character(len=:), allocatable :: scheme_text
          logical :: scheme_named
-         call json%get("keywords.pcm.correlation", scheme_text, scheme_named)
+         call get_string(json, "keywords.pcm.correlation", scheme_text, scheme_named)
          if (scheme_named .and. allocated(scheme_text)) then
             scheme_text = to_lower(trim(scheme_text))
             select case (scheme_text)
@@ -761,6 +793,12 @@ contains
       if (error%has_error()) return
       call check_state_averaged_run(config, error)
       if (error%has_error()) return
+      call check_atomic_partition_run(config, error)
+      if (error%has_error()) return
+      call check_orbital_checkpoint(config, error)
+      if (error%has_error()) return
+      call check_frozen_core_run(config, error)
+      if (error%has_error()) return
       call check_interaction_energy_run(config, error)
       if (error%has_error()) return
       call check_bonding_files_run(config, error)
@@ -768,7 +806,7 @@ contains
 
    subroutine read_cell(json, config, error)
       !! `molecules[0].cell`, kept as the numbers the deck gives
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -785,28 +823,18 @@ contains
 
    subroutine read_reference_fragment(json, config, error)
       !! `keywords.fragmentation.reference_fragment`, a 0-based fragment index
-      !!
-      !! Presence and type are read before the value, because `optional_int`
-      !! reports a string it could not convert the same way it reports an
-      !! absent key -- and an index spelled `"0"` that silently vanished would
-      !! leave an Energy deck looking as though it never asked.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
       character(len=*), parameter :: PATH = "keywords.fragmentation.reference_fragment"
-      integer :: kind
       logical :: found
 
-      call json%info(PATH, found=found, var_type=kind)
+      call json%info(PATH, found=found)
       if (.not. found) return
       config%reference_fragment_set = .true.
-      if (kind /= json_integer) then
-         call error%set(ERROR_VALIDATION, PATH//" must be an integer: the 0-based "// &
-                        "position of a fragment in the molecule's 'fragments' list.")
-         return
-      end if
-      call json%get(PATH, config%reference_fragment, found)
+      call require_int(json, PATH, config%reference_fragment, error)
+      if (error%has_error()) return
       if (config%reference_fragment < 0) then
          call error%set(ERROR_VALIDATION, PATH//" is "// &
                         int_to_key(config%reference_fragment)//", and it is 0-based -- "// &
@@ -911,14 +939,14 @@ contains
 
    subroutine read_scf_exchange(json, config, error)
       !! `keywords.scf.exchange`: "exact" (the default) or "cosx"
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
       character(len=:), allocatable :: text
       logical :: found, grid_named, final_named
 
-      call json%get("keywords.scf.exchange", text, found)
+      call get_string(json, "keywords.scf.exchange", text, found)
       if (found .and. allocated(text)) then
          select case (to_lower(trim(adjustl(text))))
          case ("exact")
@@ -1055,7 +1083,7 @@ contains
       !! orbitals on the default grid. `orbitals` is `"occupied"`, `"all"`, or
       !! a list of orbital numbers as the printed report gives them (1-based,
       !! core orbitals counted).
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1095,22 +1123,11 @@ contains
                call error%set(ERROR_VALIDATION, ROOT//".orbitals is an empty list")
                return
             end if
+            allocate (indices(n))
             do i = 1, n
-               call json%info(ROOT//".orbitals("//int_to_key(i)//")", found=found, &
-                              var_type=kind)
-               if (kind /= json_integer) then
-                  call error%set(ERROR_VALIDATION, ROOT//".orbitals entry "// &
-                                 int_to_key(i)//" is not an integer; a list holds "// &
-                                 "orbital numbers as the report prints them")
-                  return
-               end if
+               call require_int(json, ROOT//".orbitals("//int_to_key(i)//")", indices(i), error)
+               if (error%has_error()) return
             end do
-            call json%get(ROOT//".orbitals", indices, found)
-            if (.not. found .or. .not. allocated(indices)) then
-               call error%set(ERROR_VALIDATION, ROOT//".orbitals could not be read as "// &
-                              "a list of integers")
-               return
-            end if
             if (any(indices < 1)) then
                call error%set(ERROR_VALIDATION, ROOT//".orbitals: orbital numbers are "// &
                               "those of the printed report, which count from 1")
@@ -1172,7 +1189,7 @@ contains
 
    subroutine read_bonding_molden(json, config, error)
       !! `properties.bonding_analysis.molden`, whether to write a Molden file
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1289,6 +1306,152 @@ contains
       end if
    end subroutine check_state_averaged_run
 
+   subroutine check_frozen_core_run(config, error)
+      !! Refuse `keywords.mcscf.freeze_core` where it has no implementation, or
+      !! no meaning
+      type(mqc_config_t), intent(in) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.mcscf.freeze_core "
+
+      call check_core_count("keywords.mcscf.n_frozen_core", config%mcscf_n_frozen_core, error)
+      call check_core_count("keywords.correlation.n_frozen_core", config%corr_n_frozen_core, &
+                            error)
+      if (error%has_error()) return
+      if (.not. config%mcscf_freeze_core) then
+         if (config%mcscf_n_frozen_core >= 0) then
+            call error%set(ERROR_VALIDATION, "keywords.mcscf.n_frozen_core says how many "// &
+                           "core orbitals to freeze, and nothing is frozen without "// &
+                           "keywords.mcscf.freeze_core: true.")
+         end if
+         return
+      end if
+      if (.not. config%mcscf_optimize_orbitals) then
+         call error%set(ERROR_VALIDATION, KEY//"holds the core still while the other "// &
+                        "orbitals are optimised, and a CASCI optimises none. Drop it, or "// &
+                        "ask for 'casscf'.")
+      else if (config%mcscf_n_states > 1) then
+         call error%set(ERROR_VALIDATION, KEY//"is not implemented together with state "// &
+                        "averaging (keywords.mcscf.n_states > 1).")
+      else if (allocated(config%mcscf_avas_orbitals)) then
+         call error%set(ERROR_VALIDATION, KEY//"is not implemented together with "// &
+                        "keywords.mcscf.avas: AVAS mixes the inactive orbitals among "// &
+                        "themselves, so none of them is a core orbital of the reference. "// &
+                        "Give the active space by counts or with full_valence.")
+      else if (config%calc_type == CALC_TYPE_INTERACTION_ENERGY) then
+         call error%set(ERROR_VALIDATION, KEY//"is for driver 'Energy' and has not been "// &
+                        "tried with driver 'InteractionEnergy'. Every fragment would hold "// &
+                        "the core of its own reference; run driver 'Energy' with the same "// &
+                        "fragments, or let the core go.")
+      else if (config%calc_type /= CALC_TYPE_ENERGY) then
+         ! The energy is not stationary in the rotations left out, and what
+         ! they add to a derivative is not worked out.
+         call error%set(ERROR_VALIDATION, KEY//"has energies only: with the core held the "// &
+                        "energy is not stationary in the core's rotations, and the "// &
+                        "response of the orbitals a derivative then needs is not "// &
+                        "implemented. Use driver 'Energy', or let the core go for driver '"// &
+                        calc_type_to_string(config%calc_type)//"'.")
+      end if
+   end subroutine check_frozen_core_run
+
+   subroutine check_atomic_partition_run(config, error)
+      !! Refuse `keywords.mcscf.ormas.lone_pair_partition: "atomic"` where it has
+      !! no implementation, or no meaning
+      type(mqc_config_t), intent(in) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.mcscf.ormas.lone_pair_partition 'atomic' "
+
+      if (.not. config%mcscf_ormas_atomic_partition) return
+      if (config%calc_type /= CALC_TYPE_ENERGY) then
+         call error%set(ERROR_VALIDATION, KEY//"is for driver 'Energy' only, and the driver "// &
+                        "is '"//calc_type_to_string(config%calc_type)//"'. The energy is not "// &
+                        "stationary in the rotations the lone pairs are held from, and the "// &
+                        "response a derivative then needs is not implemented. Run driver "// &
+                        "'Energy', or use lone_pair_partition 'energy'.")
+      else if (.not. config%mcscf_optimize_orbitals) then
+         call error%set(ERROR_VALIDATION, KEY//"holds the lone pairs to their atoms while "// &
+                        "the orbitals are optimised, and a CASCI optimises none. Drop it, "// &
+                        "or ask for 'casscf'.")
+      else if (.not. config%mcscf_freeze_core) then
+         call error%set(ERROR_VALIDATION, KEY//"needs keywords.mcscf.freeze_core: true. A "// &
+                        "lone pair that never has a hole is as full as the core, so with "// &
+                        "the core free the two mix, and the valence space whose "// &
+                        "quasi-atomic orbitals the lone pairs are made of is not "// &
+                        "determined.")
+      end if
+   end subroutine check_atomic_partition_run
+
+   subroutine read_memory_budget(json, config, error)
+      !! `system.memory_gb`, refused where it is no amount of memory
+      type(deck_file_t), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: PATH = "system.memory_gb"
+      real(dp), parameter :: ABSENT = -huge(1.0_dp)
+      real(dp), parameter :: MOST = 1.0e6_dp   !! A petabyte
+      character(len=24) :: number
+      real(dp) :: asked
+
+      if (error%has_error()) return
+      asked = ABSENT
+      call optional_real(json, PATH, asked)
+      if (.not. asked > ABSENT) return
+      if (asked > 0.0_dp .and. asked <= MOST) then
+         config%memory_gb = asked
+         return
+      end if
+      write (number, "(es12.4e3)") asked
+      call error%set(ERROR_VALIDATION, PATH//" is "//trim(adjustl(number))//". It is the "// &
+                     "memory each process may plan on, in gigabytes, above zero and at most "// &
+                     "1e6. Leave the key out to go by what the machine has free.")
+   end subroutine read_memory_budget
+
+   subroutine check_core_count(key, count, error)
+      !! Refuse a number of core orbitals that is no number of orbitals
+      !!
+      !! -1 is what an absent key has, and a deck may write it: count them from
+      !! the elements.
+      character(len=*), intent(in) :: key
+      integer, intent(in) :: count
+      type(error_t), intent(inout) :: error
+
+      if (error%has_error() .or. count >= -1) return
+      call error%set(ERROR_VALIDATION, key//" is "//int_to_key(count)//". Give how many "// &
+                     "core orbitals to freeze, or -1, or leave the key out, to have them "// &
+                     "counted from the elements.")
+   end subroutine check_core_count
+
+   subroutine check_orbital_checkpoint(config, error)
+      !! Refuse `keywords.mcscf.checkpoint` where there is no one set of orbitals
+      !! for the file to hold
+      type(mqc_config_t), intent(in) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.mcscf.checkpoint "
+
+      if (.not. allocated(config%mcscf_checkpoint)) return
+      if (len_trim(config%mcscf_checkpoint) == 0) then
+         call error%set(ERROR_VALIDATION, KEY//"is empty. Name the file, or leave the key out.")
+      else if (.not. config%mcscf_optimize_orbitals) then
+         call error%set(ERROR_VALIDATION, KEY//"keeps the orbitals of an optimisation, "// &
+                        "and a CASCI optimises none. Drop it, or ask for 'casscf'.")
+      else if (is_fragmented(config)) then
+         call error%set(ERROR_VALIDATION, KEY//"is one file, and a fragmented run has "// &
+                        "orbitals for every term. It is for a run without fragments; "// &
+                        "system.checkpoint keeps the energies of the terms.")
+      else if (config%calc_type /= CALC_TYPE_ENERGY) then
+         call error%set(ERROR_VALIDATION, KEY//"is for driver 'Energy', whose one geometry "// &
+                        "the orbitals belong to.")
+      else if (allocated(config%molecules)) then
+         if (size(config%molecules) > 1) then
+            call error%set(ERROR_VALIDATION, KEY//"is one file, and this deck has several "// &
+                           "molecules.")
+         end if
+      end if
+   end subroutine check_orbital_checkpoint
+
    pure function is_fragmented(config) result(fragmented)
       !! Whether the deck asks for a many-body expansion: fragments declared on
       !! any molecule, and a level above zero -- what the adapter calls
@@ -1309,7 +1472,7 @@ contains
 
    subroutine read_fragmentation(json, config, error)
       !! The keywords.fragmentation block, including per-level cutoffs
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(out) :: error
 
@@ -1375,14 +1538,14 @@ contains
 
    subroutine read_afo_localization(json, config, error)
       !! `keywords.fragmentation.afo_localization`, "er" or "boys"
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
       character(len=:), allocatable :: text
       logical :: found
 
-      call json%get("keywords.fragmentation.afo_localization", text, found)
+      call get_string(json, "keywords.fragmentation.afo_localization", text, found)
       if (.not. found .or. .not. allocated(text)) return
       select case (to_lower(trim(adjustl(text))))
       case ("er", "boys")
@@ -1397,7 +1560,7 @@ contains
    subroutine read_detached_atoms(json, config, error)
       !! `keywords.fragmentation.detached_atoms`, 0-based as every atom index
       !! in a deck
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1421,7 +1584,7 @@ contains
       !! `rcut` is not here: it decides which pairs are solved quantum
       !! mechanically, which is a property of the partition, so it is read from
       !! `keywords.fragmentation` beside `resppc`.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1454,7 +1617,7 @@ contains
       !!
       !! Both spellings are probed rather than enumerated: json-fortran offers
       !! no way to list an object's keys through the `json_file` interface.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(out) :: error
 
@@ -1537,7 +1700,7 @@ contains
 
    subroutine read_f12(json, spelling, config, error)
       !! The explicitly correlated keywords, and what such a method cannot take
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: spelling    !! `model.method`, as written
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
@@ -1577,7 +1740,7 @@ contains
 
    subroutine read_f12_variant(json, spelling, config, error)
       !! `keywords.cc.f12_variant`: how the geminals enter coupled cluster
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: spelling    !! `model.method`, as written
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
@@ -1665,7 +1828,7 @@ contains
 
    subroutine read_efp_dispersion(json, config, error)
       !! `keywords.efp.dispersion`: "all" or "dipole", or a refusal
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1710,22 +1873,19 @@ contains
       !! built. Whether
       !! the *functional* has published damping parameters is not -- that needs
       !! `model.functional`, and is answered where the correction is evaluated.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
       character(len=:), allocatable :: text
       character(len=:), allocatable :: lowered
       logical :: as_logical, found
-      integer :: i
+      integer :: i, kind
 
-      call optional_string(json, "keywords.dft.dispersion", text)
-      if (.not. allocated(text)) then
-         ! Not a string. Either absent, or the boolean form. `json%get` with
-         ! `found` present swallows the type mismatch rather than raising, so
-         ! asking twice is safe.
+      call json%info("keywords.dft.dispersion", found=found, var_type=kind)
+      if (.not. found) return
+      if (kind == json_logical) then
          call json%get("keywords.dft.dispersion", as_logical, found)
-         if (.not. found) return
          if (as_logical) then
             call error%set(ERROR_VALIDATION, "keywords.dft.dispersion is `true`, which "// &
                            "does not say which correction. Name it: "//DISPERSION_KINDS//". "// &
@@ -1735,6 +1895,8 @@ contains
          config%dft_dispersion = .false.
          return
       end if
+      call optional_string(json, "keywords.dft.dispersion", text)
+      if (.not. allocated(text)) return
 
       lowered = trim(adjustl(text))
       do i = 1, len(lowered)
@@ -1776,7 +1938,7 @@ contains
       !! reported before any integral is computed. Whether the build *has*
       !! the path named is not asked here: reading a deck must mean the same
       !! thing whatever was linked. The backend refuses that one.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1807,7 +1969,7 @@ contains
       !! `properties.raman.method`, as a `RAMAN_METHOD_*` code, or a refusal
       !!
       !! Absent, the default on the type stands.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1840,7 +2002,7 @@ contains
       !! the key is absent. A point that is not three finite numbers is
       !! refused with its position in the list: a string, a logical or a
       !! null would otherwise be read as a number.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1887,7 +2049,7 @@ contains
       !! `properties.spin_spin_coupling.terms`, as a mask over `COUPLING_*`, or a refusal
       !!
       !! Absent, every term is computed. Each name has a short form.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -1931,7 +2093,7 @@ contains
 
    subroutine read_composite(json, config, error)
       !! `keywords.composite`, and what the driver of that name leaves no room for
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2015,7 +2177,7 @@ contains
       !! for `semi-numerical`. Refused rather than defaulted: a deck that
       !! asked for `numerical` and quietly got the analytic Hessian would
       !! report a number from a route it did not pick.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2044,7 +2206,7 @@ contains
       !! multipole expansion later, and refused rather than quietly resolved: a
       !! deck that asked for `matrix_free` and got the size rule instead would
       !! report a timing for a route it did not pick.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2084,7 +2246,7 @@ contains
       !! number under the name of an approximation it did not run. The
       !! tolerance floor is refused here for the same reason -- clamping it
       !! would report convergence at a threshold the deck never asked for.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2202,7 +2364,7 @@ contains
       !! element symbols; the first entry decides which, and the two are not
       !! mixed. A `neo` block without it is refused rather than read as "none":
       !! a deck that opened the block meant to quantise something.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
       character(len=*), parameter :: path = "keywords.neo.quantum_nuclei"
@@ -2251,7 +2413,7 @@ contains
       end if
       call json%info(path//"(1)", found=found, var_type=kind)
       select case (kind)
-      case (json_integer)
+      case (json_integer, json_real)
          call json%get(path, indices, found)
          if (.not. found) then
             call error%set(ERROR_VALIDATION, "keywords.neo.quantum_nuclei could not be read "// &
@@ -2269,8 +2431,8 @@ contains
          do i = 1, n
             call json%get(path//"("//int_to_key(i)//")", text, found)
             if (.not. found .or. len_trim(text) == 0) then
-               call error%set(ERROR_VALIDATION, "keywords.neo.quantum_nuclei: entry "// &
-                              int_to_key(i)//" is not an element symbol")
+               call error%set(ERROR_VALIDATION, "keywords.neo.quantum_nuclei["// &
+                              int_to_key(i - 1)//"] is not an element symbol")
                return
             end if
             config%neo_quantum_symbols(i) = trim(adjustl(text))
@@ -2283,19 +2445,47 @@ contains
       config%neo_active = .true.
    end subroutine read_neo
 
+   subroutine read_atom_charges(json, atom_charges, error)
+      !! `properties.bonding_analysis.atom_charges`, one integer an atom
+      !!
+      !! What the integers may be, and whether there are as many as atoms, is
+      !! the analysis's to check: it has the molecule.
+      type(deck_file_t), intent(inout) :: json
+      integer, allocatable, intent(inout) :: atom_charges(:)
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "properties.bonding_analysis.atom_charges"
+      logical :: found
+      integer :: i, kind, n
+
+      if (error%has_error()) return
+      call json%info(KEY, found=found, var_type=kind, n_children=n)
+      if (.not. found) return
+      if (kind /= json_array .or. n < 1) then
+         call error%set(ERROR_VALIDATION, KEY//" is a list of integers, the charge of "// &
+                        "each atom in the order of the geometry.")
+         return
+      end if
+      allocate (atom_charges(n))
+      do i = 1, n
+         call require_int(json, KEY//"("//int_to_key(i)//")", atom_charges(i), error)
+         if (error%has_error()) return
+      end do
+   end subroutine read_atom_charges
+
    subroutine read_conical_intersection(json, config, error)
       !! The `keywords.optimization` keys only a conical intersection search reads
       !!
       !! The values are checked here, where a bad one can be quoted back.
       !! Whether the rest of the deck can support the search is decided in
       !! `mqc_config_adapter`, which has the method and the fragment count.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
       character(len=*), parameter :: BLOCK = "keywords.optimization."
       logical :: found
-      integer :: i, kind, n
+      integer :: i, n
       integer :: states(2)
 
       if (error%has_error()) return
@@ -2308,15 +2498,7 @@ contains
                            "the two states to intersect.")
             return
          end if
-         ! The type is checked because the library converts: 1.5 and "1" would
-         ! both be read as 1.
          do i = 1, 2
-            call json%info(BLOCK//"states("//int_to_key(i)//")", found=found, var_type=kind)
-            if (.not. found .or. kind /= json_integer) then
-               call error%set(ERROR_VALIDATION, BLOCK//"states must be two integers, "// &
-                              "for example [1, 2].")
-               return
-            end if
             call require_int(json, BLOCK//"states("//int_to_key(i)//")", states(i), error)
             if (error%has_error()) return
          end do
@@ -2333,7 +2515,7 @@ contains
       !! Read a real that has to be positive, leaving `value` alone when absent
       !!
       !! Zero or below would otherwise read as "not given" further on.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       real(dp), intent(inout) :: value
       type(error_t), intent(inout) :: error
@@ -2356,7 +2538,7 @@ contains
       !!
       !! Zero-based in the deck, as every atom index in this format is, and
       !! stored one-based. The conversion happens once, here.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2373,8 +2555,8 @@ contains
                            int_to_key(i)//")", atom)
          if (atom < 0) then
             call error%set(ERROR_VALIDATION, &
-                           "keywords.optimization.frozen_atoms entry "//trim(to_char(i))// &
-                           " is not an atom index. Indices are 0-based.")
+                           "keywords.optimization.frozen_atoms["//int_to_key(i - 1)// &
+                           "] is not an atom index. Indices are 0-based.")
             return
          end if
          config%opt_frozen_atoms(i) = atom + 1
@@ -2389,7 +2571,7 @@ contains
       !! the only thing that can catch the mistake -- three atoms under
       !! `"type": "torsion"` is a perfectly well-formed list of integers.
       use mqc_optimizer_types, only: constraint_from_string, constraint_atom_count
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2412,7 +2594,7 @@ contains
          config%opt_constraint_kinds(i) = constraint_from_string(kind_text)
          expected = constraint_atom_count(config%opt_constraint_kinds(i))
          if (expected == 0) then
-            call error%set(ERROR_VALIDATION, "constraint "//trim(to_char(i))// &
+            call error%set(ERROR_VALIDATION, shown(prefix)// &
                            ' has type "'//trim(kind_text)//'". Use bond, angle, '// &
                            "torsion, cartesian or bond-difference.")
             return
@@ -2420,12 +2602,12 @@ contains
 
          call json%info(prefix//".atoms", found=found, n_children=n_atoms_here)
          if (.not. found) then
-            call error%set(ERROR_VALIDATION, "constraint "//trim(to_char(i))// &
+            call error%set(ERROR_VALIDATION, shown(prefix)// &
                            " names no atoms")
             return
          end if
          if (n_atoms_here /= expected) then
-            call error%set(ERROR_VALIDATION, "constraint "//trim(to_char(i))//' is a "'// &
+            call error%set(ERROR_VALIDATION, shown(prefix)//' is a "'// &
                            trim(kind_text)//'", which is measured over '// &
                            trim(to_char(expected))//" atoms, but "// &
                            trim(to_char(n_atoms_here))//" were given.")
@@ -2436,7 +2618,7 @@ contains
             atom = -1
             call optional_int(json, prefix//".atoms("//int_to_key(k)//")", atom)
             if (atom < 0) then
-               call error%set(ERROR_VALIDATION, "constraint "//trim(to_char(i))// &
+               call error%set(ERROR_VALIDATION, shown(prefix)// &
                               " has an atom that is not an index. Indices are 0-based.")
                return
             end if
@@ -2457,7 +2639,7 @@ contains
       !!
       !! `inherit_scf: false` skips the seed, leaving the type defaults for
       !! anything the object does not name.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
 
       call optional_logical(json, "properties.fukui.scf.inherit_scf", &
@@ -2523,7 +2705,7 @@ contains
       !! `character(len=32)` fields on `scf_numerics_t` are not. Reading into a
       !! local and assigning only when the key was there keeps the "absent
       !! means keep what you inherited" rule intact.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: key
       character(len=*), intent(inout) :: target
       character(len=:), allocatable :: buf
@@ -2541,7 +2723,7 @@ contains
       !!
       !! The schema has already refused a `subscf` that does not belong to a
       !! projection guess, and a projection guess with no steps.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2557,8 +2739,7 @@ contains
          prefix = "keywords.guess.subscf.steps("//trim(to_char(i))//")"
          call optional_string(json, prefix//".basis", config%guess_steps(i)%basis)
          if (.not. allocated(config%guess_steps(i)%basis)) then
-            call error%set(ERROR_VALIDATION, "guess step "//trim(to_char(i))// &
-                           " has no basis")
+            call error%set(ERROR_VALIDATION, shown(prefix)//" has no basis")
             return
          end if
          call optional_int(json, prefix//".maxiter", config%guess_steps(i)%maxiter)
@@ -2569,7 +2750,7 @@ contains
    subroutine read_molecule(json, prefix, base_dir, charge, multiplicity, geom, &
                             nfrag, fragments, uniform, nbonds, nbroken, bonds, error)
       !! One entry of the molecules array
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: prefix    !! e.g. "molecules(1)"
       character(len=*), intent(in) :: base_dir  !! For resolving a relative xyz path
       integer, intent(out) :: charge, multiplicity
@@ -2595,7 +2776,7 @@ contains
       call require_int(json, prefix//".molecular_multiplicity", multiplicity, error)
       if (error%has_error()) return
       if (multiplicity <= 0) then
-         call error%set(ERROR_VALIDATION, prefix//".molecular_multiplicity must be >= 1")
+         call error%set(ERROR_VALIDATION, shown(prefix)//".molecular_multiplicity must be >= 1")
          return
       end if
 
@@ -2608,7 +2789,7 @@ contains
 
    subroutine read_spin_scaling(json, config)
       !! `keywords.correlation.scs` and its two factors
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config   !! `corr_scs` as the method name set it
 
       type(mqc_config_t) :: defaults
@@ -2628,7 +2809,7 @@ contains
 
    subroutine read_correlation_basis(json, config, error)
       !! `keywords.correlation.aux_basis`, refused where nothing would fit with it
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2650,26 +2831,17 @@ contains
       !!
       !! `accuracy` sets every threshold and is read first, so a threshold
       !! named beside it replaces that one of the set.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
          !! `corr_local%enabled` in: whether the method name asks for it
       type(error_t), intent(inout) :: error
 
       character(len=*), parameter :: KEY = "keywords.correlation.local"
       character(len=:), allocatable :: text
-      integer :: kind
       logical :: given
 
       if (error%has_error()) return
-      call json%info(KEY, found=given, var_type=kind)
-      if (given) then
-         ! The block being there is the request, so `false` would turn it on.
-         if (kind /= json_object) then
-            call error%set(ERROR_VALIDATION, KEY//" must be an object, for example "// &
-                           '{"accuracy": "tight"}. Leave it out for the canonical energy.')
-            return
-         end if
-      end if
+      call json%info(KEY, found=given)
       if (given .and. .not. config%corr_local%enabled) then
          if (config%method /= METHOD_TYPE_DFT) then
             call error%set(ERROR_VALIDATION, KEY//" was given, and model.method is not a "// &
@@ -2720,15 +2892,46 @@ contains
       !!
       !! Absent leaves the arrays unallocated, which is what a complete active
       !! space looks like from here. The schema has already established that
-      !! all three lists are present and the same length, so this only reads.
-      type(json_file), intent(inout) :: json
+      !! there are three lists of one length or `lone_pair_holes` in their
+      !! place, so this only reads.
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
-      integer :: n_spaces, i
+      integer :: n_spaces, n_atoms, i
       logical :: found
 
       if (error%has_error()) return
+      call json%info("keywords.mcscf.ormas.lone_pair_holes", found=found)
+      if (found) then
+         call require_int(json, "keywords.mcscf.ormas.lone_pair_holes", &
+                          config%mcscf_ormas_lone_pair_holes, error)
+         if (error%has_error()) return
+         if (config%mcscf_ormas_lone_pair_holes < 0) then
+            call error%set(ERROR_VALIDATION, "keywords.mcscf.ormas.lone_pair_holes is "// &
+                           "the most electrons the lone pairs may lose between them, "// &
+                           "so it is zero or more")
+            return
+         end if
+         call read_lone_pair_partition(json, config, error)
+         if (error%has_error()) return
+         call read_coupled_steps(json, config, error)
+         if (error%has_error()) return
+         call json%info("keywords.mcscf.ormas.lone_pairs", found=found, n_children=n_atoms)
+         if (.not. found) return
+         allocate (config%mcscf_ormas_lone_pairs(n_atoms))
+         do i = 1, n_atoms
+            call require_int(json, "keywords.mcscf.ormas.lone_pairs("//int_to_key(i)//")", &
+                             config%mcscf_ormas_lone_pairs(i), error)
+            if (error%has_error()) return
+         end do
+         if (n_atoms < 1 .or. any(config%mcscf_ormas_lone_pairs < 0)) then
+            call error%set(ERROR_VALIDATION, "keywords.mcscf.ormas.lone_pairs lists how "// &
+                           "many lone pairs each atom has, one entry per atom and none "// &
+                           "negative")
+         end if
+         return
+      end if
       call json%info("keywords.mcscf.ormas.subspaces", found=found, n_children=n_spaces)
       if (.not. found .or. n_spaces <= 0) return
 
@@ -2747,6 +2950,52 @@ contains
       end do
    end subroutine read_ormas_partition
 
+   subroutine read_lone_pair_partition(json, config, error)
+      !! `keywords.mcscf.ormas.lone_pair_partition`: what chooses the lone pairs
+      type(deck_file_t), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=:), allocatable :: text
+
+      call optional_string(json, "keywords.mcscf.ormas.lone_pair_partition", text)
+      if (.not. allocated(text)) return
+      select case (to_lower(trim(adjustl(text))))
+      case ("energy")
+         config%mcscf_ormas_atomic_partition = .false.
+      case ("atomic")
+         config%mcscf_ormas_atomic_partition = .true.
+      case default
+         call error%set(ERROR_VALIDATION, "keywords.mcscf.ormas.lone_pair_partition '"// &
+                        trim(text)//"' is not known. 'energy' lets the orbital "// &
+                        "optimisation choose the lone pairs, and 'atomic' holds each to "// &
+                        "one atom.")
+      end select
+   end subroutine read_lone_pair_partition
+
+   subroutine read_coupled_steps(json, config, error)
+      !! `keywords.mcscf.ormas.coupled_steps`, refused where false is no choice
+      !! there is
+      type(deck_file_t), intent(inout) :: json
+      type(mqc_config_t), intent(inout) :: config
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.mcscf.ormas.coupled_steps: false "
+
+      call optional_logical(json, "keywords.mcscf.ormas.coupled_steps", &
+                            config%mcscf_ormas_coupled_steps)
+      if (config%mcscf_ormas_coupled_steps) return
+      if (.not. config%mcscf_ormas_atomic_partition) then
+         call error%set(ERROR_VALIDATION, KEY//"needs lone_pair_partition 'atomic'. Where the "// &
+                        "energy chooses the lone pairs, rotating them into the bonding "// &
+                        "orbitals does nearly what a hole does, and orbitals stepped at a "// &
+                        "fixed CI vector creep along it for thousands of iterations.")
+      else if (config%mcscf_ormas_lone_pair_holes < 1) then
+         call error%set(ERROR_VALIDATION, KEY//"is for lone_pair_holes of one or more. "// &
+                        "Without a hole the steps are never coupled to the CI vector.")
+      end if
+   end subroutine read_coupled_steps
+
    subroutine read_mcscf_pt2(json, config, error)
       !! `keywords.mcscf.pt2`: the perturbative correction on the CAS wave function
       !!
@@ -2754,7 +3003,7 @@ contains
       !! implemented. CASPT2 and the partially contracted and quasi-degenerate
       !! NEVPT2 variants are refused by name rather than read as the one that
       !! exists, since each gives a different number.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2789,7 +3038,7 @@ contains
       !! 1, since nothing downstream reads a single-state weight and an
       !! always-allocated `[1.0]` would be one more thing to keep in sync with
       !! the default.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2836,8 +3085,8 @@ contains
                            config%mcscf_state_weights(i), error)
          if (error%has_error()) return
          if (config%mcscf_state_weights(i) < 0.0_dp) then
-            call error%set(ERROR_VALIDATION, "keywords.mcscf.weights("// &
-                           trim(to_char(i))//") is "// &
+            call error%set(ERROR_VALIDATION, "keywords.mcscf.weights["// &
+                           int_to_key(i - 1)//"] is "// &
                            trim(to_char(config%mcscf_state_weights(i)))// &
                            "; a state weight cannot be negative.")
             return
@@ -2861,7 +3110,7 @@ contains
       !! absent key both resolve to `config%mcscf_gradient_roots` left
       !! unallocated; called from `read_mcscf_state_averaging`, after
       !! `mcscf_n_states` is already set, since a list is validated against it.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2895,7 +3144,7 @@ contains
          call require_int(json, PATH//"("//int_to_key(i)//")", roots(i), error)
          if (error%has_error()) return
          if (roots(i) < 1 .or. roots(i) > config%mcscf_n_states) then
-            call error%set(ERROR_VALIDATION, PATH//"("//trim(to_char(i))//") is "// &
+            call error%set(ERROR_VALIDATION, PATH//"["//int_to_key(i - 1)//"] is "// &
                            trim(to_char(roots(i)))//"; roots are 1-based and there are "// &
                            trim(to_char(config%mcscf_n_states))//" averaged states.")
             return
@@ -2920,7 +3169,7 @@ contains
       !! grows with the square of `n_states`. Called from
       !! `read_mcscf_state_averaging`, after `mcscf_n_states` is set, since
       !! each pair is validated against it.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -2943,23 +3192,23 @@ contains
          pair_path = PATH//"("//int_to_key(ip)//")"
          call json%get(pair_path, pair, found)
          if (.not. found .or. .not. allocated(pair)) then
-            call error%set(ERROR_PARSE, pair_path//" is not a list")
+            call error%set(ERROR_PARSE, shown(pair_path)//" is not a list")
             return
          end if
          if (size(pair) /= 2) then
-            call error%set(ERROR_VALIDATION, pair_path//" must be [state_i, state_j]")
+            call error%set(ERROR_VALIDATION, shown(pair_path)//" must be [state_i, state_j]")
             return
          end if
          do k = 1, 2
             if (pair(k) < 1 .or. pair(k) > config%mcscf_n_states) then
-               call error%set(ERROR_VALIDATION, pair_path//" entry "// &
+               call error%set(ERROR_VALIDATION, shown(pair_path)//" entry "// &
                               trim(to_char(pair(k)))//" is not one of the "// &
                               trim(to_char(config%mcscf_n_states))//" averaged states.")
                return
             end if
          end do
          if (pair(1) == pair(2)) then
-            call error%set(ERROR_VALIDATION, pair_path//": a coupling needs two "// &
+            call error%set(ERROR_VALIDATION, shown(pair_path)//": a coupling needs two "// &
                            "different states, not ["//trim(to_char(pair(1)))//", "// &
                            trim(to_char(pair(2)))//"].")
             return
@@ -2979,7 +3228,7 @@ contains
 
    subroutine read_avas_orbitals(json, config, error)
       !! `keywords.mcscf.avas.orbitals`, a list of atomic orbital labels
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -3008,7 +3257,7 @@ contains
 
    subroutine read_molecule_geometry(json, prefix, base_dir, geom, error)
       !! Either an xyz file reference or inline symbols plus a flat coordinate list
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: prefix, base_dir
       type(geometry_type), intent(inout) :: geom
       type(error_t), intent(out) :: error
@@ -3022,7 +3271,7 @@ contains
       call json%info(prefix//".symbols", found=has_symbols, n_children=natoms)
 
       if (has_xyz .and. has_symbols) then
-         call error%set(ERROR_VALIDATION, prefix// &
+         call error%set(ERROR_VALIDATION, shown(prefix)// &
                         ": give either xyz or symbols+geometry, not both")
          return
       end if
@@ -3033,23 +3282,23 @@ contains
          ! Relative to the input deck, so a deck and its geometries travel
          ! together regardless of where the job is launched from.
          call read_xyz_file(join_path(base_dir, xyz_rel), geom, error)
-         if (error%has_error()) call error%add_context(prefix//".xyz")
+         if (error%has_error()) call error%add_context(shown(prefix)//".xyz")
          return
       end if
 
       if (.not. has_symbols .or. natoms <= 0) then
-         call error%set(ERROR_VALIDATION, prefix// &
+         call error%set(ERROR_VALIDATION, shown(prefix)// &
                         ": must give either xyz or symbols+geometry")
          return
       end if
 
       call json%get(prefix//".geometry", flat, found)
       if (.not. found .or. .not. allocated(flat)) then
-         call error%set(ERROR_VALIDATION, prefix//".geometry is missing")
+         call error%set(ERROR_VALIDATION, shown(prefix)//".geometry is missing")
          return
       end if
       if (size(flat) /= 3*natoms) then
-         call error%set(ERROR_VALIDATION, prefix//".geometry: expected "// &
+         call error%set(ERROR_VALIDATION, shown(prefix)//".geometry: expected "// &
                         int_to_key(3*natoms)//" values, got "//int_to_key(size(flat)))
          return
       end if
@@ -3077,7 +3326,7 @@ contains
       !! `uniform_system` is checked rather than believed: fragments claimed
       !! uniform must agree in atom count, so a deck that mixes species and says
       !! otherwise is refused rather than handed the wrong potential.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: prefix
       character(len=*), intent(in) :: base_dir  !! For resolving relative potential paths
       integer, intent(in) :: natoms
@@ -3112,13 +3361,13 @@ contains
       call json%info(prefix//".fragment_potentials", found=has_list, n_children=n_pot)
       has_list = has_list .and. .not. allocated(shared)
       if (has_list .and. n_pot /= nfrag) then
-         call error%set(ERROR_VALIDATION, prefix// &
+         call error%set(ERROR_VALIDATION, shown(prefix)// &
                         ": 'fragment_potentials' has "//int_to_key(n_pot)// &
                         " entries for "//int_to_key(nfrag)//" fragments")
          return
       end if
       if (allocated(shared) .and. .not. uniform .and. nfrag > 1) then
-         call error%set(ERROR_VALIDATION, prefix// &
+         call error%set(ERROR_VALIDATION, shown(prefix)// &
                         ": 'fragment_potentials' is a single potential for "// &
                         int_to_key(nfrag)//" fragments, which only makes sense with "// &
                         "'uniform_system': true")
@@ -3131,16 +3380,16 @@ contains
 
          call json%get(frag_path, indices, found)
          if (.not. found .or. .not. allocated(indices)) then
-            call error%set(ERROR_PARSE, frag_path//" is not a list of atom indices")
+            call error%set(ERROR_PARSE, shown(frag_path)//" is not a list of atom indices")
             return
          end if
          n_here = size(indices)
          if (n_here == 0) then
-            call error%set(ERROR_VALIDATION, frag_path//" is empty")
+            call error%set(ERROR_VALIDATION, shown(frag_path)//" is empty")
             return
          end if
          if (any(indices < 0) .or. any(indices >= natoms)) then
-            call error%set(ERROR_VALIDATION, frag_path// &
+            call error%set(ERROR_VALIDATION, shown(frag_path)// &
                            ": atom index out of range for natoms="//int_to_key(natoms)// &
                            " (indices are 0-based)")
             return
@@ -3179,7 +3428,7 @@ contains
       if (uniform) then
          do ifrag = 2, nfrag
             if (size(fragments(ifrag)%indices) /= size(fragments(1)%indices)) then
-               call error%set(ERROR_VALIDATION, prefix// &
+               call error%set(ERROR_VALIDATION, shown(prefix)// &
                               ": 'uniform_system' is true but fragment "// &
                               int_to_key(ifrag)//" has "// &
                               int_to_key(size(fragments(ifrag)%indices))// &
@@ -3194,7 +3443,7 @@ contains
    subroutine read_connectivity(json, prefix, natoms, nfrag, fragments, &
                                 nbonds, nbroken, bonds, error)
       !! The connectivity list, deriving which bonds fragmentation breaks
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: prefix
       integer, intent(in) :: natoms, nfrag
       type(input_fragment_t), allocatable, intent(in) :: fragments(:)
@@ -3220,20 +3469,20 @@ contains
          bond_path = prefix//".connectivity("//int_to_key(ibond)//")"
          call json%get(bond_path, triple, found)
          if (.not. found .or. .not. allocated(triple)) then
-            call error%set(ERROR_PARSE, bond_path//" is not a list")
+            call error%set(ERROR_PARSE, shown(bond_path)//" is not a list")
             return
          end if
          if (size(triple) /= 3) then
-            call error%set(ERROR_VALIDATION, bond_path//" must be [i, j, order]")
+            call error%set(ERROR_VALIDATION, shown(bond_path)//" must be [i, j, order]")
             return
          end if
          if (any(triple(1:2) < 0) .or. any(triple(1:2) >= natoms)) then
-            call error%set(ERROR_VALIDATION, bond_path// &
+            call error%set(ERROR_VALIDATION, shown(bond_path)// &
                            ": atom index out of range for natoms="//int_to_key(natoms))
             return
          end if
          if (triple(3) <= 0) then
-            call error%set(ERROR_VALIDATION, bond_path//": bond order must be positive")
+            call error%set(ERROR_VALIDATION, shown(bond_path)//": bond order must be positive")
             return
          end if
 
@@ -3282,63 +3531,181 @@ contains
    !  type declared, which is how the defaults stay in one place.
    ! ==========================================================================
 
+   subroutine look_for(json, path, wanted, found)
+      !! Whether a key is there with a value of its type
+      !!
+      !! A value of another type, `null` among them, is noted in
+      !! `json%wrong_type`, which refuses the deck, and counts as absent here.
+      ! The library turns one type into another where it can: 1.5 is the integer
+      ! 1, "yes" is false, null is NaN. Where it cannot it says the key is
+      ! absent. Either way the deck ran on something it did not say.
+      type(deck_file_t), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      integer, intent(in) :: wanted   !! `json_integer`, `json_real`, ...
+      logical, intent(out) :: found
+
+      real(dp) :: number
+      integer :: kind
+      logical :: there
+
+      found = .false.
+      call json%info(path, found=there, var_type=kind)
+      if (.not. there) return
+      number = 0.0_dp
+      if (kind == json_real) call json%get(path, number, there)
+      found = json_type_fits(kind, wanted, number)
+      if (found .or. allocated(json%wrong_type)) return
+      json%wrong_type = shown(path)//" must be "//json_type_name(wanted)// &
+                        ", and the deck gives it "//json_type_name(kind)//"."
+   end subroutine look_for
+
+   pure function shown(path) result(text)
+      !! A path as a message gives it: the library's `molecules(1).fragments(2)`
+      !! is `molecules[0].fragments[1]`
+      character(len=*), intent(in) :: path
+      character(len=:), allocatable :: text
+
+      integer :: at, opened, closed, number, status
+
+      text = ""
+      at = 1
+      do
+         opened = index(path(at:), "(")
+         if (opened == 0) exit
+         opened = at + opened - 1
+         closed = opened + index(path(opened:), ")") - 1
+         if (closed < opened) exit
+         read (path(opened + 1:closed - 1), *, iostat=status) number
+         if (status /= 0) exit
+         text = text//path(at:opened - 1)//"["//int_to_key(number - 1)//"]"
+         at = closed + 1
+      end do
+      text = text//path(at:)
+   end function shown
+
+   subroutine get_string(json, path, value, found)
+      !! `json%get`, for a key whose value has to have this type
+      type(deck_file_t), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      character(len=:), allocatable, intent(out) :: value
+      logical, intent(out) :: found
+
+      call look_for(json, path, json_string, found)
+      if (found) call json%get(path, value, found)
+   end subroutine get_string
+
+   subroutine get_int(json, path, value, found)
+      !! `json%get`, for a key whose value has to have this type
+      type(deck_file_t), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      integer, intent(out) :: value
+      logical, intent(out) :: found
+
+      value = 0
+      call look_for(json, path, json_integer, found)
+      if (found) call json%get(path, value, found)
+   end subroutine get_int
+
+   subroutine get_real(json, path, value, found)
+      !! `json%get`, for a key whose value has to have this type
+      type(deck_file_t), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      real(dp), intent(out) :: value
+      logical, intent(out) :: found
+
+      value = 0.0_dp
+      call look_for(json, path, json_real, found)
+      if (found) call json%get(path, value, found)
+   end subroutine get_real
+
+   subroutine get_logical(json, path, value, found)
+      !! `json%get`, for a key whose value has to have this type
+      type(deck_file_t), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      logical, intent(out) :: value
+      logical, intent(out) :: found
+
+      value = .false.
+      call look_for(json, path, json_logical, found)
+      if (found) call json%get(path, value, found)
+   end subroutine get_logical
+
    subroutine require_string(json, path, value, error)
       !! Fetch a string, or record a missing-key error
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       character(len=:), allocatable, intent(out) :: value
       type(error_t), intent(out) :: error
 
       logical :: found
 
-      call json%get(path, value, found)
+      call get_string(json, path, value, found)
       if (.not. found .or. .not. allocated(value)) then
-         call error%set(ERROR_VALIDATION, "Missing required key: "//path)
+         call error%set(ERROR_VALIDATION, "Missing required key: "//shown(path))
       end if
    end subroutine require_string
 
+   subroutine require_label(json, path, value, error)
+      !! `require_string`, for a key no calculation reads: a number does too,
+      !! kept as the library writes it
+      type(deck_file_t), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      character(len=:), allocatable, intent(out) :: value
+      type(error_t), intent(out) :: error
+
+      integer :: kind
+      logical :: found
+
+      call json%info(path, found=found, var_type=kind)
+      if (found .and. (kind == json_integer .or. kind == json_real)) then
+         call json%get(path, value, found)
+      else
+         call require_string(json, path, value, error)
+      end if
+   end subroutine require_label
+
    subroutine require_int(json, path, value, error)
       !! Fetch an integer, or record a missing-key error
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       integer, intent(out) :: value
       type(error_t), intent(out) :: error
 
       logical :: found
 
-      call json%get(path, value, found)
-      if (.not. found) call error%set(ERROR_VALIDATION, "Missing required key: "//path)
+      call get_int(json, path, value, found)
+      if (.not. found) call error%set(ERROR_VALIDATION, "Missing required key: "//shown(path))
    end subroutine require_int
 
    subroutine require_real(json, path, value, error)
       !! Fetch a real, or record a missing-key error
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       real(dp), intent(out) :: value
       type(error_t), intent(out) :: error
 
       logical :: found
 
-      call json%get(path, value, found)
-      if (.not. found) call error%set(ERROR_VALIDATION, "Missing required key: "//path)
+      call get_real(json, path, value, found)
+      if (.not. found) call error%set(ERROR_VALIDATION, "Missing required key: "//shown(path))
    end subroutine require_real
 
    subroutine optional_string(json, path, value)
       !! Fetch a string if present, leaving `value` untouched otherwise
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       character(len=:), allocatable, intent(inout) :: value
 
       character(len=:), allocatable :: text
       logical :: found
 
-      call json%get(path, text, found)
+      call get_string(json, path, text, found)
       if (found .and. allocated(text)) value = text
    end subroutine optional_string
 
    subroutine optional_int(json, path, value, was_named)
       !! Fetch an integer if present, leaving `value` at its default otherwise
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       integer, intent(inout) :: value
       logical, intent(out), optional :: was_named
@@ -3350,7 +3717,7 @@ contains
       integer :: found_value
       logical :: found
 
-      call json%get(path, found_value, found)
+      call get_int(json, path, found_value, found)
       if (found) value = found_value
       if (present(was_named)) was_named = found
    end subroutine optional_int
@@ -3363,13 +3730,13 @@ contains
       !! for exactly the default". MAKEFP needs it: it converges its SCF harder
       !! than the shared default, because the multipoles and the response are
       !! taken from that density, unless a deck actually asks otherwise.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       logical, intent(out) :: was_named
 
       real(dp) :: ignored
 
-      call json%get(path, ignored, was_named)
+      call get_real(json, path, ignored, was_named)
    end subroutine named
 
    subroutine read_resdim(json, config, error)
@@ -3379,14 +3746,14 @@ contains
       !! driver resolves by method and level. A deck cannot write that itself:
       !! a negative separation means nothing, and zero already says "no
       !! approximation".
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
       real(dp) :: value
       logical :: found
 
-      call json%get("keywords.fragmentation.resdim", value, found)
+      call get_real(json, "keywords.fragmentation.resdim", value, found)
       if (.not. found) return
       if (value < 0.0_dp) then
          call error%set(ERROR_VALIDATION, "keywords.fragmentation.resdim must be zero "// &
@@ -3403,14 +3770,14 @@ contains
       !!
       !! Read whatever `pieda` says, so a deck can set it before turning PIEDA
       !! on without the value being silently dropped.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
       character(len=:), allocatable :: value
       logical :: found
 
-      call json%get("keywords.fragmentation.pieda_hl", value, found)
+      call get_string(json, "keywords.fragmentation.pieda_hl", value, found)
       if (.not. found .or. .not. allocated(value)) return
       select case (trim(value))
       case ("gamess", "projected")
@@ -3429,7 +3796,7 @@ contains
       !! `keywords.dft.dispersion` uses. Whether `pieda` is on and whether
       !! this build has the library the kind needs are `check_pieda_support`'s
       !! to refuse, once both keys have been read.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       type(mqc_config_t), intent(inout) :: config
       type(error_t), intent(inout) :: error
 
@@ -3460,42 +3827,53 @@ contains
 
    subroutine optional_real(json, path, value)
       !! Fetch a real if present, leaving `value` at its default otherwise
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       real(dp), intent(inout) :: value
 
       real(dp) :: found_value
       logical :: found
 
-      call json%get(path, found_value, found)
+      call get_real(json, path, found_value, found)
       if (found) value = found_value
    end subroutine optional_real
 
+   subroutine optional_real_seen(json, path, value, seen)
+      !! `optional_real`, and whether the key was there
+      type(deck_file_t), intent(inout) :: json
+      character(len=*), intent(in) :: path
+      real(dp), intent(inout) :: value
+      logical, intent(out) :: seen
+
+      real(dp) :: found_value
+
+      call get_real(json, path, found_value, seen)
+      if (seen) value = found_value
+   end subroutine optional_real_seen
+
    subroutine optional_real_or_absent(json, path, value)
       !! Fetch a real if present, leaving `value` unallocated otherwise
-      ! TODO(mqc): a value that is not a number, `"1000 bar"`, counts as absent
-      ! here and in the other `optional_*`, so the default is used in silence.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       real(dp), allocatable, intent(out) :: value
 
       real(dp) :: found_value
       logical :: found
 
-      call json%get(path, found_value, found)
+      call get_real(json, path, found_value, found)
       if (found) value = found_value
    end subroutine optional_real_or_absent
 
    subroutine optional_int_or_absent(json, path, value)
       !! Fetch an integer if present, leaving `value` unallocated otherwise
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       integer, allocatable, intent(out) :: value
 
       integer :: found_value
       logical :: found
 
-      call json%get(path, found_value, found)
+      call get_int(json, path, found_value, found)
       if (found) value = found_value
    end subroutine optional_int_or_absent
 
@@ -3597,27 +3975,27 @@ contains
       !! Needed wherever a default comes from somewhere other than the field's
       !! initialiser -- the method name, say -- because "absent" and "false" have
       !! to be told apart before the name can be allowed to lose to a keyword.
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       logical, intent(inout) :: value
       logical, intent(out) :: seen
 
       logical :: found_value
 
-      call json%get(path, found_value, seen)
+      call get_logical(json, path, found_value, seen)
       if (seen) value = found_value
    end subroutine optional_logical_seen
 
    subroutine optional_logical(json, path, value)
       !! Fetch a boolean if present, leaving `value` at its default otherwise
-      type(json_file), intent(inout) :: json
+      type(deck_file_t), intent(inout) :: json
       character(len=*), intent(in) :: path
       logical, intent(inout) :: value
 
       logical :: found_value
       logical :: found
 
-      call json%get(path, found_value, found)
+      call get_logical(json, path, found_value, found)
       if (found) value = found_value
    end subroutine optional_logical
 

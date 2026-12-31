@@ -207,6 +207,47 @@ owes them `stop_workers`, and a refusal has to be broadcast before they enter it
   one copy of a pair within the cutoff, and images that close round a trimer
   (`n12 + n23 = n13`). The last fails first in a small cell at level 3.
 
+## Checkpoints and the fingerprint
+
+`system.checkpoint` reuses an energy when `calculation_fingerprint` matches, and
+nothing else looks at what the energy is of.
+
+- **A setting that changes a number has to be hashed**, in `mqc_fingerprint`. None
+  of `keywords.mcscf` was: a water dimer's CAS(4,4) energies were reused for a
+  CAS(8,6), 1.2 millihartree off and marked reused. A new key goes into
+  `add_mcscf`, `add_correlation` or the block it belongs to, and into the test that
+  changes each setting alone.
+- Tag it, and hash it only where it is set, if the method had checkpoints before:
+  `a_fixed_calculation_keeps_its_hash` holds that a deck without the key keeps its
+  hash. Where an old file could not have said what it holds, hash always, so that
+  it is refused. A mismatch ends the run; nothing is overwritten.
+- Not hashed: how the SCF gets there (`second_order`, `gdm`, `level_shift`, the
+  accelerator), `allow_crap_scf`, and which backend ran. What a backend does to
+  the number is: cuEST fits every reference, so a deck that reaches it hashes as
+  a fitted one (`reference_is_fitted`), `auto` on a GPU build among them, and
+  under `auto` the MP2 and coupled cluster decks `hf_run` sends there too. That
+  branch has only been run in a unit test, there being no GPU where it was made.
+- A stored row says whether its SCF converged. `checkpoint%lookup` hands an
+  unconverged one back only under `allow_crap_scf`: a run without the flag used
+  to reuse such energies and exit 0 where a fresh one stops. Whatever builds a
+  result out of several SCFs has to pass the status on (`carry_scf_status`); the
+  finite-difference Hessians did not, and were stored as "did not say". The one
+  assembled from displacements over MPI does so too, but that has only been
+  compiled. GMBE carries and reports no status, for any driver.
+- Two limits of that. HDF5 Hessian rows from before 09ec3f8 say "unknown" and are
+  still reused, converged or not. And a text file written then with a positive
+  `small_rho_cutoff` carries the hash of a deck without one, which still resumes
+  it: a water dimer in PBE at 1e-3 gave -150.44908139 for a fresh -150.44908889.
+- **A cut last line must not be gone on from.** A record appended to it was read
+  with it as one, with the cut energy, and marked converged: three waters came out
+  at -76.46 for -224.88 on the second resume. The open that appends ends such a line
+  with a word that is no number, a line without its end is not read, and a record
+  has to have as many entries as were written and the level of its own term, which
+  also refuses what older versions merged. HDF5 is not open to it: a record goes to
+  a numbered row, and rows past `n_valid` are overwritten.
+- `mcscf.orbital_convergence_set` is hashed beside the value because it changes a
+  number: the bonding analysis tightens a threshold nobody named.
+
 ## Caps or frozen orbitals (measured, small)
 
 Same fragments, HF/STO-3G, level 2, four neutral peptides of 3 to 9 fragments

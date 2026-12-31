@@ -38,6 +38,22 @@ Initial guess is `keywords.scf.guess`: `core`, `gwh`, `sac`, `sad`, or `auto`.
 `auto` resolves per backend - `sad` on the CPU path, `gwh` on cuEST - so the two
 can differ without either knowing what the other chose.
 
+The reference SCF of a CASCI or CASSCF is the exception: with no guess named it is
+`gwh`, which every MCSCF reference in the suite was made with, and `guess_set` tells
+that from `auto` written out, which is `sad`. A guess that cannot be built is an
+error there and not a warning (`named_guess`), since the determinant can decide the
+state. The free atoms of the bonding analysis have guesses of their own and never
+see the deck's.
+
+**Which solution a guess ends in is not a property of the guess.** Triplet N2 at
+1.6 A has several restricted open-shell solutions. `sad` ended 43 millihartree
+below `gwh` with one libfint and where `gwh` does with the next, when `sap` took
+that place; the compiler was the same. A test that pinned `sad`'s solution passed
+on the branch and failed on its merge with main. Test that a guess arrives by
+asking that the named guesses do not all end where no name does, not by asking
+one of them for its own energy. F2 at 2.35 A in `test_mqc_cas_spin` still pins
+`sad` below `gwh` and could move the same way.
+
 ## Wavefunction stability, and the second-order SCF
 
 `keywords.scf.stability` asks whether a converged SCF is a *minimum* rather than

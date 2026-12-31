@@ -18,6 +18,9 @@ settings alongside the name; ``keywords.scf.guess`` is the older spelling, still
 read, and takes the name alone. **Setting both is refused** -- a deck that says
 both has not said which it means.
 
+A CASCI or CASSCF run starts its Hartree-Fock from ``gwh`` unless the deck names a
+guess, by either key; see :doc:`input_files`.
+
 ``keywords.scf.guess``, default ``auto``:
 
 .. code-block:: json

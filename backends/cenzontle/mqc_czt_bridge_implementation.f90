@@ -33,11 +33,13 @@ submodule(mqc_czt_bridge) mqc_czt_bridge_implementation
    use mqc_czt_rhf, only: rhf_result_t, run_czt_rhf, run_czt_uhf, &
                           SCF_GUESS_GWH, SCF_GUESS_SAC, SCF_GUESS_SAD, SCF_GUESS_PROJ, &
                           SCF_GUESS_MINAO
+   use mqc_czt_restricted_open, only: restricted_open_orbitals
    use mqc_czt_projection, only: climb_basis_ladder
    use mqc_diis, only: parse_accelerator_name, accelerator_name, ACCEL_DIIS
    use mqc_scf_types, only: scf_numerics_t
    use mqc_scf_convergence, only: scf_convergence_t, parse_convergence_metric, &
                                   CONV_METRIC_ENERGY
+   use mqc_settled_vectors, only: settle_vectors
    use mqc_czt_atomic_guess, only: build_atomic_guess, parse_guess_name, &
                                    guess_display_name
    use mqc_czt_xc, only: xc_context_t, xc_context_create, xc_available, xc_reference_t, &
@@ -81,17 +83,28 @@ submodule(mqc_czt_bridge) mqc_czt_bridge_implementation
    use mqc_czt_ri_ccsd_gradient, only: czt_ri_ccsd_gradient
    use mqc_cube_config, only: cube_config_t
    use mqc_czt_molden, only: check_molden_basis
+   use mqc_aambs, only: aambs_dimensions, aambs_dimensions_t, aambs_set_name
    use mqc_io_helpers, only: get_basename
    use mqc_czt_free_atom, only: FREE_ATOM_LAST_VERIFIED
-   use mqc_czt_bonding, only: valence_wavefunction_t, check_quao_request, &
+   use mqc_czt_mcscf_free_atom, only: free_atom_kind, FREE_ATOM_UHF
+   use mqc_czt_bonding, only: valence_wavefunction_t, check_quao_request, quao_request_t, &
+                              check_complete_valence_space, &
+                              refuse_resolved_restriction, no_sharing_ci_kind, &
+                              NO_SHARING_CI_RESOLVE, &
                               run_quao_analysis, bonding_analysis_kind, &
                               BONDING_GMS_QUAO
    use mqc_czt_casci, only: casci_result_t, run_czt_casci, &
                             run_czt_ormas_ci
+   use mqc_czt_confinement, only: confinement_t, valence_reference_t, confine_reference, &
+                                  check_confinement
    use mqc_czt_iao, only: lowdin_orthonormalize
-   use mqc_czt_avas, only: avas_select, avas_result_t, valence_select
-   use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, &
+   use mqc_czt_avas, only: avas_select, avas_result_t, valence_select, &
+                           lone_pair_partition, partition_windows_t
+   use mqc_czt_atomic_partition, only: atomic_partition_t, open_atomic_partition
+   use mqc_czt_mcscf, only: casscf_result_t, run_czt_casscf, casscf_shortfall, &
                             natural_orbitals
+   use mqc_czt_orbital_file, only: read_orbital_file
+   use mqc_ormas_memory, only: drop_ormas_plan
    use mqc_czt_mcscf_gradient, only: czt_mcscf_gradient
    use mqc_czt_nevpt2, only: run_czt_nevpt2, nevpt2_result_t, cas_reference_t
    use mqc_czt_sa_gradient, only: UNEQUAL_WEIGHT_TOL
@@ -100,6 +113,12 @@ submodule(mqc_czt_bridge) mqc_czt_bridge_implementation
 
    real(dp), parameter :: CI_TOLERANCE = 1.0e-11_dp
       !! Residual the CASCI Davidson is driven to on the CASCI-only path.
+   real(dp), parameter :: FORMATION_ORBITAL_TOL = 1.0e-8_dp
+      !! Largest element of a CASSCF's orbital gradient under the resolution of
+      !! the energy of formation, unless the deck names its own
+   ! The rows are first order in the orbitals and the energy second. Ethane in
+   ! 6-311++G(3df,3pd) stopped at 5e-7 had rows 0.11 millihartree from where
+   ! they settle. That is linear in the gradient, so about 0.002 here.
    real(dp), parameter :: CC_GRADIENT_ENERGY_TOL = 1.0e-10_dp
       !! The loosest change in the correlation energy a coupled cluster
       !! calculation may stop at when a gradient follows it, hartree
@@ -109,6 +128,9 @@ submodule(mqc_czt_bridge) mqc_czt_bridge_implementation
       !! The same number `mqc_czt_mcscf` pins its own inner CASCI at, and
       !! deliberately not a keyword: a CASCI *is* its CI energy, so there is
       !! nothing downstream to absorb a loose solve.
+
+   real(dp), parameter :: SAME_ORBITAL_ENERGY = 1.0e-6_dp
+      !! Hartree between two orbitals that are degenerate by symmetry
 
 contains
 
@@ -1954,7 +1976,8 @@ contains
       ! without the thing it was asked for.
       if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO) then
          call check_bonding_request(settings, fragment, mol, nelec, &
-                                    is_open_shell(fragment), error)
+                                    is_open_shell(fragment) .and. &
+                                    .not. takes_open_shell(settings, fragment), error)
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())
             result%has_error = .true.
@@ -3036,7 +3059,22 @@ contains
       ! density exists.
       if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO &
           .and. .not. relaxed_analysis) then
-         if (unrestricted .and. allocated(scf%density_beta)) then
+         if (rohf .and. takes_open_shell(settings, fragment)) then
+            block
+               real(dp), allocatable :: s_open(:, :), one_set(:, :)
+
+               call analysis_error%clear()
+               call mol%overlap(s_open)
+               call restricted_open_orbitals(scf, s_open, one_set, analysis_error)
+               if (analysis_error%has_error()) then
+                  call logger%warning("  the bonding analysis could not run: "// &
+                                      analysis_error%get_message())
+               else
+                  call run_czt_bonding_analysis(settings, mol, fragment, symbols, one_set, &
+                                                nelec, result, open_shell_orbitals=.true.)
+               end if
+            end block
+         else if (unrestricted .and. allocated(scf%density_beta)) then
             call run_czt_bonding_analysis(settings, mol, fragment, symbols, scf%orbitals, &
                                           nelec, result, &
                                           spin_density=maxval(abs(scf%density &
@@ -4759,6 +4797,7 @@ contains
                                    analysis_error, verbose=settings%verbose, &
                                    threshold=settings%bonding_threshold, &
                                    occupations=occupations, &
+                                   reference_orbitals=scf%orbitals, &
                                    max_sweeps=settings%bonding_max_sweeps, &
                                    rows=result%quao_rows, &
                                    cube=settings%bonding_cube, &
@@ -5348,18 +5387,19 @@ contains
    module subroutine run_czt_mcscf(settings, fragment, result, want_gradient)
       !! CASSCF, or CASCI on the reference orbitals, for one fragment
       !!
-      !! A closed-shell SCF supplies the orbitals the active space is carved
-      !! out of. CASSCF then moves them and CASCI does not, which is the only
+      !! A restricted SCF supplies the orbitals the active space is carved out
+      !! of. CASSCF then moves them and CASCI does not, which is the only
       !! difference between the two -- same wavefunction, same active space,
-      !! same CI solver.
-      !!
-      !! **The reference is restricted, and an open-shell molecule is refused
-      !! rather than run unrestricted.** The active-space integrals are built
-      !! from one set of orbitals with an inactive count, so alpha and beta
-      !! orbital sets have nowhere to go. That is a restriction on the
-      !! *reference*, not on the state: a triplet with an even electron count is
-      !! reachable, because the multiplicity enters through the CI's alpha and
+      !! same CI solver. The multiplicity enters through the CI's alpha and
       !! beta string counts.
+      !!
+      !! **The reference has one set of orbitals.** The active-space integrals
+      !! are built from one set with an inactive count, so an unrestricted
+      !! reference has nowhere to go. It is the closed shell for an even
+      !! electron count, whatever the multiplicity, and restricted open-shell
+      !! Hartree-Fock where there is no closed shell, where the deck asks for
+      !! it (`model.restricted_open`), or where the singly occupied orbitals
+      !! have to be known to count the valence shell (`mcscf.full_valence`).
       type(cuest_scf_settings_t), intent(in) :: settings
       type(physical_fragment_t), intent(in) :: fragment
       type(calculation_result_t), intent(inout) :: result
@@ -5372,6 +5412,7 @@ contains
       type(czt_molecule_t) :: mol
       type(rhf_result_t) :: scf
       type(casscf_result_t) :: casscf
+      character(len=:), allocatable :: shortfall
       type(casci_result_t) :: casci
       type(nevpt2_result_t) :: nevpt2
       type(cas_reference_t) :: nevpt2_reference
@@ -5383,10 +5424,15 @@ contains
       real(dp), allocatable :: ieda_atom(:), ieda_free(:)
       real(dp), allocatable :: ieda_pair(:, :), ieda_classical(:, :)
       real(dp) :: ieda_formation
-      logical :: no_sharing
+      real(dp) :: orbital_tol
+         !! The orbital gradient the CASSCF is converged to
       type(avas_result_t) :: avas
       logical :: use_avas, use_valence
+      logical :: open_reference   !! Restricted open-shell orbitals to start from
+      character(len=:), allocatable :: unsupported
+      real(dp), allocatable :: overlap(:, :)
       real(dp), allocatable :: natural(:, :), occupations(:), reference(:, :)
+      real(dp), allocatable :: hartree_fock(:, :)
       character(len=MAX_ELEMENT_SYMBOL_LEN), allocatable :: symbols(:)
       character(len=MAX_LINE_LENGTH) :: line
       integer :: iatom, diis_size, accel_kind
@@ -5394,7 +5440,56 @@ contains
       type(scf_convergence_t) :: scf_conv
       logical :: conv_ok
       integer :: space(4)
+      integer :: n_frozen   !! Core orbitals the optimisation leaves alone
+      integer, allocatable :: ormas_first(:), ormas_min(:), ormas_max(:)
+         !! The partition of a restricted space, from the deck's lists or made
+         !! from the lone pairs. Unallocated for a complete one.
+      type(partition_windows_t) :: windows   !! From `lone_pair_partition`
       logical :: is_gradient_request
+      integer, allocatable :: guess_kind
+      real(dp), allocatable :: guess_total(:, :), guess_a(:, :), guess_b(:, :)
+         !! Where the reference SCF starts, all as `named_guess` leaves them.
+         !! Unallocated is an absent argument, and the SCF's own `gwh`.
+      type(atomic_partition_t), allocatable :: atomic_pairs
+         !! The lone pairs held to their atoms. Unallocated leaves them to the
+         !! energy, and is then an absent optional argument.
+
+      if (allocated(settings%mcscf%ormas_subspaces)) then
+         ormas_first = settings%mcscf%ormas_subspaces
+         ormas_min = settings%mcscf%ormas_min_electrons
+         ormas_max = settings%mcscf%ormas_max_electrons
+      end if
+      if (settings%mcscf%ormas_lone_pair_holes >= 0 .and. &
+          .not. settings%mcscf%full_valence) then
+         call result%error%set(ERROR_VALIDATION, "keywords.mcscf.ormas."// &
+                               "lone_pair_holes cuts the full valence space in two, "// &
+                               "and needs keywords.mcscf.full_valence to be true.")
+         result%has_error = .true.
+         return
+      end if
+      ! The partition localizes the reference's occupied orbitals among
+      ! themselves, which changes nothing only where every one holds a pair.
+      if (settings%mcscf%ormas_lone_pair_holes >= 0 .and. fragment%multiplicity /= 1) then
+         call result%error%set(ERROR_VALIDATION, "keywords.mcscf.ormas."// &
+                               "lone_pair_holes with molecular_multiplicity "// &
+                               int_to_text(fragment%multiplicity)//": the lone pairs "// &
+                               "are told from the bonds in a closed-shell reference, "// &
+                               "and an open shell is not implemented. Give the "// &
+                               "partition with keywords.mcscf.ormas.subspaces.")
+         result%has_error = .true.
+         return
+      end if
+
+      ! The reader refuses this for a deck with fragments. A session's fragments
+      ! are in no deck, and every term would write the one file.
+      if (allocated(settings%mcscf%checkpoint) .and. is_expansion_term(fragment)) then
+         call result%error%set(ERROR_VALIDATION, "keywords.mcscf.checkpoint is one file, "// &
+                               "and a fragmented run has orbitals for every term. It is "// &
+                               "for a run without fragments; system.checkpoint keeps the "// &
+                               "energies of the terms.")
+         result%has_error = .true.
+         return
+      end if
 
       if (settings%pcm%enabled) then
          call result%error%set(ERROR_VALIDATION, "continuum solvation (keywords.pcm) is "// &
@@ -5451,7 +5546,7 @@ contains
       ! occupation-restricted space, and running an ordinary CASSCF while
       ! silently ignoring `n_states` would report a single-state answer under
       ! a deck that asked for several.
-      if (settings%mcscf%n_states > 1 .and. allocated(settings%mcscf%ormas_subspaces)) then
+      if (settings%mcscf%n_states > 1 .and. asks_for_ormas(settings)) then
          call result%error%set(ERROR_VALIDATION, "state-averaged CASSCF "// &
                                "(keywords.mcscf.n_states > 1) is not implemented "// &
                                "together with an occupation-restricted active space "// &
@@ -5537,7 +5632,7 @@ contains
                                   "single-state: NEVPT2 on a state-averaged CASSCF "// &
                                   "(keywords.mcscf.n_states > 1) needs the "// &
                                   "quasi-degenerate variant, which is not implemented.")
-         else if (allocated(settings%mcscf%ormas_subspaces)) then
+         else if (asks_for_ormas(settings)) then
             call result%error%set(ERROR_VALIDATION, "keywords.mcscf.pt2 'nevpt2' needs a "// &
                                   "complete active space; it is not implemented over an "// &
                                   "occupation-restricted one (keywords.mcscf.ormas).")
@@ -5577,17 +5672,35 @@ contains
          end if
       end if
 
+      open_reference = mod(fragment%nelec, 2) /= 0 &
+                       .or. (fragment%multiplicity /= 1 &
+                             .and. (settings%restricted_open .or. settings%mcscf%full_valence &
+                                    .or. allocated(settings%mcscf%avas_orbitals)))
       if (mod(fragment%nelec, 2) /= 0) then
-         call result%error%set(ERROR_VALIDATION, "a multiconfigurational calculation "// &
-                               "here starts from a closed-shell SCF, and "// &
-                               int_to_text(fragment%nelec)//" electrons have no restricted "// &
-                               "solution. An open-shell reference would need separate "// &
-                               "alpha and beta transforms into the active space, which "// &
-                               "are not implemented. An open-shell *state* on an "// &
-                               "even-electron molecule is fine -- set the multiplicity "// &
-                               "and the CI will find it.")
-         result%has_error = .true.
-         return
+         ! The energy of an odd electron count has been held to a reference.
+         ! These have not.
+         is_gradient_request = .false.
+         if (present(want_gradient)) is_gradient_request = want_gradient
+         unsupported = ""
+         if (is_gradient_request) then
+            unsupported = "a nuclear gradient"
+         else if (settings%mcscf%use_pt2) then
+            unsupported = "keywords.mcscf.pt2 'nevpt2'"
+         else if (asks_for_ormas(settings)) then
+            unsupported = "an occupation-restricted active space (keywords.mcscf.ormas)"
+         end if
+         if (len(unsupported) > 0) then
+            call result%error%set(ERROR_VALIDATION, "a multiconfigurational calculation "// &
+                                  "with an odd number of electrons ("// &
+                                  int_to_text(fragment%nelec)//") has an energy, for a "// &
+                                  "complete active space given by "// &
+                                  "keywords.mcscf.full_valence, by keywords.mcscf.avas "// &
+                                  "or by its electron and orbital counts. It is not "// &
+                                  "implemented with "// &
+                                  unsupported//".")
+            result%has_error = .true.
+            return
+         end if
       end if
 
       allocate (symbols(fragment%n_atoms))
@@ -5612,13 +5725,12 @@ contains
       end if
 
       ! What the deck alone decides about the bonding analysis, before the
-      ! reference is spent on. The reference here is always restricted, so an
-      ! open-shell state is analysed; what cannot take one is the no-sharing
-      ! wave function, a singlet's.
+      ! reference is spent on. The wave function here has one set of orbitals
+      ! whatever its spin, so an open-shell state is analysed.
       if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO) then
          call check_bonding_request(settings, fragment, mol, fragment%nelec, .false., error)
          if (.not. error%has_error() .and. .not. is_expansion_term(fragment)) then
-            call check_singlet_tables(settings, fragment, error)
+            call check_restricted_analysis(settings, fragment, error)
          end if
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())
@@ -5699,15 +5811,36 @@ contains
                           " while the error is large, then DIIS")
       end if
 
+      call named_guess(settings, mol, guess_kind, guess_total, guess_a, guess_b, error)
+      if (error%has_error()) then
+         call result%error%set(ERROR_VALIDATION, error%get_message())
+         result%has_error = .true.
+         call mol%destroy()
+         return
+      end if
       ! Stored integrals when they fit, as the Hartree-Fock path chooses them.
-      call run_czt_rhf(mol, fragment%nelec, settings%max_iter, settings%energy_tol, &
-                       settings%density_tol, settings%verbose, scf, error, &
-                       diis_vectors=diis_size, accelerator=accel_kind, &
-                       level_shift=settings%level_shift, &
-                       linear_dependence=settings%linear_dependence, &
-                       incremental_fock=settings%incremental_fock, &
-                       grad_tol=settings%grad_tol, convergence=scf_conv, &
-                       in_core=eri_fits_in_core(mol%nao))
+      if (open_reference) then
+         call run_czt_uhf(mol, fragment%nelec, fragment%multiplicity, settings%max_iter, &
+                          settings%energy_tol, settings%density_tol, settings%verbose, &
+                          scf, error, diis_vectors=diis_size, accelerator=accel_kind, &
+                          level_shift=settings%level_shift, &
+                          linear_dependence=settings%linear_dependence, &
+                          incremental_fock=settings%incremental_fock, &
+                          grad_tol=settings%grad_tol, convergence=scf_conv, &
+                          in_core=eri_fits_in_core(mol%nao), restricted_open=.true., &
+                          guess=guess_kind, guess_density_alpha=guess_a, &
+                          guess_density_beta=guess_b)
+      else
+         call run_czt_rhf(mol, fragment%nelec, settings%max_iter, settings%energy_tol, &
+                          settings%density_tol, settings%verbose, scf, error, &
+                          diis_vectors=diis_size, accelerator=accel_kind, &
+                          level_shift=settings%level_shift, &
+                          linear_dependence=settings%linear_dependence, &
+                          incremental_fock=settings%incremental_fock, &
+                          grad_tol=settings%grad_tol, convergence=scf_conv, &
+                          in_core=eri_fits_in_core(mol%nao), guess=guess_kind, &
+                          guess_density=guess_total)
+      end if
       if (error%has_error()) then
          call result%error%set(ERROR_VALIDATION, error%get_message())
          result%has_error = .true.
@@ -5732,32 +5865,74 @@ contains
       ! Here rather than before the SCF because the projection needs converged
       ! orbitals: it asks which *molecular* orbitals carry the atomic character
       ! requested, and there are none to ask about until the SCF has run.
-      allocate (reference(size(scf%orbitals, 1), size(scf%orbitals, 2)))
-      reference = scf%orbitals
+      if (open_reference) then
+         call mol%overlap(overlap)
+         call restricted_open_orbitals(scf, overlap, reference, error)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+      else
+         allocate (reference(size(scf%orbitals, 1), size(scf%orbitals, 2)))
+         reference = scf%orbitals
+         ! The optimiser of a space with open windows ends in one of several
+         ! minima by where it starts, so the start may not be rounding's choice.
+         if (asks_for_ormas(settings)) then
+            associate (n => scf%n_occupied, e => scf%orbital_energies)
+               call settle_vectors(reference(:, :n), e(:n), SAME_ORBITAL_ENERGY)
+               call settle_vectors(reference(:, n + 1:), e(n + 1:), SAME_ORBITAL_ENERGY)
+            end associate
+         end if
+      end if
+      hartree_fock = reference
       if (use_valence) then
          ! The whole valence shell, sized by counting the free-atom minimal
          ! basis. Here rather than earlier for the same reason as AVAS: the
          ! valence-virtual orbitals are combinations of converged virtuals, and
          ! there are none to combine until the SCF has run.
          call valence_select(mol, fragment%element_numbers, symbols, &
-                             fragment%coordinates, scf%orbitals, fragment%nelec, &
-                             avas, error, verbose=settings%verbose)
+                             fragment%coordinates, reference, fragment%nelec, &
+                             avas, error, verbose=settings%verbose, &
+                             multiplicity=fragment%multiplicity)
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())
             result%has_error = .true.
             call mol%destroy()
             return
          end if
+         if (settings%mcscf%ormas_lone_pair_holes >= 0) then
+            call lone_pair_partition(mol, fragment%element_numbers, symbols, &
+                                     fragment%coordinates, &
+                                     settings%mcscf%ormas_lone_pair_holes, avas, &
+                                     windows, error, verbose=settings%verbose, &
+                                     lone_pairs=settings%mcscf%ormas_lone_pairs)
+            if (error%has_error()) then
+               call result%error%set(ERROR_VALIDATION, error%get_message())
+               result%has_error = .true.
+               call mol%destroy()
+               return
+            end if
+            call move_alloc(windows%first_orbital, ormas_first)
+            call move_alloc(windows%min_electrons, ormas_min)
+            call move_alloc(windows%max_electrons, ormas_max)
+         end if
          reference = avas%orbitals
-         space = [avas%n_inactive, avas%n_active, avas%n_active_electrons/2, &
-                  avas%n_active_electrons/2]
+         space = [avas%n_inactive, avas%n_active, &
+                  (avas%n_active_electrons + fragment%multiplicity - 1)/2, &
+                  (avas%n_active_electrons - fragment%multiplicity + 1)/2]
       end if
 
       if (use_avas) then
+         ! `reference` and not `scf%orbitals`: for an open shell those are one
+         ! spin's, and the doubly and singly occupied ones are told apart by
+         ! their place in `reference`.
          call avas_select(mol, fragment%element_numbers, symbols, fragment%coordinates, &
-                          scf%orbitals, scf%n_occupied, settings%mcscf%avas_orbitals, &
+                          reference, (fragment%nelec - fragment%multiplicity + 1)/2, &
+                          settings%mcscf%avas_orbitals, &
                           avas, error, threshold=settings%mcscf%avas_threshold, &
-                          verbose=settings%verbose)
+                          verbose=settings%verbose, n_open=fragment%multiplicity - 1)
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())
             result%has_error = .true.
@@ -5765,16 +5940,9 @@ contains
             return
          end if
          reference = avas%orbitals
-         space = [avas%n_inactive, avas%n_active, avas%n_active_electrons/2, &
-                  avas%n_active_electrons/2]
-         if (modulo(avas%n_active_electrons, 2) /= 0) then
-            call result%error%set(ERROR_VALIDATION, "AVAS selected an odd number of "// &
-                                  "active electrons, which a closed-shell reference "// &
-                                  "cannot distribute evenly over two spins.")
-            result%has_error = .true.
-            call mol%destroy()
-            return
-         end if
+         space = [avas%n_inactive, avas%n_active, &
+                  (avas%n_active_electrons + fragment%multiplicity - 1)/2, &
+                  (avas%n_active_electrons - fragment%multiplicity + 1)/2]
       end if
 
       ! Singlet selection (alpha/beta symmetrisation of the CI, see
@@ -5806,49 +5974,89 @@ contains
          end if
       end if
 
-      if (settings%mcscf%optimize_orbitals .and. allocated(settings%mcscf%ormas_subspaces)) then
+      ! Known from the reference and the partition alone, so before the CI.
+      if (asks_for_ormas(settings) .and. .not. is_expansion_term(fragment)) then
+         call check_confined_partition(settings, fragment, mol, symbols, reference, space, &
+                                       ormas_first, ormas_min, ormas_max, error)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+      end if
+
+      n_frozen = 0
+      if (settings%mcscf%freeze_core) then
+         is_gradient_request = .false.
+         if (present(want_gradient)) is_gradient_request = want_gradient
+         call mcscf_frozen_core(settings, fragment, space(1), is_gradient_request, &
+                                n_frozen, error)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+      end if
+
+      if (settings%mcscf%ormas_atomic_partition) then
+         allocate (atomic_pairs)
+         call hold_lone_pairs(settings, fragment, mol, symbols, space, n_frozen, ormas_first, &
+                              atomic_pairs, error)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+      end if
+
+      orbital_tol = orbital_threshold(settings)
+      ! `checkpoint` unallocated is an absent argument to the optimisation.
+      if (allocated(settings%mcscf%checkpoint)) then
+         if (allocated(atomic_pairs)) call atomic_pairs%expect(reference, error)
+         call start_from_checkpoint(settings, mol, space, n_frozen, reference, error, &
+                                    ormas_first, ormas_min, ormas_max)
+         if (error%has_error()) then
+            call result%error%set(ERROR_VALIDATION, error%get_message())
+            result%has_error = .true.
+            call mol%destroy()
+            return
+         end if
+      end if
+      if (settings%mcscf%optimize_orbitals .and. asks_for_ormas(settings)) then
          call run_czt_casscf(mol, reference, space(1), space(2), space(3), space(4), &
                              casscf, error, &
                              max_iterations=settings%mcscf%max_macro_iter, &
-                             gradient_tol=settings%mcscf%orbital_convergence, &
+                             gradient_tol=orbital_tol, &
                              verbose=settings%verbose, &
-                             subspaces=settings%mcscf%ormas_subspaces, &
-                             min_electrons=settings%mcscf%ormas_min_electrons, &
-                             max_electrons=settings%mcscf%ormas_max_electrons)
+                             checkpoint=settings%mcscf%checkpoint, &
+                             subspaces=ormas_first, min_electrons=ormas_min, &
+                             max_electrons=ormas_max, n_frozen=n_frozen, &
+                             partition=atomic_pairs, &
+                             coupled_steps=settings%mcscf%ormas_coupled_steps)
+         if (allocated(atomic_pairs)) call atomic_pairs%destroy()
       else if (settings%mcscf%optimize_orbitals) then
          ! `state_weights` is unallocated for a single state, which makes it
          ! an absent optional argument.
          call run_czt_casscf(mol, reference, space(1), space(2), space(3), space(4), &
                              casscf, error, &
                              max_iterations=settings%mcscf%max_macro_iter, &
-                             gradient_tol=settings%mcscf%orbital_convergence, &
+                             gradient_tol=orbital_tol, &
                              verbose=settings%verbose, &
+                             checkpoint=settings%mcscf%checkpoint, &
                              n_states=settings%mcscf%n_states, &
-                             weights=settings%mcscf%state_weights)
+                             weights=settings%mcscf%state_weights, n_frozen=n_frozen)
+      end if
+      ! Whichever of the two ran: its error, its convergence and its energy.
+      if (settings%mcscf%optimize_orbitals) then
          if (.not. error%has_error() .and. .not. casscf%converged) then
-            if (casscf%stalled) then
-               ! Distinguished from running out of iterations, because the
-               ! advice is the opposite. A stall means no step downhill could be
-               ! found at all, and more iterations will do nothing. It happens
-               ! on flat surfaces, where the energy is converged long before the
-               ! gradient is small.
-               call error%set(ERROR_VALIDATION, "the orbital optimisation stopped "// &
-                              "improving at a gradient of "// &
-                              to_real_text(casscf%gradient_norm)//", short of the "// &
-                              to_real_text(settings%mcscf%orbital_convergence)// &
-                              " asked for, after "//int_to_text(casscf%iterations)// &
-                              " macro-iterations. More iterations will not help -- "// &
-                              "no step downhill could be found. Ask for a looser "// &
-                              "keywords.mcscf.orbital_convergence; on a flat surface "// &
-                              "the energy is converged well before the gradient is.")
-            else
-               call error%set(ERROR_VALIDATION, "the orbital optimisation did not reach an "// &
-                              "orbital gradient of "// &
-                              to_real_text(settings%mcscf%orbital_convergence)//" in "// &
-                              int_to_text(settings%mcscf%max_macro_iter)//" macro-iterations "// &
-                              "(it stopped at "//to_real_text(casscf%gradient_norm)// &
-                              "). Raise keywords.mcscf.max_macro_iter.")
+            shortfall = casscf_shortfall(casscf, orbital_tol)
+            if (max(casscf%gradient_norm, casscf%hybrids_off) >= orbital_tol) then
+               shortfall = shortfall//tightened_note(settings, orbital_tol)
             end if
+            call error%set(ERROR_VALIDATION, shortfall)
          end if
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())
@@ -5876,7 +6084,11 @@ contains
             result%mcscf_orbital_space = space
          end if
          if (settings%verbose) then
-            write (line, "(a,f20.12)") "  E(CASSCF)      ", casscf%energy
+            if (asks_for_ormas(settings)) then
+               write (line, "(a,f20.12)") "  E(ORMAS-SCF)   ", casscf%energy
+            else
+               write (line, "(a,f20.12)") "  E(CASSCF)      ", casscf%energy
+            end if
             call logger%info(trim(line))
          end if
       else
@@ -5884,16 +6096,23 @@ contains
          ! nothing to a Davidson, and not a keyword either: the CI is the whole
          ! answer on this path, so there is no reason to solve it loosely. The
          ! same threshold the CASSCF macro loop pins its own CASCI at.
-         if (allocated(settings%mcscf%ormas_subspaces)) then
+         if (asks_for_ormas(settings)) then
+            call drop_ormas_plan()   ! One that failed may have left its own.
             call run_czt_ormas_ci(mol, reference, space(1), space(2), space(3), &
-                                  space(4), settings%mcscf%ormas_subspaces, &
-                                  settings%mcscf%ormas_min_electrons, &
-                                  settings%mcscf%ormas_max_electrons, casci, error, &
+                                  space(4), ormas_first, ormas_min, ormas_max, &
+                                  casci, error, &
                                   verbose=settings%verbose, tolerance=CI_TOLERANCE)
          else
             call run_czt_casci(mol, reference, space(1), space(2), space(3), space(4), &
                                casci, error, verbose=settings%verbose, &
                                tolerance=CI_TOLERANCE)
+         end if
+         ! The CI is the answer here, so it has to have converged.
+         if (.not. error%has_error() .and. .not. casci%converged) then
+            call error%set(ERROR_VALIDATION, "the active-space CI did not converge to a "// &
+                           "residual of "//to_real_text(CI_TOLERANCE)//" in "// &
+                           int_to_text(casci%iterations)//" iterations, so its energy is "// &
+                           "not reported.")
          end if
          if (error%has_error()) then
             call result%error%set(ERROR_VALIDATION, error%get_message())
@@ -5903,7 +6122,7 @@ contains
          end if
          result%energy%scf = casci%energy
          if (settings%verbose) then
-            if (allocated(settings%mcscf%ormas_subspaces)) then
+            if (asks_for_ormas(settings)) then
                write (line, "(a,f20.12)") "  E(ORMAS-CI)    ", casci%energy
             else
                write (line, "(a,f20.12)") "  E(CASCI)       ", casci%energy
@@ -5957,15 +6176,7 @@ contains
       ! in which the density is diagonal and told what the diagonal is.
       if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO) then
          call analysis_error%clear()
-         ! Refused before the reference already, unless this is one term of an
-         ! expansion, which keeps its energy and the rest of its analysis.
-         call check_singlet_tables(settings, fragment, analysis_error)
-         no_sharing = settings%bonding_no_sharing .and. .not. analysis_error%has_error()
-         if (analysis_error%has_error()) then
-            call logger%warning("  the no-sharing analysis is skipped for this term of "// &
-                                "the expansion: "//analysis_error%get_message())
-            call analysis_error%clear()
-         end if
+         call warn_no_sharing_dropped(settings, fragment)
          converged%n_inactive = space(1)
          converged%n_active = space(2)
          converged%n_alpha = space(3)
@@ -5974,15 +6185,19 @@ contains
             call natural_orbitals(casscf%orbitals, space(1), space(2), casscf%dm1, &
                                   natural, occupations, analysis_error)
             if (allocated(casscf%ci_vector)) converged%ci = casscf%ci_vector
+            if (allocated(casscf%ci_flat)) then
+               converged%ci_flat = casscf%ci_flat
+               converged%ormas = casscf%ormas
+            end if
             converged%orbitals = casscf%orbitals(:, space(1) + 1:space(1) + space(2))
             converged%energy = casscf%energy
+            converged%atomic_lone_pairs = settings%mcscf%ormas_atomic_partition
          else
             call natural_orbitals(reference, space(1), space(2), casci%dm1, &
                                   natural, occupations, analysis_error)
             ! A restricted space leaves `ci_vector` unallocated and carries
             ! its coefficients in `ci_flat`, addressed by a partition that is
-            ! meaningless without it -- so both go over, and the analysis writes
-            ! them out over the complete space before rotating.
+            ! meaningless without it -- so both go over.
             if (allocated(casci%ci_vector)) converged%ci = casci%ci_vector
             if (allocated(casci%ci_flat)) then
                converged%ci_flat = casci%ci_flat
@@ -6008,7 +6223,7 @@ contains
                                       active_dm1=casscf%dm1, active_dm2=casscf%dm2, &
                                       reference_energy=casscf%energy, &
                                       energy_decomposition=settings%bonding_energy, &
-                                      no_sharing=no_sharing, &
+                                      no_sharing=wants_no_sharing(settings, fragment), &
                                       no_sharing_ci=settings%bonding_no_sharing_ci, &
                                       restrict_localization=settings%bonding_restrict_localization, &
                                       max_sweeps=settings%bonding_max_sweeps, &
@@ -6019,6 +6234,10 @@ contains
                                       molden=settings%bonding_molden, &
                                       valence_wavefunction=converged, &
                                       adaptation_split=settings%bonding_adaptation_split, &
+                                      free_atom=trim(settings%bonding_free_atom), &
+                                      multiplicity=fragment%multiplicity, &
+                                      atom_charges=settings%bonding_atom_charges, &
+                                      reference_orbitals=hartree_fock, &
                                       formation_table=result%formation_resolution, &
                                       correlating_summary=result%quao_correlating, &
                                       atom_energy=ieda_atom, &
@@ -6037,7 +6256,7 @@ contains
                                       active_dm1=casci%dm1, active_dm2=casci%dm2, &
                                       reference_energy=casci%energy, &
                                       energy_decomposition=settings%bonding_energy, &
-                                      no_sharing=no_sharing, &
+                                      no_sharing=wants_no_sharing(settings, fragment), &
                                       no_sharing_ci=settings%bonding_no_sharing_ci, &
                                       restrict_localization=settings%bonding_restrict_localization, &
                                       max_sweeps=settings%bonding_max_sweeps, &
@@ -6048,6 +6267,10 @@ contains
                                       molden=settings%bonding_molden, &
                                       valence_wavefunction=converged, &
                                       adaptation_split=settings%bonding_adaptation_split, &
+                                      free_atom=trim(settings%bonding_free_atom), &
+                                      multiplicity=fragment%multiplicity, &
+                                      atom_charges=settings%bonding_atom_charges, &
+                                      reference_orbitals=hartree_fock, &
                                       formation_table=result%formation_resolution, &
                                       correlating_summary=result%quao_correlating, &
                                       atom_energy=ieda_atom, &
@@ -6079,6 +6302,133 @@ contains
 
       call mol%destroy()
    end subroutine run_czt_mcscf
+
+   subroutine named_guess(settings, mol, kind, total, alpha, beta, error)
+      !! The guess a deck names for the SCF before an active space, if it does
+      !!
+      !! A guess that cannot be built is an error here and not a change to
+      !! another.
+      ! Before a Hartree-Fock run it is a warning. Which determinant an active
+      ! space is made from can decide the state it ends in.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(czt_molecule_t), intent(in) :: mol
+      integer, allocatable, intent(out) :: kind
+         !! One of `SCF_GUESS_*`; nothing is allocated where the deck names none
+      real(dp), allocatable, intent(out) :: total(:, :), alpha(:, :), beta(:, :)
+         !! (n_ao, n_ao), the density of a guess that has one, and its spins'
+      type(error_t), intent(inout) :: error
+
+      if (error%has_error() .or. .not. settings%guess_set) return
+      allocate (kind)
+      call parse_guess_name(settings%guess, kind, error)
+      if (.not. error%has_error() .and. kind == SCF_GUESS_PROJ) then
+         call error%set(ERROR_VALIDATION, "'basis_set_projection' is not implemented for "// &
+                        "the SCF before a CASSCF or CASCI. Name core, gwh, sac, sad, sap "// &
+                        "or minao.")
+      end if
+      if (.not. error%has_error() .and. any(kind == [SCF_GUESS_SAC, SCF_GUESS_SAD, &
+                                                     SCF_GUESS_MINAO])) then
+         call build_atomic_guess(mol, kind, alpha, beta, error, &
+                                 linear_dependence=settings%linear_dependence)
+         if (.not. error%has_error()) total = alpha + beta
+      end if
+      if (error%has_error()) then
+         call error%set(ERROR_VALIDATION, "the initial guess the deck names, by "// &
+                        "keywords.scf.guess or keywords.guess.type: "//error%get_message())
+         return
+      end if
+      call logger%verbose("  initial guess of the reference SCF: "//guess_display_name(kind))
+   end subroutine named_guess
+
+   subroutine mcscf_frozen_core(settings, fragment, n_inactive, want_gradient, n_frozen, error)
+      !! How many core orbitals `keywords.mcscf.freeze_core` holds
+      !!
+      !! The reader has refused what is not implemented for a deck; a session
+      !! or a step engine comes here without it.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      integer, intent(in) :: n_inactive   !! Doubly occupied below the active space
+      logical, intent(in) :: want_gradient
+      integer, intent(out) :: n_frozen
+      type(error_t), intent(inout) :: error
+
+      n_frozen = 0
+      if (want_gradient .or. settings%mcscf%n_states > 1 .or. &
+          allocated(settings%mcscf%avas_orbitals) .or. &
+          allocated(settings%mcscf%initial_orbitals)) then
+         call error%set(ERROR_VALIDATION, "keywords.mcscf.freeze_core is for the energy of "// &
+                        "one state, from the reference SCF's orbitals: a gradient, a "// &
+                        "state average, an AVAS space and a start from the orbitals of "// &
+                        "another geometry are not implemented with it.")
+         return
+      end if
+      n_frozen = settings%mcscf%n_frozen_core
+      if (n_frozen < 0) n_frozen = core_orbital_count(fragment%real_element_numbers())
+      if (n_frozen > n_inactive) then
+         call error%set(ERROR_VALIDATION, "keywords.mcscf.freeze_core would hold "// &
+                        int_to_text(n_frozen)//" core orbitals and the active space "// &
+                        "leaves "//int_to_text(n_inactive)//" inactive. Freeze fewer "// &
+                        "with keywords.mcscf.n_frozen_core.")
+      end if
+   end subroutine mcscf_frozen_core
+
+   subroutine hold_lone_pairs(settings, fragment, mol, symbols, space, n_frozen, &
+                              first_orbital, partition, error)
+      !! What the orbital optimisation needs to hold the lone pairs to their
+      !! atoms, `keywords.mcscf.ormas.lone_pair_partition: "atomic"`
+      !!
+      !! The reader has refused what is not implemented for a deck; a session
+      !! or a step engine comes here without it.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(czt_molecule_t), intent(in) :: mol
+      character(len=*), intent(in) :: symbols(:)
+      integer, intent(in) :: space(4)
+         !! Inactive and active orbitals, active alpha and beta electrons
+      integer, intent(in) :: n_frozen
+      integer, intent(in), optional :: first_orbital(:)   !! Of each subspace
+      type(atomic_partition_t), intent(out) :: partition
+      type(error_t), intent(inout) :: error
+
+      character(len=*), parameter :: KEY = "keywords.mcscf.ormas.lone_pair_partition 'atomic' "
+
+      if (error%has_error()) return
+      if (settings%mcscf%ormas_lone_pair_holes < 0 .or. .not. present(first_orbital)) then
+         call error%set(ERROR_VALIDATION, KEY//"needs keywords.mcscf.ormas.lone_pair_holes, "// &
+                        "which is what sets lone pairs apart.")
+      else if (.not. settings%mcscf%optimize_orbitals) then
+         call error%set(ERROR_VALIDATION, KEY//"is for optimised orbitals, and a CASCI "// &
+                        "optimises none.")
+      else if (.not. settings%mcscf%freeze_core) then
+         call error%set(ERROR_VALIDATION, KEY//"needs keywords.mcscf.freeze_core: true.")
+      else if (n_frozen /= space(1)) then
+         call error%set(ERROR_VALIDATION, KEY//"needs every inactive orbital frozen, and "// &
+                        "keywords.mcscf.freeze_core freezes "//int_to_text(n_frozen)//" of "// &
+                        "the "//int_to_text(space(1))//" here. Set "// &
+                        "keywords.mcscf.n_frozen_core: "//int_to_text(space(1))//".")
+      end if
+      if (error%has_error()) return
+
+      if (settings%mcscf%ormas_lone_pair_holes == 0) then
+         call logger%warning("  "//KEY//"with lone_pair_holes: 0 is a poor wave function. "// &
+                             "A closed lone pair on one atom cannot lean into the bonds, and "// &
+                             "no excitation makes up for it. In six small molecules it cost 3 "// &
+                             "to 74 millihartree against the lone pairs the energy chooses, "// &
+                             "with one hole 1 to 25, and with two under 3. Allow a hole or "// &
+                             "two.")
+      end if
+      if (bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO .and. &
+          aambs_set_name(trim(settings%bonding_minimal_basis)) /= aambs_set_name("aambs")) then
+         call logger%warning("  "//KEY//"uses the aambs free-atom orbitals, and "// &
+                             "properties.bonding_analysis.minimal_basis names others: the "// &
+                             "lone pairs are then not combinations of the analysis's own "// &
+                             "quasi-atomic orbitals.")
+      end if
+      call open_atomic_partition(partition, mol, fragment%element_numbers, symbols, &
+                                 fragment%coordinates, space(1), space(2), &
+                                 first_orbital(2) - 1, &
+                                 settings%mcscf%ormas_lone_pair_holes > 0, error)
+   end subroutine hold_lone_pairs
 
    subroutine start_from_neighbour(settings, mol, space, reference, error)
       !! Replace the starting orbitals by those a nearby geometry converged to
@@ -6112,6 +6462,36 @@ contains
       call lowdin_orthonormalize(carried, overlap, error)
       if (.not. error%has_error()) reference = carried
    end subroutine start_from_neighbour
+
+   subroutine start_from_checkpoint(settings, mol, space, n_frozen, reference, error, &
+                                    first, least, most)
+      !! Replace the starting orbitals by those a stopped run had come to
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(czt_molecule_t), intent(in) :: mol
+      integer, intent(in) :: space(4)   !! As `write_orbital_file`
+      integer, intent(in) :: n_frozen   !! Core orbitals held
+      real(dp), intent(inout) :: reference(:, :)  !! (n_ao, n_mo)
+      type(error_t), intent(inout) :: error
+      integer, intent(in), optional :: first(:), least(:), most(:)
+         !! The orbital each subspace of a restricted space starts at, and its
+         !! electrons; absent for a complete space
+
+      real(dp), allocatable :: overlap(:, :)
+      integer, allocatable :: division(:, :)   !! Unallocated is an absent argument
+      logical :: found
+
+      allocate (overlap(mol%nao, mol%nao))
+      call mol%overlap(overlap)
+      if (present(first)) then
+         allocate (division(3, size(first)))
+         division(1, :) = first
+         division(2, :) = least
+         division(3, :) = most
+      end if
+      call read_orbital_file(settings%mcscf%checkpoint, overlap, space, n_frozen, reference, &
+                             found, error, division, &
+                             atomic=settings%mcscf%ormas_atomic_partition)
+   end subroutine start_from_checkpoint
 
    subroutine mcscf_gradient_into(settings, mol, casscf, space, result)
       !! The nuclear gradient of a converged CASSCF, onto the result
@@ -6374,6 +6754,46 @@ contains
       open_shell = fragment%multiplicity /= 1 .or. mod(fragment%nelec, 2) /= 0
    end function is_open_shell
 
+   pure function takes_open_shell(settings, fragment) result(taken)
+      !! Whether an open-shell reference of this deck is one the bonding analysis reads
+      !!
+      !! Restricted open-shell Hartree-Fock on the whole molecule. A term of an
+      !! expansion keeps the older rule, an energy and no analysis.
+      ! Restricted open-shell Kohn-Sham orbitals would go through the same code
+      ! and have not been held to a reference.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      logical :: taken
+
+      taken = settings%restricted_open .and. .not. is_expansion_term(fragment) &
+              .and. len_trim(settings%functional) == 0
+   end function takes_open_shell
+
+   pure function wants_no_sharing(settings, fragment) result(wanted)
+      !! Whether the no-sharing wave function is to be built for this fragment
+      !!
+      !! Not for a charged term of an expansion: the deck cannot say which of
+      !! its atoms carry the charge, and the rest of its analysis is worth
+      !! keeping. `warn_no_sharing_dropped` says so.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      logical :: wanted
+
+      wanted = settings%bonding_no_sharing &
+               .and. .not. (is_expansion_term(fragment) .and. fragment%charge /= 0)
+   end function wants_no_sharing
+
+   subroutine warn_no_sharing_dropped(settings, fragment)
+      !! The line that goes with `wants_no_sharing` turning a request down
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+
+      if (.not. settings%bonding_no_sharing .or. wants_no_sharing(settings, fragment)) return
+      call logger%warning("  the no-sharing analysis is skipped for a term of the "// &
+                          "expansion with a charge of "//int_to_text(fragment%charge)// &
+                          ": it has every atom neutral")
+   end subroutine warn_no_sharing_dropped
+
    pure function is_expansion_term(fragment) result(is_term)
       !! Whether this is one term of a fragment expansion and not the molecule
       !!
@@ -6384,21 +6804,107 @@ contains
       is_term = allocated(fragment%local_to_global)
    end function is_expansion_term
 
-   subroutine check_singlet_tables(settings, fragment, error)
-      !! Refuse the no-sharing wave function for a state that is not a singlet
+   pure function asks_for_ormas(settings) result(restricted)
+      !! Whether the deck asked for an occupation-restricted active space
+      type(cuest_scf_settings_t), intent(in) :: settings
+      logical :: restricted
+
+      restricted = allocated(settings%mcscf%ormas_subspaces) .or. &
+                   settings%mcscf%ormas_lone_pair_holes >= 0
+   end function asks_for_ormas
+
+   subroutine check_restricted_analysis(settings, fragment, error)
+      !! Refuse, before the SCF, a restricted wave function the no-sharing
+      !! analysis would solve again without its restriction, or could only take
+      !! over a complete space that does not fit
+      !!
+      !! With the localization confined to the subspaces it is analysed in its
+      !! own space, and whether the subspaces allow that is known only once the
+      !! orbitals exist.
       type(cuest_scf_settings_t), intent(in) :: settings
       type(physical_fragment_t), intent(in) :: fragment
       type(error_t), intent(inout) :: error
 
+      type(aambs_dimensions_t) :: dims
+      character(len=:), allocatable :: reason
+
       if (error%has_error()) return
+      if (.not. asks_for_ormas(settings)) return
       if (.not. (settings%bonding_no_sharing .or. settings%bonding_adaptation_split)) return
-      if (fragment%multiplicity == 1) return
-      call error%set(ERROR_VALIDATION, "properties.bonding_analysis.no_sharing and "// &
-                     "adaptation_split with molecular_multiplicity "// &
-                     int_to_text(fragment%multiplicity)//": the no-sharing analysis "// &
-                     "resolves the lowest singlet of the full valence space, which is "// &
-                     "not the state this asks for.")
-   end subroutine check_singlet_tables
+      if (no_sharing_ci_kind(settings%bonding_no_sharing_ci) == NO_SHARING_CI_RESOLVE) then
+         call refuse_resolved_restriction(error)
+         return
+      end if
+      if (settings%bonding_restrict_localization) return
+      call aambs_dimensions(fragment%element_numbers, fragment%nelec, dims, error, &
+                            trim(settings%bonding_minimal_basis), fragment%multiplicity)
+      if (error%has_error()) return
+      reason = "restrict_localization is off, and quasi-atomic orbitals that mix the "// &
+               "occupation-restricted subspaces carry the wave function out of its "// &
+               "own space"
+      call check_complete_valence_space(dims%n_valocc + dims%n_vvo, dims%n_valocc, &
+                                        dims%n_valocc - (fragment%multiplicity - 1), &
+                                        reason, error)
+   end subroutine check_restricted_analysis
+
+   subroutine check_confined_partition(settings, fragment, mol, symbols, orbitals, space, &
+                                       subspaces, min_electrons, max_electrons, error)
+      !! Refuse, before the CI, subspaces the confined no-sharing analysis has no
+      !! neutral atoms in
+      !!
+      !! Judged on the reference determinant, which the restricted wave function
+      !! is dominated by. The analysis asks again of the converged one.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      type(physical_fragment_t), intent(in) :: fragment
+      type(czt_molecule_t), intent(in) :: mol
+      character(len=*), intent(in) :: symbols(:)
+      real(dp), intent(in) :: orbitals(:, :)   !! (n_ao, n_mo), the active ones in place
+      integer, intent(in) :: space(4)
+         !! Inactive and active orbitals, active alpha and beta electrons
+      integer, intent(in) :: subspaces(:), min_electrons(:), max_electrons(:)
+      type(error_t), intent(inout) :: error
+
+      type(aambs_dimensions_t) :: dims
+      type(confinement_t) :: measured
+      type(valence_reference_t) :: valence
+      character(len=:), allocatable :: message
+
+      if (error%has_error()) return
+      if (bonding_analysis_kind(settings%bonding_analysis) /= BONDING_GMS_QUAO) return
+      if (.not. (settings%bonding_no_sharing .or. settings%bonding_adaptation_split)) return
+      if (.not. settings%bonding_restrict_localization .or. size(subspaces) < 2) return
+      call aambs_dimensions(fragment%element_numbers, fragment%nelec, dims, error, &
+                            trim(settings%bonding_minimal_basis), fragment%multiplicity)
+      if (error%has_error()) return
+      ! Another active space than the valence shell is not the one analysed. An
+      ! open shell has a reference this cannot judge, and is asked afterwards.
+      if (space(1) /= dims%n_core .or. space(2) /= dims%n_valocc + dims%n_vvo) return
+      if (space(3) /= dims%n_valocc .or. space(4) /= dims%n_valocc) return
+
+      valence%orbitals = orbitals(:, space(1) + 1:space(1) + space(2))
+      valence%n_occupied = dims%n_valocc
+      valence%subspaces = subspaces
+      call confine_reference(mol, fragment%element_numbers, symbols, fragment%coordinates, &
+                             fragment%nelec, valence, trim(settings%bonding_minimal_basis), &
+                             measured, error)
+      call valence%destroy()
+      if (measured%starved) then
+         call check_complete_valence_space(space(2), space(3), space(4), "its "// &
+                                           "occupation-restricted subspaces cannot give "// &
+                                           "every atom a quasi-atomic orbital, so the "// &
+                                           "localization cannot be confined to them", error)
+      end if
+      call check_confinement(measured, symbols, min_electrons, max_electrons, error)
+      if (error%has_error() .and. settings%mcscf%ormas_lone_pair_holes >= 0) then
+         message = error%get_message()
+         call error%clear()
+         call error%set(ERROR_VALIDATION, message//". A polar bond counted as a lone pair "// &
+                        "does this: count each atom's lone pairs with "// &
+                        "keywords.mcscf.ormas.lone_pairs, or localize over the complete "// &
+                        "space.")
+      end if
+      call measured%destroy()
+   end subroutine check_confined_partition
 
    subroutine check_bonding_request(settings, fragment, mol, nelec, open_shell, error)
       !! Refuse, before any SCF, a bonding analysis the deck already rules out
@@ -6412,38 +6918,46 @@ contains
       integer, intent(in) :: nelec
          !! Electrons the SCF solves for, less any effective core potential's
       logical, intent(in) :: open_shell
-         !! The reference has two sets of occupied orbitals that differ,
-         !! restricted open-shell included. Refused for a molecule. For a term
+         !! The reference has two sets of occupied orbitals that differ, or
+         !! is an open shell this analysis does not take. Refused for a
+         !! molecule; see `takes_open_shell` for what is taken. For a term
          !! of an expansion nothing is checked and nothing refused: the
          !! analysis of that term is skipped with a warning, the terms that
          !! ran before it and the energy being worth keeping.
       type(error_t), intent(inout) :: error
 
+      type(quao_request_t) :: request
+
       if (error%has_error()) return
       if (open_shell .and. is_expansion_term(fragment)) return
       if (open_shell) then
-         ! Only an odd electron count was caught, by the analysis's own
-         ! counting and after the SCF. A triplet with an even count went
-         ! through: its alpha orbitals analysed as if each held two electrons.
          call error%set(ERROR_VALIDATION, "properties.bonding_analysis with an "// &
-                        "unrestricted or restricted open-shell reference "// &
+                        "unrestricted reference, or an open-shell Kohn-Sham one "// &
                         "(molecular_multiplicity above 1 or an odd electron count): the "// &
-                        "quasi-atomic analysis of a Hartree-Fock reference is of a "// &
-                        "closed-shell determinant, and would read the alpha orbitals "// &
-                        "as doubly occupied. Run it on a closed-shell reference.")
+                        "quasi-atomic orbitals are built from one set of orbitals, which "// &
+                        "for an open shell is restricted open-shell Hartree-Fock's. Set "// &
+                        "model.restricted_open with method 'hf', run a 'casscf' with "// &
+                        "mcscf.full_valence, or take a closed-shell reference.")
          return
       end if
-      call check_quao_request(mol, fragment%element_numbers, nelec, error, &
-                              minimal_basis=trim(settings%bonding_minimal_basis), &
-                              energy_decomposition=settings%bonding_energy, &
-                              no_sharing=settings%bonding_no_sharing, &
-                              no_sharing_ci=settings%bonding_no_sharing_ci, &
-                              adaptation_split=settings%bonding_adaptation_split)
+      request%minimal_basis = trim(settings%bonding_minimal_basis)
+      request%energy_decomposition = settings%bonding_energy
+      request%no_sharing = wants_no_sharing(settings, fragment)
+      request%no_sharing_ci = settings%bonding_no_sharing_ci
+      request%adaptation_split = settings%bonding_adaptation_split
+      request%free_atom = trim(settings%bonding_free_atom)
+      request%multiplicity = fragment%multiplicity
+      if (allocated(settings%bonding_atom_charges)) then
+         request%atom_charges = settings%bonding_atom_charges
+      end if
+      call check_quao_request(mol, fragment%element_numbers, nelec, request, error)
+      call request%destroy()
       if (error%has_error()) return
-      ! The free atom this bridge always hands the split is the unrestricted
-      ! one, which refuses an element it has not been verified for; said
-      ! here, before the SCF, rather than when the atom comes to be solved.
-      if (settings%bonding_adaptation_split) then
+      ! The unrestricted free atom refuses an element it has not been verified
+      ! for; said here, before the SCF, rather than when the atom comes to be
+      ! solved. `check_quao_request` has asked the same of the other kinds.
+      if (settings%bonding_adaptation_split &
+          .and. free_atom_kind(settings%bonding_free_atom) == FREE_ATOM_UHF) then
          if (any(fragment%element_numbers > FREE_ATOM_LAST_VERIFIED)) then
             call error%set(ERROR_VALIDATION, "properties.bonding_analysis."// &
                            "adaptation_split with element Z="// &
@@ -6459,7 +6973,7 @@ contains
    end subroutine check_bonding_request
 
    module subroutine run_czt_bonding_analysis(settings, mol, fragment, symbols, orbitals, nelec, &
-                                              result, spin_density)
+                                              result, spin_density, open_shell_orbitals)
       !! The quasi-atomic bonding analysis of one converged determinant
       !!
       !! `orbitals` are `mol`'s, `(n_ao, n_mo)`, from whichever engine converged
@@ -6480,6 +6994,10 @@ contains
          !! reference that has both. Under `model.unrestricted` this decides
          !! whether the solution is the closed shell the analysis reads
          !! `orbitals` as; absent, it is taken not to be.
+      logical, intent(in), optional :: open_shell_orbitals
+         !! `orbitals` are a restricted open shell's, the doubly occupied ones
+         !! first and the `multiplicity - 1` singly occupied ones after them.
+         !! Absent, an open shell is refused.
 
       real(dp), parameter :: CLOSED_SHELL_TOL = 1.0e-6_dp
          !! On `spin_density`: what two spins' densities converged to the same
@@ -6488,14 +7006,17 @@ contains
       real(dp), allocatable :: ieda_atom(:), ieda_free(:)
       real(dp), allocatable :: ieda_pair(:, :), ieda_classical(:, :)
       real(dp) :: ieda_formation
-      logical :: spin_broken
+      logical :: spin_broken, two_sets
 
+      two_sets = is_open_shell(fragment)
+      if (present(open_shell_orbitals)) two_sets = two_sets .and. .not. open_shell_orbitals
       if (is_open_shell(fragment) .and. is_expansion_term(fragment)) then
          call logger%warning("  the bonding analysis is skipped for an open-shell term "// &
                              "of the expansion (charge "//int_to_text(fragment%charge)// &
                              ", multiplicity "//int_to_text(fragment%multiplicity)//"): "// &
-                             "it reads a closed-shell determinant. The term's energy "// &
-                             "is kept.")
+                             "open shells are analysed for a whole molecule only, and "// &
+                             "the terms of an expansion are left out. The term's "// &
+                             "energy is kept.")
          return
       end if
 
@@ -6504,8 +7025,7 @@ contains
       ! converges its own orbitals and calls in afterwards.
       spin_broken = settings%unrestricted
       if (spin_broken .and. present(spin_density)) spin_broken = spin_density > CLOSED_SHELL_TOL
-      call check_bonding_request(settings, fragment, mol, nelec, is_open_shell(fragment), &
-                                 analysis_error)
+      call check_bonding_request(settings, fragment, mol, nelec, two_sets, analysis_error)
       if (.not. analysis_error%has_error() .and. spin_broken) then
          call analysis_error%set(ERROR_VALIDATION, "model.unrestricted, and the solution "// &
                                  "it converged is not known to be a closed shell: the "// &
@@ -6528,6 +7048,8 @@ contains
          return
       end if
 
+      call warn_no_sharing_dropped(settings, fragment)
+
       ! The tables print whenever this calculation speaks: always for the run's
       ! only calculation, and in a fragmented run only at the per-fragment
       ! level, after that fragment's header. Every worker printing its own
@@ -6538,7 +7060,7 @@ contains
                              analysis_error, verbose=settings%verbose, &
                              threshold=settings%bonding_threshold, &
                              energy_decomposition=settings%bonding_energy, &
-                             no_sharing=settings%bonding_no_sharing, &
+                             no_sharing=wants_no_sharing(settings, fragment), &
                              no_sharing_ci=settings%bonding_no_sharing_ci, &
                              restrict_localization=settings%bonding_restrict_localization, &
                              max_sweeps=settings%bonding_max_sweeps, &
@@ -6548,6 +7070,9 @@ contains
                              cube_stem=cube_file_stem(settings%bonding_cube), &
                              molden=settings%bonding_molden, &
                              adaptation_split=settings%bonding_adaptation_split, &
+                             free_atom=trim(settings%bonding_free_atom), &
+                             multiplicity=fragment%multiplicity, &
+                             atom_charges=settings%bonding_atom_charges, &
                              formation_table=result%formation_resolution, &
                              atom_energy=ieda_atom, free_atom_energy=ieda_free, &
                              pair_energy=ieda_pair, pair_classical=ieda_classical, &
@@ -6583,6 +7108,79 @@ contains
       result%ieda_formation = formation_energy
       result%has_ieda = .true.
    end subroutine store_decomposition
+
+   function orbital_threshold(settings) result(threshold)
+      !! The orbital gradient a CASSCF is converged to, and a word where that matters
+      !!
+      !! The deck's, or the default. For the resolution of the energy of
+      !! formation, and for any analysis confined to occupation-restricted
+      !! subspaces, a default is tightened to `FORMATION_ORBITAL_TOL`, and a
+      !! looser value the deck names is kept with a warning.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      real(dp) :: threshold
+
+      threshold = settings%mcscf%orbital_convergence
+      if (.not. needs_tight_orbitals(settings)) return
+      if (threshold <= FORMATION_ORBITAL_TOL) return
+      if (settings%mcscf%orbital_convergence_set) then
+         call logger%warning("  keywords.mcscf.orbital_convergence is "// &
+                             to_real_text(threshold)//", and "// &
+                             tight_purpose(settings)//" is first order in the orbitals "// &
+                             "where the energy is second: its rows can be wrong by far "// &
+                             "more than the energy, with every sum in the table still "// &
+                             "closing. Use "//to_real_text(FORMATION_ORBITAL_TOL)// &
+                             " or tighter, or leave the keyword out.")
+      else
+         threshold = FORMATION_ORBITAL_TOL
+         call logger%info("  orbital convergence tightened from "// &
+                          to_real_text(settings%mcscf%orbital_convergence)//" to "// &
+                          to_real_text(threshold)//" for "//tight_purpose(settings)// &
+                          ", whose rows are first order in the orbitals")
+      end if
+   end function orbital_threshold
+
+   pure function needs_tight_orbitals(settings) result(needed)
+      !! Whether what is asked of an optimised wave function is first order in its orbitals
+      !!
+      !! The resolution of its energy of formation is. So is an analysis
+      !! confined to occupation-restricted subspaces, which chooses them by what
+      !! the wave function has outside.
+      type(cuest_scf_settings_t), intent(in) :: settings
+      logical :: needed
+
+      needed = settings%mcscf%optimize_orbitals .and. &
+               bonding_analysis_kind(settings%bonding_analysis) == BONDING_GMS_QUAO .and. &
+               (settings%bonding_adaptation_split .or. &
+                (settings%bonding_restrict_localization .and. asks_for_ormas(settings)))
+   end function needs_tight_orbitals
+
+   pure function tight_purpose(settings) result(purpose)
+      !! What `needs_tight_orbitals` is needed for, for a message
+      type(cuest_scf_settings_t), intent(in) :: settings
+      character(len=:), allocatable :: purpose
+
+      if (settings%bonding_adaptation_split) then
+         purpose = "the resolution of the energy of formation"
+      else
+         purpose = "the bonding analysis confined to occupation-restricted subspaces"
+      end if
+   end function tight_purpose
+
+   pure function tightened_note(settings, threshold) result(note)
+      !! Where a threshold the deck did not ask for came from, for an error message
+      type(cuest_scf_settings_t), intent(in) :: settings
+      real(dp), intent(in) :: threshold   !! The one used
+      character(len=:), allocatable :: note
+
+      note = ""
+      if (threshold >= settings%mcscf%orbital_convergence) return
+      note = " The deck names no threshold and this one is for "//tight_purpose(settings)// &
+             " (properties.bonding_analysis."// &
+             trim(merge("adaptation_split     ", "restrict_localization", &
+                        settings%bonding_adaptation_split))// &
+             "); without that the default is "// &
+             to_real_text(settings%mcscf%orbital_convergence)//"."
+   end function tightened_note
 
    pure function to_real_text(value) result(out)
       !! A small real in exponent form, for an error message

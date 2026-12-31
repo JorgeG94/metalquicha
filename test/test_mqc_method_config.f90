@@ -65,9 +65,14 @@ contains
       touched%mcscf%optimize_orbitals = .false.
       allocate (touched%mcscf%ormas_subspaces(2))
       touched%mcscf%ormas_subspaces = [1, 3]
+      touched%mcscf%ormas_lone_pair_holes = 1
+      touched%mcscf%ormas_lone_pairs = [2, 0, 0]
+      touched%mcscf%ormas_atomic_partition = .true.
+      touched%mcscf%ormas_coupled_steps = .false.
       touched%mcscf%interstate_pair = [1, 2]
       touched%mcscf%keep_orbitals = .true.
       touched%mcscf%initial_space = [1, 2, 1, 1]
+      touched%mcscf%checkpoint = "old.orb"
       allocate (touched%mcscf%initial_orbitals(2, 2), source=1.0_dp)
       touched%xtb%solvent = "water"
       touched%xtb%cpcm_nang = 590
@@ -126,6 +131,21 @@ contains
       ! describes.
       call check(error,.not. allocated(touched%mcscf%ormas_subspaces), &
                  "reset left an ORMAS partition behind")
+      if (allocated(error)) return
+      call check(error, touched%mcscf%ormas_lone_pair_holes, &
+                 fresh%mcscf%ormas_lone_pair_holes, "mcscf%ormas_lone_pair_holes")
+      if (allocated(error)) return
+      call check(error, touched%mcscf%ormas_atomic_partition .eqv. &
+                 fresh%mcscf%ormas_atomic_partition, "mcscf%ormas_atomic_partition")
+      if (allocated(error)) return
+      call check(error, touched%mcscf%ormas_coupled_steps .eqv. &
+                 fresh%mcscf%ormas_coupled_steps, "mcscf%ormas_coupled_steps")
+      if (allocated(error)) return
+      call check(error,.not. allocated(touched%mcscf%ormas_lone_pairs), &
+                 "reset left a count of lone pairs behind")
+      if (allocated(error)) return
+      call check(error,.not. allocated(touched%mcscf%checkpoint), &
+                 "reset left a file of orbitals behind")
       if (allocated(error)) return
       call check(error, len_trim(touched%xtb%solvent) == 0, "xtb%solvent")
       if (allocated(error)) return

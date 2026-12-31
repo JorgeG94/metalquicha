@@ -49,6 +49,7 @@ module mqc_czt_ieda_formation
    use mqc_czt_quao, only: quao_result_t
    use mqc_czt_ieda, only: nuclear_attraction_per_atom, quao_nuclear_attraction, &
                            nuclear_repulsion_pairs
+   use mqc_czt_angular_form, only: cartesian_form
    use mqc_czt_free_atom, only: free_atom_t, free_atom_provider_t
    use mqc_ieda_formation_types, only: ieda_formation_t, IEDA_N_STEPS, &
                                        IEDA_N_PARTS, IEDA_N_SHELLS, IEDA_N_COLUMNS, &
@@ -73,6 +74,7 @@ module mqc_czt_ieda_formation
    public :: resolve_state
    public :: state_energy
    public :: resolve_formation
+   public :: free_atom_basis_t
    public :: print_formation_resolution
 
    real(dp), parameter :: TO_MILLIHARTREE = 1000.0_dp
@@ -83,12 +85,13 @@ module mqc_czt_ieda_formation
       !! so what this allows is the convergence of the CI and rounding.
    real(dp), parameter :: TOL_ORTHONORMAL = 1.0e-8_dp
    real(dp), parameter :: MIN_CORRESPONDENCE = 0.5_dp
-      !! Smallest singular value the overlap of a free atom's minimal
-      !! orbitals with the atom's molecule-adapted ones may have. Orbitals
-      !! that correspond overlap by 0.9 or more, and 0.84 is the lowest met
-      !! in a molecule whose table made sense (CaO in def2-SVP). KF and GaF
-      !! with a valence orbital counted as core came through at 0.10 and
-      !! 0.16 and printed rows of tens of hartree that cancelled.
+      !! Smallest singular value the overlap of a free atom's minimal orbitals
+      !! with the atom's molecule-adapted ones may have, and that of the atom's
+      !! quasi-atomic orbitals with the space it claims.
+   ! Orbitals that correspond overlap by 0.9 or more, and 0.84 is the lowest
+   ! met in a molecule whose table made sense (CaO in def2-SVP). KF and GaF
+   ! with a valence orbital counted as core came through at 0.10 and 0.16 and
+   ! printed rows of tens of hartree that cancelled.
    real(dp), parameter :: KINETIC_FLOOR = 1.0e-12_dp
       !! Hartree. A kinetic energy of formation smaller than this gives no
       !! virial ratio worth printing.
@@ -100,6 +103,20 @@ module mqc_czt_ieda_formation
       !! orthogonal factor worth the name. Corresponding orbitals overlap by
       !! 0.9 or more; an overlap this far gone means one set has no counterpart
       !! in the other.
+
+   type :: free_atom_basis_t
+      !! What the free atoms are counted by
+      character(len=:), allocatable :: minimal_basis
+         !! The atomic minimal basis the quasi-atomic orbitals were built on:
+         !! each atom is held to that set's core and valence counts.
+         !! Unallocated is the default set.
+      integer, allocatable :: charges(:)
+         !! (n_atoms) the charge each atom has free and in `Psi0`. Unallocated
+         !! is every atom neutral. An atom with one is a bare hydrogen nucleus,
+         !! whose energy is zero; no other ion has a free atom here.
+   contains
+      procedure :: destroy => free_atom_basis_destroy
+   end type free_atom_basis_t
 
    type :: valence_densities_t
       !! The density matrices the resolution is built from
@@ -180,6 +197,14 @@ module mqc_czt_ieda_formation
 
 contains
 
+   subroutine free_atom_basis_destroy(this)
+      !! Give back the name and the charges
+      class(free_atom_basis_t), intent(inout) :: this
+
+      if (allocated(this%minimal_basis)) deallocate (this%minimal_basis)
+      if (allocated(this%charges)) deallocate (this%charges)
+   end subroutine free_atom_basis_destroy
+
    subroutine adapted_atomic_orbitals(quao, overlap, n_atoms, adapted, smallest, error)
       !! The molecule-adapted atomic orbitals, the paper's QUAO* set
       !!
@@ -254,6 +279,17 @@ contains
          call pic_gemm(basis, factor, work)
          adapted(:, mine) = work
          deallocate (work, metric, basis, inside, root, factor)
+         if (this_smallest < MIN_CORRESPONDENCE) then
+            call error%set(ERROR_VALIDATION, "the quasi-atomic orbitals of atom "// &
+                           to_char(a)//" overlap the orbitals it claims of the valence "// &
+                           "space by only "//to_char(this_smallest)//" in their worst "// &
+                           "direction. They are not that atom's orbitals, so there is no "// &
+                           "molecule-adapted atom to resolve the energy of formation "// &
+                           "from. Occupation-restricted subspaces that cut across the "// &
+                           "atoms do this: localize over the complete valence space with "// &
+                           "properties.bonding_analysis.restrict_localization: false.")
+            return
+         end if
       end do
    end subroutine adapted_atomic_orbitals
 
@@ -623,7 +659,7 @@ contains
    end function state_energy
 
    subroutine resolve_formation(mol, atomic_numbers, coordinates, quao, n_core, &
-                                densities, provider, formation, error, minimal_basis)
+                                densities, provider, counted_by, formation, error)
       !! The energy of formation resolved into the paper's seven contributions
       !!
       !! `E(Psi) - sum_A E_A^f`, as eqs 5.7, 5.11 and 5.22 divide it:
@@ -646,16 +682,17 @@ contains
          !! How many leading orbitals of `quao` are core
       type(valence_densities_t), intent(in) :: densities
       class(free_atom_provider_t), intent(in) :: provider
+      type(free_atom_basis_t), intent(in) :: counted_by
       type(ieda_formation_t), intent(out) :: formation
       type(error_t), intent(inout) :: error
-      character(len=*), intent(in), optional :: minimal_basis
-         !! The atomic minimal basis `quao` was built on: each atom is held
-         !! to that set's core and valence counts. Absent is the default set.
 
       type(state_resolution_t) :: shared, apart
       type(quao_operators_t) :: ops
       type(solved_atom_t), allocatable :: solved(:)
-      type(czt_molecule_t) :: atom_mol
+      type(czt_molecule_t) :: atom_mol, wide
+      real(dp), allocatable :: wide_overlap(:, :), to_wide(:, :), carried(:, :)
+      integer, allocatable :: wide_offsets(:), wide_counts(:)
+      integer :: n_free
       real(dp), allocatable :: overlap(:, :), kinetic_ao(:, :), attraction_ao(:, :, :)
       real(dp), allocatable :: packed(:, :), work(:, :), adapted(:, :)
       real(dp), allocatable :: mine_c(:, :), kin_a(:, :), att_a(:, :), eri_a(:, :, :, :)
@@ -668,6 +705,7 @@ contains
       real(dp) :: charge, this_smallest, residual, coulomb_apart
       integer :: n, n_ao, n_atoms, n_valence, a, i, m, n_core_a, n_solved, k
       integer :: core_orbitals, valence_orbitals
+      logical :: bare_nucleus
 
       if (error%has_error()) return
       n = quao%n_quao
@@ -709,7 +747,7 @@ contains
             return
          end if
          call aambs_element_counts(atomic_numbers(a), core_orbitals, valence_orbitals, &
-                                   error, minimal_basis)
+                                   error, counted_by%minimal_basis)
          if (error%has_error()) return
          if (count(quao%atom_of(1:n_core) == a) /= core_orbitals .or. &
              count(quao%atom_of(n_core + 1:n) == a) /= valence_orbitals) then
@@ -792,6 +830,9 @@ contains
       formation%quasi_atom_energy = [(sum(apart%intra(:, :, a)), a=1, n_atoms)]
       formation%free_overlap = 1.0_dp
       n_solved = 0
+      allocate (formation%atom_charges(n_atoms))
+      formation%atom_charges = 0
+      if (allocated(counted_by%charges)) formation%atom_charges = counted_by%charges
 
       do a = 1, n_atoms
          mine = pack([(i, i=1, n)], quao%atom_of(1:n) == a)
@@ -829,6 +870,23 @@ contains
          in_adapted = intra_atomic_parts(kin_a, att_a, eri_a, n_core_a, charge, dm1_a, dm2_a)
          deallocate (kin_a, att_a, eri_a)
 
+         bare_nucleus = formation%atom_charges(a) /= 0
+         if (bare_nucleus) then
+            ! No electron in Psi0 and none in the free atom, so there is
+            ! nothing to promote, modify or exclude.
+            if (formation%atom_charges(a) /= atomic_numbers(a) .or. m == 0 .or. &
+                maxval(abs(dm1_a)) > TOL_ENERGY) then
+               call error%set(ERROR_VALIDATION, "atom "//to_char(a)//" was to be measured "// &
+                              "against a bare nucleus, and it has electrons free or in "// &
+                              "the no-sharing wave function.")
+               return
+            end if
+            formation%free_energy(a) = 0.0_dp
+            formation%atom_steps(:, :, :, a) = 0.0_dp
+            deallocate (work)
+            cycle
+         end if
+
          ! The free atom, solved once for each element in each basis.
          call mol%atom_subset(a, atom_mol, error)
          if (error%has_error()) return
@@ -844,14 +902,34 @@ contains
          end if
          call atom_mol%destroy()
          associate (free => solved(k)%atom)
-            call check_free_atom(free, a, n_core_a, m - n_core_a, counts(a), error)
+            if (free%cartesian .and. .not. mol%cartesian .and. .not. allocated(to_wide)) then
+               ! The molecule's functions written in their Cartesian form,
+               ! which holds the free atom's: where the two sets of orbitals
+               ! have an overlap.
+               call cartesian_form(mol, wide, to_wide, error)
+               if (error%has_error()) return
+               call wide%overlap(wide_overlap)
+               allocate (wide_offsets(n_atoms), wide_counts(n_atoms))
+               call atom_ao_blocks(wide, wide_offsets, wide_counts)
+            end if
+            n_free = counts(a)
+            if (free%cartesian .and. .not. mol%cartesian) n_free = wide_counts(a)
+            call check_free_atom(free, a, n_core_a, m - n_core_a, n_free, error)
             if (error%has_error()) return
 
             ! The free atom's orbitals given this atom's hybridisation, and
             ! Psi0's density matrices put on them: eq 5.20.
-            own_rows = overlap(offsets(a) + 1:offsets(a) + counts(a), :)
-            allocate (cross(m, m), half(counts(a), m))
-            call pic_gemm(own_rows, mine_c, half)
+            allocate (cross(m, m), half(n_free, m))
+            if (free%cartesian .and. .not. mol%cartesian) then
+               own_rows = wide_overlap(wide_offsets(a) + 1:wide_offsets(a) + n_free, :)
+               allocate (carried(wide%nao, m))
+               call pic_gemm(to_wide, mine_c, carried)
+               call pic_gemm(own_rows, carried, half)
+               deallocate (carried)
+            else
+               own_rows = overlap(offsets(a) + 1:offsets(a) + counts(a), :)
+               call pic_gemm(own_rows, mine_c, half)
+            end if
             call pic_gemm(free%orbitals, half, cross, transa="T")
             call free_atom_hybrids(cross, n_core_a, rotation, this_smallest, error)
             if (error%has_error()) then
@@ -1139,6 +1217,13 @@ contains
       call logger%info("     Del Angel Cruz, Gordon, Ruedenberg, J. Am. Chem. Soc. 147, "// &
                        "42262 (2025), Table 1")
       call logger%info("     free atoms: "//formation%free_atom)
+      if (allocated(formation%atom_charges)) then
+         do a = 1, n_atoms
+            if (formation%atom_charges(a) == 0) cycle
+            call logger%info("     atom "//to_char(a)//" ("// &
+                             trim(adjustl(element_symbols(a)))//") as a bare nucleus")
+         end do
+      end if
       call logger%info("")
       call logger%info("       interaction                                      E"// &
                        "            T            V")

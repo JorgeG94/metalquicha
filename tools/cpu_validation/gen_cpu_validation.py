@@ -144,6 +144,7 @@ MOLECULES = {
     # element  species                                    bond lengths are
     #                                                     near-experimental
     "h2": _mol("H2", "H", diatomic("H", "H", 0.7414)),
+    "h2_cation": _mol("H2+", "H", diatomic("H", "H", 1.0570)),
     "lih": _mol("LiH", "Li", diatomic("Li", "H", 1.5957)),
     "beh2": _mol("BeH2", "Be", linear_ah2("Be", "H", 1.3264)),
     "bh3": _mol("BH3", "B", planar_ah3("B", "H", 1.1900)),
@@ -207,6 +208,11 @@ MOLECULES = {
     # Its full valence CI has its lowest root in another symmetry than its
     # lowest diagonal determinant. For the formation resolution only.
     "c2": _mol("C2", "C", diatomic("C", "C", 1.243)),
+    # Lone pairs on two atoms that a twofold axis exchanges. For the formation
+    # resolution only.
+    "h2o2": _mol("H2O2", "O", [("O", 0.0, 0.7375, -0.0528), ("O", 0.0, -0.7375, -0.0528),
+                               ("H", 0.8190, 0.8170, 0.4220),
+                               ("H", -0.8190, -0.8170, 0.4220)]),
     # Three parallel HBr 3.8 A apart, for a many-body expansion over X2C.
     "hbr3": _mol("(HBr)3", "Br", [atom for k in range(3) for atom in
                                   [("Br", 3.8*k, 0.0, 0.0), ("H", 3.8*k, 0.0, 1.4145)]]),
@@ -244,7 +250,8 @@ ECP_MOLECULES = ["rbh", "agh", "snh4", "teh2", "hi", "i2", "sr", "csh",
                  "auh", "hgcl2", "pbh4", "iatom", "ch3i"]
 
 ALL = [m for m in MOLECULES
-       if m not in ("oh", "o2", "ch3", "w2dimer", "h2pair", "hcn", "h3op", "c2", "h")
+       if m not in ("oh", "o2", "ch3", "h2_cation", "w2dimer", "h2pair", "hcn", "h3op", "c2",
+                    "h2o2", "h")
        and m not in ECP_MOLECULES]
 
 # --------------------------------------------------------------------------
@@ -1005,6 +1012,19 @@ MCSCF_CASES = [
     ("n2",      "cc-pvdz", 6,       6,    False,    None),
     ("water",   "sto-3g",  6,       5,    True,     None),
     ("n2",      "cc-pvdz", 0,       0,    True,     ["N 2p"]),
+]
+# Single states of a named spin: three with a state of higher spin below them
+# in the same component `M_s = S`, which is what a CI blind to spin returns, and
+# AVAS on a restricted open shell. The space is the full valence one, or AVAS's
+# where labels are given. Bond lengths in bohr. N-He is a 2D nitrogen, 80
+# millihartree above the quartet; the B2 quintet lies 28 below the singlet at
+# one distance and 26 below the triplet at the other.
+SPIN_MCSCF_CASES = [
+    # atoms        distance  basis    multiplicity  ncore, ncas  avas labels
+    (("N", "He"),  3.0,      "6-31g", 2,            (1, 5),      None),
+    (("B", "B"),   3.0236,   "6-31g", 1,            (2, 8),      None),
+    (("B", "B"),   2.3,      "6-31g", 3,            (2, 8),      None),
+    (("O", "O"),   2.282,    "6-31g", 3,            None,        ["O 2p"]),
 ]
 # Water's full valence space rather than its cc-pVDZ CAS(4,4), which PySCF
 # converges and this optimiser does not: it stalls on that surface around a
@@ -4098,6 +4118,10 @@ MCSCF_SEED = 20240817
 # starts there (6 of 10 against 3 at 0.05). Amplitude does not decide whether
 # N2 explores -- see `_mcscf_starts`.
 MCSCF_ROTATION = 0.30
+#: Largest element of the orbital gradient `_polish_casscf` stops at, and the
+#: two-step cycles it may take
+POLISHED_GRADIENT = 1e-10
+POLISH_CYCLES = 100
 
 
 def _mcscf_starts(mf, mo0, count, seed, ncore, ncas):
@@ -4150,19 +4174,22 @@ def _mcscf_starts(mf, mo0, count, seed, ncore, ncas):
         yield f"rotated-{i}", base @ expm(x - x.T)
 
 
-def _even_spin_solver(mc, mol):
-    """Give a CAS with as many alpha as beta electrons a solver of even spin.
+def _spin_solver(mc, mol):
+    """Give a CAS a solver for the lowest state with `S = M_s`.
 
     PySCF's default solver without point-group symmetry returns the lowest
-    state with `M_s = 0` whatever its spin, a triplet where one lies lowest.
-    metalquicha's single-state CAS solve for a multiplicity of one starts even
-    under exchanging the two spins' strings and stays so -- singlets, and
-    quintets where there are any -- which is `direct_spin0` here.
+    state of that `M_s` whatever its spin, a triplet for a singlet and a
+    quartet for a doublet where one lies lowest. metalquicha returns the spin
+    the multiplicity names, so the reference has `fix_spin_` on it. Over
+    `direct_spin1` for a singlet too: `direct_spin0` stops with "State not
+    singlet" on B2, from the rounding its vector picks up.
     """
     from pyscf import fci
 
-    if mc.nelecas[0] == mc.nelecas[1]:
-        mc.fcisolver = fci.direct_spin0.FCI(mol)
+    n_alpha, n_beta = mc.nelecas
+    spin = 0.5 * (n_alpha - n_beta)
+    mc.fcisolver = fci.addons.fix_spin_(fci.direct_spin1.FCI(mol), shift=0.5,
+                                        ss=spin * (spin + 1.0))
     return mc
 
 
@@ -4182,7 +4209,7 @@ def _best_casscf(mf, mo, mol, nelecas, ncas, basis):
     ncore = (mol.nelectron - _nel) // 2
     for label, guess in _mcscf_starts(mf, mo, MCSCF_STARTS, MCSCF_SEED,
                                       ncore, ncas):
-        mc = _even_spin_solver(mcscf.CASSCF(mf, ncas, nelecas), mol)
+        mc = _spin_solver(mcscf.CASSCF(mf, ncas, nelecas), mol)
         mc.conv_tol = 1e-11
         mc.conv_tol_grad = 1e-7
         mc.fcisolver.conv_tol = 1e-12
@@ -4208,6 +4235,11 @@ def _best_casscf(mf, mo, mol, nelecas, ncas, basis):
             f"{MCSCF_STARTS} starts")
     results.sort(key=lambda r: r[0])
     best, best_label, best_mc = results[0]
+    # Two starts that reach one minimum differ in the last bits, which are not
+    # what decides that the default guess was not good enough.
+    for energy, label, mc in results:
+        if label in ("rhf", "avas") and energy - best < 1e-9:
+            best, best_label, best_mc = energy, label, mc
     spread = results[-1][0] - best
     print(f"    MCSCF multi-start {basis} CAS({nelecas},{ncas}): "
           f"{len(results)}/{MCSCF_STARTS} converged, lowest from "
@@ -4271,7 +4303,7 @@ def pyscf_mcscf(atoms, basis, nelecas, ncas, optimize=True, avas_labels=None):
         # per case and per basis, and that is a table somebody has to maintain.
         mc, mc_energy, mcscf_note = _best_casscf(mf, mo, mol, nelecas, ncas, basis)
     else:
-        mc = _even_spin_solver(mcscf.CASCI(mf, ncas, nelecas), mol)
+        mc = _spin_solver(mcscf.CASCI(mf, ncas, nelecas), mol)
         mc.fcisolver.conv_tol = 1e-12
         mc.kernel(mo)
         if not mc.converged:
@@ -4290,13 +4322,165 @@ def pyscf_mcscf(atoms, basis, nelecas, ncas, optimize=True, avas_labels=None):
     return mc_energy, total, int(ncas), mcscf_note
 
 
+def pyscf_spin_mcscf(atoms, basis, multiplicity, space, avas_labels):
+    """CASSCF of the lowest state with `2S+1 = multiplicity`.
+
+    Returns the energy, that of the lowest state of the next higher spin in
+    the same orbitals, and the active space as electrons and orbitals. The
+    lowest of ten starts: the restricted open-shell orbitals of the state and
+    of the next higher spin, or AVAS's, and small rotations of them.
+    """
+    import numpy as np
+    from pyscf import gto, scf, mcscf, fci
+    from pyscf.mcscf import avas as avas_mod
+    from scipy.linalg import expm
+
+    def reference(spin):
+        mol = gto.Mole()
+        mol.atom = [(s, (x, y, z)) for s, x, y, z in atoms]
+        mol.unit = "Angstrom"
+        mol.basis = {sym: bse_to_pyscf(basis, sym) for sym in {a[0] for a in atoms}}
+        mol.spin = spin
+        mol.verbose = 0
+        mol.build()
+        mf = scf.RHF(mol) if spin == 0 else scf.ROHF(mol)
+        mf.conv_tol = 1e-12
+        mf.kernel()
+        return mf
+
+    spin = multiplicity - 1
+    mf = reference(spin)
+    if not mf.converged:
+        raise SystemExit(f"PySCF ROHF did not converge for {basis}")
+    if avas_labels:
+        ncas, nelecas, mo = avas_mod.avas(mf, avas_labels, threshold=0.2,
+                                          openshell_option=3)
+        nelecas, starts = int(nelecas), [mo]
+    else:
+        ncore, ncas = space
+        nelecas = mf.mol.nelectron - 2 * ncore
+        starts = [mf.mo_coeff, reference(spin + 2).mo_coeff]
+    rng = np.random.default_rng(MCSCF_SEED)
+    while len(starts) < MCSCF_STARTS:
+        step = 0.03 * rng.standard_normal((mf.mo_coeff.shape[1],) * 2)
+        starts.append(starts[len(starts) % 2 if not avas_labels else 0]
+                      @ expm(step - step.T))
+    counts = ((nelecas + spin) // 2, (nelecas - spin) // 2)
+    best = None
+    for start in starts:
+        mc = _spin_solver(mcscf.CASSCF(mf, ncas, counts), mf.mol)
+        mc.conv_tol, mc.conv_tol_grad = 1e-12, 1e-6
+        mc.fcisolver.conv_tol = 1e-13
+        mc.fcisolver.max_cycle = 300
+        mc.max_cycle_macro = 300
+        mc.verbose = 0
+        mc.kernel(start)
+        if mc.converged and (best is None or mc.e_tot < best.e_tot - 1e-10):
+            best = mc
+    if best is None:
+        raise SystemExit(f"no PySCF CASSCF start converged for {basis}")
+    wanted = 0.25 * spin * (spin + 2)
+    found = float(fci.spin_op.spin_square(best.ci, ncas, counts)[0])
+    if abs(found - wanted) > 1e-6:
+        raise SystemExit(f"PySCF returned <S^2> = {found} and not {wanted}")
+    # Past a singlet that is a quintet: exchanging the two spins' strings rules
+    # the triplets out.
+    above = spin + 2 if spin else 4
+    higher = mcscf.CASCI(mf, ncas, ((nelecas + above) // 2, (nelecas - above) // 2))
+    higher.verbose = 0
+    higher.kernel(best.mo_coeff)
+    return float(best.e_tot), float(higher.e_tot), nelecas, int(ncas)
+
+
+def spin_mcscf_entries(written, dry_run):
+    """Write the decks of SPIN_MCSCF_CASES and return their manifest entries."""
+    entries = []
+    for (first, second), distance, basis, multiplicity, space, labels in SPIN_MCSCF_CASES:
+        atoms = [(first, 0.0, 0.0, 0.0), (second, 0.0, 0.0, distance * ANGSTROM_PER_BOHR)]
+        energy, higher, nelecas, ncas = pyscf_spin_mcscf(
+            atoms, basis, multiplicity, space, labels)
+        label = first + second if first != second else f"{first}2"
+        stem = f"{label}_{distance:g}_bohr".lower().replace(".", "p")
+        mol = Molecule(label=label, element=first, atoms=atoms,
+                       xyz=f"sample_inputs/{stem}.xyz")
+        tag = normalize_basis_name(basis) + ("_avas" if labels else "") \
+            + f"_m{multiplicity}_{nelecas}e{ncas}o"
+        deck = deck_for(f"{CPU_MQC}/mcscf", f"cpu_{stem}_{tag}")
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            write_xyz(INPUTS / mol.xyz, mol)
+            d = deck_json(xyz_for(mol), basis, multiplicity=multiplicity, method="casscf")
+            d["keywords"]["mcscf"] = (
+                {"avas": {"orbitals": labels, "threshold": 0.2}} if labels
+                else {"full_valence": True})
+            d["keywords"]["mcscf"]["max_macro_iter"] = 300
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        theory = "CASSCF" + (" (AVAS " + ", ".join(labels) + ")" if labels else "")
+        entry = {
+            "name": f"{theory} CAS({nelecas},{ncas}) {label} {distance:g} bohr {basis} "
+                    f"multiplicity {multiplicity} (CPU)",
+            "input": deck,
+            "expected_energy": round(energy, 12),
+            "type": "unfragmented",
+        }
+        if higher < energy:
+            entry["reference_note"] = (
+                f"PySCF with fix_spin_. In these orbitals the lowest state of the next "
+                f"spin the solver could mistake for it is at {higher:.6f} Hartree, "
+                f"{1000 * (energy - higher):.1f} millihartree below.")
+        entries.append(entry)
+        print(f"{label:6s} {basis:12s} {theory:24s} 2S+1={multiplicity} "
+              f"CAS({nelecas},{ncas}) E={energy:.12f} next spin {higher:.6f}", flush=True)
+    return entries
+
+
+def _polish_casscf(mc):
+    """Take a converged CASSCF to an orbital gradient of `POLISHED_GRADIENT`.
+
+    The energy is second order in what is left of the gradient and anything
+    computed from the orbitals is first order: at PySCF's `conv_tol_grad` of
+    1e-7 the SC-NEVPT2 correction still moves by 1.5e-9 with the start and the
+    CI solver. PySCF's own optimisers stall between 1e-8 and 1e-7. So: the CI
+    solved at fixed orbitals, a Newton step on the orbitals, and again.
+    """
+    import numpy as np
+    from pyscf import mcscf
+    from scipy.sparse.linalg import LinearOperator, cg
+
+    mo = mc.mo_coeff
+    step_solver = mcscf.CASSCF(mc._scf, mc.ncas, mc.nelecas)
+    step_solver.verbose = 0
+    fixed = mcscf.CASCI(mc._scf, mc.ncas, mc.nelecas)
+    fixed.fcisolver, fixed.canonicalization, fixed.verbose = mc.fcisolver, False, 0
+    fixed.fcisolver.conv_tol = 1e-14
+    for _ in range(POLISH_CYCLES):
+        energy, _, ci = fixed.kernel(mo)[:3]
+        dm1, dm2 = fixed.fcisolver.make_rdm12(ci, mc.ncas, mc.nelecas)
+        gradient, _, hessian, _ = step_solver.gen_g_hop(
+            mo, 1, dm1, dm2, step_solver.ao2mo(mo))
+        largest = float(np.abs(gradient).max())
+        if largest < POLISHED_GRADIENT:
+            break
+        step, _ = cg(LinearOperator((gradient.size,) * 2, matvec=hessian),
+                     -gradient, rtol=1e-3, maxiter=200)
+        mo = mo @ step_solver.update_rotate_matrix(step)
+    else:
+        raise SystemExit(f"PySCF CASSCF stopped at an orbital gradient of {largest:.1e}")
+    if abs(energy - mc.e_tot) > 1e-9:
+        raise SystemExit("polishing a CASSCF moved it to another solution")
+    mc.mo_coeff, mc.ci, mc.e_tot = mo, ci, float(energy)
+    return mc
+
+
 def pyscf_nevpt2(atoms, basis, nelecas, ncas, optimize):
     """SC-NEVPT2 on a CASCI or a multi-start CASSCF reference.
 
     Returns the CAS energy, the NEVPT2 correlation energy and the multi-start
     note. `mrpt.NEVPT` canonicalises the orbitals and re-solves the CI itself,
     which is what metalquicha does, so the two agree on the reference energy
-    as well as on the correction.
+    as well as on the correction. The correction is first order in the
+    orbitals, so the SCF's and the CASSCF's are both converged further than an
+    energy needs.
     """
     from pyscf import gto, scf, mcscf, mrpt
 
@@ -4306,15 +4490,16 @@ def pyscf_nevpt2(atoms, basis, nelecas, ncas, optimize):
     mol.basis = {sym: bse_to_pyscf(basis, sym) for sym in {a[0] for a in atoms}}
     mol.build()
     mf = scf.RHF(mol)
-    mf.conv_tol = 1e-12
+    mf.conv_tol, mf.conv_tol_grad = 1e-13, 1e-9
     mf.kernel()
     if not mf.converged:
         raise SystemExit(f"PySCF RHF did not converge for {basis}")
     if optimize:
-        mc, cas_energy, note = _best_casscf(mf, None, mol, nelecas, ncas, basis)
+        mc, _, note = _best_casscf(mf, None, mol, nelecas, ncas, basis)
+        cas_energy = _polish_casscf(mc).e_tot
     else:
-        mc = _even_spin_solver(mcscf.CASCI(mf, ncas, nelecas), mol)
-        mc.fcisolver.conv_tol = 1e-12
+        mc = _spin_solver(mcscf.CASCI(mf, ncas, nelecas), mol)
+        mc.fcisolver.conv_tol = 1e-14
         mc.kernel()
         cas_energy, note = float(mc.e_tot), None
     nev = mrpt.NEVPT(mc)
@@ -4431,7 +4616,8 @@ def pyscf_rhf(atoms, basis, aux="", multiplicity=1, ecp=""):
 
 
 # Cases whose reference this script cannot compute. ORMAS is not in PySCF, so
-# these two energies come from GAMESS and are transcribed rather than generated.
+# two of these energies come from GAMESS and the one with optimised orbitals from
+# tools/ormas_reference/ormas_scf_reference.py, transcribed rather than generated.
 #
 # They used to live in the manifest by hand, which does not survive: the
 # generator rewrites the manifest wholesale and deletes any deck it did not just
@@ -4775,7 +4961,189 @@ MANUAL_CASES = [
                       "max_electrons": [6, 2]},
         },
     },
+    {
+        "stem": "cpu_n2_sto-3g_ormas_scf_one_hole",
+        "name": "ORMAS-SCF(10,8) N2 STO-3G at 1.6 A, one hole in the first active orbital (CPU)",
+        "expected_energy": -107.541409650819,
+        "tolerance": 1e-9,
+        "reference_note": (
+            "tools/ormas_reference/ormas_scf_reference.py: the determinants the windows "
+            "allow picked out of PySCF's full CI, and the energy minimised over the "
+            "orbitals by SciPy's BFGS, with this repository's basis JSON. Four starting "
+            "points reach this number, and with windows that exclude nothing the same "
+            "script gives PySCF's CASSCF to 3e-12. The window lets an electron change "
+            "subspace, which is what the orbital step needs the CI vector's response for."),
+        "xyz": "n2_stretched.xyz",
+        "basis": "sto-3g",
+        "method": "casscf",
+        "mcscf": {
+            "n_active_electrons": 10,
+            "n_active_orbitals": 8,
+            "ormas": {"subspaces": [1, 2], "min_electrons": [1, 8],
+                      "max_electrons": [2, 9]},
+        },
+    },
+    {
+        "stem": "cpu_h2o_6-31g_ormas_scf_one_hole_frozen_core",
+        "name": "ORMAS-SCF(8,6) water 6-31G, one lone-pair hole, the core frozen (CPU)",
+        "expected_energy": -76.038997037206,
+        "tolerance": 1e-9,
+        "reference_note": (
+            "tools/ormas_reference/ormas_scf_reference.py with the rotations of the lowest "
+            "orbital left out: the determinants the windows allow picked out of PySCF's full "
+            "CI, and the energy minimised over the other orbitals by SciPy's BFGS. Four "
+            "starting points reach this number, and with windows that exclude nothing the "
+            "same script gives PySCF's CASSCF with frozen = 1 to 4e-13. Let go, the core "
+            "ends among the lone pairs, 0.1 millihartree lower."),
+        "xyz": "w1.xyz",
+        "basis": "6-31g",
+        "method": "casscf",
+        "mcscf": {
+            "n_active_electrons": 8,
+            "n_active_orbitals": 6,
+            "freeze_core": True,
+            "ormas": {"subspaces": [1, 3], "min_electrons": [3, 0],
+                      "max_electrons": [4, 8]},
+        },
+    },
+    {
+        "stem": "cpu_h2o_6-31g_casscf_8e6o_frozen_core",
+        "name": "CASSCF(8,6) water 6-31G, the core frozen (CPU)",
+        "expected_energy": -76.039592818124,
+        "tolerance": 1e-9,
+        "reference_note": (
+            "PySCF 2.15.1, mcscf.CASSCF(mf, 6, 8) with frozen = 1, conv_tol 1e-12 and "
+            "conv_tol_grad 1e-7, with this repository's basis JSON."),
+        "xyz": "w1.xyz",
+        "basis": "6-31g",
+        "method": "casscf",
+        "mcscf": {
+            "n_active_electrons": 8,
+            "n_active_orbitals": 6,
+            "freeze_core": True,
+        },
+    },
+    {
+        # Steps at a fixed CI vector keep the symmetry they start with and come to
+        # rest on a saddle of it, 0.79 millihartree up. What the
+        # two hydrogens hold apart from one another is not pinned: which of them is
+        # which is one of two equal choices.
+        "stem": "cpu_ch2o_cc-pvdz_quao_formation_ormas2_atomic_apart",
+        "name": "Energy of formation resolved CH2O cc-pvdz ORMAS, at most 2 lone-pair holes "
+                "in lone pairs held to their atoms, steps at a fixed CI vector (CPU)",
+        "expected_energy": -114.009647057105,
+        "tolerance": 1e-9,
+        "output_tolerance": 1e-6,
+        "expected_output": {
+            "bonding_formation.energy": -114.0096470571,
+            "bonding_formation.energy_no_sharing": -109.7741477858,
+            "bonding_formation.s2": 0.0,
+            "bonding_formation.neutral_weight": 0.1336535788,
+            "bonding_formation.energy_of_formation.energy": -0.5323797547,
+            "bonding_formation.energy_of_formation.kinetic": 0.497711722,
+            "bonding_formation.energy_of_formation.potential": -1.0300914767,
+            "bonding_formation.rows[*].energy": [0.571797263, 1.621439684, 3.1973246012, -1.6874420317,
+                1.0456399977, -0.5750574056, -4.7060818634],
+            "bonding_formation.rows[*].kinetic": [-0.4700786878, 2.8938017796, 6.4850606493, 0.0,
+                0.5766128434, 0.0, -8.9876848624],
+            "bonding_formation.rows[*].potential": [1.0418759508, -1.2723620956, -3.287736048, -1.6874420317,
+                0.4690271543, -0.5750574056, 4.281602999],
+            "bonding_formation.atoms[*].free_atom": [-37.6865444373, -74.7921660583, -0.4992784034,
+                -0.4992784034],
+        },
+        "reference_note": (
+            "tools/cpu_validation/ieda_formation_reference.py ch2o_ccpvdz "
+            "--lone-pair-holes=2 --atomic --kick=0.05: the resolution rebuilt in numpy "
+            "over PySCF integrals on this repository's basis JSON, on the orbitals of "
+            "tools/ormas_reference/ormas_scf_reference.py, which start off the point of "
+            "C2v symmetry; unrestricted Hartree-Fock free atoms. Hartree. The atoms' "
+            "shares are left out: the minimum has two unlike hydrogens, and either can "
+            "be either."),
+        "xyz": "ch2o_c2v.xyz",
+        "basis": "cc-pvdz",
+        "method": "casscf",
+        "mcscf": {
+            "full_valence": True,
+            "freeze_core": True,
+            "orbital_convergence": 1e-9,
+            "max_macro_iter": 200,
+            "ormas": {"lone_pair_holes": 2, "lone_pair_partition": "atomic",
+                      "coupled_steps": False},
+        },
+        "properties": {"bonding_analysis": {"type": "gms_quao", "adaptation_split": True,
+                                            "restrict_localization": True}},
+    },
+    {
+        # Lone pairs held to their atoms leave its energy known to 4e-10 hartree,
+        # which is far from its last digit. Judged by rounding alone, the last steps
+        # were refused, and the run ended at a gradient of 5.6e-7.
+        "stem": "cpu_cf4_6-31g_ormas_scf_one_hole_atomic",
+        "name": "ORMAS-SCF CF4 6-31G, one hole in twelve lone pairs held to their atoms (CPU)",
+        "expected_energy": -435.537710354359,
+        "tolerance": 1e-9,
+        "reference_note": (
+            "tools/ormas_reference/ormas_scf_reference.py with this deck's own "
+            "keywords.mcscf.checkpoint file for its argument: the energy that PySCF's "
+            "integrals and selected CI over every determinant of the windows, on this "
+            "repository's basis JSON, give for the orbitals this program converged on, "
+            "their lone pairs put on their atoms to 1e-12 radian. The script does not look "
+            "for the orbitals itself. What it says of them is that its own gradient there "
+            "is 5.6e-9 at the most and that no lone pair is more than 8.0e-10 radian from "
+            "its atom's fullest natural orbitals, and that the frozen core is within 1e-11 "
+            "of PySCF's own Hartree-Fock core. It takes no curvature, so it does not say "
+            "that the point is a minimum. The deck asks for a gradient of 1e-8, at "
+            "which a step gains less than the energy is known to."),
+        "xyz": "cf4_1p35.xyz",
+        "basis": "6-31g",
+        "method": "casscf",
+        "mcscf": {
+            "full_valence": True,
+            "freeze_core": True,
+            "orbital_convergence": 1e-8,
+            "ormas": {"lone_pair_holes": 1, "lone_pair_partition": "atomic"},
+        },
+    },
 ]
+
+
+def manual_entries(written, dry_run):
+    """Write the transcribed-reference decks and return their manifest entries.
+
+    Written the same way as the rest, so the deck on disk is the one the
+    manifest names.
+    """
+    entries = []
+    for case in MANUAL_CASES:
+        deck = deck_for(f"{CPU_MQC}/mcscf", case["stem"])
+        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
+        if not dry_run:
+            d = {
+                "schema": {"name": "mqc-frag", "version": "1.0"},
+                "molecules": [{"xyz": f"../../../sample_inputs/{case['xyz']}",
+                               "molecular_charge": 0,
+                               "molecular_multiplicity": 1}],
+                "model": {"method": case.get("method", "casci"), "basis": case["basis"]},
+                "keywords": {"scf": {"maxiter": 200, "tolerance": 1e-12},
+                             "mcscf": case["mcscf"]},
+                "system": {"logger": {"level": "Verbose"}},
+                "driver": "Energy",
+            }
+            if "properties" in case:
+                d["properties"] = case["properties"]
+            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
+        entry = {
+            "name": case["name"],
+            "input": deck,
+            "expected_energy": case["expected_energy"],
+            "type": "unfragmented",
+        }
+        for key in ("tolerance", "output_tolerance", "expected_output", "reference_note"):
+            if key in case:
+                entry[key] = case[key]
+        entries.append(entry)
+        print(f"{case['name']}: transcribed reference "
+              f"E={case['expected_energy']:.12f}", flush=True)
+    return entries
 
 
 # Full-cluster-basis counterpoise (`counterpoise: "ssfc"`) on water clusters.
@@ -6491,6 +6859,10 @@ def nevpt2_entries(written, dry_run):
                 "max_macro_iter": 300,
                 "pt2": "nevpt2",
             }
+            if optimize:
+                # For the reason `_polish_casscf` gives: at the default 1e-6
+                # the correction is 9e-10 from its limit on the ethylene.
+                d["keywords"]["mcscf"]["orbital_convergence"] = 1e-8
             _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
         theory = "CASSCF" if optimize else "CASCI"
         entry = {
@@ -6524,15 +6896,46 @@ def nevpt2_entries(written, dry_run):
 #: +17.2 and -18.4 hartree. C2 is the case whose CI, started from its lowest
 #: determinant, converged on a triplet 44.7 millihartree above the lowest
 #: singlet: run by both `no_sharing_ci` routes, which are pinned to one table.
+#: Two are measured against the multiconfigurational free atoms, in a basis
+#: with a d shell so that the spherical and the Cartesian atom differ.
+#: The water cases with a hole count are occupation-restricted wave functions
+#: of the calculation itself (`mcscf.ormas.lone_pair_holes`), analysed in their
+#: own space with the localization confined to it: one hole on fixed orbitals,
+#: and none on optimised ones, which is the ORMAS-SCF the bridge once dropped.
 #: (molecule, basis, whether the orbitals are optimised, no_sharing_ci or
-#: None for the default)
+#: None for the default, free_atom or None for the default, lone-pair holes or
+#: None for the complete space)
 FORMATION_CASES = [
-    ("h2", "6-31g", False, None),
-    ("water", "6-31g", False, None),
-    ("water", "6-31g", True, None),
-    ("kf", "def2-svp", False, None),
-    ("c2", "def2-svp", False, None),
-    ("c2", "def2-svp", False, "resolve"),
+    ("h2", "6-31g", False, None, None, None),
+    ("water", "6-31g", False, None, None, None),
+    ("water", "6-31g", True, None, None, None),
+    ("water", "6-31g", False, None, None, 1),
+    ("water", "6-31g", True, None, None, 0),
+    ("kf", "def2-svp", False, None, None, None),
+    ("c2", "def2-svp", False, None, None, None),
+    ("c2", "def2-svp", False, "resolve", None, None),
+    ("c2", "def2-svp", False, None, "mcscf", None),
+    ("water", "def2-svp", False, None, "mcscf_cartesian", None),
+]
+
+#: One hole in lone pairs that are each held to one atom while the orbitals are
+#: optimised (`mcscf.ormas.lone_pair_partition: "atomic"`). The orbitals are
+#: `tools/ormas_reference/ormas_scf_reference.py`'s.
+ATOMIC_FORMATION_CASES = [("water", "6-31g"), ("h2o2", "sto-3g")]
+
+#: The same for open shells: a Hartree-Fock deck is restricted open-shell, a
+#: CASSCF one starts from it. H2+ is measured against H and a bare proton, which
+#: the deck has to say.
+#: (molecule, basis, whether the orbitals are optimised, no_sharing_ci,
+#: free_atom, multiplicity, the charge of each atom or None for all neutral)
+OPEN_FORMATION_CASES = [
+    ("h2_cation", "cc-pvtz", False, None, None, 2, [0, 1]),
+    ("h2_cation", "cc-pvtz", True, None, None, 2, [0, 1]),
+    ("ch3", "def2-svp", False, None, None, 2, None),
+    ("ch3", "6-31g", True, None, None, 2, None),
+    ("oh", "def2-svp", False, "resolve", "mcscf", 2, None),
+    ("o2", "def2-svp", False, None, None, 3, None),
+    ("o2", "6-31g", True, None, None, 3, None),
 ]
 
 #: The orbital gradient the CASSCF deck converges to. The rows are first order
@@ -6563,36 +6966,66 @@ def formation_entries(written, dry_run):
     steps = ("configurational_promotion", "orbital_modification",
              "antisymmetry_exclusion")
     entries = []
-    for name, basis, optimised, route in FORMATION_CASES:
+    cases = [(*case, 1, None, False) for case in FORMATION_CASES] \
+        + [(*case, True, None, None, 1, 1, None, True) for case in ATOMIC_FORMATION_CASES] \
+        + [(*case[:5], None, *case[5:], False) for case in OPEN_FORMATION_CASES]
+    for (name, basis, optimised, route, free_atoms, holes, multiplicity, charges,
+         atomic) in cases:
         mol = MOLECULES[name]
         atoms = [(s, (x, y, z)) for s, x, y, z in mol.atoms]
         ref = ieda_formation_reference.formation(atoms, basis, verbose=False,
-                                                 unit="Angstrom", casscf=optimised)
-        tag = normalize_basis_name(basis)
+                                                 unit="Angstrom",
+                                                 casscf=optimised and not atomic,
+                                                 atomic_pairs=atomic,
+                                                 free_atoms=free_atoms or "uhf",
+                                                 spin=multiplicity - 1,
+                                                 atom_charges=charges,
+                                                 lone_pair_holes=holes)
+        # Whether the calculation brings the wave function that is resolved.
+        inherited = optimised or holes is not None
+        tag = normalize_basis_name(basis) \
+            + (f"_m{multiplicity}" if multiplicity > 1 else "")
         stem = f"cpu_{name}_{tag}_quao_formation" + ("_casscf" if optimised else "") \
-            + (f"_{route}" if route else "")
+            + (f"_{route}" if route else "") + (f"_{free_atoms}" if free_atoms else "") \
+            + (f"_ormas{holes}" if holes is not None else "") + ("_atomic" if atomic else "")
         deck = deck_for(f"{CPU_MQC}/quao", stem)
         written.add(str((VALIDATION / deck).relative_to(INPUTS)))
         if not dry_run:
             analysis = {"type": "gms_quao", "adaptation_split": True}
             if route:
                 analysis["no_sharing_ci"] = route
+            if free_atoms:
+                analysis["free_atom"] = free_atoms
+            if charges:
+                analysis["atom_charges"] = charges
+            if holes is not None:
+                analysis["restrict_localization"] = True
             d = deck_json(xyz_for(mol), basis,
-                          method="casscf" if optimised else "hf",
+                          method="casscf" if optimised else "casci" if inherited else "hf",
+                          multiplicity=multiplicity, charge=sum(charges or [0]),
                           properties={"bonding_analysis": analysis})
+            if multiplicity > 1 and not optimised:
+                d["model"]["restricted_open"] = True
             if optimised:
                 d["keywords"]["mcscf"] = {
                     "full_valence": True,
                     "orbital_convergence": FORMATION_ORBITAL_CONVERGENCE,
                     "max_macro_iter": 200,
                 }
+            elif inherited:
+                d["keywords"]["mcscf"] = {"full_valence": True, "optimize_orbitals": False}
+            if holes is not None:
+                d["keywords"]["mcscf"]["ormas"] = {"lone_pair_holes": holes}
+            if atomic:
+                d["keywords"]["mcscf"]["freeze_core"] = True
+                d["keywords"]["mcscf"]["ormas"]["lone_pair_partition"] = "atomic"
             _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
         rows = list(ref["rows"].values())
         pins = {
             "bonding_formation.energy": round(float(ref["e_psi"]), 10),
             "bonding_formation.energy_no_sharing": round(float(ref["e_zero"]), 10),
-            # Only a singlet is resolved, whatever lies below it.
-            "bonding_formation.s2": 0.0,
+            # The lowest state of the deck's multiplicity, whatever lies below it.
+            "bonding_formation.s2": 0.25 * (multiplicity - 1) * (multiplicity + 1),
             "bonding_formation.neutral_weight": round(float(ref["recovered"]), 10),
             "bonding_formation.energy_of_formation.energy":
                 round(float(ref["total"][0]), 10),
@@ -6618,19 +7051,29 @@ def formation_entries(written, dry_run):
                 round(float(p[2].sum()), 10) for p in parts]
         entries.append({
             "name": f"Energy of formation resolved {mol.label} {basis}"
-                    f"{' full valence CASSCF' if optimised else ''}"
-                    f"{f' by {route}' if route else ''} (CPU)",
+                    f"{f' multiplicity {multiplicity}' if multiplicity > 1 else ''}"
+                    f"{' full valence CASSCF' if optimised and not atomic else ''}"
+                    f"{f' by {route}' if route else ''}"
+                    f"{f' from {free_atoms} atoms' if free_atoms else ''}"
+                    f"{f' ORMAS, at most {holes} lone-pair holes' if holes is not None else ''}"
+                    f"{' in lone pairs held to their atoms' if atomic else ''} (CPU)",
             "input": deck,
-            # What the deck's own method reports: the RHF energy, or the
-            # CASSCF one, which is then also the wave function resolved.
-            "expected_energy": round(float(ref["e_psi" if optimised else "e_scf"]), 12),
+            # What the deck's own method reports: the SCF energy, or the
+            # multiconfigurational one, which is then also the wave function
+            # resolved.
+            "expected_energy": round(float(ref["e_psi" if inherited else "e_scf"]), 12),
             "type": "unfragmented",
             "output_tolerance": FORMATION_TOLERANCE,
             "expected_output": pins,
             "reference_note": (
                 "tools/cpu_validation/ieda_formation_reference.py: the "
-                "resolution rebuilt in numpy over PySCF integrals, unrestricted "
-                "Hartree-Fock free atoms. Hartree."),
+                "resolution rebuilt in numpy over PySCF integrals, "
+                + ("on the orbitals of tools/ormas_reference/ormas_scf_reference.py, " if atomic
+                   else "")
+                + ("full valence MCSCF free atoms averaged over the ground term"
+                   + (" in Cartesian d functions" if free_atoms == "mcscf_cartesian" else "")
+                   if free_atoms else "unrestricted Hartree-Fock free atoms")
+                + ". Hartree."),
         })
         print(f"{mol.label:6s} {basis:12s} formation "
               f"{'CASSCF' if optimised else 'HF    '} E(Psi)={ref['e_psi']:.12f} "
@@ -6864,6 +7307,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dry-run", action="store_true",
                     help="compute and print, write nothing")
+    ap.add_argument("--only-manual", action="store_true",
+                    help="write only the decks whose references are transcribed "
+                         "(MANUAL_CASES) and splice their entries into the "
+                         "existing manifest as text")
     ap.add_argument("--only-counterpoise", action="store_true",
                     help="write only the counterpoise decks and splice their "
                          "entries into the existing manifest, leaving every "
@@ -6900,6 +7347,10 @@ def main():
                     help="write only the SC-NEVPT2 decks and splice their "
                          "entries into the existing manifest, leaving every "
                          "other entry and deck untouched")
+    ap.add_argument("--only-spin-mcscf", action="store_true",
+                    help="write only the CASSCF decks of a named spin and "
+                         "splice their entries into the existing manifest, "
+                         "leaving every other entry and deck untouched")
     ap.add_argument("--only-formation", action="store_true",
                     help="write only the formation-resolution decks and print "
                          "their manifest entries, leaving every other entry "
@@ -7160,12 +7611,15 @@ def main():
         entries = nevpt2_entries(set(), args.dry_run)
         if args.dry_run:
             return 0
-        manifest = json.loads(MANIFEST.read_text())
-        new_inputs = {e["input"] for e in entries}
-        manifest["tests"] = [t for t in manifest["tests"]
-                             if t["input"] not in new_inputs] + entries
-        MANIFEST.write_text(json.dumps(manifest, indent=4) + "\n")
+        splice_entries_in_place(entries)
         print(f"\nspliced {len(entries)} entries into {MANIFEST}")
+        return 0
+
+    if args.only_spin_mcscf:
+        entries = spin_mcscf_entries(set(), args.dry_run)
+        if not args.dry_run:
+            splice_entries_in_place(entries)
+            print(f"\nspliced {len(entries)} entries into {MANIFEST}")
         return 0
 
     if args.only_soc:
@@ -7180,6 +7634,13 @@ def main():
                 if not args.dry_run:
                     write_xyz(INPUTS / mol.xyz, mol)
         print(json.dumps(soc_entries(set(), args.dry_run), indent=4))
+        return 0
+
+    if args.only_manual:
+        entries = manual_entries(set(), args.dry_run)
+        if not args.dry_run:
+            splice_entries_in_place(entries)
+            print(f"\nspliced {len(entries)} entries into {MANIFEST}")
         return 0
 
     if args.only_minimal_basis:
@@ -7230,7 +7691,8 @@ def main():
         return 0
 
     if args.only_formation:
-        for name in {c[0] for c in FORMATION_CASES}:
+        for name in {c[0] for c in FORMATION_CASES + ATOMIC_FORMATION_CASES
+                     + OPEN_FORMATION_CASES}:
             mol = MOLECULES[name]
             if mol.xyz:
                 mol.atoms = read_xyz(INPUTS / mol.xyz)
@@ -7539,6 +8001,8 @@ def main():
         tests.append(entry)
         print(f"{mol.label:6s} {basis:12s} {theory:24s} "
               f"CAS({nelecas_used},{ncas_used}) E={energy:.12f}", flush=True)
+
+    tests.extend(spin_mcscf_entries(written, args.dry_run))
 
     tests.extend(nevpt2_entries(written, args.dry_run))
 
@@ -8423,35 +8887,7 @@ def main():
                 tests.append(entry)
                 print(f"kept hand-maintained {deck}", flush=True)
 
-    # The transcribed-reference cases, written the same way as the rest so the
-    # deck on disk is the one the manifest names.
-    for case in MANUAL_CASES:
-        deck = deck_for(f"{CPU_MQC}/mcscf", case["stem"])
-        written.add(str((VALIDATION / deck).relative_to(INPUTS)))
-        if not args.dry_run:
-            d = {
-                "schema": {"name": "mqc-frag", "version": "1.0"},
-                "molecules": [{"xyz": f"../../../sample_inputs/{case['xyz']}",
-                               "molecular_charge": 0,
-                               "molecular_multiplicity": 1}],
-                "model": {"method": "casci", "basis": case["basis"]},
-                "keywords": {"scf": {"maxiter": 200, "tolerance": 1e-12},
-                             "mcscf": case["mcscf"]},
-                "system": {"logger": {"level": "Verbose"}},
-                "driver": "Energy",
-            }
-            _write_deck(VALIDATION / deck, json.dumps(d, indent=4) + "\n")
-        entry = {
-            "name": case["name"],
-            "input": deck,
-            "expected_energy": case["expected_energy"],
-            "type": "unfragmented",
-        }
-        if "tolerance" in case:
-            entry["tolerance"] = case["tolerance"]
-        tests.append(entry)
-        print(f"{case['name']}: transcribed reference "
-              f"E={case['expected_energy']:.12f}", flush=True)
+    tests += manual_entries(written, args.dry_run)
 
     # The entries for hand-maintained decks this script neither generates nor
     # writes. Emitted before the read-back further up would have had a chance to

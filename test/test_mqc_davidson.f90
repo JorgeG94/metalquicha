@@ -27,15 +27,17 @@ module test_mqc_davidson
    !! solver against a system its central approximation does not describe
    !! measures nothing.
    use testdrive, only: new_unittest, unittest_type, error_type, check
-   use pic_types, only: dp
+   use pic_types, only: dp, int64
    use pic_lapack_interfaces, only: pic_syev
    use mqc_error, only: error_t
    use mqc_determinants, only: link_table_t, build_link_table
    use mqc_ci, only: absorb_one_electron, ci_hamiltonian, ci_diagonal, add_spin_penalty
    use mqc_rdm, only: spin_squared
    use mqc_davidson, only: davidson_lowest, davidson_lowest_singlet, &
+                           davidson_lowest_of_spin, &
                            davidson_result_t, davidson_flat, &
-                           sigma_operator_t
+                           sigma_operator_t, group_rows, starting_vectors, &
+                           flat_starting_vectors
    use omp_lib, only: omp_get_max_threads, omp_set_num_threads
    implicit none
    private
@@ -174,6 +176,7 @@ contains
                   new_unittest("ground_state_matches_dense", test_ground_state), &
                   new_unittest("spin_penalty_is_s_squared", test_spin_penalty), &
                   new_unittest("lowest_singlet", test_lowest_singlet), &
+                  new_unittest("lowest_triplet", test_lowest_triplet), &
                   new_unittest("several_roots_match_dense", test_several_roots), &
                   new_unittest("eigenvectors_are_eigenvectors", test_vectors), &
                   new_unittest("subspace_collapse", test_collapse), &
@@ -187,6 +190,8 @@ contains
                   new_unittest("thread_count_changes_nothing", test_thread_count), &
                   new_unittest("dominant_coefficient_does_not_stall", test_dominant_guess), &
                   new_unittest("nearly_even_guess_does_not_stall", test_noisy_parity), &
+                  new_unittest("pieces_cover_more_rows_than_an_integer", test_long_pieces), &
+                  new_unittest("flat_starts_are_the_shaped_ones", test_flat_starts), &
                   new_unittest("refusals", test_refusals) &
                   ]
    end subroutine collect_mqc_davidson_tests
@@ -254,7 +259,7 @@ contains
       deallocate (work)
    end subroutine dense_spectrum
 
-   subroutine high_spin_model(folded, diagonal, alpha, beta, dense, err)
+   subroutine high_spin_model(folded, diagonal, alpha, beta, dense, err, unpaired)
       !! Four electrons in five orbitals, a quintet lowest, and every symmetry apart
       !!
       !! The integrals are `(pp|qq)` and `(pq|pq)` alone, so the number of
@@ -264,11 +269,15 @@ contains
       real(dp), allocatable, intent(out) :: folded(:, :), diagonal(:, :), dense(:, :)
       type(link_table_t), intent(out) :: alpha, beta
       type(error_t), intent(inout) :: err
+      integer, intent(in), optional :: unpaired
+         !! Alpha electrons in excess of the beta ones; none when absent
 
       integer, parameter :: N = 5
       real(dp) :: h1e(N, N), eri(N, N, N, N), exchange
-      integer :: p, q
+      integer :: p, q, excess
 
+      excess = 0
+      if (present(unpaired)) excess = unpaired
       h1e = 0.0_dp
       eri = 0.0_dp
       do p = 1, N
@@ -285,8 +294,8 @@ contains
          end do
       end do
       call absorb_one_electron(h1e, eri, 4, folded, err)
-      call build_link_table(N, 2, alpha, err)
-      call build_link_table(N, 2, beta, err)
+      call build_link_table(N, 2 + excess/2, alpha, err)
+      call build_link_table(N, 2 - excess/2, beta, err)
       call ci_diagonal(h1e, eri, alpha, beta, diagonal, err)
       call ci_hamiltonian(folded, alpha, beta, dense, err)
    end subroutine high_spin_model
@@ -377,6 +386,55 @@ contains
       call alpha%destroy()
       call beta%destroy()
    end subroutine test_lowest_singlet
+
+   subroutine test_lowest_triplet(error)
+      !! The same for a spin above zero, in its component of most alpha electrons
+      !!
+      !! Three alpha and one beta electron hold the triplets and the quintet,
+      !! which lies below them. The penalty lifts the state wanted as well as
+      !! those that are not, so the value has to come back without it.
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp), parameter :: FAR = 100.0_dp
+      real(dp), parameter :: TRIPLET = 2.0_dp   !! `S(S+1)`
+      type(error_t) :: err
+      type(davidson_result_t) :: result
+      type(link_table_t) :: alpha, beta
+      real(dp), allocatable :: folded(:, :), diagonal(:, :), dense(:, :), values(:)
+      real(dp), allocatable :: lifted(:, :), lifted_diagonal(:, :), plain(:)
+
+      call high_spin_model(folded, diagonal, alpha, beta, dense, err, unpaired=2)
+      call dense_spectrum(dense, plain)
+      lifted = folded
+      lifted_diagonal = diagonal
+      call add_spin_penalty(alpha, beta, FAR, lifted, lifted_diagonal, err)
+      call ci_hamiltonian(lifted, alpha, beta, dense, err)
+      call check(error,.not. err%has_error(), "the model should build: "//err%get_message())
+      if (allocated(error)) return
+      call dense_spectrum(dense, values)
+      values = values - FAR*TRIPLET
+      call check(error, plain(1) < values(1) - 1.0e-3_dp, &
+                 "the model should have its quintet below its lowest triplet")
+      if (allocated(error)) return
+
+      call davidson_lowest_of_spin(folded, diagonal, alpha, beta, result, err)
+      call check(error,.not. err%has_error(), "the solver should run: "//err%get_message())
+      if (allocated(error)) return
+      call check(error, result%converged, "it should converge")
+      if (allocated(error)) return
+      call check(error, result%values(1), values(1), thr=1.0e-10_dp, &
+                 more="the lowest triplet against the dense spectrum")
+      if (allocated(error)) return
+      call check(error, spin_squared(5, 3, 1, result%vectors(:, :, 1), err), TRIPLET, &
+                 thr=1.0e-10_dp, more="and it should be a triplet")
+      if (allocated(error)) return
+
+      ! The component with more beta electrons is not looked in.
+      call davidson_lowest_of_spin(folded, diagonal, beta, alpha, result, err)
+      call check(error, err%has_error(), "more beta than alpha electrons should be refused")
+      call alpha%destroy()
+      call beta%destroy()
+   end subroutine test_lowest_triplet
 
    subroutine test_ground_state(error)
       !! The lowest eigenvalue, to the residual tolerance asked for
@@ -874,6 +932,54 @@ contains
       call check(error, all(one_vectors == three_vectors), &
                  "the thread count changed an eigenvector")
    end subroutine test_thread_count
+
+   subroutine test_long_pieces(error)
+      !! The pieces a sum over determinants is cut into, for a vector too long
+      !! for a default integer: they follow one another and end at the last row
+      type(error_type), allocatable, intent(out) :: error
+
+      integer(int64), parameter :: ROWS(3) = [2147483648_int64, 2927242164_int64, &
+                                              1099511627776_int64]
+      integer, parameter :: PIECES = 256
+      integer(int64) :: low, high, before
+      integer :: k, group
+
+      do k = 1, size(ROWS)
+         before = 0_int64
+         do group = 1, PIECES
+            call group_rows(ROWS(k), PIECES, group, low, high)
+            call check(error, low == before + 1_int64 .and. &
+                       abs(high - low + 1_int64 - ROWS(k)/PIECES) <= 1_int64, &
+                       "a piece does not follow the one before it")
+            if (allocated(error)) return
+            before = high
+         end do
+         call check(error, before == ROWS(k), "the pieces do not end at the last row")
+         if (allocated(error)) return
+      end do
+   end subroutine test_long_pieces
+
+   subroutine test_flat_starts(error)
+      !! Starting vectors of a list of determinants and of a rectangle of them
+      type(error_type), allocatable, intent(out) :: error
+
+      real(dp) :: diagonal(6, 5), flat(30, 3)
+      real(dp), allocatable :: shaped(:, :, :)
+      integer :: k
+
+      diagonal = reshape([(sin(real(7*k, dp)), k=1, 30)], [6, 5])
+      call starting_vectors(diagonal, 3, .false., shaped)
+      call flat_starting_vectors(30_int64, diagonal, 3, flat)
+      call check(error, maxval(abs(flat - reshape(shaped, [30, 3]))), 0.0_dp, thr=0.0_dp)
+      if (allocated(error)) return
+      ! Each has its own determinant, the lowest first.
+      call check(error, maxloc(abs(flat(:, 1)), 1), minloc(reshape(diagonal, [30]), 1), &
+                 "the first start is not on the lowest determinant")
+      if (allocated(error)) return
+      call check(error, maxloc(abs(flat(:, 1)), 1) /= maxloc(abs(flat(:, 2)), 1) .and. &
+                 maxloc(abs(flat(:, 2)), 1) /= maxloc(abs(flat(:, 3)), 1), &
+                 "two starts are on one determinant")
+   end subroutine test_flat_starts
 
    subroutine test_noisy_parity(error)
       !! A guess that is even under exchanging the two spins' strings but for

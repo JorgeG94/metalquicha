@@ -1,0 +1,47 @@
+{
+    "schema": {
+        "name": "mqc-frag",
+        "version": "1.0"
+    },
+    "molecules": [
+        {
+            "xyz": "../../../sample_inputs/ch2o_c2v.xyz",
+            "molecular_charge": 0,
+            "molecular_multiplicity": 1
+        }
+    ],
+    "model": {
+        "method": "casscf",
+        "basis": "cc-pvdz"
+    },
+    "keywords": {
+        "scf": {
+            "maxiter": 200,
+            "tolerance": 1e-12
+        },
+        "mcscf": {
+            "full_valence": true,
+            "freeze_core": true,
+            "orbital_convergence": 1e-09,
+            "max_macro_iter": 200,
+            "ormas": {
+                "lone_pair_holes": 2,
+                "lone_pair_partition": "atomic",
+                "coupled_steps": false
+            }
+        }
+    },
+    "system": {
+        "logger": {
+            "level": "Verbose"
+        }
+    },
+    "driver": "Energy",
+    "properties": {
+        "bonding_analysis": {
+            "type": "gms_quao",
+            "adaptation_split": true,
+            "restrict_localization": true
+        }
+    }
+}

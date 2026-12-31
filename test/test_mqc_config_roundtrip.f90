@@ -1279,6 +1279,8 @@ contains
       config%bonding_no_sharing = .true.
       config%bonding_no_sharing_ci = "resolve"
       config%bonding_adaptation_split = .true.
+      config%bonding_free_atom = "mcscf"
+      config%bonding_atom_charges = [0, 1]
       config%bonding_restrict_localization = .true.
       config%bonding_max_sweeps = 4321
       config%bonding_minimal_basis = "aambs-nr"
@@ -1303,6 +1305,15 @@ contains
                     "no_sharing_ci must survive the adapter")
          if (allocated(error)) return
          call check(error, p%bonding_adaptation_split, "adaptation_split must survive the adapter")
+         if (allocated(error)) return
+         call check(error, trim(p%bonding_free_atom), "mcscf", &
+                    "free_atom must survive the adapter")
+         if (allocated(error)) return
+         call check(error, allocated(p%bonding_atom_charges), &
+                    "atom_charges must survive the adapter")
+         if (allocated(error)) return
+         call check(error, all(p%bonding_atom_charges == [0, 1]), &
+                    "atom_charges must arrive as they were given")
          if (allocated(error)) return
          call check(error, p%bonding_restrict_localization, &
                     "restrict_localization must survive the adapter")
@@ -1404,6 +1415,7 @@ contains
       type(driver_config_t) :: driver
       class(qc_method_t), allocatable :: method
       type(error_t) :: parse_error
+      integer :: k
 
       call write_mcscf_input("casci", '"n_active_electrons": 6, '// &
                              '"n_active_orbitals": 6, '// &
@@ -1459,6 +1471,94 @@ contains
       call check(error,.not. allocated(driver%method_config%mcscf%ormas_subspaces), &
                  "no ormas block should leave the partition unset")
       if (allocated(error)) return
+      call check(error, driver%method_config%mcscf%ormas_lone_pair_holes, -1, &
+                 "nor ask for the lone pairs")
+      if (allocated(error)) return
+      call check(error,.not. allocated(driver%method_config%mcscf%ormas_lone_pairs), &
+                 "nor count them")
+      if (allocated(error)) return
+      call check(error,.not. driver%method_config%mcscf%ormas_atomic_partition, &
+                 "nor hold them to their atoms")
+      if (allocated(error)) return
+      call check(error, driver%method_config%mcscf%ormas_coupled_steps, &
+                 "and steps are coupled unless a deck says otherwise")
+      if (allocated(error)) return
+
+      ! A guess the deck names, told from the default it may spell out.
+      do k = 1, 3
+         select case (k)
+         case (1)
+            call write_mcscf_input("casscf", '"full_valence": true')
+         case (2)
+            call write_mcscf_input("casscf", '"full_valence": true}, "scf": {"guess": "auto"')
+         case (3)
+            call write_mcscf_input("casscf", '"full_valence": true}, "guess": {"type": "sad"')
+         end select
+         call read_json_config_file(SCRATCH_FILE, config, parse_error)
+         call remove_input()
+         call check(error,.not. parse_error%has_error(), parse_error%get_message())
+         if (allocated(error)) return
+         call config_to_driver(config, driver)
+         allocate (method, source=create_method(driver%method_config))
+         select type (m => method)
+         type is (mcscf_method_t)
+            call check(error, m%options%guess_set .eqv. k > 1, &
+                       "whether a guess was named must reach the MCSCF method")
+            if (allocated(error)) return
+            call check(error, trim(m%options%guess) == merge("sad ", "auto", k == 3), &
+                       "the guess must reach the MCSCF method")
+         class default
+            call check(error, .false., "a CASSCF deck should build an mcscf_method_t")
+         end select
+         if (allocated(error)) return
+         deallocate (method)
+      end do
+
+      ! The file the orbitals are kept in, over the same hops.
+      call write_mcscf_input("casscf", '"n_active_electrons": 6, '// &
+                             '"n_active_orbitals": 6, "checkpoint": "kept.orb"')
+      call read_json_config_file(SCRATCH_FILE, config, parse_error)
+      call remove_input()
+      call config_to_driver(config, driver)
+      allocate (method, source=create_method(driver%method_config))
+      select type (m => method)
+      type is (mcscf_method_t)
+         call check(error, m%options%orbital_checkpoint, "kept.orb", &
+                    "the checkpoint must reach the MCSCF method")
+      class default
+         call check(error, .false., "a CASSCF deck should build an mcscf_method_t")
+      end select
+      if (allocated(error)) return
+      deallocate (method)
+
+      ! The partition made from the lone pairs, over the same hops.
+      call write_mcscf_input("casscf", '"full_valence": true, "freeze_core": true, '// &
+                             '"ormas": {"lone_pair_holes": 2, "lone_pairs": [2, 0, 1], '// &
+                             '"lone_pair_partition": "atomic", "coupled_steps": false}')
+      call read_json_config_file(SCRATCH_FILE, config, parse_error)
+      call remove_input()
+      call config_to_driver(config, driver)
+      allocate (method, source=create_method(driver%method_config))
+      select type (m => method)
+      type is (mcscf_method_t)
+         call check(error, m%options%ormas_lone_pair_holes, 2, &
+                    "lone_pair_holes must reach the MCSCF method")
+         if (allocated(error)) return
+         call check(error, m%options%ormas_atomic_partition, &
+                    "lone_pair_partition must reach the MCSCF method")
+         if (allocated(error)) return
+         call check(error,.not. m%options%ormas_coupled_steps, &
+                    "coupled_steps must reach the MCSCF method")
+         if (allocated(error)) return
+         call check(error, allocated(m%options%ormas_lone_pairs), &
+                    "lone_pairs must reach the MCSCF method")
+         if (allocated(error)) return
+         call check(error, all(m%options%ormas_lone_pairs == [2, 0, 1]), &
+                    "the lone pairs of each atom")
+      class default
+         call check(error, .false., "an ORMAS deck should build an mcscf_method_t")
+      end select
+      deallocate (method)
    end subroutine test_ormas_roundtrip
 
    subroutine test_mcscf_roundtrip(error)
@@ -1517,6 +1617,9 @@ contains
          if (allocated(error)) return
          call check(error, close_enough(m%options%orbital_tol, 1.0e-7_dp), &
                     "orbital_convergence must reach the MCSCF method")
+         if (allocated(error)) return
+         call check(error, m%options%orbital_tol_set, &
+                    "that the deck named orbital_convergence must reach the MCSCF method")
          if (allocated(error)) return
          call check(error, trim(m%options%basis_set), "cc-pvdz", &
                     "basis must reach the MCSCF method")

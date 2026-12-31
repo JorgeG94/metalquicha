@@ -23,7 +23,7 @@ module mqc_checkpoint
    !! killed run, which is exactly the case this is for.
    use pic_types, only: dp, int64, default_int
    use mqc_error, only: error_t, ERROR_IO, ERROR_VALIDATION
-   use mqc_result_types, only: SCF_UNKNOWN
+   use mqc_result_types, only: SCF_UNKNOWN, SCF_NOT_CONVERGED
    use pic_logger, only: logger => global_logger
    use pic_io, only: to_char
    use mqc_io_helpers, only: ends_with
@@ -34,6 +34,13 @@ module mqc_checkpoint
    public :: checkpoint_t
 
    character(len=*), parameter :: MAGIC = "# mqc-checkpoint v1 fingerprint="
+   character(len=*), parameter :: CUT_SHORT_MARK = " cut-short"
+      !! Ends a record a kill left unfinished
+
+   integer, parameter :: ENTRIES_BESIDE_TERM = 6
+      !! Of a record: the level, the energy, the SCF status and the frontier pair
+   integer, parameter :: ENTRIES_WITHOUT_PAIR = 3
+      !! The same in a file from before the pair was recorded
 
    type :: checkpoint_t
       !! One checkpoint file, open for appending and holding what it loaded
@@ -54,6 +61,11 @@ module mqc_checkpoint
       real(dp), allocatable :: homo(:), lumo(:)
       logical, allocatable :: has_orbitals(:)
 
+      logical :: keep_unconverged = .false.
+         !! Whether a stored energy whose SCF did not converge may be reused
+      logical :: told_unconverged = .false.
+         !! Whether the log has said that one was not
+
       logical :: use_hdf5 = .false.
          !! Which backend is in use. Text holds one energy per record and
          !! needs no dependency, which is right for the screening passes that
@@ -69,7 +81,8 @@ module mqc_checkpoint
 
 contains
 
-   subroutine checkpoint_open(this, path, fingerprint, term_width, energy_only, error)
+   subroutine checkpoint_open(this, path, fingerprint, term_width, energy_only, error, &
+                              keep_unconverged)
       !! Load an existing checkpoint if there is one, then open for appending
       !!
       !! Refuses rather than starting fresh when the fingerprint disagrees.
@@ -87,9 +100,14 @@ contains
       logical, intent(in) :: energy_only
          !! Whether this run computes energies alone
       type(error_t), intent(inout) :: error
+      logical, intent(in), optional :: keep_unconverged
+         !! `keywords.scf.allow_crap_scf`. Without it a stored term whose SCF did
+         !! not converge is looked up as absent, so that it is computed again
+         !! and stops the run if it fails again.
 
-      logical :: exists
+      logical :: exists, cut_short
       integer :: ios
+      integer(int64) :: n_lines
 
       ! TODO(mqc): the width a file was written at is recorded nowhere, and it
       ! is not in the fingerprint of an ordinary run, so resuming a file at a
@@ -97,6 +115,9 @@ contains
       ! term. Counterpoise runs are safe: their fingerprint carries the level.
       this%path = trim(path)
       this%term_width = term_width
+      this%keep_unconverged = .false.
+      if (present(keep_unconverged)) this%keep_unconverged = keep_unconverged
+      this%told_unconverged = .false.
       if (len_trim(path) == 0) return
 
       ! The backend is chosen, not configured. A run needing derivatives has to
@@ -125,12 +146,25 @@ contains
 
       inquire (file=this%path, exist=exists)
       if (exists) then
-         call load_existing(this, fingerprint, error)
+         call load_existing(this, fingerprint, n_lines, cut_short, error)
          if (error%has_error()) return
          call logger%info("Checkpoint: resuming from "//this%path//" with "// &
                           to_char(this%n_loaded)//" fragment(s) already done")
          open (newunit=this%unit, file=this%path, status="old", position="append", &
                action="write", iostat=ios)
+         if (ios == 0 .and. cut_short) then
+            ! Or the next record would go on where the last one was cut, and
+            ! the two would be read as one. The word keeps what is there from
+            ! being a record of its own; a header is whole or was refused.
+            if (n_lines > 1) then
+               write (this%unit, "(a)") CUT_SHORT_MARK
+               call logger%warning("Checkpoint: the last record of "//this%path// &
+                                   " was cut short and is computed again")
+            else
+               write (this%unit, "(a)") ""
+            end if
+            flush (this%unit)
+         end if
       else
          open (newunit=this%unit, file=this%path, status="new", action="write", iostat=ios)
          if (ios == 0) then
@@ -147,13 +181,17 @@ contains
       this%active = .true.
    end subroutine checkpoint_open
 
-   subroutine load_existing(this, fingerprint, error)
+   subroutine load_existing(this, fingerprint, n_lines, cut_short, error)
       !! Read the header and every complete line
       class(checkpoint_t), intent(inout) :: this
       character(len=*), intent(in) :: fingerprint
+      integer(int64), intent(out) :: n_lines   !! The header among them
+      logical, intent(out) :: cut_short
+         !! Whether the last line has no end. It is not read.
       type(error_t), intent(inout) :: error
 
-      integer :: unit, ios, level, islot, capacity
+      integer :: unit, ios, level, islot, capacity, n_entries
+      logical :: last_was_taken
       integer(int64) :: n
       character(len=:), allocatable :: line
       character(len=:), allocatable :: stored
@@ -163,6 +201,8 @@ contains
       real(dp) :: homo_in, lumo_in
       integer :: orbitals_in
 
+      n_lines = 0
+      cut_short = ends_without_newline(this%path)
       open (newunit=unit, file=this%path, status="old", action="read", iostat=ios)
       if (ios /= 0) then
          call error%set(ERROR_IO, "could not read checkpoint "//this%path)
@@ -179,10 +219,11 @@ contains
       if (stored /= trim(fingerprint)) then
          close (unit)
          call error%set(ERROR_VALIDATION, "checkpoint "//this%path//" was written by a "// &
-                        "different calculation (fingerprint "//stored//", this run is "// &
-                        trim(fingerprint)//"). Its energies belong to another geometry, "// &
-                        "basis or method; reusing them would give a converged total for "// &
-                        "neither. Point system.checkpoint at another file, or delete this one.")
+                        "different calculation, or by an older version of this program "// &
+                        "(fingerprint "//stored//", this run is "//trim(fingerprint)//"). "// &
+                        "Its energies may belong to another geometry, basis or setting; "// &
+                        "reusing them could give a converged total for neither. Point "// &
+                        "system.checkpoint at another file, or delete this one.")
          return
       end if
 
@@ -192,13 +233,20 @@ contains
       allocate (this%scf_status(capacity))
       allocate (this%homo(capacity), this%lumo(capacity), this%has_orbitals(capacity))
       n = 0
+      n_lines = 1
+      last_was_taken = .false.
 
       do
          call read_record(unit, line, ios)
          if (ios /= 0) exit
-         if (len_trim(line) == 0) cycle
-         ! A short read here is the last line of a job that was killed while
-         ! writing it. Expected, and not an error.
+         n_lines = n_lines + 1
+         last_was_taken = .false.
+         ! A record has as many entries as were written, no fewer and no more:
+         ! an older version went on writing where a killed job had stopped, and
+         ! the first entries of such a line read as a record with a cut energy.
+         n_entries = count_entries(line)
+         if (n_entries /= this%term_width + ENTRIES_BESIDE_TERM .and. &
+             n_entries /= this%term_width + ENTRIES_WITHOUT_PAIR) cycle
          ! Orbitals are read separately so a checkpoint written before this
          ! column existed still loads -- it simply has no frontier pair.
          orbitals_in = 0
@@ -206,13 +254,13 @@ contains
          lumo_in = 0.0_dp
          read (line, *, iostat=ios) level, (row(islot), islot=1, this%term_width), &
             energy, status_code, orbitals_in, homo_in, lumo_in
-         if (ios /= 0) then
+         if (n_entries == this%term_width + ENTRIES_WITHOUT_PAIR) then
             orbitals_in = 0
             read (line, *, iostat=ios) level, (row(islot), islot=1, this%term_width), &
                energy, status_code
          end if
          if (ios /= 0) cycle
-         if (level < 1 .or. level > this%term_width) cycle
+         if (level < 1 .or. level /= count(row > 0)) cycle
 
          n = n + 1
          if (n > capacity) call grow(this, capacity)
@@ -222,12 +270,57 @@ contains
          this%homo(n) = homo_in
          this%lumo(n) = lumo_in
          this%has_orbitals(n) = (orbitals_in /= 0)
+         last_was_taken = .true.
       end do
       close (unit)
+      ! Without its end nothing says that a line's last number has all its
+      ! digits, whether or not it reads as a record.
+      if (cut_short .and. last_was_taken) n = n - 1
 
       this%n_loaded = n
       call sort_terms(this)
    end subroutine load_existing
+
+   function ends_without_newline(path) result(cut)
+      !! Whether a file stops in the middle of a line
+      character(len=*), intent(in) :: path
+      logical :: cut
+
+      character(len=1) :: last
+      integer(int64) :: n_bytes
+      integer :: unit, ios
+
+      cut = .false.
+      open (newunit=unit, file=path, status="old", action="read", access="stream", &
+            form="unformatted", iostat=ios)
+      if (ios /= 0) return
+      inquire (unit=unit, size=n_bytes)
+      if (n_bytes > 0) then
+         read (unit, pos=n_bytes, iostat=ios) last
+         cut = ios == 0 .and. last /= new_line(last)
+      end if
+      close (unit)
+   end function ends_without_newline
+
+   pure function count_entries(line) result(n)
+      !! How many blank-separated entries a line has
+      character(len=*), intent(in) :: line
+      integer :: n
+
+      integer :: i
+      logical :: inside
+
+      n = 0
+      inside = .false.
+      do i = 1, len(line)
+         if (line(i:i) == " ") then
+            inside = .false.
+         else if (.not. inside) then
+            inside = .true.
+            n = n + 1
+         end if
+      end do
+   end function count_entries
 
    subroutine read_record(unit, line, ios)
       !! The next line of a text file, of whatever length
@@ -385,6 +478,7 @@ contains
             call this%h5%lookup(term, found, energy, scf_status, natoms_local)
          end if
          if (present(n_atoms)) n_atoms = natoms_local
+         if (refused_unconverged(this, found, scf_status)) found = .false.
          return
       end if
 
@@ -397,12 +491,19 @@ contains
          mid = (lo + hi)/2
          order = compare(this%terms(mid, :), term, this%term_width)
          if (order == 0) then
+            ! A term computed again was appended again, and the sort is stable:
+            ! the last of equal terms is the newest.
+            do while (mid < this%n_loaded)
+               if (compare(this%terms(mid + 1, :), term, this%term_width) /= 0) exit
+               mid = mid + 1
+            end do
             found = .true.
             energy = this%energies(mid)
             scf_status = this%scf_status(mid)
             if (present(homo)) homo = this%homo(mid)
             if (present(lumo)) lumo = this%lumo(mid)
             if (present(has_orbitals)) has_orbitals = this%has_orbitals(mid)
+            if (refused_unconverged(this, found, scf_status)) found = .false.
             return
          end if
          if (order < 0) then
@@ -412,6 +513,21 @@ contains
          end if
       end do
    end subroutine checkpoint_lookup
+
+   function refused_unconverged(this, found, scf_status) result(refused)
+      !! Whether a stored term is one this run would have stopped on
+      class(checkpoint_t), intent(inout) :: this
+      logical, intent(in) :: found
+      integer, intent(in) :: scf_status
+      logical :: refused
+
+      refused = found .and. scf_status == SCF_NOT_CONVERGED .and. .not. this%keep_unconverged
+      if (.not. refused .or. this%told_unconverged) return
+      this%told_unconverged = .true.
+      call logger%warning("Checkpoint: "//this%path//" holds fragments whose SCF did not "// &
+                          "converge, and keywords.scf.allow_crap_scf is off. They are "// &
+                          "computed again.")
+   end function refused_unconverged
 
    subroutine require_term_width(this, term)
       !! Stop on a term that is not as long as the file's terms

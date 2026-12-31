@@ -1,0 +1,47 @@
+{
+    "schema": {
+        "name": "mqc-frag",
+        "version": "1.0"
+    },
+    "molecules": [
+        {
+            "xyz": "../../../sample_inputs/n2_stretched.xyz",
+            "molecular_charge": 0,
+            "molecular_multiplicity": 1
+        }
+    ],
+    "model": {
+        "method": "casscf",
+        "basis": "sto-3g"
+    },
+    "keywords": {
+        "scf": {
+            "maxiter": 200,
+            "tolerance": 1e-12
+        },
+        "mcscf": {
+            "n_active_electrons": 10,
+            "n_active_orbitals": 8,
+            "ormas": {
+                "subspaces": [
+                    1,
+                    2
+                ],
+                "min_electrons": [
+                    1,
+                    8
+                ],
+                "max_electrons": [
+                    2,
+                    9
+                ]
+            }
+        }
+    },
+    "system": {
+        "logger": {
+            "level": "Verbose"
+        }
+    },
+    "driver": "Energy"
+}

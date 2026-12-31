@@ -8,7 +8,7 @@ module mqc_method_xtb
    use mqc_physical_fragment, only: physical_fragment_t
    use mqc_error, only: ERROR_GENERIC, ERROR_VALIDATION
    use mqc_calculation_defaults, only: HESSIAN_METHOD_ANALYTIC, HESSIAN_METHOD_NUMERICAL, DEFAULT_DISPLACEMENT
-   use mqc_semi_numerical_hessian, only: finite_difference_hessian_energies
+   use mqc_semi_numerical_hessian, only: finite_difference_hessian_energies, carry_scf_status
    use pic_logger, only: logger => global_logger
 
    ! tblite imports (reuse from mqc_mbe)
@@ -512,6 +512,7 @@ contains
             return
          end if
          forward_gradients(i, :, :) = disp_result%gradient
+         call carry_scf_status(result, disp_result)
          ! Capture dipole for IR intensity calculation
          if (disp_result%has_dipole) then
             forward_dipoles(i, :) = disp_result%dipole
@@ -529,6 +530,7 @@ contains
             return
          end if
          backward_gradients(i, :, :) = disp_result%gradient
+         call carry_scf_status(result, disp_result)
          ! Capture dipole for IR intensity calculation
          if (disp_result%has_dipole) then
             backward_dipoles(i, :) = disp_result%dipole
@@ -568,6 +570,7 @@ contains
       end if
       result%energy = disp_result%energy
       result%has_energy = disp_result%has_energy
+      call carry_scf_status(result, disp_result)
       if (disp_result%has_gradient) then
          allocate (result%gradient(3, n_atoms))
          result%gradient = disp_result%gradient

@@ -2,6 +2,7 @@ target_sources(
   ${main_lib}
   PRIVATE mqc_czt_ao.f90
           mqc_czt_ao_data.f90
+          mqc_czt_angular_form.f90
           mqc_czt_integrals.F90
           mqc_czt_f12_integrals.F90
           mqc_czt_ecp.F90

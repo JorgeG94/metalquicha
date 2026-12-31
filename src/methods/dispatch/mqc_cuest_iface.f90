@@ -162,6 +162,10 @@ module mqc_cuest_iface
          !! `properties.bonding_analysis.adaptation_split`
       logical :: bonding_restrict_localization = .false.
       character(len=32) :: bonding_no_sharing_ci = "transform"
+      character(len=16) :: bonding_free_atom = "uhf"
+         !! `properties.bonding_analysis.free_atom`
+      integer, allocatable :: bonding_atom_charges(:)
+         !! `properties.bonding_analysis.atom_charges`
       character(len=64) :: bonding_minimal_basis = "aambs"
          !! The free-atom minimal basis the bonding analysis projects on
       real(dp) :: bonding_threshold = 1.0_dp
@@ -238,6 +242,8 @@ module mqc_cuest_iface
          !! Initial guess: 'core', 'gwh', 'sac', 'sad', 'sap', 'basis_set_projection',
          !! or 'auto'. 'auto' lets the backend pick -- the CPU path resolves it
          !! to 'sad' and cuEST to 'gwh'; an explicit spelling wins over both.
+      logical :: guess_set = .false.
+         !! The deck named it. `run_czt_mcscf` starts from 'gwh' where it did not.
       type(guess_step_t), allocatable :: guess_steps(:)
          !! The basis ladder for 'basis_set_projection', one entry per
          !! preliminary SCF in order. The target basis is `basis_set` and is not
@@ -295,6 +301,10 @@ contains
       settings%bonding_no_sharing = properties%bonding_no_sharing
       settings%bonding_adaptation_split = properties%bonding_adaptation_split
       settings%bonding_no_sharing_ci = properties%bonding_no_sharing_ci
+      settings%bonding_free_atom = properties%bonding_free_atom
+      if (allocated(properties%bonding_atom_charges)) then
+         settings%bonding_atom_charges = properties%bonding_atom_charges
+      end if
       settings%bonding_minimal_basis = properties%bonding_minimal_basis
       settings%bonding_restrict_localization = properties%bonding_restrict_localization
       settings%bonding_max_sweeps = properties%bonding_max_sweeps
@@ -354,6 +364,7 @@ contains
       settings%unrestricted = options%unrestricted
       settings%restricted_open = options%restricted_open
       settings%guess = options%guess
+      settings%guess_set = options%guess_set
       if (allocated(options%guess_steps)) settings%guess_steps = options%guess_steps
       settings%max_iter = options%max_iter
       settings%allow_crap_scf = options%allow_crap_scf

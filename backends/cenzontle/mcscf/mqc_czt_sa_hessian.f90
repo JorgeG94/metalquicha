@@ -70,8 +70,9 @@ module mqc_czt_sa_hessian
    use mqc_czt_casci, only: active_space_integrals
    use mqc_czt_mcscf, only: mcscf_fock_t, generalized_fock, orbital_gradient, &
                             rotation_parameters, rotation_matrix, &
-                            one_index_fock, transformed_potential, sa_density_matrices, &
+                            one_index_fock, sa_density_matrices, &
                             mo_integral_blocks, fock_from_blocks, &
+                            general_fock_from_blocks, one_index_active_integrals, &
                             approximate_hessian_diagonal
    use mqc_determinants, only: link_table_t, build_link_table
    use mqc_ci, only: absorb_one_electron, sigma_vector, ci_diagonal
@@ -301,60 +302,13 @@ contains
          !! `dm1`/`dm2` are a perturbation, not a state: omit the
          !! density-independent `2*FI` inactive-row constant. Default false.
 
-      real(dp), allocatable :: occupations(:, :), potential(:, :)
-      real(dp) :: accumulated
       logical :: skip_constant
-      integer :: n_mo, n_occ, n_inactive, n_active, i, t, u, v, w, n
 
       skip_constant = .false.
       if (present(delta_only)) skip_constant = delta_only
-
-      n_mo = state%n_mo
-      n_inactive = state%n_inactive
-      n_active = state%n_active
-      n_occ = n_inactive + n_active
-
-      allocate (occupations(n_mo, n_mo))
-      occupations = 0.0_dp
-      occupations(n_inactive + 1:n_occ, n_inactive + 1:n_occ) = dm1
-      allocate (potential(n_mo, n_occ))
-      call transformed_potential(state%a_block, state%b_block, n_occ, occupations, potential)
-
-      allocate (general(n_mo, n_mo))
-      general = 0.0_dp
-      if (skip_constant) then
-         do i = 1, n_inactive
-            do n = 1, n_mo
-               general(i, n) = 2.0_dp*potential(n, i)
-            end do
-         end do
-      else
-         do i = 1, n_inactive
-            do n = 1, n_mo
-               general(i, n) = 2.0_dp*(state%fock_sa%inactive(n, i) + potential(n, i))
-            end do
-         end do
-      end if
-
-      do t = 1, n_active
-         do n = 1, n_mo
-            accumulated = 0.0_dp
-            do u = 1, n_active
-               accumulated = accumulated + dm1(t, u)*state%fock_sa%inactive(n, n_inactive + u)
-            end do
-            do w = 1, n_active
-               do v = 1, n_active
-                  do u = 1, n_active
-                     accumulated = accumulated + dm2(t, u, v, w)* &
-                                   state%a_block(n, n_inactive + u, n_inactive + v, n_inactive + w)
-                  end do
-               end do
-            end do
-            general(n_inactive + t, n) = accumulated
-         end do
-      end do
-
-      deallocate (occupations, potential)
+      call general_fock_from_blocks(state%a_block, state%b_block, state%fock_sa%inactive, &
+                                    state%n_inactive, state%n_active, dm1, dm2, &
+                                    skip_constant, general)
    end subroutine cheap_generalized_fock
 
    subroutine one_index_active_hamiltonian(state, kappa, dh_eff, deri_act)
@@ -384,60 +338,9 @@ contains
       real(dp), allocatable, intent(out) :: dh_eff(:, :)          !! (n_active, n_active)
       real(dp), allocatable, intent(out) :: deri_act(:, :, :, :)  !! (n_active^4)
 
-      real(dp), allocatable :: d_inactive(:, :), v_inactive(:, :)
-      real(dp), allocatable :: left(:, :), right(:, :), comm_fi(:, :)
-      integer :: n_mo, n_occ, n_inactive, n_active, t, u, v, w, ta, ua, va, wa
-
-      n_mo = state%n_mo
-      n_inactive = state%n_inactive
-      n_active = state%n_active
-      n_occ = n_inactive + n_active
-
-      ! The inactive density's own one-index transform, verbatim from
-      ! `one_index_fock`: non-zero only where exactly one index is inactive.
-      allocate (d_inactive(n_mo, n_mo))
-      d_inactive = 0.0_dp
-      d_inactive(:, 1:n_inactive) = 2.0_dp*kappa(:, 1:n_inactive)
-      d_inactive(1:n_inactive, :) = d_inactive(1:n_inactive, :) - 2.0_dp*kappa(1:n_inactive, :)
-
-      allocate (v_inactive(n_mo, n_occ))
-      call transformed_potential(state%a_block, state%b_block, n_occ, d_inactive, v_inactive)
-
-      allocate (left(n_mo, n_mo), right(n_mo, n_mo))
-      call pic_gemm(state%fock_sa%inactive, kappa, left)
-      call pic_gemm(kappa, state%fock_sa%inactive, right)
-      allocate (comm_fi(n_mo, n_occ))
-      comm_fi = left(:, 1:n_occ) - right(:, 1:n_occ) + v_inactive
-
-      allocate (dh_eff(n_active, n_active))
-      do u = 1, n_active
-         ua = n_inactive + u
-         do t = 1, n_active
-            ta = n_inactive + t
-            dh_eff(t, u) = comm_fi(ta, ua)
-         end do
-      end do
-
-      allocate (deri_act(n_active, n_active, n_active, n_active))
-      do w = 1, n_active
-         wa = n_inactive + w
-         do v = 1, n_active
-            va = n_inactive + v
-            do u = 1, n_active
-               ua = n_inactive + u
-               do t = 1, n_active
-                  ta = n_inactive + t
-                  deri_act(t, u, v, w) = &
-                     dot_product(kappa(:, ta), state%a_block(:, ua, va, wa)) &
-                     + dot_product(kappa(:, ua), state%b_block(ta, :, va, wa)) &
-                     + dot_product(kappa(:, va), state%a_block(ta, ua, :, wa)) &
-                     + dot_product(kappa(:, wa), state%a_block(ta, ua, :, va))
-               end do
-            end do
-         end do
-      end do
-
-      deallocate (d_inactive, v_inactive, left, right, comm_fi)
+      call one_index_active_integrals(state%a_block, state%b_block, state%fock_sa%inactive, &
+                                      state%n_inactive, state%n_active, kappa, dh_eff, &
+                                      deri_act)
    end subroutine one_index_active_hamiltonian
 
    subroutine project_ci_block(state, v)

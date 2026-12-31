@@ -261,6 +261,7 @@ contains
       options%unrestricted = config%scf%unrestricted
       options%restricted_open = config%scf%restricted_open
       options%guess = config%scf%guess
+      options%guess_set = config%scf%guess_set
       if (allocated(config%scf%guess_steps)) options%guess_steps = config%scf%guess_steps
       options%max_iter = config%scf%max_iter
       options%allow_crap_scf = config%scf%allow_crap_scf
@@ -413,6 +414,12 @@ contains
       end if
       m%options%avas_threshold = config%mcscf%avas_threshold
       m%options%full_valence = config%mcscf%full_valence
+      m%options%ormas_lone_pair_holes = config%mcscf%ormas_lone_pair_holes
+      if (allocated(config%mcscf%ormas_lone_pairs)) then
+         m%options%ormas_lone_pairs = config%mcscf%ormas_lone_pairs
+      end if
+      m%options%ormas_atomic_partition = config%mcscf%ormas_atomic_partition
+      m%options%ormas_coupled_steps = config%mcscf%ormas_coupled_steps
       if (allocated(config%mcscf%ormas_subspaces)) then
          m%options%ormas_subspaces = config%mcscf%ormas_subspaces
          m%options%ormas_min_electrons = config%mcscf%ormas_min_electrons
@@ -446,9 +453,15 @@ contains
       end if
 
       ! Convergence
+      m%options%hold_core = config%mcscf%freeze_core
+      m%options%n_held_core = config%mcscf%n_frozen_core
+      if (allocated(config%mcscf%checkpoint)) then
+         m%options%orbital_checkpoint = config%mcscf%checkpoint
+      end if
       m%options%max_macro_iter = config%mcscf%max_macro_iter
       m%options%max_micro_iter = config%mcscf%max_micro_iter
       m%options%orbital_tol = config%mcscf%orbital_convergence
+      m%options%orbital_tol_set = config%mcscf%orbital_convergence_set
       m%options%ci_tol = config%mcscf%ci_convergence
 
       ! PT2 corrections

@@ -43,9 +43,10 @@ triplet among its four lowest determinants), and an unrestricted state
 average would mix whatever spins the Davidson happened to converge to. With
 a singlet reference the Davidson is restricted to the symmetric
 alpha/beta subspace whenever ``n_states > 1``, which excludes every
-non-singlet root exactly rather than approximately. Every state's
-``<S^2>`` reaches the output so a spin mix-up would be visible if the
-restriction were ever wrong.
+triplet root exactly rather than approximately. **It does not exclude a
+quintet**, which is symmetric too. Every state's ``<S^2>`` reaches the output,
+and a root that is not a singlet is named in a warning; the average is not
+changed for it.
 
 Refused rather than silently ignored
 =====================================

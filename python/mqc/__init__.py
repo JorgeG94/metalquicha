@@ -834,7 +834,8 @@ class Result:
             Rows one to four, rows five to seven, and all seven, each with
             the same three parts.
         ``atoms``
-            Per atom: the ``free_atom`` and ``quasi_atom`` energies and the
+            Per atom: the ``charge`` it was measured with (zero, or one for a
+            bare proton), the ``free_atom`` and ``quasi_atom`` energies and the
             three intra-atomic steps between them, each with ``energy``,
             ``kinetic``, ``nuclear_attraction``, ``electron_repulsion`` and
             the same again by ``shells`` (``valence``, ``core_valence``,
@@ -844,8 +845,8 @@ class Result:
             projection on the determinants that leave every atom neutral, and
             that projection's squared norm.
         ``s2``
-            ``<S^2>`` of that full valence wave function: zero to rounding,
-            since only a singlet is resolved.
+            ``<S^2>`` of that full valence wave function: ``S(S+1)`` to
+            rounding, of the spin the multiplicity names.
         ``free_atom``
             Which free atom the molecule was measured against, in words.
 

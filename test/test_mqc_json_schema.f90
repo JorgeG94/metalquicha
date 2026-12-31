@@ -332,16 +332,24 @@ contains
 
    subroutine test_ecp_mcscf(error)
       !! The MCSCF path does not carry a potential yet. Refused rather than
-      !! ignored, which is the difference between an error and a wrong answer.
+      !! ignored, which is the difference between an error and a wrong answer,
+      !! and under each name of the method: "mcscf" once got through.
       type(error_type), allocatable, intent(out) :: error
 
-      call write_deck([character(len=200) :: &
-                       '"schema": {"name": "t", "version": "1.0"},', &
-                       '"model": {"method": "casscf", "basis": "def2-svp", "ecp": "def2-ecp"},', &
-                       '"driver": "Energy",', &
-                       '"molecules": [{"symbols": ["I", "H"], "geometry": [0,0,0, 0,0,1.609],', &
-                       '  "molecular_charge": 0, "molecular_multiplicity": 1}]'])
-      call expect_rejected(error, "MCSCF", "an ECP on a CASSCF deck")
+      character(len=6), parameter :: METHODS(3) = [character(len=6) :: "mcscf", "casscf", "casci"]
+      integer :: k
+
+      do k = 1, size(METHODS)
+         call write_deck([character(len=200) :: &
+                          '"schema": {"name": "t", "version": "1.0"},', &
+                          '"model": {"method": "'//trim(METHODS(k))// &
+                          '", "basis": "def2-svp", "ecp": "def2-ecp"},', &
+                          '"driver": "Energy",', &
+                          '"molecules": [{"symbols": ["I", "H"], "geometry": [0,0,0, 0,0,1.609],', &
+                          '  "molecular_charge": 0, "molecular_multiplicity": 1}]'])
+         call expect_rejected(error, "MCSCF", "an ECP on a "//trim(METHODS(k))//" deck")
+         if (allocated(error)) return
+      end do
    end subroutine test_ecp_mcscf
 
    subroutine test_ecp_sapt(error)

@@ -39,6 +39,7 @@ module mqc_rdm
    public :: transition_rdms
    public :: rdm_energy
    public :: spin_squared
+   public :: spin_square_of_density
 
    integer, parameter :: COLUMN_CHUNK = 2048
       !! Determinant columns per thread-local contraction. Large enough that
@@ -340,8 +341,8 @@ contains
       !! a fixed-`(n_alpha, n_beta)` CI, and `<S_-S_+> = ||S_+ Psi||^2` for a
       !! real vector. `S_+ Psi` lives in the `(n_alpha + 1, n_beta - 1)` string
       !! space, which is built here. `ci` is indexed by `generate_strings`
-      !! order, as `run_czt_casci`'s vectors are. The spin-traced RDMs cannot
-      !! give this: it needs the opposite-spin exchange part of the 2-RDM.
+      !! order, as `run_czt_casci`'s vectors are. `spin_square_of_density` is
+      !! the same number from the two-particle density, where there is one.
       !! Zero whenever `error` is set, on entry or on return.
       integer, intent(in) :: n_active, n_alpha, n_beta
       real(dp), intent(in) :: ci(:, :)      !! (n_alpha_strings, n_beta_strings)
@@ -397,6 +398,26 @@ contains
       s2 = s2 + sum(shifted**2)
       deallocate (shifted, strings_a, strings_b, strings_a2, strings_b2)
    end function spin_squared
+
+   pure function spin_square_of_density(dm2, n_electrons) result(s_squared)
+      !! `<S^2>` of a wave function from its spin-traced two-particle density
+      !!
+      !! `-N(N-4)/4 - (1/2) sum_pq dm2(p,q,q,p)`, with `dm2` as
+      !! `active_space_rdms` writes it. Over the active orbitals and electrons
+      !! alone: closed inactive shells add nothing.
+      real(dp), intent(in) :: dm2(:, :, :, :)   !! (n_active, n_active, n_active, n_active)
+      integer, intent(in) :: n_electrons        !! Active, both spins
+      real(dp) :: s_squared
+
+      integer :: p, q
+
+      s_squared = -0.25_dp*real(n_electrons, dp)*real(n_electrons - 4, dp)
+      do q = 1, size(dm2, 1)
+         do p = 1, size(dm2, 1)
+            s_squared = s_squared - 0.5_dp*dm2(p, q, q, p)
+         end do
+      end do
+   end function spin_square_of_density
 
    pure function above_parity(string, p) result(parity)
       !! `+1`/`-1` by the parity of how many occupied orbitals sit above `p`

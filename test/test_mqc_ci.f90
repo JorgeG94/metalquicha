@@ -47,6 +47,7 @@ contains
                   new_unittest("diagonal_matches_the_matrix", test_diagonal), &
                   new_unittest("blocking_is_exact", test_blocking), &
                   new_unittest("the_two_routes_agree", test_routes), &
+                  new_unittest("a_nearly_even_vector_is_not_even", test_near_parity), &
                   new_unittest("refusals", test_refusals) &
                   ]
    end subroutine collect_mqc_ci_tests
@@ -467,8 +468,10 @@ contains
       !!
       !! * the tensor: a Hamiltonian; one with the spin penalty, whose
       !!   antisymmetric pairs carry a diagonal; one with a full antisymmetric
-      !!   block; and one that mixes the two kinds of pair, which the paired
-      !!   route cannot take and has to notice;
+      !!   block; one that mixes the two kinds of pair, which the paired
+      !!   route cannot take and has to notice; and one it can take that is not
+      !!   its own transpose, as every Hamiltonian is, so that multiplying by
+      !!   the transpose would show;
       !! * the vector: no symmetry, even, odd;
       !! * the electrons: as many of each spin, where the half-vector route
       !!   applies, and not.
@@ -511,7 +514,7 @@ contains
             end do
          end do
 
-         do tensor = 1, 4
+         do tensor = 1, 5
             folded = plain
             select case (tensor)
             case (2)
@@ -527,9 +530,14 @@ contains
                do rs = 1, WIDE*WIDE
                   folded(:, rs) = folded(:, rs) + 0.3_dp*odd_pair*even_pair(rs)
                end do
+            case (5)
+               do rs = 1, WIDE*WIDE
+                  folded(:, rs) = folded(:, rs) + 0.3_dp*even_pair*even_pair(rs)**2 &
+                                  + 0.3_dp*odd_pair*odd_pair(rs)**3
+               end do
             end select
 
-            ! The first three have to take the paired route and the fourth
+            ! All but the fourth have to take the paired route and the fourth
             ! must not: agreement alone would hold if every tensor were sent
             ! down the general one.
             call check(error, takes_paired_route(folded, WIDE) .eqv. (tensor /= 4), &
@@ -562,6 +570,51 @@ contains
          call beta%destroy()
       end do
    end subroutine test_routes
+
+   subroutine test_near_parity(error)
+      !! A vector even but for rounding has the image of that vector, not of
+      !! its even part
+      !!
+      !! The half-vector route returns an image that is even to the bit. For a
+      !! vector carrying an odd part of 2e-13 that is another vector's, and a
+      !! Davidson that keeps the one it handed in has a residual no correction
+      !! lowers, of the energy times what was dropped. The odd part of the
+      !! image is what is looked at: next to the whole of it 2e-13 is nothing.
+      type(error_type), allocatable, intent(out) :: error
+      type(error_t) :: err
+      integer, parameter :: WIDE = 7
+      real(dp), allocatable :: h1e(:, :), eri(:, :, :, :), folded(:, :)
+      real(dp), allocatable :: ci(:, :), sigma(:, :), reference(:, :)
+      type(link_table_t) :: alpha, beta
+      integer :: ia, ib, n
+
+      call wide_integrals(WIDE, h1e, eri)
+      call absorb_one_electron(h1e, eri, 6, folded, err)
+      call build_link_table(WIDE, 3, alpha, err)
+      call build_link_table(WIDE, 3, beta, err)
+      call check(error,.not. err%has_error(), "the setup should succeed")
+      if (allocated(error)) return
+      n = alpha%n_strings
+      allocate (ci(n, n), sigma(n, n), reference(n, n))
+      do ib = 1, n
+         do ia = 1, n
+            ci(ia, ib) = 1.0_dp/real(ia + ib, dp) + 2.0e-13_dp*sin(real(3*ia + 7*ib, dp))
+         end do
+      end do
+
+      call sigma_vector(folded, ci, alpha, beta, sigma, err)
+      call check(error,.not. err%has_error(), "the sigma build should succeed")
+      if (allocated(error)) return
+      call sigma_general(folded, ci, alpha, beta, reference)
+      sigma = sigma - transpose(sigma)
+      reference = reference - transpose(reference)
+      call check(error, maxval(abs(reference)) > 1.0e-13_dp, "the comparison is of nothing")
+      if (allocated(error)) return
+      call check(error, maxval(abs(sigma - reference)) < 0.1_dp*maxval(abs(reference)), &
+                 "the odd part of a nearly even vector was dropped")
+      call alpha%destroy()
+      call beta%destroy()
+   end subroutine test_near_parity
 
    subroutine wide_integrals(norb, h1e, eri)
       !! The model Hamiltonian of `model_integrals`, over any number of orbitals

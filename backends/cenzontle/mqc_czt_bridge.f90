@@ -392,7 +392,7 @@ module mqc_czt_bridge
       end subroutine run_czt_mayer_bond_orders
 
       module subroutine run_czt_bonding_analysis(settings, mol, fragment, symbols, orbitals, nelec, &
-                                                 result, spin_density)
+                                                 result, spin_density, open_shell_orbitals)
          !! The quasi-atomic bonding analysis of one converged determinant
          implicit none
          type(cuest_scf_settings_t), intent(in) :: settings
@@ -407,6 +407,10 @@ module mqc_czt_bridge
             !! reference that has both. Under `model.unrestricted` this decides
             !! whether the solution is the closed shell the analysis reads
             !! `orbitals` as; absent, it is taken not to be.
+         logical, intent(in), optional :: open_shell_orbitals
+            !! `orbitals` are a restricted open shell's, the doubly occupied ones
+            !! first and the `multiplicity - 1` singly occupied ones after them.
+            !! Absent, an open shell is refused.
       end subroutine run_czt_bonding_analysis
 
       module subroutine run_czt_atomic_charges(settings, mol, charge, total_density, result, spin_density)

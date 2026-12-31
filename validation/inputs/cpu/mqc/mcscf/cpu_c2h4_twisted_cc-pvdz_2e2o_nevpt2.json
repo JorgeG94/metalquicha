@@ -23,7 +23,8 @@
             "n_active_electrons": 2,
             "n_active_orbitals": 2,
             "max_macro_iter": 300,
-            "pt2": "nevpt2"
+            "pt2": "nevpt2",
+            "orbital_convergence": 1e-08
         }
     },
     "system": {

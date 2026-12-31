@@ -1,0 +1,41 @@
+{
+  "schema": {
+    "name": "mqc-frag",
+    "version": "1.0"
+  },
+  "molecules": [
+    {
+      "xyz": "c2f4.xyz",
+      "molecular_charge": 0,
+      "molecular_multiplicity": 1
+    }
+  ],
+  "model": {
+    "method": "casscf",
+    "basis": "6-311++g(3df,3pd)"
+  },
+  "keywords": {
+    "scf": {
+      "maxiter": 200,
+      "tolerance": 1e-11
+    },
+    "mcscf": {
+      "full_valence": true,
+      "optimize_orbitals": true,
+      "ormas": {
+        "lone_pair_holes": 0
+      },
+      "orbital_convergence": 1e-07
+    },
+    "optimization": {
+      "max_steps": 60,
+      "gradient_tolerance": 1e-05
+    }
+  },
+  "system": {
+    "logger": {
+      "level": "Verbose"
+    }
+  },
+  "driver": "Optimize"
+}

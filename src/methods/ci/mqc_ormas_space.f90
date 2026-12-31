@@ -17,7 +17,7 @@ module mqc_ormas_space
    !!
    !! No point-group symmetry: nothing here is blocked by irrep, and
    !! `alpha_base` is stored per string rather than recomputed from its class.
-   use pic_types, only: int64, int32
+   use pic_types, only: dp, int64, int32
    use pic_io, only: to_char
    use mqc_error, only: error_t, ERROR_VALIDATION
    use mqc_determinants, only: generate_strings, string_address
@@ -26,6 +26,7 @@ module mqc_ormas_space
    private
 
    public :: MAX_SUBSPACES
+   public :: MAX_DETERMINANTS
    public :: ormas_space_t
    public :: build_ormas_space
    public :: determinant_address
@@ -39,6 +40,11 @@ module mqc_ormas_space
    integer, parameter :: MAX_SUBSPACES = 16
       !! Each subspace is another factor in the class count, so a partition
       !! needing more than this is a mistake rather than a calculation.
+
+   integer(int64), parameter :: MAX_DETERMINANTS = 2_int64**40
+      !! Determinants a space, or its closure, may have: 1.1e12, a vector of 9
+      !! terabytes. Addresses are 64-bit and what holds one element for each is
+      !! indexed so; strings, and places within one string's row, are 32-bit.
 
    type :: ormas_space_t
       !! A partition of the active orbitals, and the addressing it implies
@@ -364,20 +370,15 @@ contains
          row_length(ga) = running
       end do
 
+      n_determinants = 0_int64
+      call check_determinant_count(grid, alpha_size, beta_size, error)
+      if (error%has_error()) return
       total = 0_int64
       do ga = 1, n_alpha_classes
          class_base(ga) = total
          total = total + alpha_size(ga)*row_length(ga)
       end do
       n_determinants = total
-
-      if (total > int(huge(1_int32), int64)) then
-         call error%set(ERROR_VALIDATION, "this partition has "//to_char(total)// &
-                        " determinants, past what a default integer can address and "// &
-                        "far past what the expansion could be stored for. Tighten the "// &
-                        "subspace windows or shrink the active space.")
-         return
-      end if
 
       allocate (alpha_base(size(alpha_string_class)))
       do a = 1, size(alpha_string_class)
@@ -488,6 +489,57 @@ contains
       call move_alloc(kept, classes)
    end subroutine keep_classes
 
+   subroutine check_size(space, error)
+      !! Refuse what there are no numbers for, before a table of its strings is made
+      type(ormas_space_t), intent(in) :: space
+      type(error_t), intent(inout) :: error
+
+      integer(int64) :: alpha_size(space%n_alpha_classes), beta_size(space%n_beta_classes)
+      integer :: g
+
+      do g = 1, space%n_alpha_classes
+         alpha_size(g) = class_size(space%n_orbitals, space%alpha_class(:, g))
+      end do
+      do g = 1, space%n_beta_classes
+         beta_size(g) = class_size(space%n_orbitals, space%beta_class(:, g))
+      end do
+      if (max(sum(real(alpha_size, dp)), sum(real(beta_size, dp))) > &
+          real(huge(1_int32), dp)) then
+         call error%set(ERROR_VALIDATION, "this active space of "// &
+                        to_char(space%n_active_orbitals)//" orbitals has more occupation "// &
+                        "strings than the "//to_char(huge(1_int32))//" this code numbers. "// &
+                        "Shrink the active space.")
+         return
+      end if
+      call check_determinant_count(space%compatible, alpha_size, beta_size, error)
+   end subroutine check_size
+
+   subroutine check_determinant_count(grid, alpha_size, beta_size, error)
+      !! Refuse more determinants than `MAX_DETERMINANTS`
+      !!
+      !! In floating point: a sum of products of string counts can pass what 64
+      !! bits hold.
+      logical, intent(in) :: grid(:, :)   !! (beta class, alpha class)
+      integer(int64), intent(in) :: alpha_size(:), beta_size(:)
+      type(error_t), intent(inout) :: error
+
+      real(dp) :: determinants
+      character(len=12) :: text
+      integer :: ga
+
+      determinants = 0.0_dp
+      do ga = 1, size(alpha_size)
+         determinants = determinants + real(alpha_size(ga), dp)* &
+                        sum(real(beta_size, dp), mask=grid(:, ga))
+      end do
+      if (determinants <= real(MAX_DETERMINANTS, dp)) return
+      write (text, "(es9.2)") determinants
+      call error%set(ERROR_VALIDATION, "this partition has "//trim(adjustl(text))// &
+                     " determinants, or reaches as many with one excitation, past the "// &
+                     to_char(MAX_DETERMINANTS)//" this code addresses. Tighten the "// &
+                     "subspace windows or shrink the active space.")
+   end subroutine check_determinant_count
+
    subroutine build_addressing(space, error)
       !! The space's own addressing, from its compatibility grid
       type(ormas_space_t), intent(inout) :: space
@@ -580,6 +632,8 @@ contains
       call drop_unreachable_classes(space)
       call build_grid(space)
 
+      call check_size(space, error)
+      if (error%has_error()) return
       call class_string_tables(space%alpha_class, space%n_orbitals, &
                                space%alpha_class_size, space%alpha_offset, &
                                space%alpha_string_class)

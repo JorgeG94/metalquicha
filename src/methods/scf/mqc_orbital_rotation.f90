@@ -45,6 +45,7 @@ module mqc_orbital_rotation
    public :: level_shifted_step
    public :: rotation_hessian_t
    public :: subspace_newton_step
+   public :: step_control_t
    public :: MIN_CURVATURE, SADDLE_CURVATURE, MAX_ROTATION, MIN_ROTATION
    public :: ENERGY_RESOLUTION, TRUST_GROWTH
 
@@ -96,6 +97,13 @@ module mqc_orbital_rotation
       !! Smallest diagonal element the preconditioner divides by
    real(dp), parameter :: LINEAR_DEPENDENCE = 1.0e-8_dp
       !! Norm below which an orthogonalised direction is taken as already spanned
+
+   type :: step_control_t
+      !! How `subspace_newton_step` looks for its step
+      integer :: max_subspace = DEFAULT_SUBSPACE   !! Vectors the subspace may hold
+      real(dp) :: tolerance = DEFAULT_SUBSPACE_TOLERANCE
+         !! Residual of the projected equations, relative to the gradient
+   end type step_control_t
 
    type, abstract :: rotation_hessian_t
       !! An orbital Hessian that can be applied to a vector of rotation
@@ -256,7 +264,7 @@ contains
    end subroutine level_shifted_step
 
    subroutine subspace_newton_step(hessian, diagonal, gradient, escape, step, lowest, &
-                                   predicted, products, error, max_subspace, tolerance)
+                                   predicted, products, error, control)
       !! The trust-region Newton step, from Hessian-vector products alone
       !!
       !! Builds a Krylov subspace off the preconditioned gradient, projects the
@@ -290,11 +298,9 @@ contains
       integer, intent(out) :: products
          !! Hessian-vector products spent
       type(error_t), intent(inout) :: error
-      integer, intent(in), optional :: max_subspace
-         !! Default `DEFAULT_SUBSPACE`
-      real(dp), intent(in), optional :: tolerance
-         !! Default `DEFAULT_SUBSPACE_TOLERANCE`
+      type(step_control_t), intent(in), optional :: control   !! Defaults if absent
 
+      type(step_control_t) :: how
       real(dp), allocatable :: basis(:, :), image(:, :)
       real(dp), allocatable :: small(:, :), small_gradient(:), amplitude(:)
       real(dp), allocatable :: residual(:), direction(:)
@@ -310,11 +316,9 @@ contains
       if (error%has_error()) return
       if (n_param < 1) return
 
-      nmax = DEFAULT_SUBSPACE
-      if (present(max_subspace)) nmax = max_subspace
-      nmax = max(1, min(nmax, n_param))
-      stop_at = DEFAULT_SUBSPACE_TOLERANCE
-      if (present(tolerance)) stop_at = tolerance
+      if (present(control)) how = control
+      nmax = max(1, min(how%max_subspace, n_param))
+      stop_at = how%tolerance
 
       allocate (basis(n_param, nmax), image(n_param, nmax))
       allocate (residual(n_param), direction(n_param))

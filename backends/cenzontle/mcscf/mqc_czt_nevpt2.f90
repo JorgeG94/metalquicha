@@ -154,6 +154,11 @@ contains
          call run_czt_casci(mol, orbitals, n_inactive, n_active, n_alpha, n_beta, casci, &
                             error, tolerance=SELF_SOLVE_TOLERANCE, eri_packed=eri)
          if (error%has_error()) return
+         if (.not. casci%converged) then
+            call error%set(ERROR_VALIDATION, "the CI behind NEVPT2 did not converge in "// &
+                           to_char(casci%iterations)//" iterations.")
+            return
+         end if
          ci = casci%ci_vector
          dm1 = casci%dm1
          result%reference_energy = casci%energy

@@ -27,7 +27,10 @@ What is rebuilt here, in numpy over PySCF integrals:
   loops the Fortran uses;
 * the free atoms: unrestricted Hartree-Fock at the ground term's multiplicity in the
   atom's own functions, and the minimal set of orbitals read off its
-  spherically averaged density.
+  spherically averaged density; or, by `free_atoms=`, the full valence MCSCF
+  of the ground term averaged over its components, which reproduces the
+  paper's Table 2 when solved in Cartesian d and f functions
+  (`mcscf_free_atom`).
 
 **The basis comes out of this repository's own `basis_sets/`**, and so does
 the accurate atomic minimal basis. Coordinates are in Bohr, as the Fortran
@@ -35,7 +38,26 @@ tests give them.
 
     python3 tools/cpu_validation/ieda_formation_reference.py           # all cases
     python3 tools/cpu_validation/ieda_formation_reference.py water_sto3g
+    python3 tools/cpu_validation/ieda_formation_reference.py --free-atoms=mcscf water_631g
     python3 tools/cpu_validation/ieda_formation_reference.py --casscf water_631g
+    python3 tools/cpu_validation/ieda_formation_reference.py --lone-pair-holes=1 water_631g
+    python3 tools/cpu_validation/ieda_formation_reference.py --lone-pair-holes=1 --atomic water_631g
+
+`--lone-pair-holes` is the occupation-restricted wave function of
+`mcscf.ormas.lone_pair_holes` with `restrict_localization`: the localized
+one-centre lone pairs apart from the bonds, and quasi-atomic orbitals that mix
+no lone-pair orbital with a bonding one. `--atomic` beside it optimises the
+orbitals with every lone pair held to one atom.
+
+An open shell names its unpaired electrons, and an ion which atom carries the
+charge (`OPEN_SHELLS`). H2+ is held to the closed one-electron expressions by
+
+    python3 tools/cpu_validation/ieda_formation_reference.py --check-h2-cation
+
+The tables of `test/test_mqc_free_atoms.f90`, every multiconfigurational free
+atom in both forms, are printed as the test holds them by
+
+    python3 tools/cpu_validation/ieda_formation_reference.py --atom-tables
 """
 
 import json
@@ -43,12 +65,12 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from pyscf import ao2mo, fci, gto, mcscf, scf
-from scipy.sparse.linalg import LinearOperator, cg, minres
+from pyscf import ao2mo, fci, gto, lo, mcscf, scf
+from scipy.sparse.linalg import LinearOperator, cg, eigsh, minres
 from pyscf.fci import cistring
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from free_atom_reference import lowest_uhf  # noqa: E402
+from free_atom_reference import GROUND_MULTIPLICITY, lowest_uhf  # noqa: E402
 from gen_cpu_validation import (  # noqa: E402
     BASIS_DIR,
     CARTESIAN,
@@ -101,6 +123,20 @@ CASES = {
     "water_631g": ([("O", (0.0, 0.0, 0.0)),
                     ("H", (0.0, 1.43, 1.11)),
                     ("H", (0.0, -1.43, 1.11))], "6-31g"),
+    # Its lone pairs turn about the N-F bond almost freely: sweeps of pairwise
+    # rotations have not settled them after thousands. Angstrom.
+    "nh2f_631g": ([("N", (0.0, 0.0, 0.0)), ("F", (0.0, 0.0, 1.43)),
+                   ("H", (0.80, -0.45, -0.35)),
+                   ("H", (-0.80, -0.45, -0.35))], "6-31g", "Angstrom"),
+    # With two holes held to the oxygen its point of C2v symmetry is a saddle, and
+    # the minimum has one hydrogen unlike the other: `--lone-pair-holes=2 --atomic
+    # --kick=0.05`. Hours. Angstrom.
+    "ch2o_ccpvdz": ([("C", (0.0, 0.0, 0.0)), ("O", (0.0, 0.0, 1.21)),
+                     ("H", (0.94, 0.0, -0.58)), ("H", (-0.94, 0.0, -0.58))],
+                    "cc-pvdz", "Angstrom"),
+    # Its F-C stretched by a tenth: `--lone-pair-holes=1 --atomic`. Hours.
+    "fcn_631g": ([("F", (0.0, 0.0, -1.3882)), ("C", (0.0, 0.0, 0.0)),
+                  ("N", (0.0, 0.0, 1.159))], "6-31g", "Angstrom"),
     "methane_sto3g": ([("C", (0.0, 0.0, 0.0))]
                       + [("H", p) for p in tetrahedral(2.05)], "sto-3g"),
     # The fluorine 2s lies below the potassium 3p: a core counted from the
@@ -123,6 +159,24 @@ CASES = {
     # minutes each, and not run unless named.
     "ethane_sto3g": (ETHANE, "sto-3g", "Angstrom"),
     "ethane_631g": (ETHANE, "6-31g", "Angstrom"),
+    # Open shells, whose spin and ions are in `OPEN_SHELLS`. Bohr.
+    "h2_cation_631g": (diatomic("H", "H", 2.0), "6-31g"),
+    "h2_cation_far_631g": (diatomic("H", "H", 14.0), "6-31g"),
+    "ch3_631g": ([("C", (0.0, 0.0, 0.0)), ("H", (2.04, 0.0, 0.0)),
+                  ("H", (-1.02, 1.7667, 0.0)), ("H", (-1.02, -1.7667, 0.0))], "6-31g"),
+    "oh_631g": (diatomic("O", "H", 1.85), "6-31g"),
+    "nh_631g": (diatomic("N", "H", 1.96), "6-31g"),
+    "o2_triplet_631g": (diatomic("O", "O", 2.282), "6-31g"),
+}
+
+#: name: (unpaired electrons, charge of each atom or None for all neutral)
+OPEN_SHELLS = {
+    "h2_cation_631g": (1, [0, 1]),
+    "h2_cation_far_631g": (1, [0, 1]),
+    "ch3_631g": (1, None),
+    "oh_631g": (1, None),
+    "nh_631g": (2, None),
+    "o2_triplet_631g": (2, None),
 }
 
 
@@ -147,8 +201,9 @@ def aambs_shells(symbol, tables):
     return shells, angular, entry["n_core_orbitals"], entry["n_valence_orbitals"]
 
 
-def build(atoms, basis, spin=0, unit="Bohr"):
+def build(atoms, basis, spin=0, unit="Bohr", charge=0):
     mol = gto.Mole()
+    mol.charge = charge
     mol.atom = [(s, tuple(xyz)) for s, xyz in atoms]
     mol.unit = unit
     symbols = {s for s, _ in atoms}
@@ -167,6 +222,7 @@ def build_minimal(atoms, tables, unit="Bohr"):
     mol.unit = unit
     mol.basis = {s: aambs_shells(s, tables)[0] for s in {s for s, _ in atoms}}
     mol.cart = False
+    mol.spin = None      # overlaps only: whatever the electron count allows
     mol.verbose = 0
     mol.build()
     return mol
@@ -289,6 +345,115 @@ def quasi_atomic(space, mixed, ranges):
     return space @ orthogonal, atom_of, orthogonal
 
 
+def quasi_atomic_apart(space, mixed, ranges, sizes):
+    """Quasi-atomic orbitals that mix no two blocks of `space`.
+
+    Every atom offers each block the orbitals of it that look most like its
+    own, and a block keeps the strongest offers until it is full.
+    """
+    n = space.shape[1]
+    rotation = np.zeros((n, n))
+    atom_of, at = [], 0
+    for size in sizes:
+        proj = space[:, at:at + size].T @ mixed
+        offers = []
+        for a, (off, cnt) in enumerate(ranges):
+            if cnt == 0:
+                continue
+            u, s, _ = np.linalg.svd(proj[:, off:off + cnt], full_matrices=False)
+            offers += [(-s[i], a, u[:, i]) for i in range(len(s)) if s[i] > 1e-5]
+        offers.sort(key=lambda o: o[0])
+        kept = sorted(offers[:size], key=lambda o: o[1])
+        mine = np.array([o[1] for o in kept])
+        block = np.column_stack([o[2] for o in kept])
+        rotation[at:at + size, at:at + size] = refine(
+            block @ inv_sqrt(block.T @ block), proj, mine, ranges)
+        atom_of += list(mine)
+        at += size
+    return space @ rotation, np.array(atom_of), rotation
+
+
+def lone_pairs_first(mol, space, n_occ, mixed, ranges):
+    """The occupied orbitals of `space` localized, one-centre ones in front.
+
+    Returns the reordered space and the number of lone pairs: the localized
+    orbitals with nine tenths of themselves on the quasi-atomic orbitals of
+    one atom.
+    """
+    localizer = lo.Boys(mol, space[:, :n_occ])
+    localizer.conv_tol = 1e-13
+    localizer.conv_tol_grad = 1e-9
+    # From canonical orbitals the gradient vanishes by symmetry at saddles --
+    # water's keeps one lone pair of the two -- so follow the Hessian out of
+    # them until there is nothing to follow.
+    localized = localizer.kernel()
+    for _ in range(20):
+        localized, stable = localizer.stability(return_status=True)
+        if stable:
+            break
+        localized = localizer.kernel(localized)
+    else:
+        raise SystemExit("the lone pairs did not localize to a maximum")
+    space = np.hstack([localized, space[:, n_occ:]])
+    _, atom_of, rotation = quasi_atomic(space, mixed, ranges)
+    share = np.array([[np.sum(rotation[i, atom_of == a] ** 2) for a in range(len(ranges))]
+                      for i in range(n_occ)]).max(axis=1)
+    pairs = [i for i in range(n_occ) if share[i] >= 0.9]
+    rest = [i for i in range(space.shape[1]) if i not in pairs]
+    return space[:, pairs + rest], len(pairs)
+
+
+def atomic_lone_pairs(mol, atoms, unit, orbitals, n_core, n_val, n_pairs, holes, verbose,
+                      kick=0.0):
+    """The core and the valence space, optimised with every lone pair on one atom."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ormas_reference"))
+    from ormas_scf_reference import AtomicLonePairs, RestrictedEnergy
+
+    half = mol.nelectron // 2 - n_core
+    problem = RestrictedEnergy(
+        mol, n_core, n_val, (half, half), [1, n_pairs + 1],
+        [2 * n_pairs - holes, 2 * (half - n_pairs)],
+        [2 * n_pairs, 2 * (half - n_pairs) + holes], False, frozen=n_core)
+    _, found = AtomicLonePairs(problem, mol, atoms, n_pairs, unit).minimise(
+        orbitals, verbose=verbose, kick=kick)
+    return found[:, :n_core], found[:, n_core:n_core + n_val]
+
+
+def with_closed_pairs(n_pairs, g1, g2):
+    """Density matrices with `n_pairs` doubly occupied orbitals put in front."""
+    n = n_pairs + g1.shape[0]
+    d1 = np.zeros((n, n))
+    d1[range(n_pairs), range(n_pairs)] = 2.0
+    d1[n_pairs:, n_pairs:] = g1
+    d2 = np.einsum("pq,rs->pqrs", d1, d1) - 0.5 * np.einsum("ps,rq->pqrs", d1, d1)
+    d2[n_pairs:, n_pairs:, n_pairs:, n_pairs:] = g2
+    return d1, d2
+
+
+def restricted_state(h1, eri, norb, nelec, ecore, allowed):
+    """The lowest state over the determinants `allowed` marks, as a rectangle."""
+    h2 = fci.direct_spin1.absorb_h1e(h1, eri, norb, nelec, 0.5)
+    where = np.nonzero(allowed)
+    size = len(where[0])
+
+    def apply(x):
+        full = np.zeros(allowed.shape)
+        full[where] = np.ravel(x)
+        return fci.direct_spin1.contract_2e(h2, full, norb, nelec)[where]
+
+    start = np.zeros(size)
+    diagonal = fci.direct_spin1.make_hdiag(h1, eri, norb, nelec).reshape(allowed.shape)
+    start[np.argmin(diagonal[where])] = 1.0
+    w, v = eigsh(LinearOperator((size, size), matvec=apply), k=1, which="SA",
+                 v0=start + 1e-3, tol=1e-14, ncv=min(size - 1, 40), maxiter=5000)
+    ci = np.zeros(allowed.shape)
+    ci[where] = v[:, 0]
+    spin = fci.spin_op.spin_square(ci, norb, nelec)[0]
+    if abs(spin) > 1e-6:
+        raise SystemExit(f"the restricted state is not a singlet, <S^2> = {spin:.3f}")
+    return w[0] + ecore, ci
+
+
 def adapted_atomic(space, mixed, ranges, quao, atom_of, overlap):
     """The MAAO set: each atom's QUAOs put back into that atom's own span.
 
@@ -296,6 +461,8 @@ def adapted_atomic(space, mixed, ranges, quao, atom_of, overlap):
     free-atom minimal orbitals on `space`; written here as that projection
     rather than through the singular vectors. Within the atom the projected
     orbitals are orthogonalised symmetrically; between atoms nothing is done.
+    `space` is the whole valence space even where the quasi-atomic orbitals
+    were confined to blocks of it.
     """
     proj = space.T @ mixed
     out = np.zeros_like(quao)
@@ -549,6 +716,174 @@ def free_atom(symbol, basis, tables, cartesian):
             "n_core": n_core, "n_valence": n_valence}
 
 
+#: What `formation` can measure the molecule against: the deck's
+#: `properties.bonding_analysis.free_atom`.
+FREE_ATOMS = ("uhf", "mcscf", "mcscf_cartesian")
+
+
+def mcscf_free_atom(symbol, basis, tables, cartesian, molecule_cartesian):
+    """A full valence MCSCF of the atom's ground term, averaged over its components.
+
+    The active space is the valence shell of the minimal basis, ns and np, and
+    the state average runs with equal weights over the `2L+1` orbital
+    components of the ground term at `M_S = S`. The average is what makes the
+    density spherical and the three np one shell, so the optimised orbitals
+    are themselves the atom's minimal set: the inactive ones its core, the
+    active ones its valence. Every component has the averaged energy.
+
+    **With `cartesian` this reproduces the free atoms of the paper's Table 2.**
+    That it is the paper's calculation is inferred from those numbers: the
+    text gives no definition and points to the Supporting Information, which
+    has not been consulted. Table 2 has E, V and T of both atoms, carbon's to
+    0.1 millihartree. In 6-311++G(3df,3pd):
+
+                             E          V          T       (millihartree)
+        carbon, Table 2   -37703.0   -75397.8    37694.9
+        Cartesian         -37702.991 -75397.844  37694.853
+        spherical         -37702.512 -75411.478  37708.965
+        one component     -37705.006 -75401.85   37696.85   Cartesian
+        core active too   -37703.004 -75397.871  37694.867  Cartesian
+        hydrogen, Table 2   -499.818   -999.178    499.360
+        Cartesian           -499.8180  -999.1779   499.3599
+        spherical           -499.8179  -999.1810   499.3631
+    """
+    z = gto.charge(symbol)
+    _, angular, n_core, n_valence = aambs_shells(symbol, tables)
+    seen, valence_l = 0, []
+    for l in angular:
+        if seen >= n_core:
+            valence_l.append(l)
+        seen += 2 * l + 1
+    if valence_l not in ([0], [0, 1]):
+        raise SystemExit(f"the MCSCF free {symbol} atom: only an ns or an ns np valence shell")
+
+    # The start is the unrestricted atom's minimal orbitals, solved in the
+    # molecule's functions and carried over.
+    start = free_atom(symbol, basis, tables, molecule_cartesian)
+    mol = start["mol"].copy()
+    occupied = start["orbitals"]
+    if cartesian and not mol.cart:
+        occupied = mol.cart2sph_coeff() @ occupied
+        mol.cart = True
+        mol.build()
+    ovlp = mol.intor("int1e_ovlp")
+    root = np.linalg.cholesky(ovlp)
+    inside = root.T @ occupied
+    _, vectors = np.linalg.eigh(-inside @ inside.T)
+    rest = np.linalg.solve(root.T, vectors[:, occupied.shape[1]:])
+    orbitals = np.hstack([occupied, rest])
+
+    # Three p electrons or more fill the ns pair in every component of the
+    # ground term: exciting an s electron into p changes the parity, and
+    # exciting the pair leaves no term of that spin and symmetry. It is then
+    # optimised as inactive, with the core. The energy is the full valence one
+    # -- the CI over the whole valence shell below says so -- and the rotation
+    # of the core's s into it, which the energy does not see, is no longer
+    # among the parameters.
+    nelec = tuple(n - n_core for n in mol.nelec)
+    p_electrons = sum(nelec) - 2 if len(valence_l) == 2 else 0
+    components = 3 if p_electrons in (1, 2, 4, 5) else 1
+    filled = 1 if p_electrons >= 3 or nelec == (1, 1) else 0
+    closed_shell = mol.nelec[0] == mol.nelec[1] and p_electrons in (0, 6)
+    h_ao = mol.intor("int1e_kin") + mol.intor("int1e_nuc")
+    plain = fci.direct_spin1.FCI()
+
+    def valence_ci(orbitals, n_inactive, n_active, active_electrons):
+        """The averaged energy and density matrices, the CI diagonalised outright."""
+        inactive = orbitals[:, :n_inactive]
+        active = orbitals[:, n_inactive:n_inactive + n_active]
+        dm_core = 2.0 * inactive @ inactive.T
+        vj, vk = scf.hf.get_jk(mol, dm_core)
+        fock = h_ao + vj - 0.5 * vk
+        h1 = active.T @ fock @ active
+        eri = ao2mo.restore(1, ao2mo.kernel(mol, active, compact=False), n_active)
+        shape = [cistring.num_strings(n_active, n) for n in active_electrons]
+        size = shape[0] * shape[1]
+        address, matrix = fci.direct_spin1.pspace(h1, eri, n_active, active_electrons, np=size)
+        values, columns = np.linalg.eigh(matrix)
+        g1, g2 = np.zeros((n_active,) * 2), np.zeros((n_active,) * 4)
+        for column in columns.T[:components]:
+            vector = np.zeros(size)
+            vector[address] = column
+            vector = vector.reshape(shape)
+            multiplicity = fci.spin_op.spin_square(vector, n_active, active_electrons)[1]
+            if abs(multiplicity - GROUND_MULTIPLICITY[z]) > 1e-6:
+                raise SystemExit(f"the free {symbol} atom converged on another spin")
+            one, two = plain.make_rdm12(vector, n_active, active_electrons)
+            g1 += one / components
+            g2 += two / components
+        energy = np.mean(values[:components]) + 0.5 * np.sum(dm_core * (h_ao + fock))
+        return energy, np.ptp(values[:components]), g1, g2
+
+    if closed_shell:
+        mf = scf.RHF(mol)
+        mf.conv_tol = 1e-11
+        mf.conv_tol_grad = 1e-8
+        mf.kernel(2.0 * occupied @ occupied.T)
+        if not mf.converged:
+            raise SystemExit(f"the SCF of the free {symbol} atom did not converge")
+        orbitals, optimised = mf.mo_coeff, mf.e_tot
+    else:
+        n_in, n_act = n_core + filled, n_valence - filled
+        electrons = tuple(n - filled for n in nelec)
+        mc = mcscf.CASSCF(scf.ROHF(mol), n_act, electrons, ncore=n_in)
+        if components > 1:
+            mc = mc.state_average_([1.0 / components] * components)
+        mc.conv_tol = 1e-10
+        mc.conv_tol_grad = 1e-4
+        mc.max_cycle_macro = 200
+        mc.kernel(orbitals)
+        # PySCF's optimiser stalls short of the gradient the rows need, as it
+        # does for the molecule below: Newton steps from there on.
+        orbitals = mc.mo_coeff
+        for _ in range(60):
+            optimised, _, g1, g2 = valence_ci(orbitals, n_in, n_act, electrons)
+            g_orb, _, h_op, _ = mcscf.mc1step.gen_g_hop(mc, orbitals, 1, g1, g2,
+                                                        mc.ao2mo(orbitals))
+            if np.linalg.norm(g_orb) < 1e-8:
+                break
+            step, _ = cg(LinearOperator((g_orb.size, g_orb.size), matvec=h_op),
+                         -g_orb, rtol=1e-3, maxiter=200)
+            orbitals = orbitals @ mc.update_rotate_matrix(step)
+        else:
+            raise SystemExit(f"the MCSCF of the free {symbol} atom stopped at an orbital "
+                             f"gradient of {np.linalg.norm(g_orb):.1e}")
+
+    energy, spread, g1, g2 = valence_ci(orbitals, n_core, n_valence, nelec)
+    if spread > 1e-9:
+        raise SystemExit(f"the free {symbol} atom's averaged states are not one term")
+    if abs(energy - optimised) > 1e-9:
+        raise SystemExit(f"the free {symbol} atom is not at its full valence energy")
+
+    # The filled ns pair and the core are one closed shell, and which of its
+    # orbitals are the core is for the Fock operator of the averaged density
+    # to say. Boron and carbon, whose 2s pair is correlated, have the core
+    # determined by the energy and are left as optimised.
+    if n_core and filled:
+        n_in = n_core + filled
+        gamma = np.diag(np.concatenate([np.full(n_core, 2.0), np.zeros(n_valence)]))
+        gamma[n_core:, n_core:] = g1
+        minimal = orbitals[:, :n_core + n_valence]
+        density = minimal @ gamma @ minimal.T
+        vj, vk = scf.hf.get_jk(mol, density)
+        shells = orbitals[:, :n_in]
+        _, turn = np.linalg.eigh(shells.T @ (h_ao + vj - 0.5 * vk) @ shells)
+        orbitals = np.hstack([shells @ turn, orbitals[:, n_in:]])
+    orbitals = orbitals[:, :n_core + n_valence]
+    kin, nuc, eri = orbital_integrals(mol, orbitals)
+    parts = intra_atomic(kin, nuc[0], eri, n_core, float(z), g1, g2)
+    if abs(parts.sum() - energy) > 1e-9:
+        raise SystemExit(f"the free {symbol} atom's parts do not sum to its energy")
+    return {"mol": mol, "energy": energy, "parts": parts, "orbitals": orbitals,
+            "n_core": n_core, "n_valence": n_valence}
+
+
+#: Macro iterations PySCF's CASSCF is given before the Newton polish in
+#: `formation` takes over. `ethane_casscf_table.py` lowers it: at 11.8 million
+#: determinants the optimiser reaches the energy in four and then makes no
+#: further progress on the gradient.
+CASSCF_MACRO_CYCLES = 100
+
 #: Determinants up to which the CI matrix is built and diagonalised outright.
 DENSE_CI = 5000
 
@@ -680,6 +1015,84 @@ def ground_state(h1, eri, norb, nelec, ecore):
     raise SystemExit(f"the CI vector kept a residual of {left:.1e}")
 
 
+def ground_state_open(h1, eri, norb, nelec, ecore):
+    """The lowest state of spin `S = (n_alpha - n_beta)/2`, as `ground_state`.
+
+    In the component `M_S = S`, which holds no lower spin and every higher
+    one. A small space is diagonalised outright and the first eigenvector with
+    the right `<S^2>` taken; a large one is iterated with the higher spins
+    lifted, and the vector polished to a residual without the penalty.
+    """
+    wanted = 0.25 * (nelec[0] - nelec[1]) * (nelec[0] - nelec[1] + 2)
+    shape = tuple(cistring.num_strings(norb, n) for n in nelec)
+    size = shape[0] * shape[1]
+    plain = fci.direct_spin1.FCI()
+    if size <= DENSE_CI:
+        if sum(nelec) == 1:
+            values, vectors = np.linalg.eigh(h1)
+            return values[0] + ecore, vectors[:, :1].copy()
+        address, matrix = fci.direct_spin1.pspace(h1, eri, norb, nelec, np=size)
+        if len(address) != size:
+            raise SystemExit("the CI matrix came back incomplete")
+        values, columns = np.linalg.eigh(matrix)
+        for value, column in zip(values, columns.T):
+            ci = np.zeros(size)
+            ci[address] = column
+            ci = ci.reshape(shape)
+            square = fci.spin_op.spin_square(ci, norb, nelec)[0]
+            if abs(square - wanted) < 1e-6:
+                return value + ecore, ci
+        raise SystemExit("no state of the spin asked for in the CI matrix")
+
+    solver = fci.addons.fix_spin_(fci.direct_spin1.FCI(), shift=0.5, ss=wanted)
+    solver.conv_tol = 1e-13
+    solver.max_cycle = 1000
+    solver.max_space = 40
+    solver.pspace_size = 1000
+    solver.nroots = CI_ROOTS
+    _, vectors = solver.kernel(h1, eri, norb, nelec)
+    h2 = plain.absorb_h1e(h1, eri, norb, nelec, 0.5)
+    found = []
+    for vector in vectors:
+        vector = np.asarray(vector).reshape(shape)
+        if abs(fci.spin_op.spin_square(vector, norb, nelec)[0] - wanted) < 1e-5:
+            found.append((np.vdot(vector, plain.contract_2e(h2, vector, norb, nelec)), vector))
+    if not found:
+        raise SystemExit("no state of the spin asked for among the roots")
+    ci = min(found, key=lambda pair: pair[0])[1]
+    diagonal = plain.make_hdiag(h1, eri, norb, nelec).ravel()
+    for _ in range(10):
+        sigma = plain.contract_2e(h2, ci, norb, nelec)
+        value = np.vdot(ci, sigma)
+        residual = sigma - value * ci
+        left = np.linalg.norm(residual)
+        if left < CI_RESIDUAL:
+            return value + ecore, ci
+
+        def shifted(x):
+            x = x.reshape(shape)
+            x = x - np.vdot(ci, x) * ci
+            y = plain.contract_2e(h2, x, norb, nelec) - value * x
+            return (y - np.vdot(ci, y) * ci).ravel()
+
+        scale = 1.0 / np.maximum(np.abs(diagonal - value), 0.1)
+        step, _ = minres(LinearOperator((size, size), matvec=shifted, dtype=float),
+                         residual.ravel(), rtol=1e-3, maxiter=2000,
+                         M=LinearOperator((size, size), matvec=lambda x: scale * x.ravel(),
+                                          dtype=float))
+        step = step.reshape(shape)
+        ci = ci - (step - np.vdot(ci, step) * ci)
+        ci /= np.linalg.norm(ci)
+    raise SystemExit(f"the CI vector kept a residual of {left:.1e}")
+
+
+def lowest_state(h1, eri, norb, nelec, ecore):
+    """The lowest state of the spin a deck's multiplicity names."""
+    if nelec[0] == nelec[1]:
+        return ground_state(h1, eri, norb, nelec, ecore)
+    return ground_state_open(h1, eri, norb, nelec, ecore)
+
+
 def polar(m):
     """The orthogonal factor of a square matrix."""
     u, _, vt = np.linalg.svd(m)
@@ -690,7 +1103,9 @@ def polar(m):
 # one molecule, start to finish
 # ---------------------------------------------------------------------------
 
-def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
+def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False, free_atoms="uhf",
+              spin=0, atom_charges=None, lone_pair_holes=None, atomic_pairs=False,
+              kick=0.0):
     """Everything the Fortran reports for one molecule, as a dictionary.
 
     `atoms` is a list of (symbol, (x, y, z)) in `unit`. The validation
@@ -702,9 +1117,43 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
     -- a full valence CASSCF, the paper's wave function and what a `casscf`
     deck with `mcscf.full_valence` hands the analysis -- and the quasi-atomic
     orbitals are built in its active space, the core ones in its inactive.
+
+    `free_atoms` is one of `FREE_ATOMS`: unrestricted Hartree-Fock, the full
+    valence MCSCF in the functions the atom has in the molecule, or the same
+    in the Cartesian form of those functions, which reproduces Table 2.
+
+    `spin` is the number of unpaired electrons. With any, the reference is
+    restricted open-shell Hartree-Fock, the valence space is its occupied
+    orbitals of either occupation and the valence-virtual ones, and the state
+    is the lowest of spin `spin/2`. PySCF's orbitals diagonalise the
+    spin-averaged Fock operator among the doubly occupied ones, which is what
+    tells the core from the rest.
+
+    `atom_charges` says which atoms the molecule is measured against, and is
+    what makes a charged one well posed: one integer an atom, 0 for a neutral
+    atom and 1 for a bare proton in the place of a hydrogen. `Psi0` then has
+    those atoms' electron counts. The papers define it for a neutral molecule.
+
+    With `lone_pair_holes` the wave function is occupation restricted: the
+    one-centre lone pairs may lose at most that many electrons between them,
+    and the quasi-atomic orbitals mix none of them with a bonding orbital.
+    With no holes nothing of the size of the complete space is formed.
+
+    `atomic_pairs` optimises the orbitals of that wave function with every lone
+    pair held to one atom and the core frozen, the deck's
+    `mcscf.ormas.lone_pair_partition: "atomic"`, by
+    `tools/ormas_reference/ormas_scf_reference.py`. `kick` is that one's, for a
+    molecule whose minimum has less symmetry than its atoms.
     """
+    atom_charges = [0] * len(atoms) if atom_charges is None else list(atom_charges)
+    if any(q and (q != 1 or s != "H") for q, (s, _) in zip(atom_charges, atoms)):
+        raise SystemExit("the only ion with a reference here is the bare proton")
+    if lone_pair_holes is not None and spin:
+        raise SystemExit("lone pairs are set apart here for a closed shell only")
+    if free_atoms not in FREE_ATOMS:
+        raise SystemExit(f"free_atoms is one of {', '.join(FREE_ATOMS)}")
     tables = aambs_tables()
-    mol = build(atoms, basis, unit=unit)
+    mol = build(atoms, basis, spin=spin, unit=unit, charge=sum(atom_charges))
     mbs = build_minimal(atoms, tables, unit=unit)
     natm = mol.natm
     symbols = [s for s, _ in atoms]
@@ -719,14 +1168,18 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
         ranges_val.append((offset + nc, nv))
         offset += nc + nv
     n_core, n_val = sum(core_counts), sum(val_counts)
-    neutral = [int(mol.atom_charge(a)) - 2 * core_counts[a] for a in range(natm)]
+    neutral = [int(mol.atom_charge(a)) - 2 * core_counts[a] - atom_charges[a]
+               for a in range(natm)]
 
     # The lowest of what several guesses reach: NiO from `minao` alone settles
     # on a saddle 15 millihartree above its ground determinant, whose valence
     # space is another one.
     mf = None
-    for guess in ("minao", "atom", "huckel"):
-        trial = scf.RHF(mol)
+    # One electron has no mean field to iterate: its orbitals are the core
+    # Hamiltonian's, and a stretched H2+ started anywhere else stops on the
+    # electron localised on one of the atoms.
+    for guess in ("1e",) if mol.nelectron == 1 else ("minao", "atom", "huckel"):
+        trial = scf.ROHF(mol) if spin else scf.RHF(mol)
         trial.conv_tol = 1e-13
         trial.conv_tol_grad = 1e-9
         trial.max_cycle = 200
@@ -737,7 +1190,7 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
     if mf is None:
         raise SystemExit("the molecular SCF did not converge")
     mo = mf.mo_coeff
-    n_occ = mol.nelectron // 2
+    n_occ = mol.nelec[0]
     overlap = mol.intor("int1e_ovlp")
     in_file_order = minimal_file_order(mbs, atoms, tables)
     mixed = gto.intor_cross("int1e_ovlp", mol, mbs)[:, in_file_order]
@@ -761,16 +1214,36 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
         raise SystemExit("the occupied orbitals do not divide into core and valence")
     core_space = mo[:, :n_occ][:, is_core]
     space = np.hstack([mo[:, :n_occ][:, ~is_core], mo[:, n_occ:] @ vec[:, :n_vvo]])
+    n_pairs = 0
+    if lone_pair_holes is not None:
+        space, n_pairs = lone_pairs_first(mol, space, n_occ - n_core, mixed, ranges_val)
+    if atomic_pairs:
+        if not lone_pair_holes or casscf:
+            raise SystemExit("lone pairs are held to atoms here with a hole allowed them, "
+                             "and by an optimisation of their own")
+        core_space, space = atomic_lone_pairs(
+            mol, atoms, unit, np.hstack([core_space, space, mo[:, n_occ:] @ vec[:, n_vvo:]]),
+            n_core, n_val, n_pairs, lone_pair_holes, verbose, kick)
+    # Lone pairs with no hole allowed are a closed shell: inactive to an
+    # orbital optimisation and part of the mean field of the CI, and put back
+    # into the density matrices after it.
+    closed = n_pairs if lone_pair_holes == 0 else 0
+    if casscf and lone_pair_holes:
+        raise SystemExit("orbitals are optimised here for no lone-pair hole only")
     if casscf:
         # The start below lists the core first, whatever its place in energy.
         mo = np.hstack([core_space, mo[:, :n_occ][:, ~is_core], mo[:, n_occ:]])
     if casscf:
-        n_act = space.shape[1]
-        n_act_el = mol.nelectron - 2 * n_core
-        mc = mcscf.CASSCF(mf, n_act, (n_act_el // 2, n_act_el // 2))
+        n_closed = n_core + closed
+        n_act = space.shape[1] - closed
+        n_act_el = mol.nelectron - 2 * n_closed
+        mc = mcscf.CASSCF(mf, n_act, ((n_act_el + spin) // 2, (n_act_el - spin) // 2),
+                          ncore=n_closed)
+        if spin:
+            mc.fix_spin_(shift=0.5, ss=0.25 * spin * (spin + 2))
         mc.conv_tol = 1e-11
         mc.conv_tol_grad = 1e-7
-        mc.max_cycle_macro = 100
+        mc.max_cycle_macro = CASSCF_MACRO_CYCLES
         mc.fcisolver.conv_tol = 1e-13
         start = np.hstack([core_space, space, mo[:, n_occ:] @ vec[:, n_vvo:]])
         mc.kernel(start)
@@ -786,11 +1259,11 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
         mo_now = mc.mo_coeff
         h_ao = mf.get_hcore()
         for _ in range(60):
-            inactive, active = mo_now[:, :n_core], mo_now[:, n_core:n_core + n_act]
+            inactive, active = mo_now[:, :n_closed], mo_now[:, n_closed:n_closed + n_act]
             dm_core = 2.0 * inactive @ inactive.T
             vj, vk = scf.hf.get_jk(mol, dm_core)
             e_inactive = mol.energy_nuc() + 0.5 * np.sum(dm_core * (2.0 * h_ao + vj - 0.5 * vk))
-            _, ci_now = ground_state(
+            _, ci_now = lowest_state(
                 active.T @ (h_ao + vj - 0.5 * vk) @ active,
                 ao2mo.restore(1, ao2mo.kernel(mol, active, compact=False), n_act),
                 n_act, mc.nelecas, e_inactive)
@@ -806,14 +1279,27 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
         else:
             raise SystemExit(f"the full valence CASSCF stopped at an orbital "
                              f"gradient of {gradient:.1e}")
+        if closed:
+            # Core and closed lone pairs are one closed shell to the energy.
+            # Told apart as in a closed-shell reference, by orbital energy.
+            shut = mo_now[:, :n_closed]
+            total = 2.0 * shut @ shut.T + active @ dm1 @ active.T
+            vj, vk = scf.hf.get_jk(mol, total)
+            _, turn = np.linalg.eigh(shut.T @ (h_ao + vj - 0.5 * vk) @ shut)
+            mo_now = np.hstack([shut @ turn, mo_now[:, n_closed:]])
         mc.mo_coeff = mo_now
         if verbose:
             print(f"  full valence CASSCF, orbital gradient {gradient:.1e}")
         core_space = mc.mo_coeff[:, :n_core]
-        space = mc.mo_coeff[:, n_core:n_core + n_act]
+        space = mc.mo_coeff[:, n_core:n_closed + n_act]
 
-    quao_v, atom_v, to_space = quasi_atomic(space, mixed, ranges_val)
-    maao_v = adapted_atomic(space, mixed, ranges_val, quao_v, atom_v, overlap)
+    if lone_pair_holes is None:
+        quao_v, atom_v, to_space = quasi_atomic(space, mixed, ranges_val)
+        maao_v = adapted_atomic(space, mixed, ranges_val, quao_v, atom_v, overlap)
+    else:
+        quao_v, atom_v, to_space = quasi_atomic_apart(
+            space, mixed, ranges_val, [n_pairs, n_val - n_pairs])
+        maao_v = adapted_atomic(space, mixed, ranges_val, quao_v, atom_v, overlap)
     if n_core > 0:
         quao_c, atom_c, _ = quasi_atomic(core_space, mixed, ranges_core)
         maao_c = adapted_atomic(core_space, mixed, ranges_core, quao_c, atom_c, overlap)
@@ -827,15 +1313,28 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
 
     # The full valence CI, solved where the reference determinant dominates
     # and carried into the quasi-atomic orbitals.
-    n_el = mol.nelectron - 2 * n_core
-    nelec = (n_el // 2, n_el // 2)
+    whole_space, whole_atoms = space, atom_v
+    space, atom_v = space[:, closed:], atom_v[closed:]
+    to_space = to_space[closed:, closed:]
+    n_val -= closed
+    neutral = [neutral[a] - 2 * int(np.sum(whole_atoms[:closed] == a)) for a in range(natm)]
+    n_el = mol.nelectron - 2 * n_core - 2 * closed
+    nelec = ((n_el + spin) // 2, (n_el - spin) // 2)
     core_dm = 2.0 * core_space @ core_space.T
+    core_dm += 2.0 * whole_space[:, :closed] @ whole_space[:, :closed].T
     vj, vk = scf.hf.get_jk(mol, core_dm)
     h_core = mf.get_hcore()
     e_core = mol.energy_nuc() + 0.5 * np.sum(core_dm * (2.0 * h_core + vj - 0.5 * vk))
     h_eff = space.T @ (h_core + vj - 0.5 * vk) @ space
     eri_space = ao2mo.restore(1, ao2mo.kernel(mol, space, compact=False), n_val)
-    e_psi, ci_mo = ground_state(h_eff, eri_space, n_val, nelec, e_core)
+    if lone_pair_holes:
+        in_pairs = [bin(int(s) & ((1 << n_pairs) - 1)).count("1")
+                    for s in cistring.make_strings(range(n_val), nelec[0])]
+        held = np.add.outer(in_pairs, in_pairs)
+        e_psi, ci_mo = restricted_state(h_eff, eri_space, n_val, nelec, e_core,
+                                        held >= 2 * n_pairs - lone_pair_holes)
+    else:
+        e_psi, ci_mo = lowest_state(h_eff, eri_space, n_val, nelec, e_core)
     ci = fci.addons.transform_ci(ci_mo, nelec, to_space)
 
     kin, nuc, eri = orbital_integrals(mol, quao)
@@ -857,8 +1356,12 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
     keep = np.all(ca[:, None, :] + cb[None, :, :] == np.array(neutral)[None, None, :], axis=2)
     ci0 = np.where(keep, ci, 0.0)
     recovered = np.sum(ci0 ** 2)
+    if recovered < 1e-12:
+        raise SystemExit("no determinant has the electrons where the free atoms put them")
     ci0 /= np.sqrt(recovered)
     g1_0, g2_0 = fci.direct_spin1.make_rdm12(ci0, n_val, nelec)
+    g1, g2 = with_closed_pairs(closed, g1, g2)
+    g1_0, g2_0 = with_closed_pairs(closed, g1_0, g2_0)
 
     intra, coul, exch, intf = resolve(mol, kin, nuc, eri, atom_of, n_core,
                                       core_counts, g1, g2)
@@ -889,8 +1392,19 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
                                   eri_m[np.ix_(mine, mine, mine, mine)],
                                   core_counts[a], charge, p0, pp0)
 
+        if atom_charges[a]:
+            # A bare proton: no electron and no energy, and `Psi0` puts nothing
+            # on it, so all three of its steps are zero.
+            if np.abs(intra_0[a]).max() > 1e-12 or np.abs(intra_m[a]).max() > 1e-12:
+                raise SystemExit("the no-sharing wave function has an electron on a proton")
+            continue
         if symbols[a] not in solved:
-            solved[symbols[a]] = free_atom(symbols[a], basis, tables, cartesian)
+            if free_atoms == "uhf":
+                solved[symbols[a]] = free_atom(symbols[a], basis, tables, cartesian)
+            else:
+                solved[symbols[a]] = mcscf_free_atom(
+                    symbols[a], basis, tables,
+                    cartesian or free_atoms == "mcscf_cartesian", cartesian)
         atom = solved[symbols[a]]
         free[a] = atom["parts"]
         free_energy[a] = atom["energy"]
@@ -900,7 +1414,17 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
         # core and valence separately. The atom's functions are a contiguous
         # block of the molecule's.
         lo, hi = mol.aoslice_by_atom()[a][2:]
-        cross = atom["orbitals"].T @ overlap[lo:hi, :] @ maao[:, mine]
+        if atom["mol"].cart and not cartesian:
+            # A Cartesian atom beside a spherical molecule: both written in the
+            # molecule's Cartesian functions, which hold the spherical ones.
+            wide = mol.copy()
+            wide.cart = True
+            wide.build()
+            lo, hi = wide.aoslice_by_atom()[a][2:]
+            cross = (atom["orbitals"].T @ wide.intor("int1e_ovlp")[lo:hi, :]
+                     @ mol.cart2sph_coeff() @ maao[:, mine])
+        else:
+            cross = atom["orbitals"].T @ overlap[lo:hi, :] @ maao[:, mine]
         nc = core_counts[a]
         rotation = np.zeros_like(cross)
         if nc > 0:
@@ -946,6 +1470,10 @@ def formation(atoms, basis, verbose=True, unit="Bohr", casscf=False):
         "coulomb": coul, "coulomb_0": coul_0, "exchange": exch, "exchange_0": exch_0,
         "interference": intf, "symbols": symbols,
         "overlap_maao_quao": np.diag(maao.T @ overlap @ quao),
+        # What the promotion was computed from, for a caller that asks it
+        # another question: the free atoms by symbol, the valence orbitals'
+        # atoms, and the density matrices of Psi and of Psi0.
+        "free_atoms": solved, "atom_v": atom_v, "g1": g1, "g1_0": g1_0, "g2_0": g2_0,
     }
     if verbose:
         report(result)
@@ -977,15 +1505,136 @@ def report(r):
     print(f"  <MAAO|QUAO> diagonal  min {r['overlap_maao_quao'].min():.6f}")
 
 
+#: The elements `mcscf_free_atom` covers: no open or filled d shell in the
+#: valence, and none past krypton.
+MCSCF_ELEMENTS = [*range(1, 21), *range(31, 37)]
+
+
+def print_atom_tables(basis="def2-svp"):
+    """The parameters of `test_mqc_free_atoms`, hydrogen to krypton.
+
+    For each multiconfigurational atom, spherical and Cartesian: the energy
+    and the kinetic energy of the valence and of the core, hartree. The
+    kinetic energies are what a wrong division into core and valence shows
+    in; the energy does not see one.
+    """
+    tables = aambs_tables()
+    for form in ("SPHERICAL", "CARTESIAN"):
+        columns = {"MCSCF": [], "T_VALENCE": [], "T_CORE": []}
+        for z in range(1, 37):
+            values = (None,) * 3
+            if z in MCSCF_ELEMENTS:
+                atom = mcscf_free_atom(gto.elements.ELEMENTS[z], basis, tables,
+                                       form == "CARTESIAN", False)
+                values = (atom["energy"], atom["parts"][KINETIC, VALENCE],
+                          atom["parts"][KINETIC, CORE])
+            for column, value in zip(columns.values(), values):
+                column.append("NOT_AVAILABLE" if value is None else f"{value:.10f}_dp")
+        for name, column in columns.items():
+            print(f"   real(dp), parameter :: {name}_{form}(N_ELEMENTS) = [ &")
+            for k in range(0, len(column), 3):
+                end = "]" if k + 3 >= len(column) else ", &"
+                print("      " + ", ".join(column[k:k + 3]) + end, flush=True)
+
+
+def h2_cation_by_hand(distance, basis):
+    """The seven rows of H2+, `[0, 1]`, from its two orbitals and nothing else.
+
+    One electron, so no CI, no density matrix and no repulsion. With `g` the
+    bonding orbital, `u` the odd combination of virtuals nearest the free
+    atoms, `a, b = (g +- u)/sqrt(2)` the quasi-atomic orbitals and `a*` the
+    normalised projection of atom A's 1s on their span:
+
+        orbital modification  <a*|T + V_A|a*> - E(H)
+        exclusion             <a|T + V_A|a> - <a*|T + V_A|a*>
+        Coulombic             <a|V_B|a> + 1/R
+        interference          <a|T + V_A + V_B|b>
+
+    and the other three are zero. Returns the rows as (E, T, V).
+    """
+    atoms = diatomic("H", "H", distance)
+    mol = build(atoms, basis, spin=1, charge=1)
+    minimal = build_minimal(atoms, aambs_tables())
+    kin, overlap = mol.intor("int1e_kin"), mol.intor("int1e_ovlp")
+    field = []
+    for a in range(2):
+        with mol.with_rinv_at_nucleus(a):
+            field.append(-mol.intor("int1e_rinv"))
+    root = inv_sqrt(overlap)
+    mixed = gto.intor_cross("int1e_ovlp", mol, minimal)
+
+    def lowest(h, s):
+        half = inv_sqrt(s)
+        return half @ np.linalg.eigh(half @ h @ half)[1][:, 0]
+
+    g = root @ np.linalg.eigh(root @ (kin + field[0] + field[1]) @ root)[1][:, 0]
+    # The virtual nearest the free atoms: 1s(A) - 1s(B) resolved in the basis
+    # and freed of g, which it is by parity already.
+    odd = np.linalg.solve(overlap, mixed @ np.array([1.0, -1.0]))
+    odd -= g * (g @ overlap @ odd)
+    u = odd / np.sqrt(odd @ overlap @ odd)
+    a, b = (g + u) / np.sqrt(2.0), (g - u) / np.sqrt(2.0)
+    if abs(mixed[:, 0] @ a) < abs(mixed[:, 0] @ b):
+        a, b = b, a
+    adapted = g * (g @ mixed[:, 0]) + u * (u @ mixed[:, 0])
+    adapted /= np.sqrt(adapted @ overlap @ adapted)
+    # The free hydrogen atom, one electron too.
+    atom = build([("H", (0.0, 0.0, 0.0))], basis, spin=1)
+    free = lowest(atom.intor("int1e_kin") + atom.intor("int1e_nuc"), atom.intor("int1e_ovlp"))
+
+    def pair(x, y, kinetic, potential):
+        t, v = x @ kinetic @ y, x @ potential @ y
+        return np.array([t + v, t, v])
+
+    hydrogen = pair(free, free, atom.intor("int1e_kin"), atom.intor("int1e_nuc"))
+    own = pair(a, a, kin, field[0])
+    in_adapted = pair(adapted, adapted, kin, field[0])
+    coulomb = a @ field[1] @ a + 1.0 / distance
+    sign = np.sign(a @ mixed[:, 0]) * np.sign(b @ mixed[:, 1])
+    if sign < 0:
+        raise SystemExit("the bonding orbital is not the in-phase combination")
+    zero = np.zeros(3)
+    return [zero, in_adapted - hydrogen, own - in_adapted,
+            np.array([coulomb, 0.0, coulomb]), zero, zero,
+            pair(a, b, kin, field[0] + field[1])]
+
+
+def check_h2_cation():
+    """`formation` on H2+ against the closed expressions, at five distances."""
+    for basis in ("6-31g", "cc-pvtz"):
+        for distance in (1.0, 2.0, 4.0, 8.0, 14.0):
+            table = formation(diatomic("H", "H", distance), basis, verbose=False, spin=1,
+                              atom_charges=[0, 1])
+            hand = np.array(h2_cation_by_hand(distance, basis))
+            worst = np.abs(hand - np.array(list(table["rows"].values()))).max()
+            print(f"  H2+ {basis:8s} R = {distance:5.1f} bohr   E(formation) "
+                  f"{table['total'][0]:15.10f}   largest difference in any row {worst:.1e}")
+
+
 def main():
     args = sys.argv[1:]
+    if "--check-h2-cation" in args:
+        check_h2_cation()
+        return
+    if "--atom-tables" in args:
+        print_atom_tables()
+        return
     casscf = "--casscf" in args
-    names = [a for a in args if a != "--casscf"] \
-        or [n for n in CASES if not n.startswith("ethane")]
+    kinds = [a.split("=")[1] for a in args if a.startswith("--free-atoms=")] or ["uhf"]
+    holes = [int(a.split("=")[1]) for a in args if a.startswith("--lone-pair-holes=")]
+    holes = holes[0] if holes else None
+    kicks = [float(a.split("=")[1]) for a in args if a.startswith("--kick=")]
+    names = [a for a in args if not a.startswith("--")] \
+        or [n for n in CASES if not n.startswith(("ethane", "ch2o", "fcn"))]
     for name in names:
         atoms, basis, *unit = CASES[name]
-        print(f"== {name}: {basis}{', full valence CASSCF' if casscf else ''}")
-        formation(atoms, basis, unit=unit[0] if unit else "Bohr", casscf=casscf)
+        print(f"== {name}: {basis}{', full valence CASSCF' if casscf else ''}, "
+              f"{kinds[0]} free atoms")
+        spin, atom_charges = OPEN_SHELLS.get(name, (0, None))
+        formation(atoms, basis, unit=unit[0] if unit else "Bohr", casscf=casscf,
+                  free_atoms=kinds[0], spin=spin, atom_charges=atom_charges,
+                  lone_pair_holes=holes, atomic_pairs="--atomic" in args,
+                  kick=kicks[0] if kicks else 0.0)
         print()
 
 

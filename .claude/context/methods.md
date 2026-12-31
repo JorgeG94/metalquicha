@@ -384,6 +384,463 @@ The methods:
   orbitals: N2 CASSCF differed from PySCF by 8.5e-7 with the CAS energies
   equal to 1e-11. Validate on molecules without degenerate orbitals. Refused by name: CASPT2, PC- and QD-NEVPT2, `n_states > 1`,
   ORMAS, a gradient.
+- **An ORMAS-SCF whose windows let electrons change subspace needs the CI
+  vector's response in its Hessian.** The gradient was right all along (it
+  equals the finite difference, active-active pairs across subspaces included);
+  the curvature was not. The excitation a window allows does nearly what the
+  rotation between the subspaces does, so the Hessian at fixed CI sees nothing
+  (-5e-6 at water's Hartree-Fock orbitals in 6-31G, one lone-pair hole) where
+  the energy with its CI solved again has -0.24. The two-step optimiser sat
+  1500 iterations on a saddle at -76.037569 and took 2300 to -76.038635.
+  `run_czt_casscf` minimises over the orbitals and the CI vector together when
+  any window is open (`mqc_ormas_coupled`, below). Fixed windows and complete
+  spaces go
+  the old way. **Before this it could also be silently wrong**: water in STO-3G
+  with one electron let into the upper two of four active orbitals converged in
+  one iteration on the Hartree-Fock orbitals, at -74.962007, which are a saddle
+  26 millihartree above the minimum (`test_mqc_mcscf_gradient` was differencing
+  that energy). Three things that mattered:
+  - `MIN_CURVATURE` (1e-3) as the shift's floor holds back the real soft modes
+    of such a surface (1e-5) and brings the creeping back; the floor is 1e-6.
+  - A step cut to the trust radius keeps the direction of its softest mode. The
+    shift is raised until the step fits instead (`step_restrict`).
+- **The CI's half of the step is solved for one rotation, not for every one
+  tried.** Solving `(H - E) x = -(V - <V>) c` to convergence for each product
+  with the orbital Hessian costs ten to thirty CI products every time.
+  `mqc_ormas_coupled` keeps the orbital Hessian at a fixed CI vector `A` whole
+  (it costs no CI product), and minimises the second-order energy over a few CI
+  changes `X` exactly: `S_X = A - 2 (W^T X)(X^T (H - E) X)^-1 (X^T W)`, dense,
+  diagonalised every round. `W^T x` is the orbital gradient of one transition
+  density, for all rotations at once. The step on `S_X` leaves a residual in the
+  CI equations only, which over the diagonal is the next vector. Two products
+  and one density a round, about ten rounds a step. What it saved is in
+  `performance.md`. `ormas_response_t%respond` is left for the unit tests, which
+  hold the search to a Hessian built from it a column at a time.
+  - `S_X` is above `S` whatever `X` is, so a negative eigenvalue of it is a way
+    down for certain, and nothing else about it is certain.
+  - **What hides a way down is a rotation `X` has not met**, and those are the
+    rotations between two subspaces and no others. At a fixed CI vector they
+    have curvatures of 0.1 to 1 and in truth 0 to 0.1: in six molecules the CI
+    took 0.8 to all of the curvature of exactly as many modes as there are such
+    pairs, and no more than 0.65 of any other. A search that took the lowest
+    modes of `S_X` and generic rotations settled at 2.2e-5 for 1.0e-5 on two-hole
+    water at every tolerance. `ci_basis_t`'s family is the cure: `P K c` for every
+    such pair `K = E_pq - E_qp`, which is what the CI undoes the rotation with,
+    never stored but made again (it is one one-electron operator on the vector,
+    whatever the combination). One product and one density for each pair, once
+    per check.
+  - The lowest curvature is looked for where the gradient is under the threshold
+    and nowhere else. A CI on the way there is solved to 1e-3 of the gradient or
+    0.02 of the square root of what the step should gain, from the vector the
+    step predicts, and to 1e-11 before a gradient is called converged.
+  - The first step also follows the softest modes for four rounds. Without it a
+    run goes to the nearest saddle first, more often than not (N2, C2, B2,
+    H2CO), and leaves it from there: a third more products, and for H2O2 a
+    minimum 65 microhartree higher.
+  - The model is good: gains come within a few per cent of what it says up to
+    the 0.2 radian a step may have. Water with one hole still takes thirty
+    steps, because the way is long.
+  - `S_X` is diagonalised every round, 0.2 s for 1000 rotations and 1.6 s for
+    2000 on one thread. Past a few thousand that is what a small CI would wait
+    for.
+- **Whether it is a minimum rests on one eigenvalue, and that is hard to get.**
+  The soft modes come 3e-6 apart, and one that is missed looks like none.
+  `softest_rotation` converges three together and then shows the basis three
+  generic rotations before it believes them. At 80 points along five
+  optimisations it was right about the sign against the whole Hessian every
+  time but one, at -1.02e-5 for a threshold of -1.0e-5.
+  A curvature that is not established, or rests on a CI response that did not
+  converge (`ormas_response_t%unsolved`), is never called a minimum: the run
+  ends unconverged and the message carries the energy.
+- **A curvature down to -1e-5 passes as a minimum** (`SADDLE_CURVATURE`), but
+  one under -3e-7 is walked along both ways first (`FLAT_CURVATURE`). One
+  stationary point of two-hole water at -6.3e-6 lies 8 microhartree up, and is
+  left that way.
+- **The CI inside needs more than 200 iterations now and then.** A long first
+  step can leave the last vector with an overlap of 1e-6 with the new lowest
+  state; stretched N2 took 252, and at a limit of 200 one optimisation in twenty
+  to fifty died of it. `ormas_solve` allows 600, whoever calls it and penalised
+  or not; `mqc_czt_casci`'s 400 is a complete space's. The loose solve that
+  looks for a spin has 200, since it need not settle.
+- **The minimum need not have the core inactive**, which is what
+  `keywords.mcscf.freeze_core` is for. Water with one hole ends with
+  its out-of-plane lone pair inactive and the oxygen 1s in the lone pairs'
+  subspace, and the bonding analysis refuses that. In F2 and HF the core comes
+  out mixed with lone pairs that never have the hole, which are as inactive as
+  it is: curvature zero, a different mixture every run, and refused as well
+  (`mqc_czt_core_space`; `properties.md`). Held out of
+  the lone pairs, the core gives a stationary point 1.0e-4 hartree higher that
+  is a saddle of the energy as posed (relaxed curvature -2.6e-3).
+  `freeze_core` leaves out every rotation of the lowest orbitals, not only those
+  with the lone pairs, which core-bond and bond-lone pair rotations combine to.
+  Water is then a minimum at -76.038532517672, 0.10 millihartree up.
+  It is for runs with a hole and not a default: the energy is then not
+  variational in the core, and T and V of an energy of formation move by tens of
+  millihartree for hundredths in E (ethane; `properties.md`).
+- **`keywords.mcscf.checkpoint` keeps the orbitals and not the CI vector**
+  (`mqc_czt_orbital_file`), which is found again in some thirty products and
+  would be 23 GB for C2F4 with four holes. They are written on the first line of
+  the macro-iteration, before anything that can `cycle` or `exit`, and once more
+  after `canonicalize_closed`. The file has no fingerprint: orbitals that are not
+  orthonormal under the run's own overlap are another geometry's or another
+  basis's, which a list of what must be equal would have to name one by one. Three
+  things that does not catch. Orbitals of a complete CASSCF of the same size were
+  taken for an ORMAS run, whose lone pairs are whichever come first: the file has
+  where each subspace starts and another division is refused. It has the
+  `lone_pair_partition` as well, and the other kind is taken with a note: atomic
+  hybrids are made of the valence space, whichever run left it. But lone pairs the
+  energy chose may be spread evenly over like atoms, and `seat` gives each to the
+  atom with the most of it, so a file whose count for an atom is not the reference
+  SCF's is refused (`expect`). While hybrids are tried nothing is written, since
+  the run may stop there and the file has the state it would go back to. The windows may
+  differ, so that more holes can start from fewer, and that is logged, since two
+  holes in water from the file of one ended 1.6e-6 hartree below a fresh start. And
+  a NaN is under no threshold and over none, and `maxval` skips it: it is looked
+  for first.
+  C2F4 with no hole and its core held was killed in its bonding analysis and run
+  again: same energy to the last digit printed, after one CI and its check.
+- **A state of another spin costs the search 84 vectors**, eight roots followed
+  at once (`ormas_solve_of_spin`), where a solve has 37. A large space that meets one
+  is refused by name when that does not fit. With a guess there is no such search, and
+  the solve is given the caller's guess and no copy of it: the plan does not count
+  one, and it was 23 GB of C2F4's 39 to spare with four holes. Counted from live
+  allocations, FCN in 6-31G with the penalty on and the least memory its plan allows
+  holds the 19 vectors that are planned, and held 20.
+- **A complete space stops at 2,147,483,647 determinants**, and CAS(18,18) has
+  2,363,904,400. `cas_operator_t` and `mqc_rdm` number them in default integers;
+  the count used to wrap to a negative number on the way to the allocation.
+- **With one hole in one sigma lone pair the lone pair is not unique**, frozen
+  core or no. HF is the plain case. Four electrons in its three sigma orbitals
+  are two holes, a singlet pair of them is a symmetric matrix `M`, and at most
+  one hole in the lone pair `l` is `l.M l = 0`: no constraint on the wave
+  function where `M` is indefinite, and met by a whole cone of `l`. The lowest
+  curvature is then zero (1e-11) at the minimum, and runs stop anywhere on the
+  cone. The wave function is the same one: its AO density repeats to 1e-9 and
+  its kinetic energy to 5e-11 hartree where the lone pair's occupation goes from
+  1.744 to 1.766. So the optimiser has nothing to fix; the bonding analysis,
+  which confines orbitals to the subspaces, chooses the lone pair itself
+  (`mqc_czt_lone_pair_space`; `properties.md`). Cl2, HCl and ClF are the same.
+  Water, whose two lone pairs have three such conditions to meet, has a lowest
+  curvature of 4e-3 and one partition, and so had 13 molecules with 23
+  partitions between them.
+- **A lowest curvature of zero is not always that.** HCN with one hole has 4e-9
+  and BF with two 9e-9 with no rotation that leaves the wave function in its
+  space: the lone pair tilts off the axis, and turning the whole about the axis
+  is free.
+- **`lone_pair_partition: "atomic"` holds each lone pair to one atom**
+  (`mqc_czt_atomic_partition`), for the bonding analysis. It is an equality
+  constraint and not a list of rotations left out. A valence space in which every
+  orbital is on an atom has quasi-atomic orbitals where `c_ij = M^A_ij - M^B_ij`
+  is zero for `i` on A and `j` on B, `M^A = T_A T_A^T` and `T_A` the overlaps with
+  A's free-atom orbitals. So how the atoms follow a rotation out of the valence
+  space is one linear solve (`tangent`), and its curvature is a trace with the
+  multipliers (`bend`). Leaving the lone pair/other atom rotations out and
+  alternating instead stops where the partial derivative vanishes, not the
+  derivative along what a step really does.
+  - `mqc_ormas_coupled` sees fewer parameters and knows nothing else of it:
+    `orbital_hessian_operator_t` maps them through `tangent`. The CI vector is
+    also told of the rotations within a subspace that go with a step
+    (`follow_with_ci`); without that its guess is wrong to first order.
+  - **Which hybrids of an atom are its lone pairs is not the energy's to say.** It
+    can be (`natural_hybrids = .false.`), and was measured: 0 to 4.4 millihartree
+    over the unconstrained energy with one hole, against 0.8 to 6.2 for natural
+    orbitals. But equivalent atoms come apart (H2O2 8.2226 and 8.2299 electrons,
+    F2 8.9963 and 9.0037, and H2O, NH3, N2H2, N2H4), and the end depends on the
+    start: two minima each in H2O2, N2H2 and F2, and in HF two different
+    hybrids at one energy, which is where the cone of the note above meets the
+    plane of fluorine's two sigma orbitals. The fullest natural orbitals of each atom's
+    density block came out the same from six starts in seven molecules, to 2e-10
+    hartree, with equivalent atoms equal to 1e-8.
+  - **That is two conditions and no functional.** `keep` carries the hybrids along
+    rigidly during a step and `turn_hybrids` resets them between steps. Letting
+    them follow the density at every valence space gives an energy with a minimum
+    of its own, only 0.0004, 0.0018 and 0.0056 mEh lower in NH3, H2O and HF (6-31G),
+    whose rows differ by up to 1.3, 2.5 and 6.7 mEh in E and 3.0, 6.7 and 15.6 in T.
+    So the rows depend on the convention at that level, and more digits of
+    convergence say nothing about it.
+  - **A fixed point of the rule can be one it leads away from, and nothing in the
+    energy says so.** Stretched F2: the bonding orbital of one fluorine a pi
+    orbital, stationary by symmetry, curvature +1, 2 to 25 mEh too high. With `f`
+    the turn asked for and the rest relaxed, the eigenvalues of `df/dangle` are
+    -0.75 to -1.05 where hybrids rest and one is +2 to +7 there. Anderson's
+    extrapolation is a quasi-Newton step and goes to either kind. So the run
+    turns all hybrids a little at convergence and has to see them return
+    (`nudge_hybrids`), and extrapolates only from turns that were followed by
+    less asked for.
+    - *The way back is slow, and how slow turns on the last digits.* F2 at
+      2.55 A with one hole, over 41 lengths 1e-7 A apart on one thread: 61 to 88
+      macro-iterations stepped with the CI vector, 68 to 128 at a fixed one, and
+      43 to 67 at 2.35 A. All 123 end on the right state. Forty runs of one
+      length on four threads took 59 to 72. The energy rises and falls on the
+      way, between the nudge and the second one that confirms. Capped at 100,
+      `stretched_fluorine_is_stable` ended unsettled in two CI jobs of five,
+      1.5e-2 and 1.7e-2 radians off, and in none of 21 runs here; nothing was
+      seen to go round, but no CI run was followed past 100. The test has 300 and
+      names the run that fails; a deck's `max_macro_iter` defaults to 100.
+    - *The nudge has to be in natural orbitals and lopsided.* In whatever basis
+      the hybrids had, it happened to have none of the direction that grows; with
+      angles alike on both atoms it had little of the gerade one, and F2 at 2.6 A
+      passed on a state 17 microhartree up.
+    - *Asking for nothing is not having come back.* Along a valley the density
+      follows the hybrids wherever they are, so the distance is measured too
+      (`shadow`). About an axis they stay as well, at one energy: F2 at 2.6 A.
+    - *The CI has to be converged against the gap.* With another state 0.5 mEh up a
+      residual of 1e-3 of the angle asked for made the next angle wrong by twice
+      itself, and runs hung at 1e-4 (`LESS_SLACK`).
+    - *A degenerate density on the way is no error.* Only at convergence.
+    - The energy as a guide does not work: at F2's fixed point it still falls by
+      0.13 mEh as the hybrids turn by 0.1.
+    - From lone pairs turned by up to 0.6 radian at random, 48 of 102 runs of F2
+      over 17 lengths converge, always on the lowest state, and the others end
+      without a result. From the deck's own start all 17 do.
+  - **`run_czt_mcscf` starts from the `gwh` guess where the deck names none**, not
+    from the `sad` of a Hartree-Fock run (`guess_set`; `scf.md`). From
+    1.95 A F2's determinant there is an excited one (pi* emptied into sigma*),
+    and that is why the fixed point above was met: from the lowest one, which
+    `sad` finds, no run up to 2.55 A comes near it.
+  - **Steps at a fixed CI vector reach the same place, and cannot tell whether it is
+    a minimum.** `coupled_steps: false`, or 45 vectors that do not fit
+    (`run_czt_casscf`'s `apart`), takes `level_shifted_step` on the Hessian at a
+    fixed CI vector. The rotations it has too stiff by most, lone pair into bond,
+    are no parameters here, so it converges by a factor of 0.7 a step where an
+    unconstrained run creeps. Three things that mattered:
+    - *The curvature at a fixed vector lies.* CH2O with two holes in
+      6-311++G(2d,2p), and in cc-pVDZ, comes to rest on a point of its own symmetry
+      with +0.040 there and -0.0196 with the CI solved again, 1.8 mEh too high, and
+      was reported as converged. 52 runs in 6-31G had no such point, and five of six
+      in 6-311++G(2d,2p), so a table of agreement is not a proof of the route.
+      `relaxed_hessian_t` takes the second curvature from gradients at turned
+      orbitals, one CI solve each and no vector beside the solve's.
+    - *Its Davidson has to converge three modes and tightly* (`softest_curvature`).
+      Told to stop when the lowest had 2 per cent left to fall it stopped on
+      modes of the molecule's symmetry, 0.0972 for 0.0676 in CF2 and 0.0544 for
+      0.0473 in water, with a residual that looked small. Held to the whole Hessian
+      by the same differences in nine cases, up to 620 rotations, it was within
+      0.2 per cent. **That is no promise for the value, only for its sign**: where
+      two modes lie close it can end on the upper one, 0.0455 for 0.0442 in NH2F
+      with two holes in cc-pVDZ. Turns one way end early on a mode they find going
+      down, so their own value has to be well above zero as well before the one both
+      ways is believed (`softest_by_turns`).
+    - *What short steps show of the CI's part of the Hessian is worth keeping*
+      (`lowering_t`): CF2 38 macro-iterations to 27, CH2O 41 to 18. Steps over
+      0.03 radian have too much third order in them: they made a Hessian too soft,
+      and a run stopped with no step downhill. The first step refused drops them.
+    A product by differences is symmetric only to the slope of the hybrids times how
+    `keep` depends on the way taken, up to 0.02 in CF2 with one hole. The projected
+    Hessian is averaged, and its eigenvalues are right.
+  - That rule raises the energy, so it cannot be part of a step: the hybrids are
+    turned between steps, when the gradient is a tenth of what they lack. Run
+    to convergence before each turn it took three times the products (H2CO 1707
+    for 467). Now it costs no more than the unconstrained run, and trying the
+    hybrids at the end 40 to 90 per cent on top in small molecules.
+  - **With no hole the density cannot choose**: every lone pair is full whatever it
+    is. The energy does then, has one minimum in the six molecules tried, and
+    keeps their symmetry.
+  - **The core has to be frozen.** Left free, F2 stopped with a lone pair off its
+    atom, H2O and HF went 300 iterations without converging, and H2O2 ended with
+    a Coulombic row of -1653 millihartree for -125.
+  - **The cost is per lone pair and hole, not per molecule.** A lone pair on its
+    atom delocalizes by excitation alone, and one hole serves one at a time: CF2,
+    its six fluorine pairs (carbon's has a share of 0.893 and is not counted),
+    in STO-3G 73.7, 20.4, 2.6 and 0.2 millihartree with none to three holes, in
+    6-31G 11.5 with two, C2F4 with twelve lone pairs and one hole 93. Few pairs
+    are no guarantee: one hole costs N2 6.5, CO 12, BF 25 and O3 11 in STO-3G, and
+    singlet CH2 10 in 6-31G.
+  - The reference is `AtomicLonePairs` in `ormas_scf_reference.py`: Jacobi sweeps
+    for the atoms and their response by finite differences. BFGS on the energy
+    leaves a gradient of 4e-8, and with it 7e-4 millihartree in a row; the
+    Newton steps on the gradient after it bring the whole table to 4e-6.
+- **The minimum found is a local one**, and there are several more often than not.
+  Water with one hole ended at -76.038635064088 in every run made, but BFGS from
+  the unrotated Hartree-Fock orbitals once ended at -76.037611027046, 1.0
+  millihartree higher, where the lowest curvature is +1.3e-3. Beside the optimiser
+  that solved a response for every product, the coupled step ends elsewhere for 18
+  of 54 small molecules and windows: higher for nine (CO in 6-31G by 12
+  millihartree, NH3 in STO-3G by 0.7, singlet CH2 by 0.5, the rest under 0.4) and
+  lower for nine (CO at 1.6 A by 49). All are minima. None is a reason to change a
+  constant: another set of molecules would ask for another. The order of the atoms
+  and the orientation decide too, through the signs and the generic directions: CO
+  in 6-31G at 1.13 A, six electrons in six orbitals with one hole in three of them,
+  ends at -112.747822810 with C first and at -112.759657310 with O first, and one
+  of nine random orientations with C first found the lower as well.
+- **An eigenvector's sign must not reach a decision.** The search for the softest
+  modes adds a fixed direction to each, so that it leaves the symmetry, and mode
+  plus direction is not mode minus direction. The sign is the diagonaliser's, from
+  the last bits of the matrix: NH3 in STO-3G had its second mode one way up on one
+  thread and the other on two, explored other rotations in the first step, and
+  ended 0.7 millihartree apart. In CN- it was the pi orbitals of the Hartree-Fock
+  start, mixed differently by thread count, that the same fixed directions were
+  added to. `settle_vectors` (`mqc_settled_vectors`) gives a sign to each vector and
+  a basis to each degenerate set by what they hold of fixed directions. It is
+  applied to the modes of `S_X`, to the closed-shell reference in the bridge
+  (degenerate orbitals need the energies, which `run_czt_casscf` has not) and to
+  the signs of the orbitals that `run_czt_casscf` is given. A mode going down with
+  no slope is followed the settled way. Both ways are not tried: where symmetry
+  makes them equal the lower one is rounding's choice again, and where it does not
+  the lower first step need not lead to the lower minimum.
+  A restricted open-shell reference is given signs only, so a degenerate pair in it
+  still comes as the diagonaliser left it.
+- **Near the end a step gains less than the energy resolves**, and one refused for
+  that stops the run. 64 units in the last place may be noise (`energy_noise`):
+  C2F4 in cc-pVDZ lost a step worth 28 of them. A small gain is no excuse for a
+  rise by more than that, though: `goes_down` asks for both.
+  - *With lone pairs held to their atoms the energy is known less well.* The
+    angles that hold them are found to `REFINE_ANGLE_TOL`, 1e-10 radian, and it has
+    a slope along each, 0.04 to 0.09 hartree per radian at the most with one hole.
+    Judged by rounding alone, steps to gain 4e-13 were refused for a rise of up to
+    2.3e-11, and one or two of those end a run: at `orbital_convergence` 1e-8 with
+    one hole, CF4, CHF3, FCN and NF3 stopped in 12 of 18 runs at gradients of 1e-8
+    to 1e-7. So the noise is `REFINE_ANGLE_TOL` times the sum of those slopes
+    (`held_slope`) where that is more, 4e-11 to 4e-10. What a late step's energy
+    missed the model by was at most 0.17 of it over those 18.
+    Whether one run ends so is a matter of its last bits: FCN and NF3 do or do not by
+    the SCF threshold. CF4 in 6-31G by coupled steps did at all three tried, so that
+    is the validation case.
+  - *Two runs of one binary do not end on the same last digits.* That CF4 deck on
+    two threads gave -435.537710354290 and -435.537710354273, parting at the fifth
+    macro-iteration; one thread differs again. A change of 4e-11 between two commits
+    is therefore no sign that the second changed anything: compare the first
+    iterations of the logs, which are the same to the last digit where the code is,
+    or run on one thread. A merge that changed the SCF before the active space (12
+    iterations, then 11) moved the one-thread energy by as much.
+- **Nearly complete windows have many minima.** Water with two holes is within
+  1.5e-6 hartree of the CASSCF, and ends between -76.0392270 and -76.0392284 by
+  the start: distinct shallow minima, not one badly converged.
+- **The response needs `H - E` positive, and three things take that away.**
+  - *A state of another spin below this one.* The diagonal that preconditions
+    the solve mixes spins, so it is met every time. Triplet B2 in STO-3G at 1.6 A
+    with one hole has a quintet below it, and stopped at a gradient of 2e-6 on a
+    curvature of -0.04 that is not there. No change made of integrals changes
+    the spin, so the penalty on spin leaves the response what it was. It is on
+    from the start where the CI needed it, and otherwise from the first solve
+    that fails. Not always: it costs 5 to 20 per cent more products and up to
+    half as much again in time (O2 in 6-31G, 640,332 determinants, six
+    responses: 22.9 s and 34.8), and most states are the lowest of their space.
+  - *A degenerate partner of the same spin.* The first singlet of O2 has two
+    components at one energy to 1e-14. No orbital rotation couples them but by
+    what the orbitals lack of the symmetry, and dividing that by zero gave
+    curvatures of -0.02 to -50, and no result from 8 runs in 40.
+    `find_partner` takes the partner by inverse iteration from what a solve
+    could not reduce, or from the lowest vector of `H - E` over the basis where
+    that is within a millihartree of zero:
+    the two energies differ by rounding, and divided by that a coupling of
+    rounding passes for solved (one run in seventy).
+    The response is then taken without it; coupled by more than 1e-5 hartree per
+    radian the pair splits, and the response counts as unsolved.
+  - *The state itself*, where a change moves the vector by nothing. One
+    projection leaves rounding of `V c`, which is then the whole right-hand
+    side, and water in STO-3G was at a saddle of curvature -1e14 in 9 runs of 12.
+    It is projected twice, and dropped below 1e-13 of `V c`.
+- **An open window needs the spin control as much as a complete space.** C2 in
+  STO-3G, CAS(8,8) with one hole, converged on triplets for a singlet deck: at
+  2.9 bohr -74.626216964 for a singlet at -74.616937870, at 3.4 bohr
+  -74.550014571 for one at -74.527385674. That one is a flat minimum (lowest
+  curvature 1e-7) and has another singlet above it, -74.526241438, where BFGS
+  from the Hartree-Fock orbitals and the optimiser before this one ended.
+- The reference for all of it is `tools/ormas_reference/ormas_scf_reference.py`,
+  BFGS on the energy with PySCF's full CI, which knows no Hessian.
+
+## CASCI and CASSCF: which state
+
+**One root is the lowest state of spin `S = (multiplicity - 1)/2`, or an
+error.** `M_S = S` holds every higher spin and the sigma product cannot tell
+them apart: N + He as a doublet returned the quartet, 80 millihartree down, and
+B2 a quintet for a singlet and, at 2.3 bohr, for a triplet. `run_czt_casci`
+solves, reads `<S^2>` off the two-particle density it builds anyway
+(`spin_square_of_density`, no cost), and only then solves again with
+`davidson_lowest_of_spin`. `spin_penalised` comes back set and `solve_ci` keeps
+the penalty for the rest of the CASSCF, continuing from the last vector.
+
+- **The penalty from the start costs twice the time**, which is why it is not
+  the default: N2 cc-pVDZ, 3 threads, CAS(10,10) 0.12-0.14 s and 20 products
+  against 0.24-0.28 s and 28; CAS(12,12) warm-started 2.8-3.3 s and 20 against
+  5.0-5.3 s and 26. The product is slower (it loses a symmetry of the tensor)
+  and the preconditioner worse. **That "twice" is with a guess.** The first
+  penalised solve has none and follows guard roots: B2's singlet in CAS(6,8)
+  takes 26 products plain and 208 in all. It was 277 with seven guard roots.
+  Three, on the same sixteen starting vectors, gave the same energy on 227
+  small diatomics and atoms with the penalty forced on every one, for 21413
+  products against 34797; so did one, and none. The transition-metal oxides
+  are where it is close: singlet FeO with none ran out of iterations, and with
+  one or three did not.
+- **The penalty alone does not find the state.** From one determinant B2's
+  penalised solve stopped at -49.08442, a higher singlet of that determinant's
+  symmetry, with the lowest at -49.12137.
+- **Nor does the right spin mean the lowest state.** C2 CAS(8,8) from one
+  determinant is a singlet 64 millihartree above the lowest one, and B2 lands
+  on a quintet or a singlet by how its degenerate pi orbitals are rotated. So a
+  solve without a guess starts from the lowest determinant plus a little of
+  every other (`starting_vectors`). It costs two to five products, 13 of 62 on
+  stretched N2, and is not a proof: a root can still converge before a lower
+  one shows, and the guard roots that watch for it are only in the second
+  solve. For a restricted space it was held to a dense CI on 192 cases (N2, C2,
+  B2 and O2 in STO-3G with one hole, orbitals turned by up to 5 radians, singlets
+  and triplets): 190 ended on the lowest state of their spin to 1e-6 hartree,
+  and C2 at 6 bohr twice did not converge, which is an error. From the lowest
+  determinant alone, as before, 31 ended above the space's lowest root, by up to
+  72 millihartree, 18 of them on the lowest state of the spin asked for and 13 on
+  neither.
+- **That start broke the Davidson where the Hamiltonian is nearly its
+  diagonal.** `(H - theta) x` over `(theta - D)` is then `-x` itself, the
+  correction adds nothing, and the solve ended 2.6 millihartree up on a space
+  of ten determinants, and spoiled the CI vector of H2+, which has two.
+  `davidson_flat` falls back on the
+  bare residual, which is orthogonal to the subspace by construction. Starting
+  from determinant and mixture as two vectors is not the way round it: a
+  determinant alone in its symmetry is an eigenvector, has no residual, and
+  the solve stops on it at once.
+- **A restricted space goes the same way without a change to `ormas_solve`**:
+  `S^2` is a constant less the two-electron operator with one at `(pq|qp)`, so
+  the penalty goes into the integrals (`ormas_solve_of_spin`), and the start is
+  the same determinant and mixture. The tensor is then not symmetric under
+  `p <-> q` alone. Over antisymmetric orbital pairs the penalty is diagonal,
+  which `ormas_product` carries beside its symmetric pairs; only a tensor that
+  couples those pairs to one another falls back on `ormas_sigma_tiled`. Every
+  vector of an equal-count solve is even to the bit, so triplets are out before
+  any penalty. Before, the
+  start was the lowest determinant alone, and a root of another spin was
+  refused. Against a dense CI over the same determinants, 6-31G: C2 CAS(8,8)
+  found a triplet at -75.456374 for a singlet at -75.520319 that is the lowest
+  state of the space, O2 a triplet at -149.579657 for the singlet at
+  -149.553999, and B2 as a *triplet* a triplet 25 millihartree above the
+  lowest one, which nothing noticed.
+- **An unconverged CI is a flag from `run_czt_casci` and not an error**, with
+  the penalty or without it. Whoever reports a number looks: the bridge for a
+  CASCI, `run_czt_casscf` for its last CI, `check_valence_ci`, NEVPT2.
+- **The right spin is not the lowest CASSCF solution either**, and near
+  dissociation it often is not. Full valence 6-31G at 8 bohr: C2 ends at
+  -75.389729997 after four macro-iterations with a singlet solution at
+  -75.391518789 (PySCF from Hartree-Fock orbitals finds a third, -75.391347574)
+  and B2 at -49.105758740 with one at -49.106168915; the lower ones were
+  reached from a CI state that lay higher at the starting orbitals. At both
+  the final CI vector *is* the lowest singlet of the final orbitals, so solving
+  the CI from nothing again at the end finds nothing. B2's is a minimum, down
+  to a gradient of 3e-11. C2's is a saddle: asked for 1e-8, its gradient falls
+  to 2e-8, then grows a factor of seven an iteration, and the run goes down to
+  the lower solution, slowly (-75.391517705 after 400). The curvature test
+  misses it because the Hessian it diagonalises is the orbitals' own, at a
+  fixed CI vector, and the coupling to the CI only lowers it.
+  The test that would see it is the lowest eigenvalue of the coupled
+  Hessian, a dozen or more CI solves at every convergence.
+- **A singlet pulled far apart can crawl.** N-H at 10 bohr sits at a gradient of
+  1.2e-6 against 1e-6 on a rotation of curvature 1.3e-7, and takes 1517
+  macro-iterations; O2's triplet at 8 bohr takes 691. The energies they gain
+  after the 300th are 2e-9 and 4e-9. Neither is stuck: raise `max_macro_iter`
+  or loosen `orbital_convergence`.
+- A state average keeps whatever roots it finds and warns about a spin that is
+  not `S`. Symmetrisation excludes triplets and lets quintets in.
+- PySCF needs `fix_spin_` for all of this, over `direct_spin1`; `direct_spin0`
+  can stop with "State not singlet". Tighten it before believing the last
+  digits: B2's singlet CASSCF was first quoted as -49.171126357 and is
+  -49.171127239984 from six starts and from here. A 2D nitrogen at 5 bohr from
+  He has three CASSCF solutions within 2e-5 hartree and pins nothing; at 3
+  bohr there is one.
+
+**AVAS takes a restricted open shell**, doublets included. The singly occupied
+orbitals are active and stay out of both projections (PySCF's
+`openshell_option=3`; its default 2 gave the same energies on O2, NH, OH and
+NO). It was handed alpha's orbitals and alpha's count as doubly occupied, so O2
+had eighteen electrons, or, from a closed shell, was the singlet.
 
 ## Composite energies
 

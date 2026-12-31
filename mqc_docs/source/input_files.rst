@@ -83,6 +83,24 @@ Here is a complete example with all available options:
      "driver": "Energy"
    }
 
+Types of Values
+---------------
+
+Every value has to be of the type its key takes, and one that is not is refused
+with the key, the type expected and the type given, as in
+``molecules[0].geometry[5] must be a number, and the deck gives it a string``.
+Entries of a list are counted from zero in such a message.
+
+- A whole number does where a real is wanted, and ``50.0`` does for ``50``.
+  ``1.5`` is not a count, ``"0.74 A"`` is not a number and ``"yes"`` is not
+  ``true``.
+- A section is an object: ``"scf": "tight"`` is refused, and ``"scf": {}`` asks
+  for the defaults.
+- ``schema.name`` and ``schema.version`` are strings, and a number does for
+  either: no calculation reads them.
+- ``null`` is no value of any key, section or list entry. To leave a key at its
+  default, leave the key out.
+
 Backend Selection
 -----------------
 
@@ -1113,7 +1131,11 @@ SCF Options
     than by this name alone, since the ladder needs its rungs written down; see
     :ref:`basis-set-projection`.
 
-  See :doc:`scf_guess` for what each one is for and when to reach for it.
+  See :doc:`scf_guess` for what each one is for and when to reach for it. The
+  Hartree-Fock run before a CASCI or CASSCF starts from ``gwh`` where the deck names
+  no guess, and from the one it names otherwise, ``auto`` written out included.
+  ``basis_set_projection`` is refused there, and so is a guess that cannot be built
+  for the molecule, where a Hartree-Fock run would warn and take another.
 
 - ``accelerator``: Which convergence scheme the SCF uses (default: ``diis``).
   One of ``diis``, ``ediis``, ``adiis``, ``soscf`` or ``gdm``. The energy-based pair run
@@ -1178,7 +1200,9 @@ SCF Options
   shorter list than it sounds.
 - ``allow_crap_scf``: Accept a non-converged SCF instead of stopping (default:
   false). Off because the energy of an SCF that ran out of iterations has the
-  right magnitude and nothing downstream can tell.
+  right magnitude and nothing downstream can tell. A run without it that resumes
+  a ``system.checkpoint`` written with it computes the unconverged fragments
+  again.
 - ``linear_dependence_threshold``: Overlap eigenvalues at or below this are
   dropped when the orthogonaliser is built (default: 1e-7).
 
@@ -1500,7 +1524,8 @@ combination someone will ask for, and one shared flag could not express it.
    }
 
 - ``freeze_core``: Leave core orbitals uncorrelated (default: true)
-- ``n_frozen_core``: How many to freeze (default: -1, counted from the elements)
+- ``n_frozen_core``: How many to freeze (default: -1, counted from the elements;
+  anything below that is refused)
 - ``density_fitting``: Fit the correlation integrals (default: false, or true if
   the method name carries an ``RI-``/``DF-`` prefix -- an explicit keyword wins)
 - ``scs``, ``scs_ss``, ``scs_os``: Spin-component scaling and its factors
@@ -1665,7 +1690,7 @@ Active Space Options
 ^^^^^^^^^^^^^^^^^^^^
 
 For ``casscf``, ``casci`` and ``mcscf``. A complete active space calculation
-starts from a closed-shell SCF, partitions its orbitals into doubly occupied
+starts from a restricted SCF, partitions its orbitals into doubly occupied
 *inactive*, an *active* set the CI distributes electrons over in every possible
 way, and empty *virtual* ones, and then -- for CASSCF -- optimises the orbitals
 alongside the CI coefficients.
@@ -1694,9 +1719,21 @@ alongside the CI coefficients.
   (default: true, or false if the method is spelled ``casci``). All three
   spellings are one method type, so this is the only thing that distinguishes
   CASSCF from CASCI; set it only to contradict the name.
+- ``freeze_core``: Leave the core orbitals as the reference SCF made them while
+  the others are optimised (default: false)
+- ``n_frozen_core``: How many of them, the lowest inactive orbitals. The default,
+  -1, counts them from the elements and may be written; anything below it is
+  refused, and so is a count without ``freeze_core``
+- ``checkpoint``: A file the orbitals are written to at the start of every
+  macro-iteration and at the end, and that a run starts from where it exists
+  (default: none). See below
 - ``max_macro_iter``: Orbital optimisation iterations (default: 100)
 - ``orbital_convergence``: Largest orbital gradient element accepted as
-  converged (default: 1e-6)
+  converged (default: 1e-6, or 1e-8 when ``properties.bonding_analysis`` asks
+  for ``adaptation_split``, or for ``restrict_localization`` beside ``ormas``,
+  which are first order in the orbitals). Because of that second default,
+  writing ``1e-6`` out is not the same request as leaving the key out, and a
+  ``system.checkpoint`` of the one is refused by the other
 
 Each macro-iteration solves the CI exactly at the current orbitals, then takes
 one trust-region Newton step on the orbitals and backtracks if the energy rises.
@@ -1710,12 +1747,80 @@ same orbitals in the same number of iterations and is several times faster for
 large rotation spaces: PSB3 CAS(6,6)/6-31G* (2139 rotations) takes about 2.5 s
 per macro-iteration on 4 threads. There is no keyword for the choice.
 
+``freeze_core`` leaves out every rotation of a core orbital: with the active
+orbitals, with the virtual ones and with the other inactive ones. Convergence,
+and whether the orbitals are at a minimum, are then of the rotations left. The
+energy is a little higher than with the core let go, by 0.01 millihartree for N2
+at 1.6 Angstrom, CAS(6,6)/6-31G. The kinetic and potential energies change by far
+more, since the energy is no longer at its minimum in the core: by 22 millihartree
+each in ethane's energy of formation, where the energy changes by 0.012
+(:doc:`bonding_analysis`). It is PySCF's ``frozen`` and GAMESS's ``FCORE``.
+It matters most for a space that lets electrons out of the lone pairs, where a
+core orbital let go changes places with one of them (see
+`Restricting the Occupations`_ below). It is for the energy of one
+state: a gradient or any other driver, a state average, ``avas`` and a CASCI are
+refused with it.
+``keywords.correlation.freeze_core`` is another keyword and does not reach here.
+
+A long optimisation is worth a ``checkpoint``::
+
+    "mcscf": {"full_valence": true, "checkpoint": "molecule.orb"}
+
+Run the same deck again after the job was stopped and it goes on from the
+orbitals of the last macro-iteration, or, where the optimisation had finished,
+from the converged ones. The file has the orbitals and not the CI vector, so what
+is lost is the CI solve that was under way and one more. It is text, replaced
+whole at every step. Orbitals that are not orthonormal under the run's overlap
+matrix, which are those of another geometry or basis, are refused, as are another
+active space, a frozen core that is not the reference's and orbitals divided into
+other ``ormas`` subspaces, or into none: only their order says which orbitals are
+the lone pairs. The windows may differ, and the log then says so: a run with two
+lone-pair holes may start from the orbitals of one with a single hole, by copying
+that run's file to its own name. So may the ``lone_pair_partition``, unless the
+file's lone pairs are so spread over several atoms that their number on each
+cannot be told. A different start can lead to a different
+minimum. It is for driver ``Energy``
+without fragments, and not for a CASCI, which has no orbitals to keep.
+
 The spin split is not a keyword. ``molecular_multiplicity`` settles it: every
 inactive orbital is doubly occupied and contributes nothing to Ms, so the whole
 of the excess alpha population sits in the active space and
-``n_alpha - n_beta = multiplicity - 1`` exactly. An open-shell *state* on an
-even-electron molecule is reachable this way; an odd electron count is not,
-since the reference SCF is restricted.
+``n_alpha - n_beta = multiplicity - 1`` exactly. The reference is closed-shell
+Hartree-Fock for an even electron count, whatever the multiplicity, and
+restricted open-shell Hartree-Fock for an odd one. An open-shell state of an
+even count starts from the second as well under ``model.restricted_open`` or
+with ``full_valence`` or ``avas``. A CASCI's energy depends on which. An odd
+electron count has an energy only, over a complete active space given by counts,
+by ``full_valence`` or by ``avas``: a gradient, ``pt2`` and ``ormas`` are refused
+with it.
+
+**The multiplicity names the spin of the state, too.** A CASCI or CASSCF of one
+state returns the lowest state with :math:`S = (\text{multiplicity} - 1)/2`. That
+takes saying because the electron counts alone allow every higher spin as well,
+and one of those can lie lower: a nitrogen atom's doublet has the quartet below
+it, and B\ :sub:`2`'s first singlet a quintet. The CI is solved without regard to
+that, its :math:`\langle S^2 \rangle` is computed, and a state of another spin is
+solved for again with a penalty on spin, which a CASSCF then keeps for the rest
+of its iterations. That second CI is the expensive part, several times the
+matrix-vector products of the first (B\ :sub:`2` in six electrons and eight
+orbitals takes 208 in all where a plain solve takes 26); each later one of a
+CASSCF starts from the last and costs about twice an ordinary CI. An ``ormas``
+space is treated the same way. The value is printed with the energy, as
+``<S^2> of the CI state``. A CI that cannot be brought to the spin asked for is
+an error and not another state's energy. Two limits:
+
+- a CASSCF picks its state at the starting orbitals and follows it, so a state of
+  the same spin that only drops below it as the orbitals move is not found.
+  Near dissociation, where many states lie within a few millihartree, the
+  orbitals then settle on one of several solutions of the right spin and it need
+  not be the lowest: full valence C\ :sub:`2` at 8 bohr in 6-31G stops at
+  -75.389730 hartree with a singlet at -75.391519 below it, and B\ :sub:`2` at
+  -49.105759 with one at -49.106169. Tightening
+  ``orbital_convergence`` can help: some of those points are saddles that an optimisation
+  leaves only when it is asked to go on;
+- a state average takes the lowest roots it finds, with triplets excluded and
+  quintets not. A root of another spin is reported in a warning, with its
+  :math:`\langle S^2 \rangle`.
 
 Choosing the Active Space Automatically
 """""""""""""""""""""""""""""""""""""""
@@ -1747,6 +1852,12 @@ asking for ``"N 2p"``, the occupied orbitals score 0.000, 0.000, 0.000, 0.779,
 almost entirely of it, with nothing in between. Four occupied plus the matching
 antibonding orbitals gives CAS(8,7): the triple bond and its antibonds, which is
 what a careful person would have chosen by hand.
+
+For a multiplicity above one the reference is restricted open-shell
+Hartree-Fock. Its doubly occupied and its empty orbitals are scored as above,
+and the singly occupied ones are active whatever they score: triplet
+O\ :sub:`2` asking for ``"O 2p"`` is CAS(10,7) with six alpha and four beta
+electrons.
 
 That gap is why ``threshold`` rarely needs touching. Anywhere in it gives the
 same answer. A request that produces a *continuum* of scores instead is telling
@@ -1858,12 +1969,190 @@ of the partition can spare, so a maximum that promises more is reduced, and the
 numbers reported back may not be the numbers written. This removes promises that
 could not have been kept and never changes which determinants exist.
 
-**Orbital optimisation is not implemented for a restricted space** and is
-refused rather than approximated -- set ``optimize_orbitals`` to false and the
-CI runs on the reference orbitals. The reason is not effort: rotating one active
-orbital into another stops being redundant the moment the space is not complete,
-so the orbital gradient acquires a block a CASSCF has no term for, and running
-one anyway converges quietly to something that is not the answer.
+In place of the three lists, ``"ormas": {"lone_pair_holes": n}`` beside
+``"full_valence": true`` makes the partition from the molecule: the one-centre
+lone pairs, which may lose at most ``n`` electrons between them, and the rest
+of the valence space. It is meant for the bonding analysis, which needs
+subspaces of whole atomic orbitals; see :doc:`bonding_analysis`. A molecule
+without lone pairs is refused, and so are one with nothing else and any
+multiplicity but one: the lone pairs are told from the bonds in a closed-shell
+reference.
+
+``"lone_pairs": [...]`` beside it counts them, one number per atom, instead of
+leaving it to how much of each localized orbital lies on one atom. **A scan needs
+it**: a polar bond can cross that line as it stretches, and the partition and the
+energy jump with it.
+
+``"lone_pair_partition"`` beside them says what the lone pairs are while the
+orbitals are optimised:
+
+- ``"energy"`` (default): whatever makes the energy lowest. In a molecule of more
+  than two atoms those are not orbitals of one atom.
+- ``"atomic"``: each stays on its atom, a combination of that atom's quasi-atomic
+  orbitals in the valence space as it is at the end. This is for the bonding
+  analysis with ``restrict_localization``, and needs ``"freeze_core": true``:
+
+  .. code-block:: json
+
+     "mcscf": {
+       "full_valence": true,
+       "freeze_core": true,
+       "ormas": {"lone_pair_holes": 1, "lone_pair_partition": "atomic"}
+     }
+
+  The energy is then **not a minimum of the active space's energy**, nor of any
+  other, and lies above the default's. By how much is particular to the molecule:
+  with one hole from 0.8 millihartree in NH\ :sub:`3` to 25 in BF, with 10 to 12 in
+  CH\ :sub:`2`, ozone and CO and 20 in CF\ :sub:`2`, and 93 in
+  C\ :sub:`2`\ F\ :sub:`4`, where twelve lone pairs share the hole. Run
+  ``"energy"`` beside it to know. More holes bring it down fast.
+  `What it holds and what it does not`_ is below, and :doc:`bonding_analysis` has
+  what it is for. How many lone pairs each atom has is decided as without it.
+  Refused with lists of ``subspaces``, with a CASCI, with the core free, and
+  with every driver but ``Energy``.
+
+``"coupled_steps": false`` beside ``"atomic"`` lone pairs with one hole or more steps
+the orbitals at a fixed CI vector, and not together with it. It holds 19 to 39 CI
+vectors where coupled steps hold 45 to 149, and is what a run does by itself where
+the 45 do not fit. The key asks for it outright; ``true``, the default, does not
+forbid it. `Steps at a fixed CI vector`_ is below.
+
+A run says how many determinants the space has and what it will hold at its peak
+before it allocates any of it: a CI solve keeps 37 vectors of that length, and an
+orbital optimisation whose windows are open four more during a solve and up to 148
+during a step, as many as half the free memory or half of ``system.memory_gb``
+holds. With ``"atomic"`` lone pairs there is one more in both, and in a minimal
+basis no step. Where the machine, or
+``system.memory_gb``, has less than a solve needs, the Davidson is given a
+smaller subspace, down to six vectors in place of sixteen, and takes more
+iterations. What does not fit then is refused with the two numbers. That is worked
+out once, before the first vector, and holds for the whole optimisation. The plan
+is of the CI vectors, and of the buffers of the threads that build the orbital
+Hessian between two solves: where one for each thread does not fit beside the
+vectors there are then, fewer threads build it, and the log says how many.
+
+With ``optimize_orbitals`` the orbitals are optimised for the restricted space.
+Rotating one active orbital into another of a different subspace stops being
+redundant once the space is not complete, and those rotations are parameters
+like the rest; a subspace held full or empty is inactive or virtual in all but
+name. The optimiser alternates between the CI and the orbitals. Where the
+windows let electrons move between subspaces, its orbital step also carries how
+the CI vector follows the orbitals, since the excitations a window allows do
+nearly what those rotations do; an iteration then costs some twenty to thirty
+products of the CI Hamiltonian, and showing at the end that the orbitals are at
+a minimum about a hundred and one or two more for every pair of orbitals in
+different subspaces. The log says how many were spent. A run that does not reach
+``orbital_convergence``, or reaches it where the orbitals cannot be shown to be
+at a minimum, is an error, not a result; the message says which. A negative
+curvature smaller than 1e-5 hartree per radian squared counts as none.
+
+The minimum is of the space as given, and an inactive orbital can change places
+with one of a nearly full subspace on the way there. Water in 6-31G with one
+lone-pair hole ends with a lone pair inactive and the oxygen core among the lone
+pairs. In a linear molecule such as F\ :sub:`2` or HF some lone pairs never have the
+hole, and nothing in the energy tells those from the core: the two come out
+mixed, differently on every run. The energy is right in both cases, and the
+bonding analysis refuses both, as it does any core that is not the Hartree-Fock
+one. ``"freeze_core": true`` keeps the core where it was, at 0.1 millihartree in
+that water; so do ``lone_pair_holes: 0`` and a CI on the reference orbitals. HF
+and F\ :sub:`2` with one hole have another freedom left, between the sigma lone
+pair and the bond, which costs no energy: the last curvature in the log is zero,
+and which orbital is the lone pair differs from run to run. The wave function is
+the same one, and the bonding analysis chooses among its lone pairs by a rule of
+its own (:doc:`bonding_analysis`). A space whose windows exclude almost nothing
+can have several minima within a few microhartree.
+
+.. _What it holds and what it does not:
+
+With ``"lone_pair_partition": "atomic"`` the result satisfies four conditions:
+
+1. every lone pair lies in the space of its own atom's quasi-atomic orbitals,
+   which are those of the final valence space;
+2. an atom's lone pairs are the fullest natural orbitals of its block of the
+   density matrix: no density is shared between a lone pair and a bonding
+   orbital of one atom. With ``lone_pair_holes: 0`` every choice of them is full,
+   and the energy chooses instead;
+3. the energy is stationary, with a positive curvature, in the rotations of the
+   valence space into the empty orbitals **if each atom's lone pairs and bonding
+   orbitals are carried along rigidly**: they stay in their atom's space and as
+   close as they can to what they were;
+4. turned a little out of what the second condition asks for, by 0.02 radians and
+   every one by another angle, the lone pairs come back.
+
+These are conditions met together, and not the minimum of one energy. The second
+sets the lone pairs back to natural orbitals between the steps the third counts,
+which may raise the energy. Lone pairs that were natural orbitals all along the
+way would end 0.0004 to 0.006 millihartree lower in NH\ :sub:`3`, water and HF, but
+with rows of the energy of formation up to 7 millihartree different in energy and 16
+in kinetic energy (:doc:`bonding_analysis`). The convention in the third is a
+choice, and those are its size.
+
+The fourth is there because the first three can hold at a point the lone pairs
+would leave, which no curvature of the energy shows. Between stationary points
+that pass, nothing chooses. It costs a few macro-iterations; a run that has none
+left for it is not converged, and says so.
+
+.. _Steps at a fixed CI vector:
+
+**Steps at a fixed CI vector** (``"coupled_steps": false``, or a run whose coupled
+steps do not fit) are to the same conditions, thresholds and trial of the lone
+pairs, and are told from the others only on the way:
+
+- A step sees the curvature of the energy at the CI vector there is, which is
+  higher than that of the energy with its CI solved again, by a factor of two for
+  the softest rotations. What the last steps have shown of the difference is taken
+  off it. Runs in 6-31G took about as many macro-iterations as coupled ones, up to
+  half as many CI products again, and no transition densities.
+- **The curvature that says minimum is still that with the CI solved again**, found
+  by turning the orbitals 0.01 radian and solving the CI there, for some 15
+  directions. It has to be: formaldehyde in 6-311++G(2d,2p) with two holes stops
+  first at a point 1.8 millihartree up where the curvature at a fixed CI vector is
+  +0.040 and the other -0.020. The log then says that the gradient has vanished at a
+  saddle point, and goes on. A curvature that cannot be established is an error, as
+  it is with coupled steps.
+- The search turns the orbitals one way, and the mode it ends on is then measured
+  both ways. Where either value is under 0.01 hartree per radian squared and the
+  mode is not a saddle's, the search is made again both ways. The sign of what is
+  reported can be relied on. Its value cannot where two modes lie close: 0.0455
+  for 0.0442 in NH2F.
+
+On 52 molecules, lengths and numbers of holes in 6-31G both routes end within 4e-8
+hartree of one another, at an ``orbital_convergence`` of 1e-6. With the lone pairs
+chosen by the energy the key is refused: a rotation of one into a bonding orbital
+has next to no curvature with the CI solved again, and steps that do not see that
+take thousands of iterations.
+
+It is not stationary in any rotation of a lone pair into a bonding orbital, of
+its own atom (but with no hole) or of another. The log gives the largest slope
+left there, and says that this is no minimum of the active space's energy; the
+curvature it prints is of the rotations in the third condition. A minimal basis
+with the core frozen has none of those, and the second condition is all there is
+to iterate.
+
+A stretched single bond is the hard case. F\ :sub:`2` in 6-31G needs 30 to 90
+macro-iterations beyond 2 Angstrom, and at 2.8 the default 100 are not enough.
+The Hartree-Fock determinant it starts from is made from the ``gwh`` guess unless
+the deck names another, and beyond 1.9 Angstrom that is not the lowest one: its
+core, which stays frozen, puts the energy 3e-6 hartree off. With
+``"scf": {"guess": "sad"}`` it is.
+
+**The minimum is a local one, and which one it is depends on the start.** An
+ORMAS-SCF has several more often than a CASSCF. That same water has another, 1.0
+millihartree higher. CO in 6-31G at 1.13 Angstrom, six electrons in six orbitals
+with a hole allowed in the first three, has one at -112.7478 and one at -112.7597
+hartree, and with C written first the higher is found from the Hartree-Fock
+orbitals. The order of the atoms and the orientation of the molecule decide it as
+well: the same molecule with O written first ends in the lower, 11.8 millihartree
+down, and so did one of nine random orientations with C first. Nothing in the
+output says that a lower one exists: ``converged`` means that every small rotation
+of the orbitals raises the energy. Where the energy itself matters, compare it
+with that of another active space or window, or follow the state along a geometry
+from one where it is not in doubt.
+
+What does not choose the minimum is the number of threads. From closed-shell
+Hartree-Fock orbitals the signs and the order within degenerate orbitals are set
+by a rule, and so is the way off a saddle: 68 molecules and windows gave the same
+energy to 1e-8 hartree on one, two and three threads.
 
 Reference: Ivanic, *J. Chem. Phys.* **119**, 9364 (2003). The implementation
 here is checked against GAMESS, which has had ORMAS since that paper: for water
@@ -2382,15 +2671,19 @@ Memory
      "memory_gb": 120
    }
 
-How much memory this run may plan on, in gigabytes, for the decisions that
+How much memory this run may plan on, in gigabytes, above zero, for the decisions that
 trade memory for time: which route builds a response Hessian,
 whether its operator is formed at all or solved matrix-free, and how many
 frequencies factorize at once. Absent, the machine decides -- 60 per cent of
 what it reports available, divided among the MPI ranks of the run on that
 node -- which is right on a dedicated node and is why a
 545-function response calculation takes a minute and a half there rather than the fourteen
-hours a fixed limit once sent it into. Set it when the node is shared, or
-when a run should be held to less than it could take. The figure is per MPI
+hours a fixed limit once sent it into. What it reports is the kernel's
+``MemAvailable`` or what the job's control group (cgroup) has left, whichever is
+less, and the runs that print a plan say which it was. Set it when the node is
+shared, when a run should be held to less than it could take, and **under a batch
+system**, which may hold a job to its memory in a way that cannot be read here.
+The figure is per MPI
 rank and taken whole: it is what you have decided each rank may have.
 
 Running Calculations
@@ -2579,6 +2872,9 @@ Troubleshooting
    not part of the schema is an error rather than a setting that is silently
    ignored. The message names the key and lists what is allowed in its place;
    the usual cause is a misspelling or a key written at the wrong level.
+
+**"... must be an integer, and the deck gives it a string"**
+   A known key with a value of the wrong JSON type: see `Types of Values`_.
 
 **"fragment charges sum to N but the molecular charge is M"**
    ``fragment_charges`` must add up to ``molecular_charge``. This is checked
