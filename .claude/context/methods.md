@@ -567,11 +567,16 @@ The methods:
     turns all hybrids a little at convergence and has to see them return
     (`nudge_hybrids`), and extrapolates only from turns that were followed by
     less asked for.
-    - *How long the way back takes varies from run to run.* The eight stretched
-      F2 runs of `test_mqc_atomic_partition` take 33 to 87 macro-iterations, and
-      on four threads the same one took 65, 67, 68 and 87. Capped at 100, two
-      runs of three ended unsettled on CI's machines and none of twelve here.
-      The test has 300; a deck's `max_macro_iter` defaults to 100.
+    - *The way back is slow, and how slow turns on the last digits.* F2 at
+      2.55 A with one hole, over 41 lengths 1e-7 A apart on one thread: 61 to 88
+      macro-iterations stepped with the CI vector, 68 to 128 at a fixed one, and
+      43 to 67 at 2.35 A. All 123 end on the right state. Forty runs of one
+      length on four threads took 59 to 72. The energy rises and falls on the
+      way, between the nudge and the second one that confirms. Capped at 100,
+      `stretched_fluorine_is_stable` ended unsettled in two CI jobs of five,
+      1.5e-2 and 1.7e-2 radians off, and in none of 21 runs here; nothing was
+      seen to go round, but no CI run was followed past 100. The test has 300 and
+      names the run that fails; a deck's `max_macro_iter` defaults to 100.
     - *The nudge has to be in natural orbitals and lopsided.* In whatever basis
       the hybrids had, it happened to have none of the direction that grows; with
       angles alike on both atoms it had little of the gerade one, and F2 at 2.6 A

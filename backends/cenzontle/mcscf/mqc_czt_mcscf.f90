@@ -2652,6 +2652,11 @@ contains
             trying = .true.
             slack = min(slack, LESS_SLACK)
             last_off = huge(1.0_dp)
+            ! TODO(mqc): the way back from a fixed point the nudge shows to be a
+            ! false one is slow, and its length turns on the last digits.
+            ! Stretched F2 at 2.55 A took 61 to 128 macro-iterations over lengths
+            ! 1e-7 A apart, its energy rising and falling on the way. Such a run
+            ! can need more than the 100 a deck has by default, and says so.
             call partition%nudge_hybrids(current, rest%dm1, nudged, error)
             if (error%has_error()) return
             ci_residual = LOOSEST_CI*LESS_SLACK

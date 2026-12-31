@@ -394,11 +394,13 @@ contains
       !! distances are ones at which it was reported as converged, or nothing
       !! was. `ormas_scf_reference.py` ends on the other from both.
       !!
-      !! Leaving that state and coming back to the other takes 33 to 87
-      !! macro-iterations, and how many varies from run to run on more than one
-      !! thread: 2.55 Angstrom stepped with the CI vector took 65, 67, 68 and 87
-      !! on four. Under the 100 that `optimise` allows, two runs of three on
-      !! another machine ended unsettled, so these have 300.
+      !! Leaving that state and coming back to the other is slow, and how slow
+      !! turns on the last digits. Over 41 lengths 1e-7 Angstrom apart at 2.55
+      !! it took 61 to 88 macro-iterations stepped with the CI vector and 68 to
+      !! 128 at a fixed one, every one ending on the right state; on four
+      !! threads one length took 65, 67, 68 and 87. Under the 100 that `optimise`
+      !! allows, two runs of five on other machines ended unsettled, so these
+      !! have 300. A failure says which run it was and where it stopped.
       type(error_type), allocatable, intent(out) :: error
 
       integer, parameter :: MOST_CYCLES = 300
@@ -412,6 +414,7 @@ contains
       type(error_t) :: err
       real(dp) :: population(2)
       integer :: k, a, i, trial
+      character(len=200) :: which   !! The run, and where it stopped
 
       ! Stepped with the CI vector, and then at a fixed one.
       do trial = 1, 2*size(DISTANCE)
@@ -419,13 +422,19 @@ contains
          call stretched_fluorine(this, DISTANCE(k), err)
          call optimise(this, .true., held, err, tol=THRESHOLD(k), cycles=MOST_CYCLES, &
                        coupled=trial == k)
-         call check(error, held%apart .neqv. trial == k, "the other kind of step was taken")
+         write (which, "(a,f5.2,a,es8.1,a,i0,a,f18.12,a,es9.2,a)") "F2 at ", DISTANCE(k), &
+            " A to ", THRESHOLD(k), trim(merge(", stepped with the CI vector", &
+                                               ", stepped at a fixed vector ", trial == k))// &
+            ": stopped after ", held%iterations, " macro-iterations at ", held%energy, &
+            " hartree, its lone pairs ", held%hybrids_off, " radians off"
+         call check(error, held%apart .neqv. trial == k, &
+                    "the other kind of step was taken: "//trim(which))
          if (allocated(error)) return
          call check(error,.not. err%has_error() .and. held%converged, &
-                    "stretched F2 should converge: "//err%get_message())
+                    "stretched F2 should converge. "//trim(which)//". "//err%get_message())
          if (allocated(error)) return
          call check(error, held%energy, REFERENCE(k), thr=2.0e-9_dp, &
-                    message="stretched F2, its lone pairs on the fluorines")
+                    message="stretched F2, its lone pairs on the fluorines. "//trim(which))
          if (allocated(error)) return
          do a = 1, 2
             population(a) = sum([(held%dm1(i, i), i=1, size(held%dm1, 1))], &
